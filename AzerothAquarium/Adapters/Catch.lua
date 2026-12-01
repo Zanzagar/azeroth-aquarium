@@ -3,9 +3,10 @@
 --   CATCH_CONFIRMED   the item reached the bags (the player's own CHAT_MSG_LOOT receipt arrived)
 --   CATCH_UNCONFIRMED no receipt within CONFIRM_SECONDS of the loot window ending (e.g. bags full)
 -- Each event is a fresh table: itemID, name, qty, quality, kind, classID, subclassID, icon, zone,
--- subzone, mapID, hour, minute, ts, sourceKind, sourceID, inferred, confirmed, and the loot window it
+-- subzone, mapID, hour, minute, ts, sourceKind, sourceID, inferred, confirmed, the loot window it
 -- judged: windowID (this session's number for that window, counting up from 1) and windowAt (the
--- GetTime of the read that opened it). CATCH_UNCONFIRMED
+-- GetTime of the read that opened it), and unitAt (the GetTime of the read that listed the unit: the
+-- opening read, or a later read joined to the window). CATCH_UNCONFIRMED
 -- also carries reason = "bagsFull" | "leftInWindow" | "noReceipt". qty counts the units that event
 -- covers: a stack confirmed by two receipts makes two events. kind comes from ns.Classify.catch
 -- (Sim/Classify.lua) with ns.Catalog (Data/Catalog.lua); names are the client's own when it gives one.
@@ -130,8 +131,9 @@ local function overlaps(a, b)
   return false
 end
 
--- A pending catch: the event fields plus how many units still await a receipt.
-function Catch:AddPending(w, s, inferred)
+-- A pending catch: the event fields plus how many units still await a receipt, and the GetTime of the read
+-- that listed it (`now`).
+function Catch:AddPending(w, s, inferred, now)
   local _, _, _, _, icon, classID, subclassID = Env.call("C_Item.GetItemInfoInstant", s.itemID)
   icon, classID, subclassID = plainNumber(icon), plainNumber(classID), plainNumber(subclassID)
   local name = s.name or plainString((Env.call("C_Item.GetItemInfo", s.itemID)))
@@ -140,7 +142,7 @@ function Catch:AddPending(w, s, inferred)
   local entry = details.entry or {}
   local where = w.stamp
   local p = {
-    window = w, remaining = s.qty,
+    window = w, remaining = s.qty, listedAt = now,
     catch = {
       itemID = s.itemID, name = name or entry.name, qty = s.qty, quality = s.quality or entry.quality,
       kind = kind, classID = classID or entry.classID, subclassID = subclassID or entry.subclassID,
@@ -219,7 +221,7 @@ function Catch:OnLoot()
   local added = false
   for _, s in ipairs(slots) do
     if not w.slots[s.index] then
-      local p = self:AddPending(w, s, not w.vouched)
+      local p = self:AddPending(w, s, not w.vouched, now)
       w.slots[s.index] = p
       self:Claim(p, w)
       added = true
@@ -278,7 +280,7 @@ function Catch:Emit(event, p, qty, confirmed)
   for k, v in pairs(p.catch) do out[k] = v end
   out.qty = qty
   out.confirmed = confirmed
-  out.windowID, out.windowAt = p.window.id, p.window.beganAt
+  out.windowID, out.windowAt, out.unitAt = p.window.id, p.window.beganAt, p.listedAt
   if not confirmed then out.reason = reasonOf(p) end
   if ns.bus then ns.bus:Emit(event, out) end
 end

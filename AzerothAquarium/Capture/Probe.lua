@@ -37,11 +37,15 @@ Probe.NOISE = { BAG_UPDATE_DELAYED = true, ITEM_PUSH = true }
 -- The catch pipeline's verdicts (Adapters/Catch.lua's CATCH_CONFIRMED and CATCH_UNCONFIRMED) go into the
 -- window whose loot they judge, so one session scores the pipeline against the raw events. A verdict names
 -- the window Catch judged it in: windowID (Catch's number for it) and windowAt (the GetTime of the read that
--- opened it). The probe saw that read too, so the verdict goes to the record holding it ("window": RecordOfRead),
--- keeping windowID as catchWindow and windowAt as catchAt (two Catch windows can share a record: Catch starts a new
--- one for a read more than SAME_WINDOW_SECONDS into an open window). With no record holding that read (capture was
--- off, or cleared), or two records holding reads equally near it, the verdict goes into the general ring as
--- "none", never to a guessed record.
+-- opened it), and unitAt, the GetTime of the read that listed its unit. The probe saw that read too, so the verdict
+-- goes to the record holding it ("window": RecordOfRead), keeping windowID as catchWindow, windowAt as catchAt and
+-- unitAt as catchUnitAt. The read that listed the unit, not the one that opened Catch's window, because the two can
+-- sit in different records: Catch reads only item slots, so a mob window of money alone names no loot source for
+-- Catch, and Catch joins the next read to it while the probe, seeing the mob as the source, starts a new record
+-- (and two Catch windows can share a record: Catch starts a new one for a read more than SAME_WINDOW_SECONDS into an
+-- open window). With no record holding that read (capture was off, or cleared), or two records holding reads
+-- equally near it, the verdict goes into the general ring as "none", never to a guessed record. A verdict with
+-- windowID and windowAt but no unitAt (an earlier Catch) is filed by windowAt the same way.
 -- Only a verdict without windowID (from an older Catch) is matched by inference: it goes to the oldest recent
 -- window still owed a unit of that item from that loot source (Catch confirms the oldest pending unit
 -- first), else the newest window that listed the item at all. A verdict that no window lists is held in the
@@ -106,7 +110,7 @@ function Probe:ClearEvidence()
   local store = self.capture and self.capture.store
   if not store then return end
   store.windows, store.errors = {}, {}
-  self.win, self.recent, self.loose = nil, {}, {}
+  self.win, self.recent, self.loose, self.early = nil, {}, {}, {}
 end
 
 -- A plain Fishing spellID. A secret is never compared or used as a table key.
@@ -176,7 +180,7 @@ function Probe:Init(capture)
   self.lootWindowRecorded = false
   self.lootWindowAt = -1
   self.inCombat = false
-  self.win, self.recent, self.cast, self.windowCount, self.loose = nil, {}, nil, 0, {}
+  self.win, self.recent, self.cast, self.windowCount, self.loose, self.early = nil, {}, nil, 0, {}, {}
   if ns.bus then
     for _, token in ipairs(self.busTokens or {}) do ns.bus:Off(token) end
     self.busTokens = {
@@ -567,6 +571,24 @@ function Probe:Attach(w, v, how, unit)
   end
 end
 
+-- A verdict no record can be told to hold goes into the general ring, as "none".
+function Probe:Unfiled(v)
+  v.how = "none"
+  return self.capture:Event(v.confirmed and "CATCH_CONFIRMED" or "CATCH_UNCONFIRMED", v)
+end
+
+-- Verdicts that came before the probe recorded the read that listed their unit go to the record holding that read
+-- once the probe has recorded it (OnLoot), else, by the next frame, into the ring.
+function Probe:SettleEarly()
+  local early = self.early
+  if #early == 0 then return end
+  self.early = {}
+  for _, e in ipairs(early) do
+    local w = self:RecordOfRead(e.at)
+    if w then self:Attach(w, e.v, "window") else self:Unfiled(e.v) end
+  end
+end
+
 function Probe:OnVerdict(ok, c)
   if type(c) ~= "table" or not self.capture:Enabled() then return end
   local now = Env.now()
@@ -575,13 +597,21 @@ function Probe:OnVerdict(ok, c)
   local S = function(x) return self.capture:Sanitize(x) end
   local v = { t = ms(now), confirmed = ok, itemID = S(c.itemID), qty = S(c.qty), kind = S(kind), reason = S(c.reason),
     inferred = S(c.inferred) }
-  local id, at = plainNumber(c.windowID), plainNumber(c.windowAt)
-  if id and at then
-    v.catchWindow, v.catchAt = id, ms(at)
-    local w = self:RecordOfRead(at)
+  local id, at, unitAt = plainNumber(c.windowID), plainNumber(c.windowAt), plainNumber(c.unitAt)
+  if id and at then v.catchWindow, v.catchAt = id, ms(at) end
+  if unitAt then v.catchUnitAt = ms(unitAt) end
+  local read = unitAt or (id and at)
+  if read then
+    local w = self:RecordOfRead(read)
     if w then return self:Attach(w, v, "window") end
-    v.how = "none"
-    return self.capture:Event(ok and "CATCH_CONFIRMED" or "CATCH_UNCONFIRMED", v)
+    if unitAt and math.abs(unitAt - now) <= Probe.READ_SLACK + Probe.READ_EPSILON then
+      -- Catch judged the unit inside the read that listed it (a receipt it held, claimed at that LOOT_READY), and the
+      -- client called Catch's frame first, so the probe has not recorded that read yet: the verdict waits for it.
+      self.early[#self.early + 1] = { v = v, at = unitAt }
+      Env.call("C_Timer.After", 0, function() self:SettleEarly() end) -- the read never came: the ring
+      return
+    end
+    return self:Unfiled(v)
   end
   local key = verdictKey(c.itemID, c.sourceKind, c.sourceID)
   local ts = (not Env.isSecret(c.ts) and type(c.ts) == "number") and c.ts or nil
@@ -589,10 +619,7 @@ function Probe:OnVerdict(ok, c)
   if w and how == "fifo" then return self:Attach(w, v, how, unit) end
   if not w then
     w, how = self.win, "unlisted"
-    if not w or w.ended then
-      v.how = "none"
-      return self.capture:Event(ok and "CATCH_CONFIRMED" or "CATCH_UNCONFIRMED", v)
-    end
+    if not w or w.ended then return self:Unfiled(v) end
   end
   -- "item" and "unlisted" are provisional: a READY that lists the item next may show where it belongs.
   self:Attach(w, v, how)
@@ -637,6 +664,7 @@ function Probe:OnLoot(event, autoLoot, isFromItem)
   end
   local channel = self.lastChannel
   if self.capture:Enabled() then self:List(self:WindowFor(now, sources), slots) end
+  if #self.early > 0 then self:SettleEarly() end
   self:Log(event, {
     autoLoot = autoLoot, isFromItem = isFromItem, isFishing = isFishingRead, n = nRead, slots = slots,
     channelSpell = channel and channel.spellID, channelAge = channel and (now - channel.t),

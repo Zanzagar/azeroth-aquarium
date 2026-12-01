@@ -18,20 +18,22 @@
 -- Catch's verdict on a window depends on the windows around it (one Fishing cast feeds one window, a receipt confirms
 -- an older window's unit first, an "Inventory is full." marks every pending unit, the next read ends a window), so a
 -- window's replay is fed everything its run of records holds (records with consecutive ids in one session, from the
--- run's first) up to DUE_SECONDS after the window's last activity (a later read may still join one of its windows),
--- and on while a window Catch opened at one of its reads still has fish pending (Catch can keep a window open across
--- the probe's records). Events Catch does not listen to are left out. Only the verdicts on
--- windows Catch opened at one of the record's own reads (their windowAt) are compared with the record's verdicts, as
--- multisets of (confirmed, item, quantity, reason, inferred): MATCH, MISMATCH (with the difference) or NO-VERDICT
--- (neither side judged anything: not a catch). Times and kinds are not compared: Catch's timers fire on the client's
--- next frame, and kinds come from item data a capture does not hold.
+-- run's first) up to DUE_SECONDS after the window's last activity, and on while a unit listed at one of its reads still
+-- awaits a verdict (Catch can keep a window open across the probe's records). Events Catch does not listen to are left
+-- out. Only the verdicts on units listed at one of the record's own reads (their unitAt; windowAt for a Catch before
+-- unitAt) are compared with the record's verdicts, as Capture/Probe.lua files them: the read that listed a unit can sit
+-- in a later record than the read that opened its Catch window (Catch reads only item slots, so a mob window of money
+-- alone names no loot source for it, and Catch joins the next read to that window while the probe starts a new
+-- record). They are compared as multisets of (confirmed, item, quantity, reason, inferred): MATCH, MISMATCH (with the
+-- difference) or NO-VERDICT (neither side judged anything: not a catch). Times and kinds are not compared: Catch's
+-- timers fire on the client's next frame, and kinds come from item data a capture does not hold.
 local W = dofile("tests/stubs/wow_env.lua")
 
 local Replay = {}
 
--- After a record's last event or receipt, how long a later read may still join one of its Catch windows (Catch joins
--- a read within SAME_WINDOW_SECONDS, 2 s, of a window's first read, even one the probe files in the next record),
--- with a margin. Fish still pending are fed on until judged, however long that takes.
+-- After a record's last event or receipt, how long its inputs are fed whatever happens (Catch joins a read within
+-- SAME_WINDOW_SECONDS, 2 s, of a window's first read, even one the probe files in the next record), with a margin.
+-- Units listed at the record's reads that are still pending are fed on until judged, however long that takes.
 Replay.DUE_SECONDS = 5
 -- After the last input, time for every timer still set to run out.
 Replay.SETTLE_SECONDS = 10
@@ -253,11 +255,11 @@ local function horizonOf(ws, i)
   return last + Replay.DUE_SECONDS
 end
 
--- Does a window Catch opened at one of the record's reads still have fish awaiting a verdict? (Catch's own pending
--- units, Adapters/Catch.lua: each knows its window, and the window the GetTime it opened at.)
+-- Does a unit listed at one of the record's reads still await a verdict? (Catch's own pending units,
+-- Adapters/Catch.lua: each knows the GetTime of the read that listed it, listedAt.)
 local function ownPending(ns, own)
   for _, p in ipairs(list(ns.Catch and ns.Catch.pending)) do
-    if not p.done and type(p.window) == "table" and own[p.window.beganAt] then return true end
+    if not p.done and p.listedAt ~= nil and own[p.listedAt] then return true end
   end
   return false
 end
@@ -319,7 +321,7 @@ local function replayRecord(ws, i, tl, opts, spells)
   for _, e in ipairs(ctl.errors) do out.problems[#out.problems + 1] = "a handler raised: " .. tostring(e) end
 
   for _, g in ipairs(got) do
-    local at = num(g.c.windowAt)
+    local at = num(g.c.unitAt) or num(g.c.windowAt) -- the read that listed the unit (a Catch before unitAt: its window's)
     if at == nil or own[at] then
       if at == nil then out.notes[#out.notes + 1] = "a replayed verdict named no window; counted as this one's" end
       out.replayed[#out.replayed + 1] = verdictText(g.ok, g.c.itemID, g.c.qty, g.c.reason, g.c.inferred)

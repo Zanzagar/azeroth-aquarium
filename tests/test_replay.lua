@@ -23,6 +23,11 @@ end
 
 local function shown(lines) return "\n" .. table.concat(lines, "\n") end
 
+local function only(list, msg)
+  T.eq(#list, 1, msg)
+  return list[1]
+end
+
 T.describe("Replaying a capture", function()
   T.it("reports nothing to replay for the crafting capture, which has no capture.windows, and exits 0", function()
     local status, lines = run("fixtures/captures/capture-20261201-043743-1.lua")
@@ -63,6 +68,15 @@ local FIXTURES = {
   { "full-bags", {
     { "1.1", "MATCH", "UNCONFIRMED 990001x1 bagsFull" },
     { "1.2", "MATCH", "CONFIRMED 990003x1" } } },
+  -- Catch joined the bobber's read to the mob's window (it reads only item slots, so money or currency names no source
+  -- for it); the fish is the bobber's record's, whose read listed it, though Catch's window opened at the mob's read.
+  { "mob-money-only", {
+    { "1.1", "NO-VERDICT", "" }, -- the mob: money is no catch
+    { "1.2", "MATCH", "CONFIRMED 990001x1" } } },
+  { "mob-currency-only", {
+    { "1.1", "NO-VERDICT", "" }, -- the mob: currency is no catch
+    -- Left in the window. noReceipt, not leftInWindow: Catch counts the mob's cleared slot for the window it joined.
+    { "1.2", "MATCH", "UNCONFIRMED 990001x1 noReceipt" } } },
 }
 
 local function fixturePath(name) return "fixtures/replay/" .. name .. ".lua" end
@@ -128,16 +142,33 @@ T.describe("The synthetic fixtures", function()
   end
 
   -- The build deployed before window ids (Capture/Probe.lua filing verdicts by inference) records verdicts without
-  -- catchWindow: a verdict it misfiled shows as a MISMATCH in two neighbouring windows, so the report says so.
-  T.it("notes when the client's verdicts carry no Catch window, as a probe before window ids recorded them", function()
-    local db = Replay.load(fixturePath("pool"))
-    for _, w in ipairs(db.capture.windows) do
-      for _, v in ipairs(w.verdicts) do v.catchWindow, v.catchAt, v.how = nil, nil, "fifo" end
+  -- catchWindow or catchUnitAt: a verdict it misfiled shows as a MISMATCH in two neighbouring windows, so the report says
+  -- so. Each scenario is played again with Catch's window ids and unit reads kept from the probe, which then files every
+  -- verdict by inference as that build does; its capture must replay as the scenario's fixture does.
+  T.it("replays every scenario as the build before window ids records it, noting its verdicts carry no Catch window", function()
+    local F = dofile("fixtures/replay/generator/make-fixtures.lua")
+    for _, sc in ipairs(F.scenarios) do
+      local s, env, ctl, ns = F.session()
+      local emit = ns.bus.Emit
+      ns.bus.Emit = function(bus, event, c, ...)
+        if (event == "CATCH_CONFIRMED" or event == "CATCH_UNCONFIRMED") and type(c) == "table" then
+          c.windowID, c.windowAt, c.unitAt = nil, nil, nil
+        end
+        return emit(bus, event, c, ...)
+      end
+      sc.play(s)
+      T.eq(#ctl.errors, 0, sc.name .. ": a Lua error while playing")
+      local db = env.AzerothAquariumDB
+      db.capture.meta.fishingSpells = { F.ids.FISHING }
+      for _, w in ipairs(db.capture.windows) do
+        for _, v in ipairs(w.verdicts) do T.truthy(v.catchWindow == nil and v.catchUnitAt == nil, sc.name) end
+      end
+      local result = Replay.run(db)
+      T.eq(result.counts.MISMATCH, 0, sc.name .. "\n" .. statusOf(result))
+      T.eq(statusOf(result), statusOf(Replay.run(Replay.load(fixturePath(sc.name)))), sc.name .. ": as its fixture replays")
+      local lines = Replay.lines(result, sc.name)
+      T.truthy(hasLine(lines, "carry no Catch window"), sc.name .. shown(lines))
     end
-    local result = Replay.run(db)
-    T.eq(result.counts.MISMATCH, 0, statusOf(result))
-    local lines = Replay.lines(result, "pool")
-    T.truthy(hasLine(lines, "carry no Catch window"), shown(lines))
     local current = Replay.lines(Replay.run(Replay.load(fixturePath("pool"))), "pool")
     T.falsy(hasLine(current, "carry no Catch window"), "verdicts that name their window need no note")
   end)
@@ -297,8 +328,29 @@ T.describe("What a window's replay feeds Catch (Codex review, pass 1)", function
     T.eq(statusOf(result), "1.1 MATCH: CONFIRMED 990001x1\n1.2 NO-VERDICT: ")
   end)
 
+  -- A record's replay feeds on until the units listed at its reads are judged, wherever their Catch window opened. Here
+  -- a fish read that Catch joined to a money-only mob window (opened in the record before) is taken 9 s later, while
+  -- the record after is open: past the fish's record's last event plus DUE_SECONDS.
+  T.it("everything until the units listed at the record's reads are judged, even in a window opened before it", function()
+    local db = played(function(s)
+      s.cast(1000)
+      s.read(1002, "LOOT_READY", false, false, { F.money(ids.MOB, 12) }) -- a mob; its LOOT_CLOSED never comes
+      s.read(1003, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) }) -- Catch joins it to the mob's window
+      s.cast(1003.2)
+      s.read(1003.5, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) }) -- a new record after the cast
+      s.clear(1012, 1)
+      s.receipt(1012.05, ids.FISH)
+      s.close(1012.1, 1)
+      s.finish(1030)
+    end)
+    T.eq(#db.capture.windows, 3)
+    T.eq(only(db.capture.windows[2].verdicts, "the fish is the second record's").catchAt, 1002, "Catch's window: the mob's")
+    T.eq(statusOf(Replay.run(db)), "1.1 NO-VERDICT: \n1.2 MATCH: CONFIRMED 990001x1\n1.3 NO-VERDICT: ")
+  end)
+
   -- The window's own fish is judged at once, then a re-read the probe files in the next record (a cast came between)
-  -- joins the window 1.5 s after it opened and lists a second slot: that slot's verdict is the first record's.
+  -- joins the window 1.5 s after it opened and lists a second slot. That slot's verdict is the next record's, whose
+  -- read listed it (the first record's read never did), though Catch's window opened in the first record.
   T.it("a later read that joins one of the record's windows after its fish were all judged", function()
     local db = played(function(s)
       s.read(1000, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) })
@@ -310,8 +362,11 @@ T.describe("What a window's replay feeds Catch (Codex review, pass 1)", function
       s.close(1002, 1, { F.slot(ids.JUNK, 1, ids.POOL) }) -- the junk is left
       s.finish(1020)
     end)
+    local junk = only(db.capture.windows[2].verdicts, "the probe files the junk under the record whose read listed it")
+    T.eq(junk.catchAt, 1000, "Catch's window opened at the first record's read")
+    T.eq(junk.catchUnitAt, 1001.5, "the read that listed the junk")
     local result = Replay.run(db)
-    T.eq(statusOf(result), "1.1 MATCH: CONFIRMED 990001x1, UNCONFIRMED 990002x1 noReceipt\n1.2 NO-VERDICT: ")
+    T.eq(statusOf(result), "1.1 MATCH: CONFIRMED 990001x1\n1.2 MATCH: UNCONFIRMED 990002x1 noReceipt")
   end)
 
   -- Codex pass 2, finding 3: a receipt the 200-event cap kept only in rec.receipts came in the same millisecond as the

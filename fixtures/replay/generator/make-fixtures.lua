@@ -8,7 +8,7 @@
 -- As a library: local F = dofile("fixtures/replay/generator/make-fixtures.lua")
 --   F.record(name) -> the AzerothAquariumDB table a scenario leaves; F.files() -> { { path, text }, ... }, every fixture
 --   file exactly as this script writes it (tests/test_replay.lua checks the committed files against it);
---   F.session() -> s, env, ctl and F.ids, F.slot, F.bobber, to play other scenarios the same way.
+--   F.session() -> s, env, ctl, ns and F.ids, F.slot, F.bobber, F.money, F.currency, to play other scenarios the same way.
 local W = dofile("tests/stubs/wow_env.lua")
 
 local F = {}
@@ -36,6 +36,17 @@ local function slot(id, qty, source)
   local it = ITEMS[id]
   return { link = link(id), name = it.name, qty = qty or 1, quality = it.quality, texture = it.icon,
     sources = { source, qty or 1 } }
+end
+
+-- Money and currency slots (Enum.LootSlotType Money 2, Currency 3: docs/research/forever-api.md:113) carry no item link.
+-- GetLootSourceInfo names their source here as for an item; whether the client does is not client-verified (a lead:
+-- Farscribe reads it for them, docs/research/forever-api.md:105).
+local function money(source, copper)
+  return { slotType = 2, name = copper .. " Copper", qty = 0, quality = 0, texture = 991006, sources = { source, copper } }
+end
+local function currency(source, n)
+  return { slotType = 3, name = "Test Token", qty = n, currencyID = 990790, quality = 1, texture = 991007,
+    sources = { source, n } }
 end
 
 -- One session in a fresh stub client. Every step takes the absolute GetTime it happens at; time() follows the clock.
@@ -83,10 +94,10 @@ local function session()
   function s.bagsFull(t) at(t); ctl.fire("UI_ERROR_MESSAGE", 3, "Inventory is full.") end
   -- The player moves on: an event after every tail, so the last record ends as the client would end it.
   function s.finish(t) at(t); ctl.fire("ZONE_CHANGED") end
-  return s, env, ctl
+  return s, env, ctl, ns
 end
 
-F.session, F.slot, F.bobber = session, slot, bobber
+F.session, F.slot, F.bobber, F.money, F.currency = session, slot, bobber, money, currency
 F.ids = { FISH = FISH, JUNK = JUNK, FISH2 = FISH2, FISHING = FISHING, POOL = POOL, MOB = MOB, CHEST = CHEST }
 
 local R, O = "LOOT_READY", "LOOT_OPENED"
@@ -244,6 +255,32 @@ F.scenarios = {
       s.close(1026.14, 2)
       s.receipt(1026.18, FISH2)
       s.finish(1040)
+    end },
+  { name = "mob-money-only", about = "a mob looted 2 s after a Fishing cast drops only money, and its LOOT_CLOSED never "
+      .. "comes; the bobber bites 1 s later. Catch reads only item slots, so it joins the bobber's read to the mob's window, "
+      .. "while the probe sees the mob as the money's source and files the fish under the bobber's record, whose read "
+      .. "listed it",
+    play = function(s)
+      s.cast(1000)
+      s.read(1002, R, true, false, { money(MOB, 12) })
+      s.clear(1002, 1)
+      s.read(1003, R, true, true, { slot(FISH, 1, bobber(1)) })
+      s.clear(1003, 1)
+      s.close(1003.14, 2)
+      s.receipt(1003.18, FISH)
+      s.finish(1015)
+    end },
+  { name = "mob-currency-only", about = "the same with a mob that drops only currency; the bobber's READY reads "
+      .. "IsFishingLoot false and its LOOT_OPENED true, and the fish is left in the window: unconfirmed, filed under the "
+      .. "bobber's record",
+    play = function(s)
+      s.cast(1000)
+      s.read(1002, R, true, false, { currency(MOB, 1) })
+      s.clear(1002, 1)
+      s.read(1003, R, false, false, { slot(FISH, 1, bobber(1)) })
+      s.read(1003.016, O, false, true, { slot(FISH, 1, bobber(1)) })
+      s.close(1003.5, 1, { slot(FISH, 1, bobber(1)) })
+      s.finish(1015)
     end },
 }
 

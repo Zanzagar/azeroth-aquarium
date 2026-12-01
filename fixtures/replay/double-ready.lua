@@ -149,6 +149,7 @@ AzerothAquariumDB = {
 ["verdicts"] = {
 {
 ["catchAt"] = 1007,
+["catchUnitAt"] = 1007,
 ["catchWindow"] = 1,
 ["confirmed"] = true,
 ["how"] = "window",
@@ -275,6 +276,7 @@ AzerothAquariumDB = {
 ["verdicts"] = {
 {
 ["catchAt"] = 1021,
+["catchUnitAt"] = 1021,
 ["catchWindow"] = 2,
 ["confirmed"] = true,
 ["how"] = "window",
@@ -374,6 +376,7 @@ AzerothAquariumDB = {
 ["verdicts"] = {
 {
 ["catchAt"] = 1036,
+["catchUnitAt"] = 1036.25,
 ["catchWindow"] = 3,
 ["confirmed"] = true,
 ["how"] = "window",

@@ -139,6 +139,28 @@ T.describe("the loot window each verdict judged", function()
     T.eq(got.unconfirmed[1].windowAt, 1005)
     T.eq(#ctl.errors, 0)
   end)
+
+  -- Capture/Probe.lua files a verdict under the record holding the read that listed its unit. That is not always the
+  -- read that opened the window: a later read Catch joins to the window lists the slots it adds there.
+  T.it("carries the GetTime of the read that listed each unit: the opening read, or a later read of the window", function()
+    local _, ctl, _, got = setup()
+    openWindow(ctl, true, { slot(FISH, 1) })
+    ctl.fire("LOOT_READY", false) -- at 1000: the window opens, listing the fish
+    ctl.advance(0.25)
+    openWindow(ctl, true, { slot(FISH, 1), slot(JUNK, 1) })
+    ctl.fire("LOOT_OPENED", false, false) -- at 1000.25: the same window, now listing the junk too
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    receipt(ctl, FISH)
+    closeWindow(ctl) -- the junk is left: unconfirmed 3 s later
+    ctl.advance(4)
+    T.eq(#got.confirmed, 1)
+    T.eq(#got.unconfirmed, 1)
+    T.eq(got.confirmed[1].unitAt, 1000, "the fish: listed by the opening read")
+    T.eq(got.unconfirmed[1].unitAt, 1000.25, "the junk: listed by the later read")
+    T.eq(got.unconfirmed[1].windowID, 1, "in the same window")
+    T.eq(got.unconfirmed[1].windowAt, 1000)
+    T.eq(#ctl.errors, 0)
+  end)
 end)
 
 T.describe("items that never reach the bags", function()
