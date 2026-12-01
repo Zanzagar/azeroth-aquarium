@@ -167,7 +167,7 @@ function Catch:WindowFor(now, sources)
     end
   end
   if w then self:EndWindow(w, now) end
-  w = { beganAt = now, entries = {}, slots = {}, sources = {}, clears = 0, fishing = false }
+  w = { beganAt = now, entries = {}, slots = {}, sources = {}, clears = 0, taken = 0, fishing = false }
   self.window = w
   return w
 end
@@ -286,8 +286,13 @@ function Catch:Sweep()
   self.pending = keep
 end
 
--- Confirms up to `count` units of p; returns how many of the count are left.
+-- Confirms up to `count` units of p; returns how many of the count are left. A slot's first
+-- confirmation accounts for one of its window's LOOT_SLOT_CLEARED (window.taken).
 function Catch:Take(p, count)
+  if not p.counted then
+    p.counted = true
+    p.window.taken = p.window.taken + 1
+  end
   local take = math.min(count, p.remaining)
   p.remaining = p.remaining - take
   if p.remaining == 0 then p.done = true end
@@ -296,13 +301,17 @@ function Catch:Take(p, count)
 end
 
 -- A receipt confirms the oldest pending units of its item; returns how many of the count are left.
--- A unit of an earlier window counts only if something was taken from that window: a fish left in
--- a window the player closed cannot be confirmed by a later window's receipt for the same item
--- (verifier catch-1: a mob's drop, or the next cast's catch).
+-- A unit of an earlier window counts only if something taken from that window is still unconfirmed:
+-- its slot was already partly confirmed, or the window has more clears than confirmed slots. So a
+-- fish left in a window the player closed cannot be confirmed by a later window's receipt for the
+-- same item (verifier catch-1: a mob's drop, or the next cast's catch), even when the player took
+-- and confirmed another slot of that window (Codex integration pass 1). A money slot's clear
+-- cannot be told apart from an item's, so a window where only the money was taken still vouches.
 function Catch:Confirm(itemID, count)
   for _, p in ipairs(self.pending) do
     if count <= 0 then break end
-    if not p.done and (p.window == self.window or p.window.clears > 0) and p.catch.itemID == itemID then
+    local w = p.window
+    if not p.done and p.catch.itemID == itemID and (w == self.window or p.counted or w.clears > w.taken) then
       count = self:Take(p, count)
     end
   end

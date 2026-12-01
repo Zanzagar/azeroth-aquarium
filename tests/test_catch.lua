@@ -989,3 +989,51 @@ T.describe("receipts never confirm a unit left in an earlier window (verifier ca
     T.eq(#ctl.errors, 0)
   end)
 end)
+
+-- Codex integration pass 1: "something was taken from the window" is per window, so taking and
+-- confirming the junk let a mob's receipt for the same fish confirm the fish left beside it. A
+-- cleared slot now accounts for one confirmed slot; only a clear no confirmation explains yet lets
+-- another window's receipt confirm a unit of that window.
+T.describe("a window's clears vouch for its own taken slots only (Codex integration pass 1)", function()
+  T.it("junk taken and confirmed, fish left: a mob's drop of the same fish confirms nothing", function()
+    local _, ctl, _, got = setup()
+    openWindow(ctl, true, { slot(JUNK, 1), slot(FISH, 1) })
+    ctl.fire("LOOT_READY", false)
+    ctl.fire("LOOT_OPENED", false, false)
+    ctl.fire("LOOT_SLOT_CLEARED", 1) -- the player takes the junk
+    receipt(ctl, JUNK)
+    ctl.advance(1)
+    closeWindow(ctl) -- and leaves the fish
+    ctl.advance(1.5)
+    openWindow(ctl, false, { slot(FISH, 1, MOB_GUID) })
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    closeWindow(ctl, 2)
+    receipt(ctl, FISH) -- the mob's fish reached the bags
+    ctl.advance(5)
+    T.eq(#got.confirmed, 1, "only the junk is confirmed")
+    T.eq(got.confirmed[1].itemID, JUNK)
+    T.eq(#got.unconfirmed, 1)
+    T.eq(got.unconfirmed[1].itemID, FISH)
+    T.eq(#ctl.errors, 0)
+  end)
+
+  T.it("a taken stack whose second receipt comes after the next window opened is still confirmed in full", function()
+    local _, ctl, _, got = setup()
+    openWindow(ctl, true, { slot(FISH, 2) })
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    closeWindow(ctl, 2)
+    receipt(ctl, FISH) -- one of the two fish
+    ctl.advance(1)
+    openWindow(ctl, false, { slot(JUNK, 1, MOB_GUID) }) -- the next window, a mob
+    ctl.fire("LOOT_READY", false)
+    receipt(ctl, FISH) -- the stack's second receipt, late
+    closeWindow(ctl)
+    ctl.advance(5)
+    T.eq(#got.confirmed, 2)
+    T.eq(got.confirmed[1].qty + got.confirmed[2].qty, 2)
+    T.eq(#got.unconfirmed, 0)
+    T.eq(#ctl.errors, 0)
+  end)
+end)
