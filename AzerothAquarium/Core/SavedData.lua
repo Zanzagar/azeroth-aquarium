@@ -7,7 +7,7 @@ local SavedData = {}
 ns.SavedData = SavedData
 
 SavedData.ACCOUNT_SCHEMA = 1
-SavedData.CHAR_SCHEMA = 1
+SavedData.CHAR_SCHEMA = 2
 
 function SavedData.AccountDefaults()
   return {
@@ -30,6 +30,12 @@ end
 -- migrations[N](db) upgrades a db at version N-1 to version N, in place.
 SavedData.accountMigrations = {}
 SavedData.charMigrations = {}
+
+-- Character schema 2 (2026-12-01): ui.renderMode ("2d" | "scene" | "models") and ui.modelCap (a whole
+-- number >= 0), the tank's look and model cap, which UI/TankWindow.lua reads with validation and
+-- defaults. Schema-1 data holds neither key, so there is nothing to convert; the bump makes a
+-- schema-1 build open such data read-only instead of rewriting it.
+SavedData.charMigrations[2] = function() end
 
 -- Load(raw, defaultsFn, currentSchema, migrations) -> db, report
 -- report = { created=bool, from=number|nil, to=number, applied={...}, future=bool }

@@ -82,6 +82,23 @@ T.describe("SavedData", function()
     T.eq(db.fresh, true)
     T.eq(db.schema, 3)
   end)
+  -- Codex integration pass 1: the tank's render settings (ui.renderMode, ui.modelCap) are saved keys,
+  -- and AGENTS.md says every schema change ships a migration and a test.
+  T.it("character schema 2 holds the tank's render settings: schema-1 data migrates and keeps its layout", function()
+    T.eq(SD.CHAR_SCHEMA, 2)
+    T.eq(type(SD.charMigrations[2]), "function", "a migration to 2")
+    local layout = { w = 600, h = 400, x = 10, y = -5 }
+    local db, rep = SD.Load({ schema = 1, ui = { tank = layout } }, SD.CharDefaults, SD.CHAR_SCHEMA, SD.charMigrations)
+    T.deepEq(rep.applied, { 2 })
+    T.eq(db.schema, 2)
+    T.deepEq(db.ui.tank, { w = 600, h = 400, x = 10, y = -5 })
+    T.eq(db.ui.renderMode, nil, "the look stays the 2d default until chosen")
+    -- A schema-1 build opens schema-2 data read-only, so it never rewrites the new keys.
+    local raw = { schema = 2, ui = { renderMode = "scene", modelCap = 6 } }
+    local old, orep = SD.Load(raw, SD.CharDefaults, 1, {})
+    T.truthy(orep.future)
+    T.eq(old, raw)
+  end)
   T.it("returns data from a newer schema untouched and flags it", function()
     local raw = { schema = 99, keep = { 1 } }
     local db, rep = SD.Load(raw, SD.AccountDefaults, SD.ACCOUNT_SCHEMA, SD.accountMigrations)

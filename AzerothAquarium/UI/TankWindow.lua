@@ -49,7 +49,8 @@ local function savedUI()
 end
 
 -- One saved UI field, written unless the saved data is read-only (a newer addon version's).
--- renderMode and modelCap are optional fields read with defaults, so older data needs no migration.
+-- renderMode and modelCap arrived with character schema 2 (Core/SavedData.lua); both are read with
+-- validation and defaults, so a missing or bad value means the default.
 local function saveUI(key, value)
   local db = ns.charDB
   if type(db) ~= "table" or ns.readOnly then return end
