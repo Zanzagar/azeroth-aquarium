@@ -2316,6 +2316,74 @@ T.describe("The capture report", function()
     end)
   end
 
+  -- The report scores a verdict by what it says, never by how the probe filed it: under the record holding the read
+  -- Catch names ("window", stamped with catchWindow, catchAt and catchUnitAt) or by inference ("fifo", unstamped).
+  local function filedByInference(db)
+    for _, w in ipairs(db.capture.windows) do
+      for _, v in ipairs(w.verdicts) do v.how, v.catchWindow, v.catchAt, v.catchUnitAt = "fifo", nil, nil, nil end
+    end
+    return db
+  end
+  local function filedByWindow(db)
+    for i, w in ipairs(db.capture.windows) do
+      for _, v in ipairs(w.verdicts) do v.how, v.catchWindow, v.catchAt, v.catchUnitAt = "window", i, w.t0, w.t0 end
+    end
+    return db
+  end
+  local function withoutVerdictLines(lines) -- each verdict's own line prints how it was filed
+    local out = {}
+    for _, l in ipairs(lines) do
+      if not l:find("^  verdict ") then out[#out + 1] = l end
+    end
+    return table.concat(out, "\n")
+  end
+  -- A fresh capture of windows whose scores name every problem the report scores.
+  local function problemWindows()
+    local missed = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+      receipts = { { t = 100.3, itemID = FISH, count = 1 } } })
+    local partial = junkUnjudged(110, "tail")
+    partial.id = "1.2"
+    local stack = { t = 120, e = "LOOT_READY", autoLoot = true, isFishing = true, n = 1,
+      slots = { { itemID = FISH, qty = 2, srcKind = "GameObject", srcId = 990900 } } }
+    local short = window("1.3", 120, { ev = { stack, closed(120.1, 0) }, receipts = { { t = 120.3, itemID = FISH, count = 2 } },
+      verdicts = { confirmedFish(120.3) } })
+    local five = {}
+    for i = 1, 5 do five[i] = confirmedFish(130.3) end
+    local unbacked = window("1.4", 130, { ev = { ready(130, true, 1, FISH, "4E2A3B"), closed(130.1, 0) },
+      receipts = { { t = 130.3, itemID = FISH, count = 1 } }, verdicts = five })
+    return { schema = 3, capture = { windows = { missed, partial, short, unbacked } } }
+  end
+
+  T.it("scores verdicts filed by Catch's window, with their stamps, exactly as verdicts filed by inference", function()
+    local paths = { "fixtures/replay/mismatch/stack-counted-as-one.lua" }
+    local p = assert(io.popen("ls -1 fixtures/replay"))
+    for name in p:lines() do
+      if name:match("%.lua$") then paths[#paths + 1] = "fixtures/replay/" .. name end
+    end
+    p:close()
+    T.truthy(#paths >= 10, "the replay fixtures, all recorded with stamped verdicts: " .. #paths)
+    for _, path in ipairs(paths) do
+      local stamped, n = Report.load(path), 0
+      for _, w in ipairs(stamped.capture.windows) do
+        for _, v in ipairs(w.verdicts) do
+          n = n + 1
+          T.eq(v.how, "window", path)
+          T.truthy(v.catchWindow and v.catchAt and v.catchUnitAt, path .. ": a verdict without its stamps")
+        end
+      end
+      T.truthy(n > 0, path .. " holds no verdict")
+      T.eq(withoutVerdictLines(Report.lines(filedByInference(Report.load(path)))), withoutVerdictLines(Report.lines(stamped)),
+        path)
+    end
+    local byWindow = Report.lines(filedByWindow(problemWindows()))
+    local text = showLines(byWindow)
+    for _, problem in ipairs({ "MISSED 990001", "UNJUDGED (fishing loot, no verdict)", "UNJUDGED 990002 (listed 1, judged 0)",
+      "SHORT 990001", "UNBACKED 990001", "OVER 990001" }) do
+      T.truthy(hasLine(byWindow, problem), problem .. text)
+    end
+    T.eq(withoutVerdictLines(Report.lines(filedByInference(problemWindows()))), withoutVerdictLines(byWindow))
+  end)
+
   -- Codex pass 3, finding 5: the late-receipt tally counts only receipts that belong to the window.
   T.it("tallies as late only a window's own receipts, not the next window's copied into its tail", function()
     local first = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
