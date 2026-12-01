@@ -21,6 +21,7 @@ Sim\Rolls.lua
 Sim\Classify.lua
 Data\ModelCandidates.lua
 Data\FishingSpells.lua
+Data\Constants.lua
 Data\Catalog.lua
 Data\Visuals.lua
 Adapters\WoWEnv.lua
@@ -29,6 +30,7 @@ Adapters\Comm.lua
 Capture\Probe.lua
 Capture\Bench.lua
 Capture\CommTest.lua
+Capture\SelfTest.lua
 UI\Renderer3D.lua
 UI\TankWindow.lua
 Main.lua

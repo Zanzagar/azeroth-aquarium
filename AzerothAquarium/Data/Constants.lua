@@ -1,0 +1,2 @@
+-- Placeholder, filled by the 'pacing' track (2026-12-01 run 2).
+-- Implements docs/design/brief.md#decided-gdd-plan-2026-12-01 (the GDD's K-table as data)

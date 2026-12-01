@@ -1,0 +1,1 @@
+-- Placeholder, filled by the 'evidence' track (2026-12-01 run 2): the in-client self-test.
