@@ -2201,6 +2201,121 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score: ok (listed 990001x2; received 990001x2; confirmed 990001x2)"), showLines(lines))
   end)
 
+  -- Codex run 2, finding 4: once Catch's confirmation deadline has passed, every unit a window listed has a verdict.
+  local function fishAndJunk(t)
+    return { t = t, e = "LOOT_READY", autoLoot = false, isFishing = true, n = 2, slots = {
+      { itemID = FISH, qty = 1, srcKind = "GameObject", srcId = 990900 }, { itemID = JUNK, qty = 1, srcKind = "GameObject", srcId = 990900 } } }
+  end
+  -- The fish was taken and confirmed; the junk, left in the window, got no verdict at all.
+  local function junkUnjudged(t0, ended)
+    local w = window("1.1", t0, { ev = { fishAndJunk(t0), closed(t0 + 1, 1) },
+      receipts = { { t = t0 + 0.5, itemID = FISH, count = 1 } }, verdicts = { confirmedFish(t0 + 0.5) } })
+    w.ended = ended
+    return w
+  end
+  -- The next window: a fish received and confirmed, a cast at `castAt` if given; open at the save unless `ended` says.
+  local function nextOpen(t0, castAt, ended)
+    local ev = { ready(t0, true, 1, FISH2, "4E2A3B"), closed(t0 + 0.1, 0) }
+    if castAt then ev[#ev + 1] = { t = castAt, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" } end
+    local w = window("1.2", t0, { ev = ev, receipts = { { t = t0 + 0.3, itemID = FISH2, count = 1 } },
+      verdicts = { { t = t0 + 0.3, confirmed = true, itemID = FISH2, qty = 1, kind = "fish", how = "window" } } })
+    w.ended = ended
+    return w
+  end
+  local function reportOf(...) return Report.lines({ schema = 1, capture = { windows = { ... } } }) end
+
+  T.it("flags a listed item with no verdict once Catch's deadline has passed, though another item was judged", function()
+    local lines = reportOf(junkUnjudged(100, "tail"))
+    T.truthy(hasLine(lines, "score: UNJUDGED 990002 (listed 1, judged 0)"), showLines(lines))
+  end)
+
+  T.it("reconciles each listed item in a window that timed out", function()
+    local w = window("1.1", 100, { ev = { fishAndJunk(100) }, closes = 0, ended = "timeout",
+      receipts = { { t = 100.5, itemID = FISH, count = 1 } }, verdicts = { confirmedFish(100.5) } })
+    local lines = reportOf(w)
+    T.truthy(hasLine(lines, "score: UNJUDGED 990002 (listed 1, judged 0)"), showLines(lines))
+  end)
+
+  T.it("flags the rest of a stack that got no verdict", function()
+    local stack = { t = 100, e = "LOOT_READY", autoLoot = true, isFishing = true, n = 1,
+      slots = { { itemID = FISH, qty = 2, srcKind = "GameObject", srcId = 990900 } } }
+    local w = window("1.1", 100, { ev = { stack, closed(100.1, 0) }, receipts = { { t = 100.3, itemID = FISH, count = 1 } },
+      verdicts = { confirmedFish(100.3) } })
+    local lines = reportOf(w)
+    T.truthy(hasLine(lines, "score: UNJUDGED 990001 (listed 2, judged 1)"), showLines(lines))
+  end)
+
+  T.it("counts a stack confirmed in part and unconfirmed for the rest as judged", function()
+    local stack = { t = 100, e = "LOOT_READY", autoLoot = true, isFishing = true, n = 1,
+      slots = { { itemID = FISH, qty = 2, srcKind = "GameObject", srcId = 990900 } } }
+    local w = window("1.1", 100, { ev = { stack, closed(100.1, 0) }, receipts = { { t = 100.3, itemID = FISH, count = 1 } },
+      verdicts = { confirmedFish(100.3), { t = 103.15, confirmed = false, itemID = FISH, qty = 1, kind = "fish", how = "window",
+        reason = "noReceipt" } } })
+    local lines = reportOf(w)
+    T.truthy(hasLine(lines, "score: ok (listed 990001x2; received 990001x1; confirmed 990001x1)"), showLines(lines))
+  end)
+
+  T.it("waits for Catch's deadline: a window still open at the save may yet get its verdicts", function()
+    local lines = reportOf(junkUnjudged(100, nil))
+    T.truthy(hasLine(lines, "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
+  end)
+
+  T.it("waits for a window the next one ended until its session shows CONFIRM_SECONDS after that one began", function()
+    local lines = reportOf(junkUnjudged(100, "next"), nextOpen(101.5)) -- saved 0.3 s into the next window
+    T.truthy(hasLine(lines, "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
+  end)
+
+  T.it("reconciles a window the next one ended once its session goes on past the deadline", function()
+    local recast = reportOf(junkUnjudged(100, "next"), nextOpen(101.5, 104.5)) -- a cast 3 s after the next window began
+    T.truthy(hasLine(recast, "score: UNJUDGED 990002 (listed 1, judged 0)"), showLines(recast))
+    local tail = reportOf(junkUnjudged(100, "next"), nextOpen(101.5, nil, "tail")) -- the next window ran out its tail
+    T.truthy(hasLine(tail, "score: UNJUDGED 990002 (listed 1, judged 0)"), showLines(tail))
+  end)
+
+  T.it("never takes another session's records as proof that the deadline passed", function()
+    local nextSession = window("2.1", 5000, { ev = { ready(5000, true, 1, FISH2, "4E2A3B"), closed(5000.1, 0) },
+      receipts = { { t = 5000.3, itemID = FISH2, count = 1 } },
+      verdicts = { { t = 5000.3, confirmed = true, itemID = FISH2, qty = 1, kind = "fish", how = "window" } } })
+    local lines = reportOf(junkUnjudged(100, "next"), nextOpen(101.5), nextSession) -- logged out 0.3 s into 1.2
+    T.truthy(hasLine(lines, "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
+  end)
+
+  T.it("waits as long as Catch does, and a record ended by its tail has waited longer", function()
+    local _, _, ns = setup()
+    T.eq(Report.CONFIRM_SECONDS, ns.Catch.CONFIRM_SECONDS)
+    T.truthy(ns.Probe.WINDOW_TAIL > ns.Catch.CONFIRM_SECONDS, "the probe's tail outlasts Catch's deadline")
+  end)
+
+  for _, mode in ipairs(MODES) do
+    T.it("reconciles the pipeline's own verdicts for a fish taken and a junk item left (" .. mode .. ")", function()
+      local env, ctl = setupFor(mode)
+      items(ctl)
+      cast(ctl)
+      ctl.advance(7)
+      ctl.loot = { isFishing = true, slots = { slot(FISH), slot(JUNK) } }
+      ctl.fire("LOOT_READY", false)
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.3)
+      receipt(ctl, FISH)
+      ctl.advance(1)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(6) -- past Catch's deadline (the junk: unconfirmed) and the probe's tail
+      cast(ctl, FISHING, "Cast-2") -- the next event ends the record by its tail
+      local w = cap(env).windows[1]
+      T.eq(w.ended, "tail")
+      T.eq(#w.verdicts, 2, "the fish confirmed, the junk unconfirmed")
+      local lines = Report.lines(env.AzerothAquariumDB)
+      T.truthy(hasLine(lines, "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
+      for i = #w.verdicts, 1, -1 do -- the trace a pipeline that drops the junk's verdict leaves
+        if not w.verdicts[i].confirmed then table.remove(w.verdicts, i) end
+      end
+      lines = Report.lines(env.AzerothAquariumDB)
+      T.truthy(hasLine(lines, "score: UNJUDGED 990002 (listed 1, judged 0)"), showLines(lines))
+      noErrors(env, ctl)
+    end)
+  end
+
   -- Codex pass 3, finding 5: the late-receipt tally counts only receipts that belong to the window.
   T.it("tallies as late only a window's own receipts, not the next window's copied into its tail", function()
     local first = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },

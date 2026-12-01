@@ -320,6 +320,42 @@ local function backReceipts(ws, all)
   end
 end
 
+-- Catch reports a unit unconfirmed CONFIRM_SECONDS after its window ends (Adapters/Catch.lua).
+Report.CONFIRM_SECONDS = 3
+
+-- The latest GetTime a record shows.
+local function lastTime(w)
+  local t = num(w.t0) or -math.huge
+  for _, field in ipairs({ "ev", "receipts", "verdicts" }) do
+    for _, x in ipairs(list(w[field])) do
+      if num(x.t) and x.t > t then t = x.t end
+    end
+  end
+  return t
+end
+
+-- Which records are past Catch's deadline, so that every unit they list has had its verdict (all[i].settled). The
+-- probe ends a record at its first event WINDOW_TAIL seconds after its last LOOT_CLOSED, or WINDOW_TIMEOUT after its
+-- last read (Capture/Probe.lua). One ended by its tail is past the deadline; so is one ended by timeout, unless the
+-- client still showed its loot (Catch keeps that window open). One the next window ended is past it once its session
+-- shows a time CONFIRM_SECONDS after that window began, or a later record ended by its tail or by timeout. An open
+-- one is not: the capture may have been saved before the deadline.
+local function settle(ws, all)
+  local latest, waited = -math.huge, false -- over the records after the current one in its session
+  for i = #ws, 1, -1 do
+    local w, nextW = ws[i], ws[i + 1]
+    local same = nextW ~= nil and session(nextW) == session(w)
+    if not same then latest, waited = -math.huge, false end
+    local seen, out = lastTime(w), w.ended == "tail" or w.ended == "timeout"
+    if out then
+      all[i].settled = true
+    elseif w.ended == "next" and same and num(nextW.t0) then
+      all[i].settled = waited or math.max(seen, latest) >= nextW.t0 + Report.CONFIRM_SECONDS
+    end
+    latest, waited = math.max(latest, seen), waited or out
+  end
+end
+
 -- The pipeline's verdicts against the raw events: a list of problems (empty when it did right).
 local function score(w, f, spells, used)
   local problems = {}
@@ -335,7 +371,14 @@ local function score(w, f, spells, used)
         problems[#problems + 1] = ("SHORT %s (received %s, confirmed %s)"):format(s(id), s(expect), s(got))
       end
     end
-    if next(f.listed) ~= nil and not judged then problems[#problems + 1] = "UNJUDGED (fishing loot, no verdict)" end
+    if next(f.listed) ~= nil and not judged then
+      problems[#problems + 1] = "UNJUDGED (fishing loot, no verdict)"
+    elseif f.settled then -- every unit listed has had its verdict: confirmed and unconfirmed make up its quantity
+      for id, q in pairs(f.listed) do
+        local n = (f.confirmed[id] or 0) + (f.unconfirmed[id] or 0)
+        if n < q then problems[#problems + 1] = ("UNJUDGED %s (listed %s, judged %s)"):format(s(id), s(q), s(n)) end
+      end
+    end
   else
     f.notFishing = true
     if judged then
@@ -367,6 +410,7 @@ local function windows(out, cap, spells)
   end
   ownReceipts(ws, all)
   backReceipts(ws, all)
+  settle(ws, all)
   local used = {} -- casts a window already used (one cast vouches for one window)
   for i, w in ipairs(ws) do
     local f = all[i]
