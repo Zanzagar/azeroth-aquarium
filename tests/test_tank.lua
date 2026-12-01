@@ -61,3 +61,176 @@ T.describe("Tank window", function()
     T.eq(ns.tank.swimmers[#ns.tank.swimmers].itemID, 990009)
   end)
 end)
+
+-- Render modes (docs/design/owner-forks.md#decided-fish-look-2026-12-01). Stub-verified only.
+-- boot(charDB): a logged-in client with three catches, every body display "loading" at once
+-- (synthetic files), and a record of every frame the client handed out, with its parent.
+local function boot(charDB)
+  local env, ctl = W.new()
+  local made = {}
+  local create = env.CreateFrame
+  env.CreateFrame = function(ftype, name, parent, ...)
+    made[#made + 1] = { ftype = ftype, parent = parent }
+    return create(ftype, name, parent, ...)
+  end
+  local ns = W.boot(env, { AzerothAquariumCharDB = charDB, AzerothAquariumDB = { schema = 1, capture = { enabled = true,
+    catches = { catch(1), catch(2, 0), catch(3, 2) }, events = {}, meta = {}, apiPresence = {} } } })
+  for _, a in pairs(ns.Visuals.ARCHETYPES) do
+    for _, id in ipairs(a.displayIDs) do ctl.displayToFile[id] = 990000 + id end
+  end
+  local win = ns.TankWindow
+  win.layer:SetSize(400, 300)
+  win.frame:Show()
+  local function step(n) for _ = 1, n or 1 do win.frame:GetScript("OnUpdate")(win.frame, 1 / 30) end end
+  local function liveSprites()
+    local n = 0
+    for _ in pairs(win.sprites) do n = n + 1 end
+    return n
+  end
+  -- Model widgets made inside the tank's water layer (the capture probe makes its own at login).
+  local function modelWidgets()
+    local n = 0
+    for _, f in ipairs(made) do
+      if (f.ftype == "ModelScene" or f.ftype == "PlayerModel") and f.parent == win.layer then n = n + 1 end
+    end
+    return n
+  end
+  return { env = env, ctl = ctl, ns = ns, win = win, modelWidgets = modelWidgets, step = step,
+    liveSprites = liveSprites }
+end
+
+T.describe("Tank window render modes", function()
+  T.it("starts in the 2D look and draws sprites only, creating no model widgets", function()
+    local c = boot()
+    T.eq(c.win:GetRenderMode(), "2d")
+    c.step(5)
+    T.eq(c.liveSprites(), 3)
+    for _, s in ipairs(c.ns.tank.swimmers) do
+      T.eq(c.win.sprites[s.id]:GetWidth(), math.floor(300 * c.ns.Renderer3D.SlotFraction(s.z)),
+        "a sprite fills the same box a model would")
+    end
+    T.eq(c.modelWidgets(), 0)
+    T.eq(c.env.AzerothAquariumCharDB.ui.renderMode, nil, "reading the mode writes nothing")
+  end)
+
+  for _, mode in ipairs({ "scene", "models" }) do
+    T.it("SetRenderMode('" .. mode .. "') draws loaded fish as models instead of sprites, and is saved", function()
+      local c = boot()
+      T.eq(c.win:SetRenderMode(mode), true)
+      T.eq(c.win:GetRenderMode(), mode)
+      T.eq(c.env.AzerothAquariumCharDB.ui.renderMode, mode, "saved per character")
+      c.step(3)
+      T.eq(c.liveSprites(), 0, "every fish is a model")
+      local st = c.win.renderer:Stats()
+      T.eq(st.active, 3)
+      T.eq(#c.ctl.errors, 0)
+    end)
+  end
+
+  T.it("switching back to 2D hides every model and restores the sprites", function()
+    local c = boot()
+    c.win:SetRenderMode("scene")
+    c.step(3)
+    local scene = c.win.renderer
+    T.eq(c.win:SetRenderMode("2d"), true)
+    T.eq(c.win.renderer, nil)
+    T.eq(scene:Stats().active, 0, "models released")
+    c.step(1)
+    T.eq(c.liveSprites(), 3)
+  end)
+
+  T.it("refuses an unknown mode and keeps the current one", function()
+    local c = boot()
+    c.win:SetRenderMode("models")
+    T.eq(c.win:SetRenderMode("hologram"), false)
+    T.eq(c.win:GetRenderMode(), "models")
+    T.eq(c.env.AzerothAquariumCharDB.ui.renderMode, "models")
+  end)
+
+  T.it("the title-bar button cycles 2D, scene, models and back, naming the current look", function()
+    local c = boot()
+    local button = c.win.modeButton
+    local click = button:GetScript("OnClick")
+    T.eq(button:GetText(), "2D")
+    click(button)
+    T.eq(c.win:GetRenderMode(), "scene"); T.eq(button:GetText(), "Scene")
+    click(button)
+    T.eq(c.win:GetRenderMode(), "models"); T.eq(button:GetText(), "Models")
+    click(button)
+    T.eq(c.win:GetRenderMode(), "2d"); T.eq(button:GetText(), "2D")
+  end)
+
+  T.it("restores the saved mode at login, and treats a bad saved value as 2D", function()
+    local c = boot({ schema = 1, ui = { renderMode = "models" } })
+    T.eq(c.win:GetRenderMode(), "models")
+    T.eq(c.win.modeButton:GetText(), "Models")
+    c.step(2)
+    T.eq(c.liveSprites(), 0)
+    local bad = boot({ schema = 1, ui = { renderMode = "holo" } })
+    T.eq(bad.win:GetRenderMode(), "2d")
+    T.eq(bad.win.renderer, nil)
+  end)
+
+  T.it("with read-only saved data, switches for the session without writing", function()
+    local c = boot({ schema = 99 })
+    T.truthy(c.ns.readOnly)
+    T.eq(c.win:SetRenderMode("scene"), true)
+    T.eq(c.win:GetRenderMode(), "scene")
+    T.eq(c.env.AzerothAquariumCharDB.ui.renderMode, nil, "nothing written")
+  end)
+
+  T.it("a fish that leaves a full tank gives its model back to the next catch", function()
+    local c = boot()
+    c.win:SetRenderMode("scene")
+    c.ns.tank.capacity = 3
+    c.step(2)
+    for i = 4, 23 do
+      c.ns.bus:Emit("CATCH", catch(i))
+      c.step(1)
+    end
+    local st = c.win.renderer:Stats()
+    T.eq(c.ns.tank:Count(), 3)
+    T.eq(st.active, 3, "one model per fish in the tank")
+    T.truthy(st.created <= 4, "pooled: created " .. st.created)
+    T.eq(c.liveSprites(), 0)
+  end)
+
+  T.it("hiding the window releases every model", function()
+    local c = boot()
+    c.win:SetRenderMode("models")
+    c.step(2)
+    local r = c.win.renderer
+    T.eq(r:Stats().active, 3)
+    c.win.frame:Hide()
+    T.eq(r:Stats().active, 0)
+    c.win.frame:Show()
+    c.step(1)
+    T.eq(r:Stats().active, 3, "back when shown")
+    T.eq(r:Stats().created, 3, "from the pool")
+  end)
+
+  T.it("caps models per character, drawing the rest of the fish as sprites", function()
+    local c = boot()
+    c.win:SetRenderMode("scene")
+    T.eq(c.win:SetModelCap(1), true)
+    T.eq(c.env.AzerothAquariumCharDB.ui.modelCap, 1, "saved")
+    c.step(2)
+    T.eq(c.win.renderer:Stats().active, 1)
+    T.eq(c.liveSprites(), 2, "the other fish keep sprites")
+    for _, bad in ipairs({ -1, 2.5, "many", math.huge, 0 / 0 }) do T.eq(c.win:SetModelCap(bad), false, tostring(bad)) end
+    T.eq(c.env.AzerothAquariumCharDB.ui.modelCap, 1)
+    local again = boot({ schema = 1, ui = { renderMode = "scene", modelCap = 2 } })
+    again.step(2)
+    T.eq(again.win.renderer:Stats().active, 2, "the saved cap applies at login")
+    local endless = boot({ schema = 1, ui = { modelCap = math.huge } })
+    T.eq(endless.win:GetModelCap(), 12, "an endless saved cap is not a cap: the default applies")
+  end)
+
+  T.it("SetRenderMode before the window exists records the choice for when it opens", function()
+    local env = W.new()
+    local ns = W.loadAddon(env)
+    T.eq(ns.TankWindow:SetRenderMode("scene"), true)
+    T.eq(ns.TankWindow:GetRenderMode(), "scene")
+    T.eq(ns.TankWindow:SetRenderMode("bogus"), false)
+  end)
+end)

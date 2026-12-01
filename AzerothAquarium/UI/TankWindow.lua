@@ -1,11 +1,21 @@
 -- Tank window (first slice): a movable, resizable window whose water layer draws the tank's
--- swimmers. Placeholder art: each fish is its item icon, mirrored to face its swim direction.
--- Real fish art (models or sprites) replaces the sprite factory once docs/research/wow-assets.md
--- candidates are client-verified with /aquarium models.
+-- swimmers. The render mode picks the look, saved per character in charDB.ui.renderMode:
+--   "2d"      each fish is its item icon, mirrored to face its swim direction (the default until
+--             /aquarium bench says the 3D look is affordable);
+--   "scene"   the hybrid look (docs/design/owner-forks.md#decided-fish-look-2026-12-01) with every
+--             fish an actor in one ModelScene;
+--   "models"  the hybrid look with one PlayerModel per fish.
+-- In both 3D modes a fish keeps its icon sprite while its model loads, when no body fits it, when
+-- its model fails, or past the model cap (UI/Renderer3D.lua).
 local _, ns = ...
 
 local TankWindow = {}
 ns.TankWindow = TankWindow
+
+TankWindow.RENDER_MODES = { "2d", "scene", "models" }
+local VALID_MODE = { ["2d"] = true, scene = true, models = true }
+local NEXT_MODE = { ["2d"] = "scene", scene = "models", models = "2d" }
+local MODE_LABEL = { ["2d"] = "2D", scene = "Scene", models = "Models" }
 
 local FRAME_NAME = "AzerothAquariumTankFrame"
 local DEFAULT_W, DEFAULT_H, MIN_W, MIN_H, MAX_W, MAX_H = 520, 340, 320, 220, 1600, 1000
@@ -30,6 +40,78 @@ local function saveLayout(frame)
   local cx, cy = frame:GetCenter()
   local ux, uy = UIParent:GetCenter()
   if cx and ux then layout.x, layout.y = cx - ux, cy - uy end
+end
+
+-- The character's saved UI table, or nil. Reading never creates it.
+local function savedUI()
+  local db = ns.charDB
+  return type(db) == "table" and type(db.ui) == "table" and db.ui or nil
+end
+
+-- One saved UI field, written unless the saved data is read-only (a newer addon version's).
+-- renderMode and modelCap are optional fields read with defaults, so older data needs no migration.
+local function saveUI(key, value)
+  local db = ns.charDB
+  if type(db) ~= "table" or ns.readOnly then return end
+  if type(db.ui) ~= "table" then db.ui = {} end
+  db.ui[key] = value
+end
+
+local function validCap(n)
+  return type(n) == "number" and n >= 0 and n < math.huge and n == math.floor(n)
+end
+
+-- The render mode in use: this session's choice, else the saved one, else "2d".
+function TankWindow:GetRenderMode()
+  if self.renderMode then return self.renderMode end
+  local ui = savedUI()
+  local saved = ui and ui.renderMode
+  return VALID_MODE[saved] and saved or "2d"
+end
+
+-- mode: "2d", "scene" or "models". Saves it for the character and switches the look at once (or
+-- when the window is created). Returns false, changing nothing, for anything else.
+function TankWindow:SetRenderMode(mode)
+  if not VALID_MODE[mode] then return false end
+  self.renderMode = mode
+  saveUI("renderMode", mode)
+  self:ApplyRenderMode()
+  return true
+end
+
+-- The most models drawn at once: this session's choice, else the saved one, else the renderer's
+-- default (12).
+function TankWindow:GetModelCap()
+  if self.modelCap then return self.modelCap end
+  local ui = savedUI()
+  local saved = ui and ui.modelCap
+  return validCap(saved) and saved or ns.Renderer3D.DEFAULT_CAP
+end
+
+-- n: a whole number >= 0 (0 draws every fish as a sprite). Returns false, changing nothing, otherwise.
+function TankWindow:SetModelCap(n)
+  if not validCap(n) then return false end
+  self.modelCap = n
+  saveUI("modelCap", n)
+  for _, r in pairs(self.renderers or {}) do r:SetCap(n) end
+  return true
+end
+
+-- Release the old look's models and pick the renderer for the current mode (nil for "2d"). Each 3D
+-- back end is made once and keeps its pooled widgets across switches.
+function TankWindow:ApplyRenderMode()
+  if not self.frame then return end
+  local mode = self:GetRenderMode()
+  if self.renderer then self.renderer:ReleaseAll() end
+  self.renderer = nil
+  if mode ~= "2d" then
+    self.renderers = self.renderers or {}
+    if not self.renderers[mode] then
+      self.renderers[mode] = ns.Renderer3D.new(self.layer, { mode = mode, cap = self:GetModelCap() })
+    end
+    self.renderer = self.renderers[mode]
+  end
+  self.modeButton:SetText(MODE_LABEL[mode])
 end
 
 function TankWindow:Create(tank)
@@ -74,8 +156,16 @@ function TankWindow:Create(tank)
   title:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -11)
   title:SetText("Azeroth Aquarium")
 
+  -- Title-bar toggle: cycles 2D, scene, models (UIPanelButtonTemplate ships in Forever's
+  -- Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:315; Curator UI/Merchant.lua:1277 uses it).
+  local modeButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  modeButton:SetSize(60, 18)
+  modeButton:SetPoint("TOPRIGHT", f, "TOPRIGHT", -32, -7)
+  modeButton:SetScript("OnClick", function() self:SetRenderMode(NEXT_MODE[self:GetRenderMode()]) end)
+  self.modeButton = modeButton
+
   local count = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  count:SetPoint("TOPRIGHT", f, "TOPRIGHT", -36, -12)
+  count:SetPoint("RIGHT", modeButton, "LEFT", -6, 0)
   self.countText = count
 
   local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
@@ -98,6 +188,9 @@ function TankWindow:Create(tank)
   grip:SetScript("OnMouseUp", function() f:StopMovingOrSizing(); saveLayout(f) end)
 
   f:SetScript("OnUpdate", function(_, elapsed) self:OnUpdate(elapsed) end)
+  -- Closed windows hold no models (docs/design/gdd.md §7: "models clear on hide").
+  f:SetScript("OnHide", function() if self.renderer then self.renderer:ReleaseAll() end end)
+  self:ApplyRenderMode()
   return f
 end
 
@@ -116,18 +209,24 @@ function TankWindow:OnUpdate(elapsed)
   tank:Step(elapsed)
   local w, h = self.layer:GetWidth(), self.layer:GetHeight()
   if not w or w <= 0 or not h or h <= 0 then return end
+  local models = self.renderer -- nil in the 2D look
+  if models then models:BeginFrame(elapsed, w, h) end
   local live = {}
   for _, s in ipairs(tank.swimmers) do
-    local sprite = self:SpriteFor(s)
-    live[s.id] = true
-    -- Nearer fish (smaller z) draw larger; size scales with the window.
-    local size = math.floor(math.min(w, h) * (0.10 + 0.06 * (1 - s.z)))
-    sprite:SetSize(size, size)
-    sprite:ClearAllPoints()
-    sprite:SetPoint("CENTER", self.layer, "BOTTOMLEFT", s.x * w, s.y * h)
-    if s.facing < 0 then sprite:SetTexCoord(1, 0, 0, 1) else sprite:SetTexCoord(0, 1, 0, 1) end
-    sprite:Show()
+    -- A fish its model draws gets no sprite this frame, so the sweep below recycles its old one.
+    if not (models and models:Draw(s)) then
+      local sprite = self:SpriteFor(s)
+      live[s.id] = true
+      -- Nearer fish (smaller z) draw larger; size scales with the window (Renderer3D.SlotFraction).
+      local size = math.floor(math.min(w, h) * (0.10 + 0.06 * (1 - s.z)))
+      sprite:SetSize(size, size)
+      sprite:ClearAllPoints()
+      sprite:SetPoint("CENTER", self.layer, "BOTTOMLEFT", s.x * w, s.y * h)
+      if s.facing < 0 then sprite:SetTexCoord(1, 0, 0, 1) else sprite:SetTexCoord(0, 1, 0, 1) end
+      sprite:Show()
+    end
   end
+  if models then models:EndFrame() end
   for id, sprite in pairs(self.sprites) do
     if not live[id] then
       sprite:Hide()
