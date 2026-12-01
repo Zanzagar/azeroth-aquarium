@@ -2,7 +2,7 @@
 ## Title: Azeroth Aquarium
 ## Notes: A virtual aquarium filled with the fish you really catch, with RPG-style progression.
 ## Author: Zanzagar
-## Version: 0.1.0-dev
+## Version: @project-version@
 ## IconTexture: Interface\Icons\INV_Misc_Fish_02
 ## SavedVariables: AzerothAquariumDB
 ## SavedVariablesPerCharacter: AzerothAquariumCharDB

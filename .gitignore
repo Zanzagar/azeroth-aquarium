@@ -1,5 +1,6 @@
 # build output
 /dist/
+/.release/
 /build/
 # local tools built from source (see tools/README.md)
 /tools/lua51/

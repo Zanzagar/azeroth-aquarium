@@ -1,0 +1,42 @@
+# Release: a version tag (v1.2.3, or v1.2.3-beta1 / -alpha1 for test builds) builds the addon zip with
+# the BigWigs packager and attaches it to a GitHub Release. CurseForge and Wago uploads switch on
+# automatically once their API tokens exist as repository secrets AND the TOC carries the project IDs
+# (## X-Curse-Project-ID, ## X-Wago-ID). Until then this workflow is build-only
+# (docs/design/brief.md#decided-release-pipeline-2026-12-01; gates in docs/release.md).
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write # create the GitHub Release and upload its zip
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out (full history, for the version and changelog)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Package and release
+        uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
+        with:
+          # Only a pushed version tag publishes anything. A manual run builds the zip and skips every
+          # upload (-d), so it can never push an untagged "alpha" to CurseForge or Wago.
+          args: ${{ startsWith(github.ref, 'refs/tags/v') && '' || '-d' }}
+        env: # secrets reach only this step (least privilege)
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          WAGO_API_TOKEN: ${{ secrets.WAGO_API_TOKEN }}
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Keep the zip as a run artifact (also for manual, untagged runs)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: AzerothAquarium-package
+          path: .release/*.zip
+          if-no-files-found: error

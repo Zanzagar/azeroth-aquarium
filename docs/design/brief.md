@@ -46,3 +46,15 @@ The owner: "can you make the repo public". His answers to the follow-up question
 - **MIT licence** (`LICENSE`), with `THIRD-PARTY-NOTICES.md` for the ForeverAPI-derived stub tables.
   The dump-derived lint table is generated locally rather than distributed.
 - **Harness files are fine to publish** (`.claude/workflows/implement-slices.js`, `AGENTS.md`).
+
+<a id="decided-release-pipeline-2026-12-01"></a>
+## Decided: release pipeline now, CurseForge later (2026-12-01)
+
+The owner, on whether hosting on CurseForge will be easy: "sure let's get ready when we can. Later we can
+assert confidence as to when we think we are ready for the first curseforge release and begin the
+process of uploading there with each new version release". So:
+1. **Now:** packaging and a release workflow in build-only mode. A version tag builds the addon zip
+   and attaches it to a GitHub Release. Nothing uploads to CurseForge.
+2. **Later:** a readiness review against the gates in `docs/release.md` asserts when the first
+   CurseForge release is due. Only then do we create the CurseForge project and add its ID and API key.
+3. **From then on:** every version release also uploads to CurseForge.

@@ -46,11 +46,9 @@ deploy: check
 captures:
 	./tools/pull-captures.sh "$(SV_DIR)"
 
+# Build the release package exactly as the release workflow does (pinned BigWigs packager; no upload).
 package: check
-	mkdir -p dist
-	rm -f dist/$(ADDON).zip
-	zip -qr dist/$(ADDON).zip $(ADDON)
-	@echo dist/$(ADDON).zip
+	./tools/package.sh
 
 clean:
-	rm -rf dist
+	rm -rf dist .release

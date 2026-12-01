@@ -1,0 +1,21 @@
+# BigWigs packager config (https://github.com/BigWigsMods/packager). Builds a zip whose only top-level
+# folder is the addon. Dev files (docs, tests, tools, fixtures, repo metadata) stay out of the package.
+package-as: AzerothAquarium
+
+move-folders:
+  AzerothAquarium/AzerothAquarium: AzerothAquarium
+
+ignore:
+  - docs
+  - tests
+  - tools
+  - fixtures
+  - Makefile
+  - AGENTS.md
+  - CLAUDE.md
+  - STATE.md
+  - .luacheckrc
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown

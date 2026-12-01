@@ -2,7 +2,10 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.VERSION = "0.1.0-dev"
+-- The packager replaces the token below with the release tag (e.g. v0.2.0). An unpackaged
+-- checkout keeps the token, so it reports as a dev build.
+local version = "@project-version@"
+ns.VERSION = version:find("^@") and "dev" or version
 ns.INTERFACE = 16001 -- WoW Forever 1.60.1 (verified from installed addons' TOCs, 2026-12-01)
 
 -- Modules register here so Main can initialise them in a known order.
