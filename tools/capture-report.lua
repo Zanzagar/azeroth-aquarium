@@ -171,7 +171,7 @@ local function eventText(e)
   return name .. (#fields > 0 and (" " .. table.concat(fields, " ")) or "")
 end
 
--- The raw facts of one window: was it fishing loot, what did it list, what did the player receive.
+-- The raw facts of one window: was it fishing loot, what did it list, what did the pipeline judge.
 local function facts(w)
   local f = { fishing = false, listed = {}, firstReadyFishing = nil, zeroBeforeRepeat = false, closesRead = {},
     objectSources = 0, otherSources = 0 }
@@ -200,10 +200,6 @@ local function facts(w)
       if e.isFishing == true then f.fishing = true end
       f.closesRead[#f.closesRead + 1] = e.n
     end
-  end
-  f.received = {}
-  for _, r in ipairs(list(w.receipts)) do
-    if r.itemID ~= nil then f.received[r.itemID] = (f.received[r.itemID] or 0) + (num(r.count) or 1) end
   end
   f.confirmed, f.unconfirmed = {}, {}
   for _, v in ipairs(list(w.verdicts)) do
@@ -274,6 +270,53 @@ local function ownReceipts(ws, all)
   end
 end
 
+-- GetTime readings of one event by two frames may differ by a tick (Capture/Probe.lua's READ_SLACK).
+local TICK = 0.0015
+
+-- How many of each window's confirmations no receipt backs (all[i].unbacked). A receipt backs at most its count,
+-- however many windows' lists hold it. Catch confirms inside the receipt's own event (same session, time and item:
+-- matched first, over all windows), or claims a receipt it held at the later read that lists the unit: an earlier
+-- receipt of that item in the window's own list, still unspent.
+local function backReceipts(ws, all)
+  local left = {}
+  for _, w in ipairs(ws) do
+    local here = {} -- two receipts of one item in one frame share a key: each window covering them holds both
+    for _, r in ipairs(list(w.receipts)) do
+      if r.itemID ~= nil then
+        local key = receiptKey(w, r.itemID, r.t)
+        here[key] = (here[key] or 0) + (num(r.count) or 1)
+      end
+    end
+    for key, n in pairs(here) do left[key] = math.max(left[key] or 0, n) end
+  end
+  local owed = {}
+  for i, w in ipairs(ws) do
+    owed[i] = {}
+    for _, v in ipairs(list(w.verdicts)) do
+      if v.confirmed and v.itemID ~= nil then
+        local key, n = receiptKey(w, v.itemID, v.t), num(v.qty) or 1
+        local take = math.min(n, left[key] or 0)
+        if take > 0 then left[key] = left[key] - take end
+        if n > take then owed[i][#owed[i] + 1] = { v = v, n = n - take } end
+      end
+    end
+  end
+  for i, w in ipairs(ws) do
+    local unbacked = {}
+    for _, o in ipairs(owed[i]) do
+      for _, r in ipairs(list(w.receipts)) do
+        local key = receiptKey(w, r.itemID, r.t)
+        if o.n > 0 and r.itemID == o.v.itemID and (left[key] or 0) > 0 and num(r.t) and num(o.v.t) and r.t <= o.v.t + TICK then
+          local take = math.min(o.n, left[key])
+          left[key], o.n = left[key] - take, o.n - take
+        end
+      end
+      if o.n > 0 then unbacked[o.v.itemID] = (unbacked[o.v.itemID] or 0) + o.n end
+    end
+    all[i].unbacked = unbacked
+  end
+end
+
 -- The pipeline's verdicts against the raw events: a list of problems (empty when it did right).
 local function score(w, f, spells, used)
   local problems = {}
@@ -298,8 +341,9 @@ local function score(w, f, spells, used)
     end
   end
   for id, c in pairs(f.confirmed) do
-    if (f.received[id] or 0) == 0 then
-      problems[#problems + 1] = ("UNBACKED %s (confirmed x%s, no receipt)"):format(s(id), s(c))
+    local unbacked = f.unbacked[id] or 0
+    if unbacked > 0 then
+      problems[#problems + 1] = ("UNBACKED %s (confirmed x%s, receipts back x%s)"):format(s(id), s(c), s(c - unbacked))
     end
     if c > (f.listed[id] or 0) then
       problems[#problems + 1] = ("OVER %s (confirmed %s, listed %s)"):format(s(id), s(c), s(f.listed[id] or 0))
@@ -319,6 +363,7 @@ local function windows(out, cap, spells)
     if type(w.cast) == "table" and num(w.cast.t) then all[i].castKey = session(w) .. "|" .. s(w.cast.t) end
   end
   ownReceipts(ws, all)
+  backReceipts(ws, all)
   local used = {} -- casts a window already used (one cast vouches for one window)
   for i, w in ipairs(ws) do
     local f = all[i]

@@ -2058,6 +2058,75 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "OVER 990001 (confirmed 2, listed 1)"), showLines(lines))
   end)
 
+  -- Codex run 2, finding 2: a receipt backs no more confirmations than its count, however many windows hold it.
+  local function fiveListed(t)
+    local e = { t = t, e = "LOOT_READY", autoLoot = true, isFishing = true, n = 5, slots = {} }
+    for i = 1, 5 do e.slots[i] = { itemID = FISH, qty = 1, srcKind = "GameObject", srcId = 990900 } end
+    return e
+  end
+  local function confirmedFish(t, qty) return { t = t, confirmed = true, itemID = FISH, qty = qty or 1, kind = "fish", how = "window" } end
+
+  T.it("flags confirmations beyond the count of the receipts behind them", function()
+    local verdicts = {}
+    for i = 1, 5 do verdicts[i] = confirmedFish(100.3) end
+    local w = window("1.1", 100, { ev = { fiveListed(100), closed(100.1, 0) },
+      receipts = { { t = 100.3, itemID = FISH, count = 1 } }, verdicts = verdicts })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score: UNBACKED 990001 (confirmed x5, receipts back x1)"), showLines(lines))
+  end)
+
+  T.it("counts a receipt that two windows hold once, so two confirmations cannot both use it", function()
+    local shared = { t = 103.5, itemID = FISH, count = 1 } -- in the first window's tail and the second's own period
+    local function confirmedAt(id, t0)
+      return window(id, t0, { ev = { ready(t0, true, 1, FISH, "4E2A3B"), closed(t0 + 0.1, 0) }, receipts = { shared },
+        verdicts = { confirmedFish(103.5) } })
+    end
+    local lines = Report.lines({ schema = 1, capture = { windows = { confirmedAt("1.1", 100), confirmedAt("1.2", 103) } } })
+    T.truthy(hasLine(lines, "score: UNBACKED 990001 (confirmed x1, receipts back x0)"), showLines(lines))
+    T.truthy(hasLine(lines, "pipeline: 1 ok, 0 missed, 1 other problems"), showLines(lines))
+  end)
+
+  T.it("lets one receipt of two back one confirmation in each of two windows", function()
+    local shared = { t = 103.5, itemID = FISH, count = 2 } -- Catch's Confirm spends one receipt's count over windows
+    local function confirmedAt(id, t0)
+      return window(id, t0, { ev = { ready(t0, true, 1, FISH, "4E2A3B"), closed(t0 + 0.1, 0) }, receipts = { shared },
+        verdicts = { confirmedFish(103.5) } })
+    end
+    local lines = Report.lines({ schema = 1, capture = { windows = { confirmedAt("1.1", 100), confirmedAt("1.2", 103) } } })
+    T.truthy(hasLine(lines, "pipeline: 2 ok, 0 missed, 0 other problems"), showLines(lines))
+  end)
+
+  T.it("backs a confirmation made at a later read with the receipt Catch held for it", function()
+    -- An empty first READY, the receipt, then a READY that lists the fish: Catch claims the held receipt there.
+    local w = window("1.1", 100, { ev = { ready(100, true, 0), ready(100.25, true, 1, FISH, "4E2A3B"), closed(100.4, 0) },
+      receipts = { { t = 100.18, itemID = FISH, count = 1 } }, verdicts = { confirmedFish(100.25) } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score: ok (listed 990001x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
+  end)
+
+  T.it("lets a receipt Catch held back one confirmation at the later read, not two", function()
+    local two = { t = 100.25, e = "LOOT_READY", autoLoot = true, isFishing = true, n = 2, slots = {
+      { itemID = FISH, qty = 1, srcKind = "GameObject", srcId = 990900 }, { itemID = FISH, qty = 1, srcKind = "GameObject", srcId = 990900 } } }
+    local w = window("1.1", 100, { ev = { ready(100, true, 0), two, closed(100.4, 0) },
+      receipts = { { t = 100.18, itemID = FISH, count = 1 } }, verdicts = { confirmedFish(100.25), confirmedFish(100.25) } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "UNBACKED 990001 (confirmed x2, receipts back x1)"), showLines(lines))
+  end)
+
+  T.it("does not back a confirmation with a receipt that came after it", function()
+    local w = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+      receipts = { { t = 100.5, itemID = FISH, count = 1 } }, verdicts = { confirmedFish(100.2) } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "UNBACKED 990001 (confirmed x1, receipts back x0)"), showLines(lines))
+  end)
+
+  T.it("backs a confirmation with its receipt read a GetTime tick later by the probe's frame", function()
+    local w = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+      receipts = { { t = 100.301, itemID = FISH, count = 1 } }, verdicts = { confirmedFish(100.3) } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score: ok (listed 990001x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
+  end)
+
   -- Codex pass 3, finding 5: the late-receipt tally counts only receipts that belong to the window.
   T.it("tallies as late only a window's own receipts, not the next window's copied into its tail", function()
     local first = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
