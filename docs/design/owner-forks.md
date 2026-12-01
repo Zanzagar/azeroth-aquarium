@@ -32,7 +32,7 @@ in-game performance check (N models vs frame rate) comes before building on it.
 <a id="decided-away-2026-12-01"></a>
 ## Decided: rested bonus while away, no decay (2026-12-01)
 
-Answer: "Rested bonus, no decay". Nothing starves or decays while logged out. Returning players
+Answer: "Rested bonus, no decay". **► Amended 2026-12-01 by `#decided-screensaver-idle-2026-12-01`: bounded idle progression via the screensaver is now allowed.** Nothing starves or decays while logged out. Returning players
 get a capped "rested tank" bonus, modelled on WoW's rested XP.
 
 <a id="decided-social-2026-12-01"></a>
@@ -158,3 +158,21 @@ These follow the GDD's recommended options until the owner says otherwise:
 - Test capacity is the owner plus one guildmate (fork 8 A).
 - Leaderboards are guild boards plus a party board for a party derby (fork 9 D).
 - Labelled fallbacks for holidays and reputation (fork 11 A).
+
+<a id="decided-screensaver-idle-2026-12-01"></a>
+## Decided: the screensaver contributes to progression, reasonably and never overwhelmingly (2026-12-01)
+
+The owner, verbatim: "Consider designing the screensaver so that it contributes reasonably and meaningfully
+to progression without overwhelming things (in insaniquarium, youd eventually earn so many shells as to
+negate the progress of earning shells otherwise). Think of fun ways we could design idle progression with
+this screensaver in general".
+
+This **amends** `#decided-away-2026-12-01`, which said nothing runs offline and only a capped rested bonus
+builds. Idle time spent watching the tank (the screensaver, and any equivalent in-game idle mode) may now
+contribute to progression, under these constraints:
+- **Meaningful but bounded.** Caps and diminishing returns keep idle progress well below active play, so it
+  never negates the value of fishing (the Insaniquarium failure the owner named).
+- **Fun, not farming.** Idle progress favours discovery, care and the tank coming alive over raw currency.
+- **Still true:** owned fish never die, nothing decays, fishing stays central, no gambling, and seasonal content
+  has no power.
+The design is `docs/design/idle-progression.md`.
