@@ -962,11 +962,14 @@ end
 --   genotypes    = { [locus] = { ["a1/a2"] = probability } } (alleles in definition order)
 --   quantitative = { [trait] = { mean = m, variance = v } } (env as in express)
 --   sex          = { F = 0.5, M = 0.5 } (sexed definitions only)
+--   unavailable  = { [trait] = reason } (only when some trait cannot be predicted exactly; see below)
 -- Mutation, recombination and the exclusion of impossible genotypes are all included, so it is the
 -- distribution cross samples. Nil and a reason when the parents can have no viable offspring.
 -- Cost: per single locus up to n^2 outcomes (n <= 64), per linked pair up to (nA * nB)^2 (nA * nB <= 256).
 -- A quantitative trait costs one pass per unit, unless the environment can push it into its clamp:
--- then its distinct allele sums are enumerated, and past MAX_SUPPORT predict returns nil and a reason.
+-- then its distinct allele sums are enumerated, and past MAX_SUPPORT that trait alone has no entry in
+-- quantitative and is listed in unavailable with the reason; the rest of the preview still comes back.
+-- Callers must check unavailable.
 function Genetics.predict(defs, a, b, env)
   local c = prepare(defs, "predict")
   local ia = toIndices(c, a, "predict: parent a")
@@ -998,10 +1001,12 @@ function Genetics.predict(defs, a, b, env)
   for t = 1, #c.traits do
     local tr = c.traits[t]
     local q = traitMoments(tr, dists, envShift(tr, env, "predict"))
-    if not q then
-      return nil, "trait " .. tr.name .. ": too many distinct allele sums to predict exactly where the environment can clamp it"
+    if q then
+      out.quantitative[tr.name] = q
+    else
+      out.unavailable = out.unavailable or {}
+      out.unavailable[tr.name] = "too many distinct allele sums to predict exactly where the environment can clamp it"
     end
-    out.quantitative[tr.name] = q
   end
   return out
 end

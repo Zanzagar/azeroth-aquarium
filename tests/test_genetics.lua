@@ -1038,12 +1038,14 @@ T.describe("Genetics: numeric edges and definition changes", function()
     local q = res and res.quantitative.x or {}
     near(q.mean, 0.5, 1e-12, "mean")
     near(q.variance, (3 ^ N + 1) / (16 * (3 ^ N - 1)), 1e-12, "variance") -- sum of e_k^2 / 2, over (3^N - 1)^2
-    -- An environment that can push it into the clamp needs the sums themselves: refused, not attempted.
+    -- An environment that can push it into the clamp needs the sums themselves: that trait is marked
+    -- unavailable, not attempted, and the rest of the preview still comes back (verifier genetics-1).
     t0 = os.clock()
     local p, reason = G.predict(defs, het, het, { e = 0.1 })
     dt = os.clock() - t0
-    T.eq(p, nil, "an exact enumeration of 3^20 sums was attempted")
-    T.truthy(reason and reason:find("trait x"), tostring(reason))
+    T.truthy(p, "the whole preview was refused: " .. tostring(reason))
+    T.eq(p and p.quantitative.x, nil, "an exact enumeration of 3^20 sums was attempted")
+    T.truthy(p and p.unavailable and type(p.unavailable.x) == "string", "trait x is not marked unavailable")
     T.truthy(dt < 0.5, string.format("refusing took %.3f s", dt))
     -- A narrow decimal range gets the same exact moments, scaled to its span (0.2 of [0, 1]).
     local narrow = copy(defs) -- a fresh table: a definition is immutable once used
@@ -1164,9 +1166,13 @@ T.describe("Genetics: numeric edges and definition changes", function()
       return d, het
     end
     local d10, h10 = defs(10) -- 3^10 = 59049 distinct sums: within the limit
-    T.truthy(G.predict(d10, h10, h10, { e = 0.1 }), "59049 sums were refused")
-    local d11, h11 = defs(11) -- 3^11 = 177147: past it
-    T.eq(G.predict(d11, h11, h11, { e = 0.1 }), nil, "177147 sums were enumerated")
+    local p10 = G.predict(d10, h10, h10, { e = 0.1 })
+    T.truthy(p10 and p10.quantitative.x, "59049 sums were refused")
+    T.eq(p10 and p10.unavailable, nil, "nothing is unavailable within the limit")
+    local d11, h11 = defs(11) -- 3^11 = 177147: past it, so only that trait is unavailable
+    local p11 = G.predict(d11, h11, h11, { e = 0.1 })
+    T.eq(p11 and p11.quantitative.x, nil, "177147 sums were enumerated")
+    T.truthy(p11 and p11.unavailable and p11.unavailable.x, "trait x is not marked unavailable")
   end)
 
   T.it("keeps a tiny variance from underflowing", function()
@@ -1176,5 +1182,39 @@ T.describe("Genetics: numeric edges and definition changes", function()
     local q = G.predict(d, { x = { "a", "a" } }, { x = { "a", "b" } }).quantitative.t
     near(q.mean, 2.5e-101, 1e-112, "mean")
     near(q.variance, 6.25e-202, 1e-213, "variance")
+  end)
+end)
+
+-- Verifier genetics-1: past MAX_SUPPORT, predict returned nil for the whole preview, discrete odds
+-- included, on a valid cross that cross breeds normally. Only the trait it cannot predict exactly is
+-- marked unavailable; everything else still comes back.
+T.describe("Genetics.predict: one trait past MAX_SUPPORT (verifier genetics-1)", function()
+  T.it("marks only that trait unavailable and still predicts the discrete odds and the other traits", function()
+    local d = { loci = {
+      { name = "fin", kind = "discrete", alleles = { "F", "f" }, freq = { F = 0.5, f = 0.5 }, dominance = { "F", "f" } },
+      { name = "t1", kind = "additive", alleles = { "a", "b" }, freq = { a = 0.5, b = 0.5 }, effects = { a = 0, b = 1 } },
+    }, traits = {
+      { name = "growth", loci = {}, min = 0, max = 1, env = { e = 1 } },
+      { name = "tail", loci = { "t1" }, min = 0, max = 2 },
+    } }
+    local parent = { fin = { "F", "f" }, t1 = { "a", "b" } }
+    for k = 1, 11 do -- effects 3^(k-1): 3^11 = 177147 distinct sums, past MAX_SUPPORT
+      d.loci[#d.loci + 1] = { name = "g" .. k, kind = "additive", alleles = { "a", "b" }, freq = { a = 0.5, b = 0.5 },
+        effects = { a = 0, b = 3 ^ (k - 1) } }
+      d.traits[1].loci[k] = "g" .. k
+      parent["g" .. k] = { "a", "b" }
+    end
+    T.truthy(G.cross(d, parent, parent, newRng(7)), "cross breeds these parents")
+    local p, reason = G.predict(d, parent, parent, { e = 0.1 })
+    T.truthy(p, "the whole preview was refused: " .. tostring(reason))
+    if not p then return end
+    distNear(p.discrete.fin, { F = 0.75, f = 0.25 }, 1e-12, "fin")
+    distNear(p.genotypes.fin, { ["F/F"] = 0.25, ["F/f"] = 0.5, ["f/f"] = 0.25 }, 1e-12, "fin genotypes")
+    near(p.quantitative.tail and p.quantitative.tail.mean, 1, 1e-12, "tail mean") -- G 0, 1, 2 with 1:2:1
+    near(p.quantitative.tail and p.quantitative.tail.variance, 0.5, 1e-12, "tail variance")
+    T.eq(p.quantitative.growth, nil, "growth predicted")
+    T.truthy(p.unavailable and type(p.unavailable.growth) == "string" and p.unavailable.growth:find("distinct allele sums"),
+      "growth is not marked unavailable with a reason")
+    T.eq(p.unavailable and p.unavailable.tail, nil, "tail marked unavailable")
   end)
 end)
