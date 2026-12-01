@@ -970,6 +970,14 @@ Two fix-and-recheck rounds took the draft from 21 to 35 to 26 findings, each rou
 
 ## Round 2 forks for the owner
 
+> **Answered 2026-12-01** (`owner-forks.md`, round 2). Every answered fork took its recommended option:
+> forks 1, 2, 4 (`#decided-ground-rules-2026-12-01`); 3 food (`#decided-food-pantry-2026-12-01`);
+> 5 (`#decided-look-fallback-2026-12-01`); 6 (`#decided-session-length-2026-12-01`,
+> `#decided-orders-cadence-2026-12-01`); 7 (`#decided-rested-spend-2026-12-01`); 9 A-C
+> (`#decided-social-fallback-2026-12-01`); 10 (`#decided-keep-rule-2026-12-01`). Still DEFAULT:
+> 3 E, 3 G, 8 A, 9 D and 11 A. Where the body below says DEFAULT for an answered item, the answer
+> now governs.
+
 Decisions only the owner can make that remain open after synthesis. Forks 1-4 confirm or override Claude's DEFAULTs 1-4 (unconfirmed) in `owner-forks.md` (owner-forks.md:77-87). Forks 3, 5, 7, 9, 10 and 11 also put to the owner each place where this design narrows or departs from an owner decision. Forks 3 and 6 each ask more than one question, and their option letters do not repeat. Each question has a recommendation; until answered, the design follows it as DEFAULT (unconfirmed).
 
 1. **Chance, pity and gambling (DEFAULT 1).** Claude's DEFAULT 1 says rolls (rarity, variants, sizes, genetics) are fine and get bad-luck protection, with no loot boxes or keys, no gambling trees and no real-money anything (owner-forks.md:80-81). Rolls here cover grade, sheen, Lunker, traits and clutches. Glimmer never buys a better roll, but it can buy more roe: premium food and the kelp tender each add 1 roe to a clutch (K52, K59), which is more draws at the same odds.

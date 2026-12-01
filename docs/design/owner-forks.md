@@ -85,3 +85,76 @@ These are **DEFAULT (unconfirmed)**. No `Decided:` trailer may point at them unt
    addon never consumes, moves or deletes real WoW items.
 4. **Seasonal content returns every year and carries no power.** Seasonal fish and decor are
    cosmetic or collection-only and are never missable.
+
+---
+
+# Owner forks: round 2 (after the GDD draft)
+
+Date: 2026-12-01 · Status: decided (the owner's answers). Fork numbers refer to `docs/design/gdd.md`,
+section "Round 2 forks for the owner". Every answer picked the recommended option.
+
+<a id="decided-ground-rules-2026-12-01"></a>
+## Decided: ground rules (forks 1, 2, 4; 2026-12-01)
+
+Answer: "Confirm all three". DEFAULTs 1, 2 and 4 above are now **owner decisions**.
+1. Rare rolls get visible bad-luck protection. Glimmer never buys better odds: no loot boxes, keys,
+   gambling or real money (fork 1 A).
+2. Stay clearly distinct from My Aquarium: no "pearls" currency, no catch "bucket", no "ornaments"
+   naming; WoW-native terms (fork 2 A).
+3. Seasonal fish (Raw Winter Squid, Raw Summer Bass) can live in the tank but have no production or
+   power, and seasonal content returns yearly (fork 4 A).
+
+<a id="decided-food-pantry-2026-12-01"></a>
+## Decided: food and the two-key pantry (fork 3, first question; 2026-12-01)
+
+Answer: "As designed". DEFAULT 3 is now an owner decision.
+- Basic food is always free.
+- Premium foods cost Glimmer and open by BOTH the real Cooking skill and the Keeper rank (GDD K53).
+- Cooking a real dish is only observed, never consumed, and grants a free serving.
+- The addon never consumes, moves or deletes real items.
+
+<a id="decided-look-fallback-2026-12-01"></a>
+## Decided: the look if the bench fails (fork 5; 2026-12-01)
+
+Answer: "Focus 3D, then icons". Showcase fish stay 3D and ordinary fish become icons. The last resort
+is an icon tank with "See in 3D" on each resident's card.
+
+<a id="decided-social-fallback-2026-12-01"></a>
+## Decided: social if the client blocks it (fork 9 A-C; 2026-12-01)
+
+Answer: "Ship the fallback". If sending fails: watch-only plus plain-text tokens and export strings.
+If receiving fails too: local boards and copyable brag text, labelled. If only whispers fail: visiting
+and gene gifts wait, labelled. Full features arrive once a later probe passes.
+
+<a id="decided-session-length-2026-12-01"></a>
+## Decided: tuned for 2 hours a day (fork 6, first question; 2026-12-01)
+
+Answer: "2 h a day". This is the economy's planning session length, so all one-time sinks take
+roughly 1.5-3 months.
+
+<a id="decided-orders-cadence-2026-12-01"></a>
+## Decided: weekly orders plus one banked daily (fork 6, second question; 2026-12-01)
+
+Answer: "Weekly + 1 banked daily". The daily banks up to 3 days.
+
+<a id="decided-rested-spend-2026-12-01"></a>
+## Decided: rested hours are spent only while fishing (fork 7; 2026-12-01)
+
+Answer: "Only while fishing".
+
+<a id="decided-keep-rule-2026-12-01"></a>
+## Decided: the Keep rule, restocking and release (fork 10; 2026-12-01)
+
+Answer: "As designed".
+- The Keep rule decides at catch time and restocks ordinary repeats with a trip-summary line.
+- Unhatched roe are restocked the same way.
+- Release needs a confirmation and can be undone for 24 h.
+
+## Still DEFAULT (Claude's recommendation; the owner may override)
+
+These follow the GDD's recommended options until the owner says otherwise:
+- Postcards only for zones with water (fork 3 E).
+- Ship without innkeeper rumours, labelled, if P11 fails (fork 3 G).
+- Test capacity is the owner plus one guildmate (fork 8 A).
+- Leaderboards are guild boards plus a party board for a party derby (fork 9 D).
+- Labelled fallbacks for holidays and reputation (fork 11 A).
