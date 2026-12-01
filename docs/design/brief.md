@@ -126,3 +126,14 @@ recommended ones):
 
 Orders stay as decided (`owner-forks.md#decided-orders-cadence-2026-12-01`: weekly, plus one daily that banks
 3 days and never creates a streak). The owner did not select trimming them.
+
+<a id="decided-test-latest-build-2026-12-01"></a>
+## Decided: the owner always tests the newest build (2026-12-01)
+
+The owner, verbatim: "Always fish/test with the updated build. I am doing a dunbgeon right now so no harm in
+updating or whatever".
+
+What this decides: every owner fishing or test session runs the newest build on `main` that passes `make check`.
+Claude runs `make deploy` as soon as such a build is merged, without waiting for the owner. Deploying while the
+client runs is fine: the new files load at the next `/reload` or login, and the running build saves its data at
+logout as usual. This settles the build question the recovery handoff left open.

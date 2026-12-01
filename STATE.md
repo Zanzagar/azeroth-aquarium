@@ -41,6 +41,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
     exists; the model widgets exist; Fishing reads 1/75; own cast spellIDs are plain; skill-up text is readable;
     own-loot detection works; links use `|cnIQ`.
   - NOT client-verified: any fishing window, the bench, the comm test, ReloadUI, and all integrated modules.
+- **Deploys:** every build merged to `main` that passes `make check` is deployed at once, even mid-session; the owner
+  always tests the newest (`brief.md#decided-test-latest-build-2026-12-01`).
 - **Next client session (owner):** fish 10+ min with auto-loot on, then off (a pool, open water, a mob nearby). Then
   run `/aquarium models`, `/aquarium bench`, `/aquarium commtest` (in a guild or party) and `/aquarium reloadtest`,
   then log out.
