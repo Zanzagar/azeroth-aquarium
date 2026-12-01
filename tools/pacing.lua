@@ -1,0 +1,778 @@
+-- tools/pacing.lua: a deterministic pacing simulator for the GDD's economy (docs/design/gdd.md sections 6.3-6.6
+-- and 6.11-6.12) over the K-table in AzerothAquarium/Data/Constants.lua. Implements
+-- docs/design/brief.md#decided-gdd-plan-2026-12-01 ("a committed pacing simulator in R1": gdd.md:52, :362).
+--
+-- Usage, from the repository root:  tools/lua51/bin/lua tools/pacing.lua
+-- Under dofile (tests/test_pacing.lua) it returns the module and prints nothing.
+--
+-- Time. One tick is one played minute. A server day is one session of K35's 2 h, then 22 h logged out. Every
+-- quantity is an expected value (no RNG), so a run is a pure function of the K-table and its options.
+--
+-- Terms. Each rule runs on one of two readings: "gdd", the section 6.4 tables' own model, or "k", the K-row
+-- mechanic. model = "gdd" reproduces the published tables, and the test suite holds it to them. model = "k" is
+-- the measurement. Switching one term at a time attributes each difference to a named term.
+local P = {}
+
+local min, floor = math.min, math.floor
+
+P.TERMS = { "catches", "care", "feedXP", "kinship", "rested", "motes", "codex", "orders", "breedXP", "gates" }
+
+-- The section 6.4 tables' readings that section 5 does not state (the GDD's own throwaway calculation, quoted in
+-- the slice report). Only "gdd" terms use them, so that model = "gdd" reproduces the published tables.
+local GDD = {
+  nurseryKeeper = 8, -- K23 states no Keeper gate for the extra Nursery slots
+  reserveKeeper = 5, -- K24 states no Keeper gate for the Reserve slots
+  feedXPPerHour = 10, feedXPPerHourWithSteward = 5, -- K28: 1 XP a feeding, at most 10 a played h
+  breedXPPerSlotHour = 12, breedFromHour = 1, -- K28's spawn 20, hatch 15 and grow-up 50, flattened per slot
+  twoStarTick = 8, twoStarMinC = 30, -- page ** (the first Hefty or better) at minute 8
+}
+-- Both models. K28 pays 25 XP for a visitor's first visit, but section 5 gives no count of visitors, so no rate
+-- follows from it (Known issue 19, gdd.md:962). 10 XP a played hour from Keeper 8 is the section 6.4 tables' reading.
+local VISITOR_XP_PER_HOUR = 10
+
+local STEWARD, GLEANER = "Turtle steward", "Murloc gleaner"
+
+-- The section 6.4 goals, with the figures the GDD publishes for each C (gdd.md:336-352; the steward at C = 30 is
+-- gdd.md:285). These are the GDD's pacing results, not K-table constants (gdd.md:7), so they live here.
+-- unit "min" prints whole minutes; unit "h" prints `decimals` places, as the GDD does.
+local function keeperAt(level) return function(r) return r.keeper[level] end end
+local function boughtAt(key) return function(r) return r.bought[key] end end
+P.GOALS = {
+  { id = "firstUpgrade", label = "First upgrade (Banded Cask)", unit = "min", decimals = 0, line = 338,
+    gdd = { [30] = 22, [40] = 20, [80] = 14, [120] = 11 }, at = boughtAt("Brookwater 2") },
+  { id = "keeper5", label = "Keeper 5 (talents, orders)", unit = "min", decimals = 0, line = 339,
+    gdd = { [40] = 34, [80] = 21, [120] = 15 }, at = keeperAt(5) },
+  { id = "steward", label = "Turtle steward (companion)", unit = "min", decimals = 0, line = 340, lines = { [30] = 285 },
+    gdd = { [30] = 56, [40] = 51, [80] = 38, [120] = 31 }, at = boughtAt(STEWARD) },
+  { id = "journeyman", label = "Journeyman Keeper (level 10)", unit = "h", decimals = 1, line = 341,
+    gdd = { [40] = 4.2, [80] = 2.8, [120] = 2.1 }, at = keeperAt(10) },
+  { id = "keeper15", label = "Keeper 15 (Legend trails)", unit = "h", decimals = 1, line = 343,
+    gdd = { [40] = 11.7, [80] = 7.8, [120] = 5.8 }, at = keeperAt(15) },
+  { id = "saltreach", label = "Saltreach (second chamber)", unit = "h", decimals = 1, line = 346,
+    gdd = { [40] = 21.7, [80] = 16.5, [120] = 13.9 }, at = boughtAt("Saltreach 1") },
+  { id = "expert", label = "Expert Keeper (level 20)", unit = "h", decimals = 1, line = 347,
+    gdd = { [40] = 24.2, [80] = 15.9, [120] = 11.9 }, at = keeperAt(20) },
+  { id = "artisan", label = "Artisan Keeper (level 30)", unit = "h", decimals = 1, line = 348,
+    gdd = { [40] = 67.7, [80] = 44.6, [120] = 33.2 }, at = keeperAt(30) },
+  { id = "tidalCourt", label = "Tidal Court (fifth chamber)", unit = "h", decimals = 1, line = 349,
+    gdd = { [40] = 83.3, [80] = 71.4, [120] = 62.8 }, at = boughtAt("Tidal Court 1") },
+  { id = "allSinks", label = "Every one-time sink", unit = "h", decimals = 0, line = 350,
+    gdd = { [40] = 122, [80] = 102, [120] = 92 }, at = function(r) return r.allSinks end },
+  { id = "master", label = "Master Keeper (level 40)", unit = "h", decimals = 0, line = 351,
+    gdd = { [40] = 141, [80] = 91, [120] = 68 }, at = keeperAt(40) },
+  { id = "levelCap", label = "Level cap (50)", unit = "h", decimals = 0, line = 352,
+    gdd = { [40] = 250, [80] = 162, [120] = 120 }, at = keeperAt(50) },
+}
+
+-- A goal's value in a run, in the goal's unit (nil if the run never reached it).
+function P.measure(goal, r)
+  local t = goal.at(r)
+  if not t then return nil end
+  return goal.unit == "min" and t or t / 60
+end
+
+-- Agreement at printed precision: within half a unit of the last printed digit.
+function P.agrees(value, published, decimals)
+  return math.abs(value - published) <= 0.5 * 10 ^ -(decimals or 0) -- no epsilon: a value exactly on the rounding edge is a MISS (verifier pacing-1, class 1)
+end
+
+-- K35's bands: values[i] while x < edges[i]; on or past an edge, the next value (an edge takes the higher band).
+local function band(x, edges, values)
+  for i = 1, #edges do
+    if x < edges[i] then return values[i] end
+  end
+  return values[#edges + 1]
+end
+
+local function resolveModel(model, overrides)
+  model = model or "k"
+  assert(model == "gdd" or model == "k", "model: gdd or k")
+  local terms = {}
+  for _, name in ipairs(P.TERMS) do terms[name] = model end
+  for name, v in pairs(overrides or {}) do
+    assert(terms[name] ~= nil, "unknown term " .. tostring(name))
+    assert(v == "gdd" or v == "k", "term " .. name .. ": gdd or k")
+    terms[name] = v
+  end
+  assert(terms.care == "gdd" or terms.catches == "k", "care = k needs catches = k (whole residents)")
+  assert(terms.feedXP == "gdd" or terms.care == "k", "feedXP = k needs care = k (feedings to count)")
+  assert(terms.breedXP == "gdd" or terms.catches == "k", "breedXP = k needs catches = k (whole parents)")
+  return terms
+end
+
+-- The K-table, loaded the way the tests load the addon (tests/stubs/wow_env.lua): K, then the owner decisions.
+function P.constants()
+  local W = dofile("tests/stubs/wow_env.lua")
+  local ns = W.loadAddon((W.new()))
+  return ns.K, ns.Decided
+end
+
+-- The one-time sinks (chambers K26, Nursery K23, Reserve K24, companions K59) in their canonical order, which
+-- breaks ties between equal prices. `gates` is the gates term: "gdd" adds the section 6.4 model's Keeper gates.
+function P.sinks(K, gates)
+  local list = {}
+  local function add(sink)
+    sink.order = #list + 1
+    list[sink.order] = sink
+  end
+  local firstUpgrade
+  for _, ch in ipairs(K.K26.chambers) do
+    local start = ch.startLevel or 0
+    for level = start + 1, #ch.cost do
+      local key = ch.name .. " " .. level
+      firstUpgrade = firstUpgrade or key
+      add({ key = key, label = ch.frames and ch.frames[level] or key, cost = ch.cost[level],
+        keeper = type(ch.keeper) == "table" and ch.keeper[level] or ch.keeper,
+        requires = level > start + 1 and (ch.name .. " " .. (level - 1)) or nil,
+        slots = ch.capacity[level] - (ch.capacity[level - 1] or 0) })
+    end
+  end
+  local slot = K.K23.withBandedCask
+  for i, cost in ipairs(K.K23.costs) do
+    add({ key = "Nursery " .. (slot + i), label = "Nursery slot " .. (slot + i), cost = cost,
+      keeper = gates == "gdd" and GDD.nurseryKeeper or 1,
+      requires = i == 1 and firstUpgrade or ("Nursery " .. (slot + i - 1)), nursery = 1 })
+  end
+  for i, cost in ipairs(K.K24.costs) do
+    add({ key = "Reserve " .. i, label = "Reserve to " .. (K.K24.free + i * K.K24.step), cost = cost,
+      keeper = gates == "gdd" and GDD.reserveKeeper or 1, requires = i > 1 and ("Reserve " .. (i - 1)) or nil,
+      reserve = 1 })
+  end
+  for _, c in ipairs(K.K59.companions) do
+    if c.glimmer then add({ key = c.name, label = c.name, cost = c.glimmer, keeper = c.keeper, companion = true }) end
+  end
+  return list, firstUpgrade
+end
+
+-- One simulated player, fishing every minute of every session. opts:
+--   C            catches per fishing hour (required)
+--   model        "k" (default: every term on its K-row) or "gdd" (every term on the section 6.4 reading)
+--   terms        per-term overrides of the model, e.g. { orders = "k" } (P.TERMS lists them)
+--   hoursPerDay  session length (default K35's 2); playEvery: a session every n-th server day (default 1)
+--   maxHours     played hours to stop at (default 600), unless every sink and the level cap come first
+--   checkpoints  played hours at which r.rates records Glimmer per played hour by source (section 6.4's
+--                "Where the Glimmer comes from")
+--   policy       feed (false: nobody feeds), clickShare (0), sweepEvery (1 minute; false: never),
+--                weeklyPerSession (1), release (true: make Reserve room for grown fry),
+--                catchKind (function(n) -> "fish" or "seasonal" for account catch n)
+-- The result holds the tick (played minute) of each Keeper level (keeper[L]) and purchase (bought[key]), the
+-- purchase log, Glimmer and XP by source, production and resident minutes by mood, and the run's other counters.
+function P.run(K, opts)
+  opts = opts or {}
+  local C = assert(opts.C, "opts.C (catches per fishing hour) is required")
+  local terms = resolveModel(opts.model, opts.terms)
+  local hoursPerDay = opts.hoursPerDay or K.K35.hoursPerDay
+  local dayTicks = hoursPerDay * 60
+  local maxTicks = (opts.maxHours or 600) * 60
+  local sinks, firstUpgrade = P.sinks(K, terms.gates)
+  local K11, K12, K27, K28, K29, K35 = K.K11, K.K12, K.K27, K.K28, K.K29, K.K35
+  local levelCap = K.K57.levelCap
+
+  local bandValues = { 0 }
+  for i, b in ipairs(K11.bandBonus) do bandValues[i + 1] = b end
+  -- K13 at its odds below skill 150 (as section 6.4 uses it): a catch's expected XP (3.4), and the catch that on
+  -- average brings the first Hefty or better (30 % a catch, so catch 4).
+  local gradeXP, sound, heftyOrBetter = K28.catch, nil, 0
+  for i, g in ipairs(K.K13.grades) do
+    if g == "Sound" then
+      sound = i
+    elseif sound then
+      gradeXP = gradeXP + K.K13.odds[i] * (i - sound) * K28.perGradeAboveSound
+      heftyOrBetter = heftyOrBetter + K.K13.odds[i]
+    end
+  end
+  local twoStarAt = math.ceil(1 / heftyOrBetter - 1e-9)
+  local weekHours = 7 * hoursPerDay
+  local weekGlimmer = K29.weekly.count * K29.weekly.glimmer + 7 * K29.daily.count * K29.daily.glimmer
+  local weekXP = K29.weekly.count * K29.weekly.xp + 7 * K29.daily.count * K29.daily.xp
+  local startCap = 0
+  for _, ch in ipairs(K.K26.chambers) do
+    if ch.startLevel then startCap = startCap + ch.capacity[ch.startLevel] end
+  end
+
+  -- The player's policy: what section 5 leaves open, each read where it acts below.
+  local playEvery = opts.playEvery or 1 -- a session every playEvery-th server day
+  local catchKind = opts.catchKind or function() return "fish" end
+  -- Motes (motes = "k"): section 5 does not say how a player gathers, and K35 prices click in flight at x1, so by
+  -- default nothing is clicked and the player sweeps every minute. sweepEvery = false: nobody sweeps.
+  local clickShare = opts.clickShare or 0
+  local sweepEvery = opts.sweepEvery
+  if sweepEvery == nil then sweepEvery = 1 end
+  local weeklyPerSession = opts.weeklyPerSession or 1
+  local release = opts.release ~= false
+  assert(dayTicks > 0 and dayTicks % 1 == 0, "hoursPerDay must be a whole number of minutes")
+  assert(playEvery >= 1 and playEvery % 1 == 0, "playEvery must be a whole number of days")
+
+  -- The result (r) and the run's own state (s).
+  local function moods() return { content = 0, peckish = 0, makingUp = 0, sulking = 0, seasonal = 0 } end
+  local r = { C = C, terms = terms, hoursPerDay = hoursPerDay, playEvery = playEvery,
+    keeper = { [1] = 0 }, bought = {}, purchases = {}, minGlimmer = 0, rates = {},
+    income = { catch = 0, restock = 0, codex = 0, tank = 0, orders = 0, visitors = 0 },
+    xp = { catch = 0, restock = 0, codex = 0, orders = 0, visitors = 0, feeding = 0, breeding = 0 },
+    production = moods(), residentMinutes = moods(), shed = 0, floor = 0, shedPausedMinutes = 0, floorOverCap = 0,
+    fed = 0, unrestedMinutes = 0, orders = { daily = 0, weekly = 0 }, reserveHeld = 0, released = 0,
+    breeding = { spawns = 0, hatches = 0, grown = 0 } }
+  local s = { g = 0, xp = 0, level = 1, cap = startCap, catches = 0, pageCatches = 0, left = #sinks, nursery = 0,
+    steward = false, gleaner = false, residents = {}, nest = {}, recent = {}, floor = 0,
+    restedMin = K.K31.newInstall * 60, feedHour = -1, feedXPInHour = 0, reserveBought = 0, day = 1 }
+  local K10 = K.K10
+  for i = 0, K10.minutes - 1 do s.recent[i] = 0 end
+  local snapshotAt = {}
+  for _, hours in ipairs(opts.checkpoints or {}) do snapshotAt[floor(hours * 60 + 0.5)] = true end
+
+  -- Kinship (kinship = "k"): K10's stacks, for the catches of the last K10.minutes played minutes. Section 5 has
+  -- no species model, so the share of residents that share the fished species comes from K35's bands, which are
+  -- K10 saturated: 1.40 = 1 + 15 % + 25 % (all of them) below 1 h, 1.25 (40 %) below 5 h, 1.15 (none) after.
+  local function kinship(h, recentCatches)
+    local share = (band(h, K35.kinshipBelowHours, K35.kinship) - 1 - K10.cap) / K10.speciesCap
+    if share < 0 then share = 0 end
+    return 1 + min(K10.cap, K10.perCatch * recentCatches)
+      + share * min(K10.speciesCap, K10.speciesPerCatch * recentCatches)
+  end
+
+  -- Care policy (care = "k"). Section 5 fixes the moods (K1-K4) but not when anyone feeds. K35 fixes uptime
+  -- instead (0.85 before the turtle steward, 0.98 after), so the feeder waits L minutes into a fish's peckish hour,
+  -- with L chosen so that a meal cycle averages K35's uptime: (meal + L * peckish) / (meal + L) = u. That gives
+  -- L = 51.4 min for the player and 5 min for the steward, rounded to whole minutes (one tick is a minute).
+  -- opts.feed = false: nobody feeds (a neglected tank).
+  local function feedLatency(u) return floor(K.K1.mealMin * (1 - u) / (u - K.K2.production) + 0.5) end
+  local feedAfter = opts.feed ~= false
+    and { player = feedLatency(K35.uptime.beforeSteward), steward = feedLatency(K35.uptime.afterSteward) } or nil
+
+  local function earn(source, glimmer, xp)
+    if glimmer ~= 0 then
+      s.g = s.g + glimmer
+      r.income[source] = r.income[source] + glimmer
+    end
+    if xp and xp ~= 0 then
+      s.xp = s.xp + xp
+      r.xp[source] = r.xp[source] + xp
+    end
+  end
+
+  local function levelUp(t)
+    while s.level < levelCap do
+      local need = K27.base + K27.coeff * s.level ^ K27.power
+      if s.xp < need then return end
+      s.xp = s.xp - need
+      s.level = s.level + 1
+      r.keeper[s.level] = t
+    end
+  end
+
+  -- Cheapest first (K35), ties by canonical order: the cheapest sink whose gate is open; stop when it is unaffordable.
+  local function buy(t)
+    while s.left > 0 do
+      local best
+      for _, sink in ipairs(sinks) do
+        if not r.bought[sink.key] and sink.keeper <= s.level and (not sink.requires or r.bought[sink.requires])
+          and (not best or sink.cost < best.cost) then best = sink end
+      end
+      if not best or s.g < best.cost then return end
+      local before = s.g
+      s.g = s.g - best.cost
+      s.left = s.left - 1
+      r.bought[best.key] = t
+      r.purchases[#r.purchases + 1] = { key = best.key, cost = best.cost, tick = t, keeper = s.level,
+        before = before, after = s.g }
+      s.cap = s.cap + (best.slots or 0)
+      s.nursery = s.nursery + (best.nursery or 0)
+      s.reserveBought = s.reserveBought + (best.reserve or 0)
+      if best.key == STEWARD then s.steward = true end
+      if best.key == GLEANER then s.gleaner = true end
+      if s.left == 0 then r.allSinks = t end
+    end
+  end
+
+  -- A grown fry leaves its Nursery slot for the Reserve (K24: 10 free, +10 for each bought) when there is room. When
+  -- the Reserve is full, the default player releases a Reserve fish (K60) to make room, as the section 6.4 tables'
+  -- steady breeding assumes; opts.release = false keeps everything, so the fry waits and blocks its slot.
+  local function leaveNursery(t)
+    for _, nest in ipairs(s.nest) do
+      if nest.phase == "grown" then
+        if r.reserveHeld < K.K24.free + K.K24.step * s.reserveBought then
+          r.reserveHeld = r.reserveHeld + 1
+          if r.reserveHeld == K.K24.max then r.reserveFullAt = r.reserveFullAt or t end
+          nest.phase = "idle"
+        elseif release then
+          r.released = r.released + 1
+          nest.phase = "idle"
+        end
+      end
+    end
+  end
+
+  -- A breeding pair (section 6.5, K18): two Content adults, in no clutch already, and rested K18's 2 server days
+  -- since their last clutch. Section 5 has no species model, so any two residents may pair (the average resident
+  -- stands for the tank's species); gdd care has no moods, so there every resident is Content.
+  local function pickPair()
+    local first
+    for _, fish in ipairs(s.residents) do
+      if fish.mood == "content" and not fish.busy and fish.restUntil <= s.day then
+        if first then return first, fish end
+        first = fish
+      end
+    end
+  end
+
+  local function tick(t)
+    local h = t / 60
+    local prevPage = s.pageCatches
+    local before
+    if snapshotAt[t] then
+      before = {}
+      for source, total in pairs(r.income) do before[source] = total end
+    end
+    -- Catches (K11, K28, K43), derived from the tick count. gdd: C/60 of a fish a minute, all of them filling
+    -- the display at once. k: whole fish, each filling a free display slot (the Keep rule) or else restocked.
+    local now
+    if terms.catches == "gdd" then
+      local prev, dc = s.catches, C / 60
+      now = C * t / 60
+      s.catches = now
+      if prev < 1 and now >= 1 then r.firstCatch = t end
+      local catchGlimmer = dc * (K11.perFish + band(now, K11.bandFrom, bandValues))
+        + K11.firstBonus * (min(K11.firstCount, now) - min(K11.firstCount, prev))
+      earn("catch", catchGlimmer, dc * gradeXP)
+      local restocked = now > s.cap and dc or 0
+      earn("restock", restocked * K11.restockGlimmer, restocked * K28.restock)
+    else
+      for _ = 1, floor(C * t / 60) - floor(C * (t - 1) / 60) do
+        local n = s.catches + 1
+        s.catches = n
+        if n == 1 then r.firstCatch = t end
+        earn("catch", K11.perFish + band(n, K11.bandFrom, bandValues) + (n <= K11.firstCount and K11.firstBonus or 0),
+          gradeXP)
+        local seasonal = catchKind(n) == "seasonal"
+        if not seasonal then s.pageCatches = s.pageCatches + 1 end -- K12: seasonal fish earn no Codex reward
+        if #s.residents < s.cap then
+          s.residents[#s.residents + 1] = { seasonal = seasonal, fed = K.K4.fedMin, hungry = 0, makeUp = 0,
+            mood = "content", busy = false, restUntil = 0 }
+        else
+          earn("restock", K11.restockGlimmer, K28.restock)
+        end
+      end
+      now = s.catches
+    end
+    if terms.catches == "gdd" then s.pageCatches = now end
+    local residents = terms.catches == "gdd" and min(s.cap, now) or #s.residents
+    s.recent[t % K10.minutes] = terms.catches == "gdd" and C / 60 or (now - (s.lastCount or 0))
+    s.lastCount = now
+    local recentCatches = 0
+    for i = 0, K10.minutes - 1 do recentCatches = recentCatches + s.recent[i] end
+
+    -- Production (K6-K10, K32, K35): every resident is K35's average resident (base by account catches, quality
+    -- and yield by played hours), except that a seasonal fish's base is K6's 0. A resident's own rate sits outside
+    -- the K42 cap; Kinship and rested sit inside it.
+    local quality = band(h, K35.qualityBelowHours, K35.quality) * band(h, K35.qualityBelowHours, K35.yield)
+    local rate = band(now, K35.baseBelowCatches, K35.base) * quality
+    local kin = terms.kinship == "gdd" and band(h, K35.kinshipBelowHours, K35.kinship) or kinship(h, recentCatches)
+    -- Rested (K31, K32): gdd, always on (K35); k, a pool that every fishing minute spends while it lasts.
+    local rested = K.K32.production
+    if terms.rested == "k" then
+      if s.restedMin > 0 then
+        s.restedMin = s.restedMin - K.K32.usedPerHour
+      else
+        rested = 1
+        r.unrestedMinutes = r.unrestedMinutes + 1
+      end
+    end
+    local bonus = min(K.K42.cap, kin * rested)
+    local shed = 0
+    local byMood = { content = 0, peckish = 0, makingUp = 0, sulking = 0, seasonal = 0 }
+    if terms.care == "gdd" then
+      local uptime = s.steward and K35.uptime.afterSteward or K35.uptime.beforeSteward
+      local producing = residents
+      if terms.catches == "k" then
+        producing = 0
+        for _, fish in ipairs(s.residents) do
+          if not fish.seasonal then producing = producing + 1 end
+        end
+      end
+      shed = producing * rate * uptime * bonus / 60
+    else
+      -- K1-K4: Content for its meal, then Peckish (x0.5) for 60 min, then Sulking (x0) until fed; a meal that
+      -- ends a sulk starts with 15 min of making up (x0.5). The feeder (policy above) acts before the fish sheds.
+      local wait = feedAfter and (s.steward and feedAfter.steward or feedAfter.player)
+      for _, fish in ipairs(s.residents) do
+        if wait and fish.fed == 0 and fish.hungry >= wait then
+          if fish.hungry >= K.K2.peckishMin then fish.makeUp = K.K3.makingUpMin end
+          fish.fed, fish.hungry = K.K1.mealMin, 0
+          r.fed = r.fed + 1
+          -- K28: feeding pays 1 XP a fish fed (by you or a companion, as K5 counts care), 10 a played hour at most.
+          if terms.feedXP == "k" then
+            local hour = floor((t - 1) / 60)
+            if hour ~= s.feedHour then s.feedHour, s.feedXPInHour = hour, 0 end
+            if s.feedXPInHour < K28.feedingPerHourMax then
+              s.feedXPInHour = s.feedXPInHour + K28.feeding
+              earn("feeding", 0, K28.feeding)
+            end
+          end
+        end
+        local mood, mult
+        if fish.fed > 0 then
+          if fish.makeUp > 0 then mood, mult = "makingUp", K.K3.makingUpProduction else mood, mult = "content", 1 end
+        elseif fish.hungry < K.K2.peckishMin then
+          mood, mult = "peckish", K.K2.production
+          r.firstPeckish = r.firstPeckish or t
+        else
+          mood, mult = "sulking", K.K3.production
+        end
+        fish.mood = mood
+        local amount = (fish.seasonal and K.K6.seasonal * quality or rate) * mult * bonus / 60
+        shed = shed + amount
+        byMood[mood] = byMood[mood] + amount
+        r.residentMinutes[mood] = r.residentMinutes[mood] + 1
+        if fish.seasonal then
+          byMood.seasonal = byMood.seasonal + amount
+          r.residentMinutes.seasonal = r.residentMinutes.seasonal + 1
+        end
+        if fish.fed > 0 then
+          fish.fed = fish.fed - 1
+          if fish.makeUp > 0 then fish.makeUp = fish.makeUp - 1 end
+        else
+          fish.hungry = fish.hungry + 1
+        end
+      end
+    end
+
+    -- Motes (K9, K37, K51, K59's gleaner). gdd: Glimmer as it is shed (K35 prices click in flight at x1). k: a
+    -- share of motes is clicked in flight (x1.5), the rest settle on the floor until a sweep or the gleaner takes
+    -- them; with no gatherer, a floor holding 4 played hours of production pauses shedding (nothing is lost).
+    if terms.motes == "k" then
+      local slots = 0
+      for _, level in ipairs(K.K25.slotsAtKeeper) do
+        if s.level >= level then slots = slots + 1 end
+      end
+      local gleaning = s.gleaner and slots >= (s.steward and 2 or 1)
+      local cap = K.K9.floorHours * shed * 60
+      if not gleaning and shed > 0 then
+        -- Only what fits under the cap settles: the minute that fills the floor sheds just the rest of the room.
+        local room, settling = cap - s.floor, shed * (1 - clickShare)
+        if settling > room then
+          local kept = room > 0 and shed * room / settling or 0
+          for mood, amount in pairs(byMood) do byMood[mood] = amount * kept / shed end
+          shed = kept
+          r.shedPausedMinutes = r.shedPausedMinutes + 1
+        end
+      end
+      local clicked = shed * clickShare
+      earn("tank", clicked * K.K37.mult)
+      s.floor = s.floor + shed - clicked
+      if not gleaning and shed > 0 and s.floor - cap > r.floorOverCap then r.floorOverCap = s.floor - cap end
+      if gleaning or (sweepEvery and t % sweepEvery == 0) then
+        earn("tank", s.floor)
+        s.floor = 0
+      end
+    else
+      earn("tank", shed)
+    end
+    if shed > 0 then
+      r.shed = r.shed + shed
+      for mood, amount in pairs(byMood) do r.production[mood] = r.production[mood] + amount end
+    end
+    r.floor = s.floor
+
+    -- Codex (K12, K35): K35's hourly rates for the pages to come, plus the starter page's one-offs (section 6.12's
+    -- one-species Elwynn page): a new species and page * with catch 1, page ** with the first Hefty or better.
+    -- gdd: at minutes 1 and 8. k: with catch 1 and with catch twoStarAt, the expected first Hefty or better.
+    earn("codex", band(h, K35.codexBelowHours, K35.codexGlimmer) / 60, band(h, K35.codexBelowHours, K35.codexXP) / 60)
+    local firstPage, twoStar
+    if terms.codex == "gdd" then
+      firstPage, twoStar = t == 1, t == GDD.twoStarTick and C >= GDD.twoStarMinC
+    else
+      firstPage, twoStar = prevPage < 1 and s.pageCatches >= 1, prevPage < twoStarAt and s.pageCatches >= twoStarAt
+    end
+    if firstPage then earn("codex", K12.speciesGlimmer + K12.starGlimmer.starter, K12.speciesXP + K12.starXP.starter) end
+    if twoStar then
+      r.twoStar = t
+      earn("codex", K12.twoStarMult * K12.starGlimmer.starter, K12.twoStarMult * K12.starXP.starter)
+    end
+    -- Orders (K29), visitors (K35), feeding and breeding XP. gdd orders: K29's week spread over K35's played hours.
+    if terms.orders == "gdd" and s.level >= K29.fromKeeper then
+      earn("orders", weekGlimmer / weekHours / 60, weekXP / weekHours / 60)
+    end
+    if s.level >= K35.visitorsFromKeeper then
+      earn("visitors", K35.visitorGlimmerPerHour / 60, VISITOR_XP_PER_HOUR / 60)
+    end
+    if terms.feedXP == "gdd" then
+      earn("feeding", 0, (s.steward and GDD.feedXPPerHourWithSteward or GDD.feedXPPerHour) / 60)
+    end
+    if terms.breedXP == "gdd" then
+      if h > GDD.breedFromHour and r.bought[firstUpgrade] then
+        earn("breeding", 0, GDD.breedXPPerSlotHour * (K.K23.withBandedCask + s.nursery) / 60)
+      end
+    elseif r.bought[firstUpgrade] then
+      -- Breeding (K18, K19, K28, section 6.5): each Nursery slot runs its own clutch. A pair (pickPair) spawns into
+      -- a free slot (20 XP), unless the aquarium and the Reserve are full ("no pairing": the display always is, as
+      -- the Keep rule fills a free slot with the next catch). After K18's 2 played hours, which count only while
+      -- neither parent sulks (K3), the clutch hatches one fry into the slot (15 XP) and the other roe of an average
+      -- clutch, (2 + 6) / 2 = 4, are restocked (+1 Glimmer, +1 XP each); the parents then rest. The fry grows up
+      -- after K19's 3 days of care (50 XP) and waits in its slot for Reserve room (leaveNursery).
+      for i = #s.nest + 1, K.K23.withBandedCask + s.nursery do s.nest[i] = { phase = "idle" } end
+      leaveNursery(t)
+      local room = release or r.reserveHeld < K.K24.free + K.K24.step * s.reserveBought
+      for _, nest in ipairs(s.nest) do
+        if nest.phase == "idle" and room then
+          local a, b = pickPair()
+          if a then
+            a.busy, b.busy = true, true
+            nest.phase, nest.left, nest.parents = "spawning", K.K18.hours * 60, { a, b }
+            r.breeding.spawns = r.breeding.spawns + 1
+            r.breeding.firstSpawn = r.breeding.firstSpawn or t
+            r.breeding.lastSpawn = t
+            earn("breeding", 0, K28.spawn)
+          end
+        elseif nest.phase == "spawning" and nest.parents[1].mood ~= "sulking" and nest.parents[2].mood ~= "sulking" then
+          nest.left = nest.left - 1
+          if nest.left == 0 then
+            for _, parent in ipairs(nest.parents) do
+              parent.busy, parent.restUntil = false, s.day + K.K18.parentRestDays
+            end
+            nest.phase, nest.days, nest.parents = "fry", 0, nil
+            r.breeding.hatches = r.breeding.hatches + 1
+            r.breeding.firstHatch = r.breeding.firstHatch or t
+            earn("breeding", 0, K28.hatch)
+            local roe = (K.K18.clutchMin + K.K18.clutchMax) / 2 - 1
+            earn("restock", roe * K11.restockGlimmer, roe * K28.restock)
+          end
+        end
+      end
+    end
+
+    if before then
+      local function perHour(source) return (r.income[source] - before[source]) * 60 end
+      r.rates[t] = { residents = residents, catches = perHour("catch") + perHour("restock"),
+        tank = perHour("tank"), other = perHour("codex") + perHour("orders") + perHour("visitors") }
+    end
+    levelUp(t)
+    buy(t)
+    if s.g < r.minGlimmer then r.minGlimmer = s.g end
+  end
+
+  -- The end of a session on server `day`: then the player logs out until the next session's server day.
+  local function endSession(t, day)
+    -- Orders (orders = "k"): K29 with the owner's cadence, claimed as a session ends. Each server day from Keeper 5
+    -- adds a daily to a bank of 3; the 3 weekly orders reset every 7 server days. Section 5 does not say how long
+    -- an order takes, so the player completes the banked dailies and weeklyPerSession weekly orders (default 1)
+    -- in each session: K29's week, 1,030 Glimmer, arrives over its first three sessions.
+    local week = floor((day - 1) / 7)
+    if week ~= s.week then s.week, s.weeklyLeft = week, K29.weekly.count end
+    if terms.orders == "k" and s.level >= K29.fromKeeper then
+      local dailies = min(K29.daily.bankDays, s.lastDaily and (day - s.lastDaily) or 1) * K29.daily.count
+      s.lastDaily = day
+      local weeklies = min(s.weeklyLeft, weeklyPerSession)
+      s.weeklyLeft = s.weeklyLeft - weeklies
+      r.orders.daily, r.orders.weekly = r.orders.daily + dailies, r.orders.weekly + weeklies
+      earn("orders", dailies * K29.daily.glimmer + weeklies * K29.weekly.glimmer,
+        dailies * K29.daily.xp + weeklies * K29.weekly.xp)
+    end
+    -- A day of care (K5) for each fry, fed that day by the player or the steward; K19's third grows it up, and it
+    -- then waits in its Nursery slot for Reserve room (section 6.5).
+    for _, nest in ipairs(s.nest) do
+      if nest.phase == "fry" and opts.feed ~= false then
+        nest.days = nest.days + 1
+        if nest.days >= K.K19.juvenileAfterDays + K.K19.adultAfterMoreDays then
+          nest.phase = "grown"
+          r.breeding.grown = r.breeding.grown + 1
+          r.breeding.firstGrown = r.breeding.firstGrown or t
+          earn("breeding", 0, K28.fryGrowsUp)
+        end
+      end
+    end
+    leaveNursery(t)
+    if terms.rested == "k" then
+      local away = 24 * playEvery - hoursPerDay
+      s.restedMin = min(K.K31.cap * 60, s.restedMin + away * 60 / K.K31.loggedOutHoursPerRested)
+    end
+    levelUp(t)
+    buy(t)
+    if s.g < r.minGlimmer then r.minGlimmer = s.g end
+  end
+
+  local t, day, stop = 0, 1, false
+  local function finished() return t >= maxTicks or (r.allSinks and s.level >= levelCap) end
+  while not stop do
+    s.day = day
+    for i = 1, dayTicks do
+      t = t + 1
+      tick(t)
+      if i == dayTicks then endSession(t, day) end
+      if finished() then stop = true break end
+    end
+    day = day + playEvery
+  end
+  r.ticks = t
+  return r
+end
+
+-- The report -------------------------------------------------------------------------------------------------------
+
+local function show(goal, value, asPrinted)
+  if value == nil then return "-" end
+  if goal.unit == "min" then return ("%d min"):format(value) end
+  return asPrinted and ("%." .. goal.decimals .. "f h"):format(value) or ("%.1f h"):format(value)
+end
+
+-- The targets a goal's value is held to at C. K69 where it sets a bound for the goal (and, for every sink, the
+-- owner's round-2 window as well); otherwise the GDD's own figure at its printed precision.
+local function targets(K, D, goal, C)
+  local K69, hours = K.K69, K.K35.hoursPerDay
+  local list = {}
+  local function add(label, ok) list[#list + 1] = { label = label, ok = ok } end
+  if goal.id == "firstUpgrade" and K69.firstUpgradeMaxMin[C] then
+    local cap = K69.firstUpgradeMaxMin[C]
+    add(("K69: at most %d min"):format(cap), function(v) return v <= cap end)
+  elseif goal.id == "steward" then
+    add(("K69: at most %d min"):format(K69.companionMaxMin), function(v) return v <= K69.companionMaxMin end)
+  elseif goal.id == "journeyman" then
+    local cap = K69.journeymanMaxDays * hours
+    add(("K69: at most %g h (%d days)"):format(cap, K69.journeymanMaxDays), function(v) return v <= cap end)
+  elseif goal.id == "allSinks" then
+    -- A month is 30 days, as K69 reads "2-3 months at 2 h a day" as 120-180 played h.
+    local function window(label, months)
+      local lo, hi = months[1] * 30 * hours, months[2] * 30 * hours
+      add(("%s: %g-%g h (%g-%g months)"):format(label, lo, hi, months[1], months[2]),
+        function(v) return v >= lo and v <= hi end)
+    end
+    window("K69", K69.allSinksMonths)
+    window("owner (governs)", D.sessionLength.allSinksMonths)
+  elseif goal.gdd[C] then
+    local published = goal.gdd[C]
+    add("GDD's figure: " .. show(goal, published, true), function(v) return P.agrees(v, published, goal.decimals) end)
+  end
+  return list
+end
+
+-- The section 6.4-style table for the given runs (each from P.run), then each figure against the GDD and its
+-- targets. Plain ASCII, one line per row, so a golden file diffs cleanly.
+function P.report(K, D, runs)
+  -- K69's real-time targets, and the days and months below, assume K35's planning player: a session of K35's
+  -- length every server day. A run on another schedule has no K69 target to be held to.
+  for _, r in ipairs(runs) do
+    assert(r.hoursPerDay == K.K35.hoursPerDay and r.playEvery == 1, ("C = %s: K69 assumes K35's schedule, %g h " ..
+      "every server day; this run played %g h every %d days"):format(r.C, K.K35.hoursPerDay, r.hoursPerDay, r.playEvery))
+  end
+  local out = {}
+  local function line(fmt, ...) out[#out + 1] = select("#", ...) > 0 and fmt:format(...) or fmt end
+  local first = runs[1]
+  local model = first.terms[P.TERMS[1]]
+  for _, name in ipairs(P.TERMS) do
+    if first.terms[name] ~= model then model = "mixed" end
+  end
+  local described = { k = "each rule on its K-row", gdd = "each rule on the section 6.4 tables' reading",
+    mixed = "some rules on their K-row, the rest on the section 6.4 reading" }
+  line("Azeroth Aquarium pacing: tools/pacing.lua over AzerothAquarium/Data/Constants.lua (every value provisional).")
+  line("Model %s: %s. %g h a day (K35; owner-forks.md#decided-session-length-2026-12-01).", model, described[model],
+    first.hoursPerDay)
+  line("C is catches per fishing hour. Times are played time; one day is one session.")
+  line("")
+  local header = ("%-30s"):format("Goal")
+  for _, r in ipairs(runs) do header = header .. ("%12s"):format("C = " .. r.C) end
+  line(header)
+  for _, goal in ipairs(P.GOALS) do
+    local row = ("%-30s"):format(goal.label)
+    for _, r in ipairs(runs) do row = row .. ("%12s"):format(show(goal, P.measure(goal, r))) end
+    line(row)
+  end
+  local days, months = {}, {}
+  for _, r in ipairs(runs) do
+    local h = r.allSinks and r.allSinks / 60
+    days[#days + 1] = h and ("%.1f"):format(h / r.hoursPerDay) or "-"
+    months[#months + 1] = h and ("%.2f"):format(h / r.hoursPerDay / 30) or "-"
+  end
+  line("Every one-time sink takes %s days of %g h, or %s months of 30 days.", table.concat(days, " / "),
+    first.hoursPerDay, table.concat(months, " / "))
+  line("")
+  line("Against the GDD: delta from its section 6.4 figure (gdd.md line); HIT or MISS against K69 where it sets a")
+  line("bound for the goal, else against the GDD's figure at its printed precision.")
+  line("%-28s %-4s %-9s %-14s %-17s %-42s %s", "Goal", "C", "model", "GDD (line)", "delta", "target", "verdict")
+  for _, goal in ipairs(P.GOALS) do
+    for _, r in ipairs(runs) do
+      local value, published = P.measure(goal, r), goal.gdd[r.C]
+      local gddText, delta = "-", "-"
+      if published then
+        gddText = ("%s (%d)"):format(show(goal, published, true), goal.lines and goal.lines[r.C] or goal.line)
+        if value then
+          local d = value - published
+          delta = goal.unit == "min" and ("%+d min"):format(d) or ("%+.2f h"):format(d)
+          delta = delta .. (" (%+.1f%%)"):format(100 * d / published)
+        end
+      end
+      local list = targets(K, D, goal, r.C)
+      if #list == 0 then list = { { label = "-" } } end
+      for i, target in ipairs(list) do
+        local verdict = "-"
+        if target.ok then verdict = value and (target.ok(value) and "HIT" or "MISS") or "MISS (not reached)" end
+        if i == 1 then
+          line("%-28s %-4d %-9s %-14s %-17s %-42s %s", goal.label, r.C, show(goal, value), gddText, delta,
+            target.label, verdict)
+        else
+          line("%-28s %-4s %-9s %-14s %-17s %-42s %s", "", "", "", "", "", target.label, verdict)
+        end
+      end
+    end
+  end
+  return table.concat(out, "\n") .. "\n"
+end
+
+-- From the section 6.4 model to model k, switching one term to its K-row at a time (P.TERMS order, which respects
+-- the terms' dependencies): step 1 is model gdd, the last is model k, and each step names the term it switched.
+function P.attribution(K, C, maxHours)
+  local terms = {}
+  for _, name in ipairs(P.TERMS) do terms[name] = "gdd" end
+  local steps = { { term = nil, run = P.run(K, { C = C, model = "gdd", maxHours = maxHours }) } }
+  for _, name in ipairs(P.TERMS) do
+    terms[name] = "k"
+    local now = {}
+    for _, n in ipairs(P.TERMS) do now[n] = terms[n] end
+    steps[#steps + 1] = { term = name, run = P.run(K, { C = C, model = "gdd", terms = now, maxHours = maxHours }) }
+  end
+  return steps
+end
+
+local function attributionReport(K, Cs)
+  local out = { "Each step switches one more term from the section 6.4 reading to its K-row (minutes, then hours)." }
+  local short = { firstUpgrade = "upgrade", keeper5 = "K5", steward = "steward", journeyman = "K10", keeper15 = "K15",
+    saltreach = "Salt", expert = "K20", artisan = "K30", tidalCourt = "Tidal", allSinks = "sinks", master = "K40",
+    levelCap = "K50" }
+  for _, C in ipairs(Cs) do
+    out[#out + 1] = ""
+    local head = ("C = %-12d"):format(C)
+    for _, goal in ipairs(P.GOALS) do head = head .. ("%8s"):format(short[goal.id]) end
+    out[#out + 1] = head
+    for _, step in ipairs(P.attribution(K, C)) do
+      local row = ("%-16s"):format(step.term and ("+ " .. step.term) or "6.4 model")
+      for _, goal in ipairs(P.GOALS) do
+        local v = P.measure(goal, step.run)
+        row = row .. ("%8s"):format(v == nil and "-" or goal.unit == "min" and ("%d"):format(v) or ("%.1f"):format(v))
+      end
+      out[#out + 1] = row
+    end
+  end
+  return table.concat(out, "\n") .. "\n"
+end
+
+-- The command line (only when run as a script: under dofile, arg[0] names the caller).
+local function main(args)
+  local K, D = P.constants()
+  local Cs, model, attribute = { 30, 40, 80, 120 }, "k", false
+  for _, a in ipairs(args) do
+    if a == "--golden" then Cs = { 40, 80, 120 }
+    elseif a == "--gdd" then model = "gdd"
+    elseif a == "--attribution" then attribute = true
+    else error("usage: tools/pacing.lua [--golden] [--gdd] [--attribution]") end
+  end
+  if attribute then
+    io.write(attributionReport(K, Cs))
+    return
+  end
+  local runs = {}
+  for i, C in ipairs(Cs) do runs[i] = P.run(K, { C = C, model = model }) end
+  io.write(P.report(K, D, runs))
+end
+
+local script = arg and type(arg[0]) == "string" and arg[0]
+if script and (script:match("^tools[/\\]pacing%.lua$") or script:match("[/\\]tools[/\\]pacing%.lua$")) then main(arg) end
+
+return P
