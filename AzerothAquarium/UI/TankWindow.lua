@@ -98,7 +98,8 @@ function TankWindow:SetModelCap(n)
 end
 
 -- Release the old look's models and pick the renderer for the current mode (nil for "2d"). Each 3D
--- back end is made once and keeps its pooled widgets across switches.
+-- back end is made once and keeps its pooled widgets across switches. The scene back end's
+-- full-size ModelScene is shown only while scene is the look (verifier renderer-1).
 function TankWindow:ApplyRenderMode()
   if not self.frame then return end
   local mode = self:GetRenderMode()
@@ -110,6 +111,9 @@ function TankWindow:ApplyRenderMode()
       self.renderers[mode] = ns.Renderer3D.new(self.layer, { mode = mode, cap = self:GetModelCap() })
     end
     self.renderer = self.renderers[mode]
+  end
+  for _, r in pairs(self.renderers or {}) do
+    if r.scene then r.scene:SetShown(r == self.renderer) end
   end
   self.modeButton:SetText(MODE_LABEL[mode])
 end

@@ -70,8 +70,9 @@ local function boot(charDB)
   local made = {}
   local create = env.CreateFrame
   env.CreateFrame = function(ftype, name, parent, ...)
-    made[#made + 1] = { ftype = ftype, parent = parent }
-    return create(ftype, name, parent, ...)
+    local frame = create(ftype, name, parent, ...)
+    made[#made + 1] = { ftype = ftype, parent = parent, frame = frame }
+    return frame
   end
   local ns = W.boot(env, { AzerothAquariumCharDB = charDB, AzerothAquariumDB = { schema = 1, capture = { enabled = true,
     catches = { catch(1), catch(2, 0), catch(3, 2) }, events = {}, meta = {}, apiPresence = {} } } })
@@ -95,8 +96,16 @@ local function boot(charDB)
     end
     return n
   end
+  -- The ModelScenes the client handed out for the water layer.
+  local function scenes()
+    local out = {}
+    for _, f in ipairs(made) do
+      if f.ftype == "ModelScene" and f.parent == win.layer then out[#out + 1] = f.frame end
+    end
+    return out
+  end
   return { env = env, ctl = ctl, ns = ns, win = win, modelWidgets = modelWidgets, step = step,
-    liveSprites = liveSprites }
+    liveSprites = liveSprites, scenes = scenes }
 end
 
 T.describe("Tank window render modes", function()
@@ -137,6 +146,33 @@ T.describe("Tank window render modes", function()
     T.eq(scene:Stats().active, 0, "models released")
     c.step(1)
     T.eq(c.liveSprites(), 3)
+  end)
+
+  -- Verifier renderer-1: after 2d -> scene -> models -> 2d the full-size ModelScene stayed shown over
+  -- the water, because a switch only released its actors.
+  T.it("shows the scene's ModelScene only while scene is the look (verifier renderer-1)", function()
+    local c = boot()
+    local click = c.win.modeButton:GetScript("OnClick")
+    click(c.win.modeButton) -- 2D -> scene
+    c.step(2)
+    local made = c.scenes()
+    T.eq(#made, 1, "one ModelScene")
+    local scene = made[1]
+    T.eq(scene:IsShown(), true, "shown in scene")
+    click(c.win.modeButton) -- scene -> models
+    c.step(2)
+    T.eq(scene:IsShown(), false, "hidden in models")
+    click(c.win.modeButton) -- models -> 2D
+    c.step(2)
+    T.eq(c.win:GetRenderMode(), "2d")
+    T.eq(scene:IsShown(), false, "hidden in 2D")
+    T.eq(c.win:SetRenderMode("scene"), true)
+    c.step(1)
+    T.eq(scene:IsShown(), true, "shown again in scene")
+    T.eq(c.win:SetRenderMode("2d"), true)
+    T.eq(scene:IsShown(), false, "hidden after a direct switch to 2D")
+    T.eq(#c.scenes(), 1, "the same ModelScene throughout")
+    T.eq(#c.ctl.errors, 0)
   end)
 
   T.it("refuses an unknown mode and keeps the current one", function()
