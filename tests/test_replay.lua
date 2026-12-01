@@ -172,6 +172,29 @@ T.describe("The synthetic fixtures", function()
     local current = Replay.lines(Replay.run(Replay.load(fixturePath("pool"))), "pool")
     T.falsy(hasLine(current, "carry no Catch window"), "verdicts that name their window need no note")
   end)
+
+  -- Neither tool reads the account schema (Core/SavedData.lua): the same capture replays and reports alike whether it
+  -- says schema 1 (as the owner's crafting capture does), 2 or 3. The fixtures all say 3 since account schema 3, so
+  -- this keeps the older numbers covered.
+  T.it("replays and reports a capture the same whether it says account schema 1, 2 or 3", function()
+    local Report = assert(loadfile("tools/capture-report.lua"))()
+    local function replayed(result)
+      local out = { statusOf(result) }
+      for _, w in ipairs(result.windows) do out[#out + 1] = w.id .. " replayed " .. table.concat(w.replayed, ", ") end
+      return table.concat(out, "\n")
+    end
+    local base = Replay.load(fixturePath("mob-money-only"))
+    T.eq(base.schema, 3, "the fixture as this build records it")
+    local want, wantReport = replayed(Replay.run(base)), Report.lines(base)
+    for _, schema in ipairs({ 1, 2 }) do
+      local db = Replay.load(fixturePath("mob-money-only"))
+      db.schema = schema
+      T.eq(replayed(Replay.run(db)), want, "replayed at schema " .. schema)
+      local report = Report.lines(db)
+      T.eq(report[1], (wantReport[1]:gsub("^schema 3,", "schema " .. schema .. ",")), "the report's first line")
+      T.eq(table.concat(report, "\n", 2), table.concat(wantReport, "\n", 2), "the rest of the report at schema " .. schema)
+    end
+  end)
 end)
 
 -- Three deliberate Catch mutations, each injected into every fresh Catch the replay boots (opts.prepare), and the

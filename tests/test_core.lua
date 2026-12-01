@@ -113,11 +113,12 @@ T.describe("SavedData account schema 2 (capture.windows and capture.errors)", fu
   local env2 = W2.new()
   local ns2 = W2.loadAddon(env2)
   local SD2 = ns2.SavedData
-  T.it("migrates a schema-1 account: keeps its capture and adds the two evidence buffers", function()
+  -- The owner's only client capture is schema 1, so its path to the current schema runs every migration since.
+  T.it("migrates a schema-1 account through schemas 2 and 3: keeps its capture and adds the two evidence buffers", function()
     local raw = { schema = 1, capture = { enabled = true, meta = { x = 1 }, apiPresence = {}, events = { { e = "E" } }, catches = { { itemID = 1 } }, sessions = 3 } }
     local db, rep = SD2.Load(raw, SD2.AccountDefaults, SD2.ACCOUNT_SCHEMA, SD2.accountMigrations)
-    T.eq(db.schema, 2)
-    T.deepEq(rep.applied, { 2 })
+    T.eq(db.schema, 3)
+    T.deepEq(rep.applied, { 2, 3 })
     T.eq(type(db.capture.windows), "table")
     T.eq(type(db.capture.errors), "table")
     T.eq(db.capture.sessions, 3, "existing capture data kept")
@@ -127,5 +128,125 @@ T.describe("SavedData account schema 2 (capture.windows and capture.errors)", fu
     local raw = { schema = 2, capture = {} }
     local _, rep = SD2.Load(raw, SD2.AccountDefaults, 1, SD2.accountMigrations)
     T.truthy(rep.future)
+  end)
+end)
+
+-- Account schema 3: the fields Capture/Probe.lua added when it began filing each Catch verdict under the record whose
+-- read listed its unit (verdicts: how = "window", catchWindow, catchAt, catchUnitAt; merged slots: srcIds, srcTags),
+-- inside capture.windows and the general ring. AGENTS.md: every schema change ships a migration and a test.
+T.describe("SavedData account schema 3 (the probe's verdict and slot fields)", function()
+  local W3 = dofile("tests/stubs/wow_env.lua")
+  local env3 = W3.new()
+  local ns3 = W3.loadAddon(env3)
+  local SD3 = ns3.SavedData
+  local copy = ns3.Util.deepCopy
+
+  -- A save from the build before window ids (account schema 2), SYNTHETIC: every ID is 99xxxx. Its verdicts were filed
+  -- by inference (how = "fifo" and "item" in the records, "none" in the general ring) and carry no catchWindow, catchAt
+  -- or catchUnitAt; its slot that merges two loot sources has srcKinds but no srcIds or srcTags. Every default capture
+  -- key is present, so the defaults merge adds nothing and the capture must come out exactly as it went in.
+  local function schema2Save()
+    local slot = { slotType = 1, link = "|cnIQ1:|Hitem:990001::::::::39:1490:::::::::|h[Test Smallfish]|h|r",
+      itemID = 990001, texture = 991001, name = "Test Smallfish", qty = 2, quality = 1, locked = false, isQuest = false,
+      srcKind = "GameObject", srcId = 990901, srcTag = "4E2A3B", nSources = 2, srcKinds = { "GameObject", "GameObject" } }
+    local function read(t) return { t = t, e = "LOOT_READY", autoLoot = true, isFishing = true, n = 1, slots = { copy(slot) },
+      channelSpell = 990100, channelAge = 7.3 } end
+    return { schema = 2, capture = {
+      enabled = true, sessions = 4, meta = { build = { toc = 16001 } }, apiPresence = { IsFishingLoot = "function" },
+      catches = { { itemID = 990001, qty = 2, t = 1000.5 } },
+      events = { read(1000.5), { t = 1030.2, e = "CATCH_CONFIRMED", confirmed = true, itemID = 990003, qty = 1, kind = "fish",
+        how = "none" } },
+      errors = { { where = "bus:CATCH_CONFIRMED", msg = "boom", n = 2, first = 1795000010, last = 1795000020, t = 1010.5 } },
+      windows = {
+        { id = "4.1", t0 = 1000.5, at = 1795000000, map = 990701, closes = 1, ended = "tail",
+          cast = { spell = 990100, name = "Fishing", t = 993.2, start = { spell = 990100, name = "Fishing", t = 993.2 } },
+          ev = { read(1000.5), { t = 1000.64, e = "LOOT_CLOSED" } },
+          receipts = { { t = 1000.68, itemID = 990001, count = 2 } },
+          verdicts = { { t = 1000.7, confirmed = true, itemID = 990001, qty = 2, kind = "fish", how = "fifo", window = "4.1" } } },
+        { id = "4.2", t0 = 1012, at = 1795000012, map = 990701, closes = 1, ended = "next",
+          ev = { { t = 1012, e = "LOOT_READY", autoLoot = false, isFishing = true, n = 1, slots = {
+            { slotType = 1, itemID = 990002, qty = 1, srcKind = "GameObject", srcId = 990950, srcTag = "000B01", nSources = 1 } } } },
+          receipts = {},
+          verdicts = { { t = 1015.1, confirmed = false, itemID = 990002, qty = 1, kind = "junk", reason = "leftInWindow",
+            how = "item", window = "4.2" } } },
+      },
+    } }
+  end
+
+  T.it("is the current account schema, with a migration to it, and a first run creates it", function()
+    T.eq(SD3.ACCOUNT_SCHEMA, 3)
+    T.eq(type(SD3.accountMigrations[3]), "function", "a migration to 3")
+    local db, rep = SD3.Load(nil, SD3.AccountDefaults, SD3.ACCOUNT_SCHEMA, SD3.accountMigrations)
+    T.truthy(rep.created)
+    T.eq(db.schema, 3)
+    local env = W3.new()
+    W3.boot(env)
+    T.eq(env.AzerothAquariumDB.schema, 3, "what a first login saves")
+  end)
+
+  T.it("migrates a schema-2 save whose verdicts carry no Catch window: every capture record stays as it was", function()
+    local raw = schema2Save()
+    local before = copy(raw.capture)
+    local db, rep = SD3.Load(raw, SD3.AccountDefaults, SD3.ACCOUNT_SCHEMA, SD3.accountMigrations)
+    T.eq(rep.from, 2)
+    T.deepEq(rep.applied, { 3 })
+    T.falsy(rep.future)
+    T.eq(db, raw, "migrated in place")
+    T.eq(db.schema, 3)
+    T.deepEq(db.capture, before, "the capture after the migration")
+    T.eq(db.capture.windows[1].verdicts[1].catchWindow, nil, "no Catch window is made up for an inferred verdict")
+  end)
+
+  T.it("the addon boots a schema-2 save: it saves schema 3, keeps the window records and goes on recording", function()
+    local raw = schema2Save()
+    local before = copy(raw.capture)
+    local env, ctl = W3.new()
+    local ns = W3.boot(env, { AzerothAquariumDB = raw })
+    T.falsy(ns.readOnly)
+    T.deepEq(ns.dbReport.applied, { 3 })
+    T.eq(env.AzerothAquariumDB.schema, 3)
+    local cap = env.AzerothAquariumDB.capture
+    T.deepEq(cap.windows, before.windows, "the window records")
+    T.deepEq(cap.catches, before.catches, "the catch records")
+    T.deepEq(cap.errors, before.errors, "the errors")
+    T.eq(cap.sessions, 5, "this login counts as session 5")
+    T.eq(#ctl.errors, 0)
+  end)
+
+  T.it("loads a schema-3 save, new fields and all, as it is: no migration and not read-only", function()
+    local raw = schema2Save()
+    raw.schema = 3
+    local v = raw.capture.windows[1].verdicts[1]
+    v.how, v.catchWindow, v.catchAt, v.catchUnitAt = "window", 1, 1000.5, 1000.5
+    local s = raw.capture.windows[1].ev[1].slots[1]
+    s.srcIds, s.srcTags = { 990901, 990902 }, { "4E2A3B", "FEED01" }
+    local before = copy(raw.capture)
+    local db, rep = SD3.Load(raw, SD3.AccountDefaults, SD3.ACCOUNT_SCHEMA, SD3.accountMigrations)
+    T.falsy(rep.future)
+    T.deepEq(rep.applied, {})
+    T.eq(db.schema, 3)
+    T.deepEq(db.capture, before)
+  end)
+
+  -- The GDD's R1 persistent tank is account schema 4, so a schema-4 save is the first one this build cannot read.
+  T.it("returns a schema-4 save untouched and flags it, and the addon then runs read-only", function()
+    local function schema4Save()
+      return { schema = 4, capture = { enabled = true, sessions = 9, windows = { { id = "9.1", verdicts = {
+        { confirmed = true, itemID = 990001, qty = 1, how = "window", window = "9.1", catchWindow = 1, catchAt = 1000.5,
+          catchUnitAt = 1000.5 } } } } }, tank = { residents = { { itemID = 990001 } } } }
+    end
+    local raw = schema4Save()
+    local db, rep = SD3.Load(raw, SD3.AccountDefaults, SD3.ACCOUNT_SCHEMA, SD3.accountMigrations)
+    T.truthy(rep.future)
+    T.eq(db, raw)
+    T.deepEq(raw, schema4Save(), "nothing written into future data")
+    T.eq(raw.capture.errors, nil, "no defaults merged into future data")
+    local env, ctl = W3.new()
+    local saved = schema4Save()
+    local ns = W3.boot(env, { AzerothAquariumDB = saved })
+    T.truthy(ns.readOnly)
+    T.eq(env.AzerothAquariumDB, saved)
+    T.deepEq(saved, schema4Save(), "a login records nothing into it")
+    T.eq(#ctl.errors, 0)
   end)
 end)

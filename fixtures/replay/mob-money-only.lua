@@ -174,5 +174,5 @@ AzerothAquariumDB = {
 },
 },
 },
-["schema"] = 2,
+["schema"] = 3,
 }
