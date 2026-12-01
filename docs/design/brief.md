@@ -97,3 +97,18 @@ should look blizzlike and fit in with the aesthetics of the game".
 What this decides: every frame, button, font, colour, icon, toast and sound follows Blizzard's own UI
 (Forever's FrameXML templates, atlases and SOUNDKITs first). The exemplars are Peg'gul (inside the
 FlightMinigames addon) and Curator. The binding style guide is `docs/design/ui-style.md`.
+
+<a id="decided-lean-progression-2026-12-01"></a>
+## Decided: robust and exciting, never bloated or mobile-gamey (2026-12-01)
+
+The owner, verbatim: "I dont want anythingto be bloated or feel mobile game-y but I want progression to feel
+robust and exciting".
+
+What this decides, as a design constraint over every system:
+- Few, deep systems over many shallow ones. Fold any overlap together.
+- No mobile-game patterns: daily login rewards or streak pressure; energy, timers or cooldowns gating play;
+  pop-up offers or notification spam; extra currencies; long unskippable reveals; inflated numbers.
+- Excitement comes from play itself (catches, Legends, new chambers, level-ups after a fishing trip),
+  surfaced in a WoW-like way (one trip summary, Blizzlike toasts), never from engagement-bait.
+
+A consolidation pass applies this to `gdd.md`, `keepers-path.md` and `depths-and-shores.md`.
