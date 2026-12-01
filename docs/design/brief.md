@@ -74,3 +74,26 @@ together with the specific fork anchors they implement.
 The owner allowed `/aquarium bench` to take 2 screenshots (the tint panel and the 30-model stage), and
 allowed Claude to view only those two files from `_forever_/Screenshots`. They capture the whole screen,
 chat included, so no other screenshot is opened, and these are never committed.
+
+<a id="decided-level-progression-2026-12-01"></a>
+## Decided: a Curator-style level-up progression (2026-12-01)
+
+The owner, verbatim: "other things to consider: a level-up kind of progression system (for talent points,
+tank expansion, nice goals to meet with xp and currency to promote growth with gameplay -- i liked this
+part of what curator was doing so there is always something exciting to be progressing toward with in-game
+actions both directly related to and adjacent to fishing)".
+
+What this decides: Keeper levels driven by XP from fishing AND from in-game actions adjacent to it.
+Levels grant talent points, tank expansions, and goals with XP and currency rewards, so there is always
+a next exciting step. The detailed design is `docs/design/keepers-path.md`, which amends GDD §6.6.
+
+<a id="decided-blizzlike-ui-2026-12-01"></a>
+## Decided: everything looks Blizzlike (2026-12-01)
+
+The owner, verbatim: "making sure all of the UI elements are blizzlike and not clashing with the
+aesthetics of the game -- peg'gul and curator also did an extremely good job with this: ALL design elements
+should look blizzlike and fit in with the aesthetics of the game".
+
+What this decides: every frame, button, font, colour, icon, toast and sound follows Blizzard's own UI
+(Forever's FrameXML templates, atlases and SOUNDKITs first). The exemplars are Peg'gul (inside the
+FlightMinigames addon) and Curator. The binding style guide is `docs/design/ui-style.md`.
