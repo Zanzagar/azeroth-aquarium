@@ -58,3 +58,19 @@ process of uploading there with each new version release". So:
 2. **Later:** a readiness review against the gates in `docs/release.md` asserts when the first
    CurseForge release is due. Only then do we create the CurseForge project and add its ID and API key.
 3. **From then on:** every version release also uploads to CurseForge.
+
+<a id="decided-gdd-plan-2026-12-01"></a>
+## Decided: the GDD is the build plan (2026-12-01)
+
+The owner approved `docs/design/gdd.md` as the build plan: "Approve the plan". That covers the Living
+Tank core loop (Glimmer, 5 chambers, Keeper ranks, Tidemarks, a zone Codex with Legends and Lunkers,
+two-parent genetics, the Keep rule) and the milestone ladder, from R1 "Living Barrel" to v1.0 at R7.
+Numbers and minor details stay tunable through later forks. Feature commits for a rung may point here,
+together with the specific fork anchors they implement.
+
+<a id="decided-bench-screenshots-2026-12-01"></a>
+## Decided: the bench may take two screenshots (2026-12-01)
+
+The owner allowed `/aquarium bench` to take 2 screenshots (the tint panel and the 30-model stage), and
+allowed Claude to view only those two files from `_forever_/Screenshots`. They capture the whole screen,
+chat included, so no other screenshot is opened, and these are never committed.
