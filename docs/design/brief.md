@@ -112,3 +112,17 @@ What this decides, as a design constraint over every system:
   surfaced in a WoW-like way (one trip summary, Blizzlike toasts), never from engagement-bait.
 
 A consolidation pass applies this to `gdd.md`, `keepers-path.md` and `depths-and-shores.md`.
+
+<a id="decided-lean-ups-2026-12-01"></a>
+## Decided: the first lean-ups (2026-12-01)
+
+The owner selected these three and added "go with all your recommendations here" (all three were the
+recommended ones):
+1. **Tidemarks fold into Feats.** One WoW-style achievement list with titles; no separate deed track.
+2. **Pick-1-of-3 reward choices only at milestone levels** (for example every 5-10 levels), not every
+   level-up.
+3. **Pity meters only on hover.** Bad-luck protection still works, but shows in tooltips, not as on-screen
+   meters.
+
+Orders stay as decided (`owner-forks.md#decided-orders-cadence-2026-12-01`: weekly, plus one daily that banks
+3 days and never creates a streak). The owner did not select trimming them.
