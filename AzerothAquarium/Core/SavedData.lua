@@ -52,14 +52,15 @@ end
 
 -- Account schema 3 (2026-12-01): new fields inside the capture's records, added when the probe began
 -- filing each Catch verdict under the record whose read listed its unit. A verdict may carry
--- how = "window" with catchWindow (Catch's number for its window), catchAt (the GetTime of the read
--- that opened that window) and catchUnitAt (the GetTime of the read that listed the unit), in
--- capture.windows, or in the general ring (capture.events) when no record holds that read. A slot that
--- merges several loot sources may carry srcIds and srcTags beside srcKinds, in both places. Purely
--- additive, and nothing converts: a schema-2 verdict was filed by inference and a schema-2 slot kept
--- only its sources' kinds, so Catch's window, the reads and the other sources' IDs were never recorded
--- and cannot be derived; tools/replay.lua and tools/capture-report.lua read both forms. A schema-2
--- build now opens this data read-only instead of recording old-form verdicts beside the new ones.
+-- catchWindow (Catch's number for its window), catchAt (the GetTime of the read that opened that
+-- window) and catchUnitAt (the GetTime of the read that listed the unit). One filed in its record, in
+-- capture.windows, also has the new how = "window"; one that no record holds goes into the general
+-- ring (capture.events) with how = "none". A slot that merges several loot sources may carry srcIds
+-- and srcTags beside srcKinds, in a record's events and in the ring. Purely additive, and nothing
+-- converts: a schema-2 verdict was filed by inference and a schema-2 slot kept only its sources'
+-- kinds, so Catch's window, the reads and the other sources' IDs were never recorded and cannot be
+-- derived; tools/replay.lua and tools/capture-report.lua read both forms. A schema-2 build now opens
+-- this data read-only instead of recording old-form verdicts beside the new ones.
 -- (The GDD's R1 persistent tank therefore becomes account schema 4.)
 SavedData.accountMigrations[3] = function() end
 

@@ -132,8 +132,9 @@ T.describe("SavedData account schema 2 (capture.windows and capture.errors)", fu
 end)
 
 -- Account schema 3: the fields Capture/Probe.lua added when it began filing each Catch verdict under the record whose
--- read listed its unit (verdicts: how = "window", catchWindow, catchAt, catchUnitAt; merged slots: srcIds, srcTags),
--- inside capture.windows and the general ring. AGENTS.md: every schema change ships a migration and a test.
+-- read listed its unit. Verdicts gain catchWindow, catchAt and catchUnitAt, and how = "window" for one filed in its
+-- record (capture.windows); one no record holds goes into the general ring with how = "none". Merged slots gain srcIds
+-- and srcTags, in both. AGENTS.md: every schema change ships a migration and a test.
 T.describe("SavedData account schema 3 (the probe's verdict and slot fields)", function()
   local W3 = dofile("tests/stubs/wow_env.lua")
   local env3 = W3.new()
