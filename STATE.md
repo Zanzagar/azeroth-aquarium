@@ -2,15 +2,16 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
-- **Phase (2026-12-01, afternoon):** design decided; the 5 tracks are INTEGRATED on `main` (a1b2d45), 450 tests,
-  deployed to the client.
-  - Integrated modules: Sim/Rolls, Sim/Genetics, Core/Wire, Adapters/Comm (silent: sends nothing until R3),
-    Data/Catalog (166 items from DB2 71139), Sim/Classify, Adapters/Catch, Data/Visuals, UI/Renderer3D.
-  - Confirmed fishing catches now fill the tank through Catch, Classify and Tank. Only fish swim; other
-    kinds go to in-memory `finds`. `/aquarium render 2d|scene|models` switches the look. Character schema is 2.
-  - Open before R3: Comm message ids reuse after 46 h 39 m uptime (persist the counter). Catch edge cases
-    wait on a fishing capture (integration report: `~/.cache/azeroth-aquarium-scratch/integrate-20261201/`).
-  - Next build rung: R1 "Living Barrel" (GDD section 14).
+- **Phase (2026-12-01, evening):** the 5 tracks plus run 2 are on `main` (93e9624, 578 tests). The hardened probe is
+  DEPLOYED, so the owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
+  - New since the afternoon: capture.windows and capture.errors, Catch verdicts, 2 bench screenshots,
+    `/aquarium selftest`, `Data/Constants.lua` (K1-K70), `tools/pacing.lua`, account schema 2.
+  - Running: the replay harness (`wf_5f322c1a-3fa`, worktree `~/projects/azeroth-aquarium-wt/replay`) and a
+    Codex review of the run-2 merge. Also the design runs: Depths & Shores, Feats, the desktop companion,
+    idle progression. The consolidation pass comes after them.
+  - Open before R3: Comm message ids reuse after 46 h 39 m uptime. Catch edge cases wait on a fishing
+    capture.
+  - Next build rung: R1 "Living Barrel" (GDD section 14) after the capture replay passes. R1's schema is account 3.
 - **Repository:** PUBLIC at github.com/Zanzagar/azeroth-aquarium (MIT), fresh history since 2026-12-01. The
   private `azeroth-aquarium-archive` holds the earlier history. Commit as the GitHub no-reply address.
 - **Design:** `docs/design/gdd.md`, spine Living Tank (Glimmer, 5 chambers, Keeper ranks, Tidemarks, Codex with
