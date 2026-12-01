@@ -6,7 +6,7 @@ local Util = ns.Util
 local SavedData = {}
 ns.SavedData = SavedData
 
-SavedData.ACCOUNT_SCHEMA = 1
+SavedData.ACCOUNT_SCHEMA = 2
 SavedData.CHAR_SCHEMA = 2
 
 function SavedData.AccountDefaults()
@@ -18,6 +18,8 @@ function SavedData.AccountDefaults()
       apiPresence = {},
       events = {},      -- capped ring of recent raw event records
       catches = {},     -- capped list of structured fishing-catch records
+      windows = {},     -- capped per-loot-window traces (Capture/Probe.lua, account schema 2)
+      errors = {},      -- our own Lua errors, deduplicated (Capture/Probe.lua, account schema 2)
       sessions = 0,
     },
   }
@@ -36,6 +38,16 @@ SavedData.charMigrations = {}
 -- defaults. Schema-1 data holds neither key, so there is nothing to convert; the bump makes a
 -- schema-1 build open such data read-only instead of rewriting it.
 SavedData.charMigrations[2] = function() end
+
+-- Account schema 2 (2026-12-01): capture.windows (per-loot-window traces) and capture.errors (our own
+-- Lua errors), both added by the hardened probe. Purely additive: the defaults merge creates them; the
+-- migration makes sure a damaged value is a table. A schema-1 build now opens this data read-only.
+-- (The GDD's own "schema 2" for R1's persistent tank therefore becomes account schema 3.)
+SavedData.accountMigrations[2] = function(db)
+  db.capture = type(db.capture) == "table" and db.capture or {}
+  if type(db.capture.windows) ~= "table" then db.capture.windows = {} end
+  if type(db.capture.errors) ~= "table" then db.capture.errors = {} end
+end
 
 -- Load(raw, defaultsFn, currentSchema, migrations) -> db, report
 -- report = { created=bool, from=number|nil, to=number, applied={...}, future=bool }
