@@ -37,6 +37,145 @@ T.describe("Bench", function()
   end)
 end)
 
+-- The owner allowed exactly 2 screenshots per bench run (docs/design/brief.md#decided-bench-screenshots-2026-12-01).
+-- Screenshot() is in the client dump; this stub counts the calls and notes the stage on show at each.
+local function benchWithCamera(loads)
+  local env, ctl, ns = boot()
+  if loads then ctl.displayToFile[ns.BENCH_DISPLAY_ID] = 991245 end -- synthetic: the bench body loads
+  local shots = {}
+  ctl.api("Screenshot", function() shots[#shots + 1] = { stage = ns.Bench.status:GetText(), at = ctl.clock } end)
+  return env, ctl, ns, shots
+end
+
+local function runBench(ns, ctl, onTick)
+  local done
+  ns.Bench:Run(ns.capture, function(r) done = r end)
+  local frame = ns.Bench.frame
+  for _ = 1, (#ns.Bench.STAGES * ns.Bench.STAGE_SECONDS + 2) * 10 do
+    local onUpdate = frame:GetScript("OnUpdate")
+    if not onUpdate then break end
+    ctl.advance(0.1)
+    onUpdate(frame, 0.1)
+    if onTick then onTick() end
+  end
+  return done
+end
+
+T.describe("Bench screenshots", function()
+  T.it("takes exactly 2: at the 30-actor ModelScene and at the tint panel, once their models load", function()
+    local env, ctl, ns, shots = benchWithCamera(true)
+    local savedAtFirstShot
+    T.truthy(runBench(ns, ctl, function()
+      local bench = env.AzerothAquariumDB.capture.meta.bench
+      if #shots == 1 and savedAtFirstShot == nil then savedAtFirstShot = bench and #bench.screens or 0 end
+    end), "finished")
+    T.eq(savedAtFirstShot, 1, "saved when taken, so a reload mid-bench still names the file")
+    T.eq(#shots, 2)
+    T.truthy(shots[1].stage:find("30 actors in one ModelScene", 1, true), shots[1].stage)
+    T.truthy(shots[2].stage:find("TINT CHECK", 1, true), shots[2].stage)
+    local screens = env.AzerothAquariumDB.capture.meta.bench.screens
+    T.eq(#screens, 2)
+    T.eq(screens[1].stage, "scene30")
+    T.eq(screens[1].loaded, 30)
+    T.eq(screens[2].stage, "tint")
+    T.eq(screens[2].loaded, 6)
+    T.truthy(screens[1].waited < 0.5, "taken as soon as the models loaded: " .. screens[1].waited)
+    T.eq(screens[1].at, ctl.serverTime, "GetServerTime")
+    T.truthy(tostring(screens[1].date):find("^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d$"), tostring(screens[1].date))
+    T.eq(#ctl.errors, 0)
+  end)
+
+  T.it("waits 3 s at most for models that never report loaded", function()
+    local env, ctl, ns, shots = benchWithCamera(false)
+    runBench(ns, ctl)
+    T.eq(#shots, 2)
+    local screens = env.AzerothAquariumDB.capture.meta.bench.screens
+    T.eq(screens[1].loaded, 0)
+    T.near(screens[1].waited, 3, 0.11)
+    T.near(screens[2].waited, 3, 0.11)
+  end)
+
+  T.it("records SCREENSHOT_SUCCEEDED and SCREENSHOT_FAILED for its shots, even after the run ended", function()
+    local env, ctl, ns, shots = benchWithCamera(true)
+    local fired = 0
+    runBench(ns, ctl, function()
+      if #shots == 1 and fired == 0 then
+        fired = 1
+        ctl.fire("SCREENSHOT_SUCCEEDED")
+      end
+    end)
+    ctl.fire("SCREENSHOT_FAILED") -- the tint shot's answer comes after the bench closed
+    local screens = env.AzerothAquariumDB.capture.meta.bench.screens
+    T.eq(screens[1].result, "SCREENSHOT_SUCCEEDED")
+    T.eq(screens[2].result, "SCREENSHOT_FAILED")
+    ctl.fire("SCREENSHOT_SUCCEEDED") -- the player's own screenshot later: not ours
+    T.eq(env.AzerothAquariumDB.capture.meta.bench.screens[2].result, "SCREENSHOT_FAILED")
+  end)
+
+  T.it("never takes a third, even if another stage asks for one; the next run takes its own 2", function()
+    local _, ctl, ns, shots = benchWithCamera(true)
+    ns.Bench.STAGES[#ns.Bench.STAGES + 1] = { kind = "tint", n = 6, label = "another tint panel", shot = "again" }
+    runBench(ns, ctl)
+    T.eq(#shots, 2)
+    runBench(ns, ctl)
+    T.eq(#shots, 4)
+  end)
+
+  T.it("records an error in its frame update, stops, and still raises it", function()
+    local env, _, ns = benchWithCamera(true)
+    ns.Bench.Animate = function() error("bench boom") end
+    ns.Bench:Run(ns.capture)
+    local frame = ns.Bench.frame
+    T.falsy(pcall(frame:GetScript("OnUpdate"), frame, 0.1), "raised")
+    T.eq(frame:GetScript("OnUpdate"), nil, "stopped")
+    T.eq(ns.Bench.running, false)
+    local e = env.AzerothAquariumDB.capture.errors[1]
+    T.eq(e.where, "Bench:OnUpdate")
+    T.truthy(e.msg:find("bench boom", 1, true))
+  end)
+end)
+
+T.describe("Client checklist", function()
+  local function printedSince(ctl, from)
+    local out = {}
+    for i = from + 1, #ctl.printed do out[#out + 1] = ctl.printed[i] end
+    return table.concat(out, "\n")
+  end
+
+  T.it("/aquarium checklist prints the next session in order and points to docs/client-checklist.md", function()
+    local _, ctl = boot()
+    local from = #ctl.printed
+    ctl.slash("checklist")
+    local text = printedSince(ctl, from)
+    T.truthy(text:find("docs/client-checklist.md", 1, true), text)
+    local order = { "auto%-loot ON", "auto%-loot OFF", "pool", "mob", "/aquarium models", "/aquarium bench",
+      "/aquarium commtest", "/aquarium reloadtest", "/aquarium selftest", "/aquarium render scene",
+      "/aquarium render models", "log out" }
+    local at = 0
+    for _, step in ipairs(order) do
+      local pos = text:find(step, at + 1)
+      T.truthy(pos, "missing or out of order: " .. step .. "\n" .. text)
+      at = pos
+    end
+  end)
+
+  T.it("names only commands the doc explains", function()
+    local _, ctl = boot()
+    local from = #ctl.printed
+    ctl.slash("checklist")
+    local text = printedSince(ctl, from)
+    local f = assert(io.open("docs/client-checklist.md", "r"))
+    local doc = f:read("*a")
+    f:close()
+    local n = 0
+    for cmd in text:gmatch("/aquarium %a+") do
+      n = n + 1
+      T.truthy(doc:find(cmd, 1, true), "the doc lacks " .. cmd)
+    end
+    T.truthy(n >= 8, "commands found: " .. n)
+  end)
+end)
+
 T.describe("CommTest", function()
   T.it("pings each distribution the player can use and records results and echoes", function()
     local env, ctl, ns = boot()

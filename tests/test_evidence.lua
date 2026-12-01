@@ -1,0 +1,1523 @@
+-- Client-evidence recording for the owner's next play session (Capture/Probe.lua, Main.lua), driven
+-- through the stub client: stub-verified only, so these runs prove our recording logic against our own
+-- beliefs about the client, never the client itself. Every item, spell, object and map ID here is
+-- SYNTHETIC (99xxxx); links use the client's real |cnIQ<q>: form (fixtures/captures/README.md).
+local T = ...
+local W = dofile("tests/stubs/wow_env.lua")
+
+local FISH, JUNK, FISH2 = 990001, 990002, 990003
+local FISHING, CRAFT = 990100, 990300
+-- GameObject-<0>-<server>-<instance>-<zoneUID>-<id>-<spawn>: the spawn part's last 6 characters tag it.
+local POOL = "GameObject-0-1-2-3-990900-00004E2A3B"
+local MOB = "Creature-0-1-2-3-990800-00000BEEF1"
+
+local function setup(saved)
+  local env, ctl = W.new()
+  ctl.spells[FISHING] = "Fishing"
+  ctl.spells[CRAFT] = "Test Bolt of Cloth"
+  local ns = W.boot(env, saved)
+  ns.FISHING_SPELLS[FISHING] = true
+  return env, ctl, ns
+end
+
+local function cap(env) return env.AzerothAquariumDB.capture end
+
+local function quality(id) return id == JUNK and 0 or 1 end -- the junk is Poor quality, like real junk
+
+local function link(id)
+  return ("|cnIQ%d:|Hitem:%d::::::::39:1490:::::::::|h[Test Item %d]|h|r"):format(quality(id), id, id)
+end
+
+local function slot(id, qty, source)
+  return { link = link(id), name = "Test Item " .. id, qty = qty or 1, quality = quality(id), texture = 991000,
+    sources = { source or POOL, qty or 1 } }
+end
+
+local function cast(ctl, spell, castGUID)
+  ctl.fire("UNIT_SPELLCAST_SENT", "player", "", castGUID or "Cast-1", spell or FISHING)
+  ctl.fire("UNIT_SPELLCAST_CHANNEL_START", "player", castGUID or "Cast-1", spell or FISHING)
+end
+
+local function receipt(ctl, id, count, guid)
+  local text = "You receive loot: " .. link(id) .. ((count and count > 1) and ("x" .. count) or "") .. "."
+  ctl.fire("CHAT_MSG_LOOT", text, "", "", "", "", "", 0, 0, "", 0, 1, guid or ctl.playerGUID)
+end
+
+local function names(list)
+  local out = {}
+  for i, e in ipairs(list) do out[i] = e.e end
+  return out
+end
+
+-- No Lua error anywhere: none raised to the client's handler, none recorded in the capture.
+local function noErrors(env, ctl)
+  T.deepEq(ctl.errors, {}, "errors reported to the client's handler")
+  T.deepEq(cap(env).errors or {}, {}, "errors recorded in the capture")
+end
+
+T.describe("Fishing windows (capture.windows)", function()
+  T.it("keep one record per loot window: the cast before it, its events in order to the ms, and its receipts", function()
+    local env, ctl = setup()
+    cast(ctl) -- at 1000.000
+    ctl.advance(7.253)
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.14)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(0.2)
+    receipt(ctl, FISH)
+    ctl.advance(6) -- past the 5 s tail after the close
+    ctl.fire("ZONE_CHANGED")
+    local windows = cap(env).windows
+    T.eq(#windows, 1)
+    local w = windows[1]
+    T.eq(w.cast.spell, FISHING)
+    T.eq(w.cast.name, "Fishing")
+    T.eq(w.cast.t, 1000)
+    T.eq(w.cast.start.spell, FISHING)
+    T.deepEq(names(w.ev), { "LOOT_READY", "LOOT_CLOSED", "CHAT_MSG_LOOT" })
+    T.eq(w.ev[1].t, 1007.253)
+    T.eq(w.ev[2].t, 1007.393)
+    T.eq(w.ev[3].t, 1007.593)
+    T.eq(w.ev[1].n, 1)
+    T.eq(w.ev[1].slots[1].itemID, FISH)
+    T.eq(#w.receipts, 1)
+    T.eq(w.receipts[1].itemID, FISH)
+    T.eq(w.receipts[1].count, 1)
+    T.eq(w.receipts[1].t, 1007.593)
+    T.eq(w.ended, "tail")
+    noErrors(env, ctl)
+  end)
+
+  -- The probe's boundary rule (Capture/Probe.lua, SameWindow): a READY or OPENED from another loot
+  -- source starts a new window; while a window is open, a repeat joins it unless the player cast again
+  -- first; after its LOOT_CLOSED, only a repeat within 2 s of its first event joins it. Adapters/Catch.lua
+  -- splits at 2 s alone; the differential check below drives sequences on which the two agree.
+  T.it("hold a repeated READY, the OPENED and auto-loot's late second READY in one window", function()
+    local env, ctl = setup()
+    cast(ctl)
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", false)
+    ctl.advance(0.25)
+    ctl.fire("LOOT_READY", false)
+    ctl.fire("LOOT_OPENED", false, false)
+    ctl.advance(1)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(0.1) -- 1.35 s after the first READY
+    ctl.loot = { isFishing = true, slots = {} }
+    ctl.fire("LOOT_READY", false)
+    ctl.loot = nil
+    local windows = cap(env).windows
+    T.eq(#windows, 1)
+    T.deepEq(names(windows[1].ev), { "LOOT_READY", "LOOT_READY", "LOOT_OPENED", "LOOT_SLOT_CLEARED", "LOOT_CLOSED", "LOOT_READY" })
+    T.eq(windows[1].closes, 1)
+    noErrors(env, ctl)
+  end)
+
+  T.it("start a new record at the next cast's window, which ends the previous one inside its tail", function()
+    local env, ctl = setup()
+    cast(ctl, FISHING, "Cast-1")
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.14)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(0.86)
+    cast(ctl, FISHING, "Cast-2") -- 1 s after the first window's READY, inside its 5 s tail
+    ctl.advance(2.5)
+    ctl.loot = { isFishing = true, slots = { slot(FISH2) } }
+    ctl.fire("LOOT_READY", true)
+    local windows = cap(env).windows
+    T.eq(#windows, 2)
+    T.deepEq(names(windows[1].ev), { "LOOT_READY", "LOOT_CLOSED", "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_CHANNEL_START" })
+    T.eq(windows[1].ended, "next")
+    T.eq(windows[1].cast.t, 1000)
+    T.eq(windows[2].cast.t, 1008, "the second window's own cast")
+    T.deepEq(names(windows[2].ev), { "LOOT_READY" })
+    T.eq(windows[2].ev[1].slots[1].itemID, FISH2)
+    noErrors(env, ctl)
+  end)
+
+  T.it("start a new record for loot from another source, even within 2 s (a mob looted right after a cast)", function()
+    local env, ctl = setup()
+    cast(ctl)
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.14)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(0.5)
+    ctl.loot = { isFishing = false, slots = { slot(JUNK, 1, MOB) } }
+    ctl.fire("LOOT_READY", true)
+    local windows = cap(env).windows
+    T.eq(#windows, 2)
+    T.eq(windows[1].ended, "next")
+    T.eq(windows[2].ev[1].slots[1].srcKind, "Creature")
+    noErrors(env, ctl)
+  end)
+
+  T.it("count a receipt for the earlier window when it arrives after the next window's READY", function()
+    local env, ctl = setup()
+    cast(ctl, FISHING, "Cast-1")
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.14)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED") -- at 1007.14
+    cast(ctl, FISHING, "Cast-2")
+    ctl.advance(2.86)
+    ctl.loot = { isFishing = true, slots = { slot(FISH2) } }
+    ctl.fire("LOOT_READY", true) -- at 1010.0: the second window
+    ctl.advance(1)
+    receipt(ctl, FISH) -- at 1011.0, 3.86 s after the first window's close
+    ctl.advance(1.5)
+    receipt(ctl, FISH2)
+    ctl.advance(4)
+    receipt(ctl, FISH2) -- at 1016.5: more than 5 s after the first window's close
+    local windows = cap(env).windows
+    T.eq(#windows, 2)
+    local first, second = windows[1], windows[2]
+    T.eq(#first.receipts, 1, "a receipt more than 5 s after the close does not count")
+    T.eq(first.receipts[1].itemID, FISH)
+    T.eq(first.receipts[1].t, 1011)
+    T.truthy(first.receipts[1].t > second.t0, "it came after the next window's READY")
+    T.eq(#second.receipts, 3, "the second window is still open, so all three are in its period")
+    T.deepEq(names(second.ev), { "LOOT_READY", "CHAT_MSG_LOOT", "CHAT_MSG_LOOT", "CHAT_MSG_LOOT" })
+    noErrors(env, ctl)
+  end)
+
+  T.it("end a window whose LOOT_CLOSED never comes at the next cast's window, or after two minutes", function()
+    local env, ctl = setup()
+    cast(ctl, FISHING, "Cast-1")
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(8)
+    cast(ctl, FISHING, "Cast-2")
+    ctl.advance(5)
+    ctl.fire("LOOT_READY", true) -- the same pool, no close in between: still a new cast's window
+    ctl.advance(120.5)
+    ctl.fire("ZONE_CHANGED")
+    local windows = cap(env).windows
+    T.eq(#windows, 2)
+    T.eq(windows[1].ended, "next")
+    T.eq(windows[1].closes, 0)
+    T.eq(windows[2].ended, "timeout")
+    T.deepEq(names(windows[2].ev), { "LOOT_READY" }, "the late ZONE_CHANGED is not in the window")
+    noErrors(env, ctl)
+  end)
+
+  -- Codex pass 1, finding 1: auto-loot's second READY after the close must not cancel the 5 s tail.
+  T.it("end 5 s after the last LOOT_CLOSED even when auto-loot's second READY came after it", function()
+    local env, ctl = setup()
+    cast(ctl)
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.14)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED") -- at 1007.14
+    ctl.advance(0.11)
+    ctl.loot = { isFishing = true, slots = {} }
+    ctl.fire("LOOT_READY", true) -- the repeat, with no LOOT_CLOSED after it
+    ctl.loot = nil
+    ctl.advance(5.99) -- 6.1 s after the close
+    ctl.fire("ZONE_CHANGED")
+    local w = cap(env).windows[1]
+    T.deepEq(names(w.ev), { "LOOT_READY", "LOOT_CLOSED", "LOOT_READY" })
+    T.eq(w.ended, "tail")
+    noErrors(env, ctl)
+  end)
+end)
+
+local function ringHas(env, event, t)
+  for _, e in ipairs(cap(env).events) do
+    if e.e == event and (t == nil or e.t == t) then return true end
+  end
+  return false
+end
+
+T.describe("The general event ring", function()
+  T.it("drops bag noise and other spells' casts outside a fishing context, and counts what it dropped", function()
+    local env, ctl = setup()
+    ctl.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-9", CRAFT)
+    ctl.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-9", CRAFT)
+    ctl.fire("ITEM_PUSH", 0, 991000)
+    ctl.fire("BAG_UPDATE_DELAYED")
+    ctl.fire("BAG_UPDATE_DELAYED")
+    ctl.fire("CHAT_MSG_SKILL", "Your skill in Tailoring has increased to 31.")
+    T.deepEq(names(cap(env).events), { "CHAT_MSG_SKILL" })
+    local dropped = cap(env).meta.ringDropped
+    T.eq(dropped.BAG_UPDATE_DELAYED, 2)
+    T.eq(dropped.ITEM_PUSH, 1)
+    T.eq(dropped.UNIT_SPELLCAST_SENT, 1)
+    noErrors(env, ctl)
+  end)
+
+  T.it("keeps them within 40 s of a Fishing SENT, and while a loot window is open", function()
+    local env, ctl = setup()
+    local SECRET = -990999
+    env.issecretvalue = function(v) return v == SECRET end
+    ctl.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", FISHING) -- at 1000
+    ctl.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", SECRET)
+    ctl.advance(10)
+    ctl.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-2", CRAFT)
+    ctl.advance(29)
+    ctl.fire("BAG_UPDATE_DELAYED") -- at 1039: kept
+    ctl.advance(2)
+    ctl.fire("BAG_UPDATE_DELAYED") -- at 1041: dropped
+    ctl.loot = { isFishing = false, slots = { slot(JUNK, 1, MOB) } }
+    ctl.fire("LOOT_READY", false)
+    ctl.advance(0.5)
+    ctl.fire("ITEM_PUSH", 0, 991000) -- at 1041.5, the window is open: kept
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(6)
+    ctl.fire("ITEM_PUSH", 0, 991000) -- at 1047.5, the window's tail is over: dropped
+    T.truthy(ringHas(env, "UNIT_SPELLCAST_SENT", 1000), "a Fishing SENT is always kept")
+    T.truthy(ringHas(env, "UNIT_SPELLCAST_CHANNEL_START", 1000), "a secret channel in a fishing context")
+    T.eq(cap(env).events[2].spellID, "<secret>")
+    T.truthy(ringHas(env, "UNIT_SPELLCAST_SENT", 1010), "another spell inside the 40 s")
+    T.truthy(ringHas(env, "BAG_UPDATE_DELAYED", 1039))
+    T.falsy(ringHas(env, "BAG_UPDATE_DELAYED", 1041))
+    T.truthy(ringHas(env, "ITEM_PUSH", 1041.5))
+    T.falsy(ringHas(env, "ITEM_PUSH", 1047.5))
+    noErrors(env, ctl)
+  end)
+
+  T.it("never treats a secret SENT spellID as Fishing (a secret is never compared or used as a key)", function()
+    local env, ctl = setup()
+    env.issecretvalue = function(v) return v == FISHING end -- this run's client hides the spellID
+    ctl.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", FISHING)
+    ctl.fire("BAG_UPDATE_DELAYED")
+    T.deepEq(names(cap(env).events), {}, "no fishing context from an unreadable cast")
+    noErrors(env, ctl)
+  end)
+end)
+
+-- One auto-loot fishing cast: SENT, channel, a bite after 7 s, READY, close, receipt.
+local function fishOnce(ctl, id, castGUID)
+  cast(ctl, FISHING, castGUID)
+  ctl.advance(7)
+  ctl.loot = { isFishing = true, slots = { slot(id) } }
+  ctl.fire("LOOT_READY", true)
+  ctl.advance(0.14)
+  ctl.loot = nil
+  ctl.fire("LOOT_CLOSED")
+  ctl.advance(0.2)
+  receipt(ctl, id)
+  ctl.advance(10)
+end
+
+-- Client item data for the synthetic items, so Sim/Classify's fallback sees a raw fish (7/8) and junk.
+local function items(ctl)
+  ctl.items[FISH] = { instant = { FISH, "Trade Goods", "Cooking", "", 991001, 7, 8 } }
+  ctl.items[FISH2] = { instant = { FISH2, "Trade Goods", "Cooking", "", 991003, 7, 8 } }
+  ctl.items[JUNK] = { instant = { JUNK, "Miscellaneous", "Junk", "", 991002, 15, 0 } }
+end
+
+local function only(list, msg)
+  T.eq(#list, 1, msg)
+  return list[1]
+end
+
+T.describe("Catch verdicts in their windows", function()
+  T.it("record Catch's verdict in its window: item, qty, kind, confirmed, inferred and window id", function()
+    local env, ctl = setup()
+    items(ctl)
+    cast(ctl)
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 2) } } -- a Luremaster stack of two in one slot
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.14)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(0.2)
+    receipt(ctl, FISH, 2)
+    local w = cap(env).windows[1]
+    local v = only(w.verdicts)
+    T.eq(v.confirmed, true)
+    T.eq(v.itemID, FISH)
+    T.eq(v.qty, 2)
+    T.eq(v.kind, "fish")
+    T.eq(v.inferred, false)
+    T.eq(v.reason, nil)
+    T.eq(v.window, w.id)
+    T.eq(v.how, "fifo")
+    T.eq(v.t, 1007.34)
+    noErrors(env, ctl)
+  end)
+
+  T.it("record an unconfirmed verdict with its reason", function()
+    local env, ctl = setup()
+    items(ctl)
+    cast(ctl)
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(JUNK) } }
+    ctl.fire("LOOT_READY", false)
+    ctl.advance(2)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED") -- closed with nothing taken
+    ctl.advance(4)
+    local v = only(cap(env).windows[1].verdicts)
+    T.eq(v.confirmed, false)
+    T.eq(v.reason, "leftInWindow")
+    T.eq(v.kind, "junk", "Sim/Classify: Poor quality")
+    noErrors(env, ctl)
+  end)
+
+  T.it("put a late unconfirmed verdict in the fishing window, not the mob window opened after it", function()
+    local env, ctl = setup()
+    items(ctl)
+    cast(ctl)
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(0.14)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED") -- taken, but no receipt ever comes
+    ctl.advance(1)
+    ctl.loot = { isFishing = false, slots = { slot(FISH, 1, MOB) } } -- the mob dropped the same fish
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.14)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(3)
+    local windows = cap(env).windows
+    T.eq(#windows, 2)
+    local v = only(windows[1].verdicts, "the fishing window")
+    T.eq(v.confirmed, false)
+    T.eq(v.reason, "noReceipt")
+    T.eq(#windows[2].verdicts, 0, "the mob window")
+    noErrors(env, ctl)
+  end)
+
+  T.it("never give a fishing window's verdict to an earlier mob window that listed the same item", function()
+    local env, ctl = setup()
+    items(ctl)
+    ctl.loot = { isFishing = false, slots = { slot(JUNK, 1, MOB) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.5)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    cast(ctl)
+    ctl.advance(5)
+    ctl.loot = { isFishing = true, slots = { slot(JUNK, 1, POOL) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.14)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(0.2)
+    receipt(ctl, JUNK)
+    local windows = cap(env).windows
+    T.eq(#windows, 2)
+    T.eq(#windows[1].verdicts, 0, "the mob window")
+    T.eq(only(windows[2].verdicts, "the fishing window").confirmed, true)
+    noErrors(env, ctl)
+  end)
+
+  T.it("give a receipt that lands after the next READY to the earlier window of the same pool", function()
+    local env, ctl = setup()
+    items(ctl)
+    cast(ctl, FISHING, "Cast-1")
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(0.14)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    cast(ctl, FISHING, "Cast-2")
+    ctl.advance(2.36)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } } -- the same fish from the same pool
+    ctl.fire("LOOT_READY", true) -- at 1009.5
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(0.14)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(0.16)
+    receipt(ctl, FISH) -- at 1009.8: the first cast's fish
+    ctl.advance(0.2)
+    receipt(ctl, FISH) -- the second cast's fish
+    local windows = cap(env).windows
+    T.eq(#windows, 2)
+    T.eq(only(windows[1].verdicts, "first window").t, 1009.8)
+    T.eq(only(windows[2].verdicts, "second window").t, 1010)
+    noErrors(env, ctl)
+  end)
+
+  T.it("owe a window every unit any read listed, even after a re-read lists fewer", function()
+    local env, ctl = setup()
+    items(ctl)
+    cast(ctl)
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL), slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", false)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_OPENED", false, false) -- the re-read lists the one fish left
+    ctl.advance(0.1)
+    receipt(ctl, FISH)
+    ctl.advance(1)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED") -- the second fish is left behind
+    ctl.advance(4)
+    local verdicts = cap(env).windows[1].verdicts
+    T.eq(#verdicts, 2)
+    T.eq(verdicts[1].confirmed, true)
+    T.eq(verdicts[2].confirmed, false)
+    T.eq(verdicts[2].how, "fifo", "still owed after the re-read")
+    noErrors(env, ctl)
+  end)
+
+  -- Codex pass 1, finding 2: Catch confirms a unit of an earlier window only if something taken from it
+  -- is still unconfirmed (Adapters/Catch.lua's Confirm). A fish left in a closed window cannot take the
+  -- next window's receipt.
+  T.it("never give the next window's confirmation to an earlier window whose fish was left behind", function()
+    local env, ctl = setup()
+    items(ctl)
+    cast(ctl, FISHING, "Cast-1")
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", false)
+    ctl.advance(0.1)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED") -- closed with the fish still in it
+    cast(ctl, FISHING, "Cast-2")
+    ctl.advance(2.1)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } } -- the same fish, the same pool
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(0.1)
+    receipt(ctl, FISH)
+    ctl.advance(1)
+    local windows = cap(env).windows
+    T.eq(#windows, 2)
+    local first = only(windows[1].verdicts, "the window with the fish left behind")
+    T.eq(first.confirmed, false)
+    T.eq(first.reason, "leftInWindow")
+    T.eq(only(windows[2].verdicts, "the window whose fish was taken").confirmed, true)
+    noErrors(env, ctl)
+  end)
+
+  T.it("give a stack's second receipt to the stack's window, even after the next window began", function()
+    local env, ctl = setup()
+    items(ctl)
+    cast(ctl, FISHING, "Cast-1")
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 2, POOL) } } -- a stack of two
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(0.1)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    receipt(ctl, FISH) -- one of the two
+    cast(ctl, FISHING, "Cast-2")
+    ctl.advance(2.1)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(0.1)
+    receipt(ctl, FISH) -- the stack's second fish
+    ctl.advance(0.1)
+    receipt(ctl, FISH) -- the second cast's fish
+    local windows = cap(env).windows
+    T.eq(#windows[1].verdicts, 2, "both units of the stack")
+    T.eq(only(windows[2].verdicts, "the second cast").confirmed, true)
+    noErrors(env, ctl)
+  end)
+
+  -- Codex pass 2, finding 1: Catch tracks each slot (its counted flag and its window's taken count), so
+  -- one confirmed slot does not make a second, untouched slot of the same fish confirmable later.
+  T.it("never let a window with one slot confirmed and another left take the next window's confirmation", function()
+    local env, ctl = setup()
+    items(ctl)
+    cast(ctl, FISHING, "Cast-1")
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL), slot(FISH, 1, POOL) } } -- two slots
+    ctl.fire("LOOT_READY", false)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(0.1)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED") -- the second fish stays behind
+    receipt(ctl, FISH) -- the first fish
+    cast(ctl, FISHING, "Cast-2")
+    ctl.advance(2.1)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(0.1)
+    receipt(ctl, FISH) -- the second cast's fish
+    ctl.advance(1)
+    local windows = cap(env).windows
+    local first = windows[1].verdicts
+    T.eq(#first, 2, "the first window: its taken fish and its left one")
+    T.eq(first[1].confirmed, true)
+    T.eq(first[2].confirmed, false)
+    T.eq(first[2].reason, "noReceipt")
+    T.eq(only(windows[2].verdicts, "the second window").confirmed, true)
+    noErrors(env, ctl)
+  end)
+
+  T.it("count a slot that several reads list as one unit", function()
+    local env, ctl = setup()
+    items(ctl)
+    cast(ctl, FISHING, "Cast-1")
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", false)
+    ctl.fire("LOOT_OPENED", false, false) -- the same slot, read again
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(0.1)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    receipt(ctl, FISH)
+    cast(ctl, FISHING, "Cast-2")
+    ctl.advance(2.1)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", false)
+    ctl.advance(0.1)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED") -- this one is left behind
+    ctl.advance(4)
+    local windows = cap(env).windows
+    T.eq(only(windows[1].verdicts, "the first window").confirmed, true)
+    local v = only(windows[2].verdicts, "the second window")
+    T.eq(v.confirmed, false)
+    T.eq(v.reason, "leftInWindow")
+    noErrors(env, ctl)
+  end)
+
+  -- Codex pass 3, finding 1: Catch stamps each window it admits (the verdict's ts, from time()); a window
+  -- Catch rejected cannot take a verdict stamped for a later window of the same pool.
+  T.it("never file a verdict under an earlier window of the same pool that Catch did not admit", function()
+    local env, ctl = setup()
+    items(ctl)
+    ctl.loot = { isFishing = false, slots = { slot(FISH, 1, POOL) } } -- no cast before it: Catch rejects it
+    ctl.fire("LOOT_READY", false)
+    ctl.advance(0.5)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    cast(ctl)
+    ctl.advance(4)
+    ctl.serverTime = ctl.serverTime + 5 -- time() moves on with the clock in the client
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", false)
+    ctl.advance(0.5)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED") -- left behind
+    ctl.advance(4)
+    local windows = cap(env).windows
+    T.eq(#windows, 2)
+    T.eq(#windows[1].verdicts, 0, "the window Catch rejected")
+    T.eq(only(windows[2].verdicts, "the fishing window").reason, "leftInWindow")
+    noErrors(env, ctl)
+  end)
+
+  T.it("still match a window Catch admitted at a later read, after time() ticked over", function()
+    local env, ctl = setup()
+    items(ctl)
+    ctl.loot = { isFishing = false, slots = { slot(FISH, 1, POOL) } } -- no cast: Catch waits for a vouching read
+    ctl.fire("LOOT_READY", false)
+    ctl.advance(0.5)
+    ctl.serverTime = ctl.serverTime + 1 -- the next second
+    ctl.loot.isFishing = true
+    ctl.fire("LOOT_OPENED", false, false) -- Catch admits and stamps the window now
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(0.1)
+    receipt(ctl, FISH)
+    local v = only(cap(env).windows[1].verdicts)
+    T.eq(v.confirmed, true)
+    T.eq(v.how, "fifo")
+    noErrors(env, ctl)
+  end)
+
+  -- Codex pass 3, finding 2: Catch's window ends at LOOT_CLOSED, so it ignores a clear after a repeat READY.
+  T.it("count no LOOT_SLOT_CLEARED that comes after the window's first close", function()
+    local env, ctl = setup()
+    items(ctl)
+    cast(ctl, FISHING, "Cast-1")
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.1)
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(0.15)
+    ctl.fire("LOOT_READY", true) -- the repeat
+    ctl.fire("LOOT_SLOT_CLEARED", 1) -- Catch ignores it: its window ended at the close
+    ctl.loot = nil
+    cast(ctl, FISHING, "Cast-2")
+    ctl.advance(2)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(0.1)
+    receipt(ctl, FISH) -- the second cast's fish
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(4)
+    local windows = cap(env).windows
+    T.eq(#windows, 2)
+    T.eq(only(windows[1].verdicts, "the first window").confirmed, false)
+    T.eq(only(windows[2].verdicts, "the second window").confirmed, true)
+    noErrors(env, ctl)
+  end)
+
+  -- Codex pass 1, finding 3: a verdict matched only by item is held provisionally, like an unlisted one.
+  local function heldAfterEarlier(catchFirst)
+    local env, ctl, ns = setup()
+    items(ctl)
+    cast(ctl, FISHING, "Cast-1") -- an earlier window that confirmed the same fish, 7 s before
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(0.1)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(0.1)
+    receipt(ctl, FISH)
+    cast(ctl, FISHING, "Cast-2")
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = {} }
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.1)
+    receipt(ctl, FISH)
+    ctl.advance(0.15)
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    local frames = catchFirst and { ns.Catch.frame, ns.Probe.frame } or { ns.Probe.frame, ns.Catch.frame }
+    for _, f in ipairs(frames) do f:GetScript("OnEvent")(f, "LOOT_READY", true) end
+    noErrors(env, ctl)
+    return cap(env).windows
+  end
+  T.it("give a held receipt's verdict to its own window even when an earlier window had the same fish", function()
+    for _, catchFirst in ipairs({ true, false }) do
+      local label = catchFirst and "Catch first" or "Probe first"
+      local windows = heldAfterEarlier(catchFirst)
+      T.eq(#windows, 2, label)
+      T.eq(#windows[1].verdicts, 1, label .. ": the earlier window keeps only its own")
+      T.eq(only(windows[2].verdicts, label).how, "fifo", label)
+    end
+  end)
+
+  -- Catch can confirm inside its own LOOT_READY handler (a receipt held until a repeated READY lists
+  -- its slot). The client calls the two frames in some order; the record must not depend on it.
+  local function heldReceipt(catchFirst)
+    local env, ctl, ns = setup()
+    items(ctl)
+    cast(ctl)
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = {} } -- the first READY lists nothing
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.1)
+    receipt(ctl, FISH)
+    ctl.advance(0.15)
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    local frames = { ns.Catch.frame, ns.Probe.frame }
+    if not catchFirst then frames = { ns.Probe.frame, ns.Catch.frame } end
+    for _, f in ipairs(frames) do f:GetScript("OnEvent")(f, "LOOT_READY", true) end
+    noErrors(env, ctl)
+    return cap(env).windows
+  end
+  T.it("give the same window whichever frame sees a READY first", function()
+    for _, catchFirst in ipairs({ true, false }) do
+      local windows = heldReceipt(catchFirst)
+      local label = catchFirst and "Catch first" or "Probe first"
+      T.eq(#windows, 1, label)
+      local v = only(windows[1].verdicts, label)
+      T.eq(v.itemID, FISH, label)
+      T.eq(v.confirmed, true, label)
+      T.eq(v.how, "fifo", label)
+    end
+  end)
+
+  T.it("keep a verdict no window listed: in the current window as unlisted, or in the ring", function()
+    local env, ctl, ns = setup()
+    ns.bus:Emit("CATCH_CONFIRMED", { itemID = 990777, qty = 1, kind = "fish", confirmed = true, inferred = false })
+    local ring = cap(env).events
+    T.eq(ring[#ring].e, "CATCH_CONFIRMED")
+    T.eq(ring[#ring].itemID, 990777)
+    T.eq(ring[#ring].how, "none")
+    ctl.loot = { isFishing = false, slots = { slot(JUNK, 1, MOB) } }
+    ctl.fire("LOOT_READY", true)
+    ns.bus:Emit("CATCH_UNCONFIRMED", { itemID = 990778, qty = 1, kind = "fish", confirmed = false, reason = "noReceipt" })
+    local v = only(cap(env).windows[1].verdicts)
+    T.eq(v.itemID, 990778)
+    T.eq(v.how, "unlisted")
+    T.eq(v.reason, "noReceipt")
+    noErrors(env, ctl)
+  end)
+end)
+
+-- Errors are forced by replacing a function a handler calls (the only way to break our own code on
+-- purpose); everything else runs as it would.
+local function errorAt(env, where)
+  for _, e in ipairs(cap(env).errors or {}) do
+    if e.where == where then return e end
+  end
+end
+
+T.describe("Errors and modules", function()
+  T.it("record an error in the probe's own event handler (where, message, count) and still raise it", function()
+    local env, ctl, ns = setup()
+    ns.Probe.FishingSkill = function() error("probe boom") end
+    for _ = 1, 2 do T.falsy(pcall(ctl.fire, "SKILL_LINES_CHANGED"), "the error still reaches the client") end
+    local e = errorAt(env, "Probe:SKILL_LINES_CHANGED")
+    T.truthy(e, "recorded")
+    T.truthy(e.msg:find("probe boom", 1, true), e.msg)
+    T.eq(e.n, 2, "the same error twice is one entry, counted")
+    T.eq(#cap(env).errors, 1)
+  end)
+
+  T.it("record an error in Catch's event handler, and still raise it", function()
+    local env, ctl, ns = setup()
+    ns.Classify.catch = function() error("classify boom") end
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    local ok = true
+    for _ = 1, 3 do ok = ok and pcall(ctl.fire, "LOOT_READY", true) end -- the frames' order is the client's
+    T.falsy(ok, "the error still reaches the client")
+    local e = errorAt(env, "Catch:LOOT_READY")
+    T.truthy(e, "recorded")
+    T.truthy(e.msg:find("classify boom", 1, true), e.msg)
+  end)
+
+  T.it("record a failing bus handler with its event; the other handlers still run", function()
+    local env, ctl, ns = setup()
+    local ran = false
+    ns.bus:On("CATCH_CONFIRMED", function() error("bus boom") end)
+    ns.bus:On("CATCH_CONFIRMED", function() ran = true end)
+    ns.bus:Emit("CATCH_CONFIRMED", { itemID = FISH, qty = 1, kind = "fish", confirmed = true })
+    T.truthy(ran)
+    local e = errorAt(env, "bus:CATCH_CONFIRMED")
+    T.truthy(e and e.msg:find("bus boom", 1, true), "recorded")
+    T.eq(#ctl.errors, 1, "handed to the client's error handler as before")
+  end)
+
+  T.it("record failing module hooks, and which modules loaded and how each hook went", function()
+    local env, ctl = W.new()
+    local ns = W.loadAddon(env)
+    ns.RegisterModule("Broken", {
+      OnAddonLoaded = function() error("early boom") end, -- before the probe starts
+      OnLogin = function() error("login boom") end,
+    })
+    ctl.fire("ADDON_LOADED", "AzerothAquarium")
+    ctl.fire("PLAYER_LOGIN")
+    T.truthy(errorAt(env, "Broken:OnAddonLoaded"), "an error before the probe started")
+    T.truthy(errorAt(env, "Broken:OnLogin"))
+    local m = cap(env).meta.modules
+    T.eq(m.OnAddonLoaded.Broken, "error")
+    T.eq(m.OnLogin.Broken, "error")
+    T.eq(m.OnLogin.Catch, "ok")
+    T.eq(m.OnAddonLoaded.Catch, "none", "Catch has no OnAddonLoaded")
+    T.eq(m.OnAddonLoaded.Comm, "ok")
+    T.eq(m.order[#m.order], "Broken")
+    T.eq(m.boot.savedData, "ok")
+    T.eq(m.boot.probe, "ok")
+    T.eq(m.boot.tank, "ok")
+    local loaded = {}
+    for _, name in ipairs(m.loaded) do loaded[name] = true end
+    T.truthy(loaded.Catch and loaded.Probe and loaded.Wire and loaded.Rolls and loaded.Genetics, "namespace modules")
+    T.eq(#ctl.errors, 2, "both handed to the client's error handler")
+  end)
+
+  T.it("record a failing boot step, and boot on past it", function()
+    local env, ctl = W.new()
+    local ns = W.loadAddon(env)
+    ns.TankWindow.Create = function() error("tank boom") end
+    ctl.fire("ADDON_LOADED", "AzerothAquarium")
+    ctl.fire("PLAYER_LOGIN")
+    local e = errorAt(env, "boot:tank")
+    T.truthy(e and e.msg:find("tank boom", 1, true), "recorded")
+    local m = cap(env).meta.modules
+    T.eq(m.boot.tank, "error")
+    T.eq(m.boot.probe, "ok")
+    T.eq(m.OnLogin.Catch, "ok", "the modules still started")
+    T.eq(#ctl.errors, 1, "handed to the client's error handler")
+  end)
+
+  T.it("keep at most 50 distinct errors plus one overflow count, and never fail while recording", function()
+    local env, ctl, ns = setup()
+    for i = 1, 55 do ns.Probe.RecordError("test:" .. i, "distinct boom " .. i) end
+    ns.Probe.RecordError("test:1", "distinct boom 1")
+    local list = cap(env).errors
+    T.eq(#list, 51)
+    T.eq(list[1].n, 2)
+    T.eq(list[51].where, "<overflow>")
+    T.eq(list[51].n, 5)
+    local hostile = setmetatable({}, { __tostring = function() error("tostring boom") end })
+    ns.Probe.RecordError("test:hostile", hostile) -- must not raise
+    T.eq(#ctl.errors, 0)
+  end)
+end)
+
+-- capture.windows and capture.errors are new keys inside the account's evidence store. This slice cannot
+-- bump the account schema (Core/SavedData.lua is outside it; whether these keys need a bump is left to
+-- the main session): the keys are created when first needed and a damaged value is replaced, so a save
+-- from the previous build works either way.
+T.describe("Windows and errors in the saved data", function()
+  T.it("are created on a save from the previous build, and replace damaged values", function()
+    local saved = { schema = 1, capture = { enabled = true, events = {}, catches = {}, meta = {}, apiPresence = {},
+      sessions = 4, windows = "damaged", errors = 5 } }
+    local env, ctl, ns = setup({ AzerothAquariumDB = saved })
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", false)
+    ns.Probe.RecordError("test:one", "boom")
+    T.eq(#cap(env).windows, 1)
+    T.eq(cap(env).windows[1].id, "5.1", "this load is session 5")
+    T.eq(#cap(env).errors, 1)
+  end)
+
+  T.it("are emptied by /aquarium capture clear and counted in its status line", function()
+    local env, ctl, ns = setup()
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", false)
+    ns.Probe.RecordError("test:one", "boom")
+    ctl.slash("capture")
+    T.truthy(ctl.printed[#ctl.printed]:find("1 windows, 1 errors", 1, true), ctl.printed[#ctl.printed])
+    ctl.slash("capture clear")
+    T.deepEq(cap(env).windows, {})
+    T.deepEq(cap(env).errors, {})
+    ctl.fire("LOOT_READY", false) -- the same open window repeats: it must land in the cleared buffer
+    T.eq(#cap(env).windows, 1, "recording goes on after a clear")
+  end)
+
+  T.it("are not recorded with capture off, nor into saved data from a newer version", function()
+    local env, ctl, ns = setup()
+    ctl.slash("capture off")
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", false)
+    ns.Probe.RecordError("test:one", "boom")
+    T.eq(#(cap(env).windows or {}), 0)
+    T.eq(#(cap(env).errors or {}), 0)
+    local raw = { schema = 999, capture = { enabled = true, catches = {}, events = {} } }
+    local env2, ctl2, ns2 = setup({ AzerothAquariumDB = raw })
+    ctl2.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl2.fire("LOOT_READY", false)
+    ns2.Probe.RecordError("test:one", "boom")
+    T.eq(raw.capture.windows, nil)
+    T.eq(raw.capture.errors, nil)
+    T.eq(env2.AzerothAquariumDB, raw)
+  end)
+end)
+
+-- Differential check of verdict attribution. Adapters/Catch.lua knows which of its windows each verdict
+-- judges (p.window); its events do not carry that, so the probe infers it. Wrapping Catch:Emit gives the
+-- ground truth: every verdict must sit in the window record whose start is that Catch window's start.
+-- Seeded random sessions mix pools, slots taken or left, stacks, two slots of one fish, early, late and
+-- missing receipts, IsFishingLoot reading false, mobs between casts, repeated READYs and OPENED, and
+-- both orders in which the client may call the probe's and Catch's frames.
+local POOL2 = "GameObject-0-1-2-3-990902-0000FEED01"
+
+local function randomSession(seed)
+  local env, ctl, ns = setup()
+  items(ctl)
+  local rng = ns.Rolls.newStream(seed)
+  local function chance(p) return rng() < p end
+  local function pick(list) return list[math.floor(rng() * #list) + 1] end
+  local function fire(event, ...)
+    local first, second = ns.Probe.frame, ns.Catch.frame
+    if chance(0.5) then first, second = second, first end
+    first:GetScript("OnEvent")(first, event, ...)
+    second:GetScript("OnEvent")(second, event, ...)
+  end
+  local truth, unfiled = {}, 0
+  local emit = ns.Catch.Emit
+  ns.Catch.Emit = function(self, event, p, qty, confirmed)
+    local before = {}
+    for _, w in ipairs(cap(env).windows or {}) do before[w] = #w.verdicts end
+    emit(self, event, p, qty, confirmed)
+    for _, w in ipairs(cap(env).windows or {}) do
+      if #w.verdicts > (before[w] or 0) then
+        truth[#truth + 1] = { began = p.window.beganAt, v = w.verdicts[#w.verdicts] }
+        return
+      end
+    end
+    unfiled = unfiled + 1
+  end
+  local due = {} -- receipts still to come: { at, id, n }
+  local function wait(dt)
+    local target = ctl.clock + dt
+    repeat
+      local nextAt = target
+      for _, r in ipairs(due) do if r.at < nextAt then nextAt = r.at end end
+      ctl.advance(math.max(0, nextAt - ctl.clock))
+      ctl.serverTime = 1795000000 + math.floor(ctl.clock - 1000) -- time() follows the clock, as in the client
+      table.sort(due, function(a, b) return a.at < b.at end)
+      while due[1] and due[1].at <= ctl.clock do
+        local r = table.remove(due, 1)
+        fire("CHAT_MSG_LOOT", "You receive loot: " .. link(r.id) .. (r.n > 1 and ("x" .. r.n) or "") .. ".",
+          "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+      end
+    until ctl.clock >= target
+  end
+  local function receiptNow(id, n)
+    fire("CHAT_MSG_LOOT", "You receive loot: " .. link(id) .. (n > 1 and ("x" .. n) or "") .. ".",
+      "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+  end
+  for step = 1, 7 do
+    local kind = rng()
+    local fishing = kind < 0.7
+    local src = MOB -- 20%: a mob
+    if fishing then
+      fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-" .. step, FISHING)
+      wait(1.5 + rng() * 6)
+      src = pick({ POOL, POOL, POOL2, ("GameObject-0-1-2-3-990903-%010d"):format(step) })
+    elseif kind >= 0.9 then
+      src = pick({ POOL, POOL2 }) -- 10%: a pool looted with no cast, IsFishingLoot false: Catch rejects it
+    end
+    local slots, ids = {}, {}
+    for i = 1, (chance(0.3) and 2 or 1) do
+      ids[i] = pick({ FISH, FISH, JUNK })
+      slots[i] = slot(ids[i], chance(0.2) and 2 or 1, src)
+    end
+    local isFishing = fishing and chance(0.8)
+    local heldFirst = fishing and chance(0.2) -- the first READY lists nothing, and slot 1's receipt comes before the repeat
+    if heldFirst then
+      ctl.loot = { isFishing = isFishing, slots = {} }
+      fire("LOOT_READY", true)
+      wait(0.05)
+      receiptNow(ids[1], slots[1].qty)
+      wait(0.1)
+    end
+    ctl.loot = { isFishing = isFishing, slots = slots }
+    fire("LOOT_READY", true)
+    if chance(0.4) then wait(0.1); fire("LOOT_READY", true) end
+    if chance(0.3) then fire("LOOT_OPENED", false, false) end
+    local taken = {}
+    for i = 1, #slots do
+      if (heldFirst and i == 1) or chance(0.8) then
+        fire("LOOT_SLOT_CLEARED", i)
+        if not (heldFirst and i == 1) then taken[#taken + 1] = i end
+      end
+    end
+    wait(0.1 + rng())
+    ctl.loot = nil
+    fire("LOOT_CLOSED")
+    if chance(0.15) then -- a repeat READY after the close, then a clear Catch ignores (its window ended)
+      wait(0.1)
+      ctl.loot = { isFishing = isFishing, slots = slots }
+      fire("LOOT_READY", true)
+      for i = 1, #slots do
+        local wasTaken = heldFirst and i == 1
+        for _, t in ipairs(taken) do wasTaken = wasTaken or t == i end
+        if not wasTaken then
+          fire("LOOT_SLOT_CLEARED", i)
+          taken[#taken + 1] = i
+        end
+      end
+      ctl.loot = nil
+    end
+    for _, i in ipairs(taken) do
+      local q, r = slots[i].qty, rng()
+      if r < 0.85 then
+        local at = ctl.clock + (r < 0.6 and 0.05 + rng() * 0.3 or 0.5 + rng() * 2.4)
+        if q > 1 and chance(0.5) then
+          due[#due + 1] = { at = at, id = ids[i], n = 1 }
+          due[#due + 1] = { at = at + 0.1, id = ids[i], n = q - 1 }
+        else
+          due[#due + 1] = { at = at, id = ids[i], n = q }
+        end
+      end -- else the receipt never comes
+    end
+    wait(rng() * 3)
+  end
+  wait(20)
+  local wrong = {}
+  for _, t in ipairs(truth) do
+    local home
+    for _, w in ipairs(cap(env).windows) do
+      for _, v in ipairs(w.verdicts) do if v == t.v then home = w end end
+    end
+    if not home or home.t0 ~= ns.Util.round(t.began, 3) then
+      wrong[#wrong + 1] = ("seed %d: %s verdict for %s filed under %s, Catch's window began %s"):format(seed,
+        t.v.confirmed and "confirmed" or "unconfirmed", tostring(t.v.itemID), home and tostring(home.t0) or "nothing",
+        tostring(ns.Util.round(t.began, 3)))
+    end
+  end
+  noErrors(env, ctl)
+  return #truth, unfiled, wrong
+end
+
+T.describe("Verdict attribution against Catch's own windows", function()
+  T.it("files every verdict under the window Catch judged it in, over 120 seeded sessions", function()
+    local verdicts, unfiled, wrong = 0, 0, {}
+    for seed = 1, 120 do
+      local n, u, w = randomSession(seed)
+      verdicts, unfiled = verdicts + n, unfiled + u
+      for _, line in ipairs(w) do wrong[#wrong + 1] = line end
+    end
+    T.truthy(verdicts > 600, "enough verdicts to mean something: " .. verdicts)
+    T.eq(unfiled, 0, "verdicts no window record took")
+    T.eq(#wrong, 0, table.concat(wrong, "\n", 1, math.min(#wrong, 15)))
+  end)
+end)
+
+T.describe("The window buffer's capacity", function()
+  T.it("keeps every fishing window through 2 hours of crafting noise", function()
+    local env, ctl = setup()
+    for i = 1, 3 do fishOnce(ctl, FISH, "Cast-" .. i) end
+    local before = {}
+    for i, w in ipairs(cap(env).windows) do before[i] = names(w.ev) end
+    ctl.advance(60)
+    local craftStart = ctl.clock
+    -- A craft every 3 s for 2 hours: the cast, its item, the bag updates, the "You create" line, and
+    -- now and then a skill-up.
+    for n = 1, 2400 do
+      ctl.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-c" .. n, CRAFT)
+      ctl.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-c" .. n, CRAFT)
+      ctl.fire("ITEM_PUSH", 0, 991000)
+      ctl.fire("BAG_UPDATE_DELAYED")
+      ctl.fire("CHAT_MSG_LOOT", "You create: " .. link(990400) .. ".", "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+      ctl.fire("BAG_UPDATE_DELAYED")
+      if n % 10 == 0 then ctl.fire("CHAT_MSG_SKILL", "Your skill in Tailoring has increased.") end
+      ctl.advance(3)
+    end
+    local windows = cap(env).windows
+    T.eq(#windows, 3)
+    for i, w in ipairs(windows) do
+      T.deepEq(names(w.ev), before[i], "window " .. i .. " is intact")
+      T.eq(#w.receipts, 1)
+    end
+    local ring = cap(env).events
+    T.truthy(#ring <= 600)
+    for _, e in ipairs(ring) do
+      if e.t >= craftStart then
+        T.truthy(e.e ~= "BAG_UPDATE_DELAYED" and e.e ~= "ITEM_PUSH" and e.e:sub(1, 15) ~= "UNIT_SPELLCAST_",
+          "noise in the ring: " .. e.e)
+      end
+    end
+    noErrors(env, ctl)
+  end)
+
+  T.it("is capped by window count: the 401st window drops the oldest whole window", function()
+    local env, ctl = setup()
+    for i = 1, 401 do
+      ctl.loot = { isFishing = false, slots = { slot(JUNK, 1, ("Creature-0-1-2-3-990800-%010d"):format(i)) } }
+      ctl.fire("LOOT_READY", true)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(3)
+    end
+    local windows = cap(env).windows
+    T.eq(#windows, 400)
+    T.eq(windows[1].id, "1.2", "the first window went")
+    T.eq(windows[400].id, "1.401")
+    T.deepEq(names(windows[1].ev), { "LOOT_READY", "LOOT_CLOSED" }, "whole windows, never part of one")
+    noErrors(env, ctl)
+  end)
+
+  T.it("keeps at most 30 receipts and 30 verdicts in one record, counting the extra verdicts", function()
+    local env, ctl, ns = setup()
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", false)
+    for _ = 1, 35 do receipt(ctl, FISH2) end
+    for _ = 1, 35 do
+      ns.bus:Emit("CATCH_UNCONFIRMED", { itemID = FISH, qty = 1, kind = "fish", confirmed = false, reason = "noReceipt" })
+    end
+    local w = cap(env).windows[1]
+    T.eq(#w.receipts, 30)
+    T.eq(#w.verdicts, 30)
+    T.eq(w.verdictsDropped, 5)
+    noErrors(env, ctl)
+  end)
+
+  T.it("keeps at most 200 events in one record and counts the rest", function()
+    local env, ctl = setup()
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", false)
+    for _ = 1, 249 do
+      ctl.fire("BAG_UPDATE_DELAYED")
+      ctl.advance(0.1)
+    end
+    local w = cap(env).windows[1]
+    T.eq(#w.ev, 200)
+    T.eq(w.dropped, 50)
+    noErrors(env, ctl)
+  end)
+end)
+
+T.describe("Window fields for the open questions", function()
+  T.it("keep the cast's channel even when its spellID is secret, and a CHANNEL_STOP that comes after the READY", function()
+    local env, ctl = setup()
+    local SECRET = -990999
+    env.issecretvalue = function(v) return v == SECRET end
+    ctl.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", FISHING)
+    ctl.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", SECRET)
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.05)
+    ctl.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-1", SECRET)
+    local c = cap(env).windows[1].cast
+    T.eq(c.start.spell, "<secret>")
+    T.eq(c.start.t, 1000)
+    T.eq(c.stop.spell, "<secret>")
+    T.eq(c.stop.t, 1007.05)
+    noErrors(env, ctl)
+  end)
+
+  T.it("never take a secret IsFishingLoot() for fishing loot (a secret is never tested)", function()
+    local env, ctl = setup()
+    local hidden = setmetatable({}, { __tostring = function() return "hidden" end }) -- truthy, but unusable
+    env.issecretvalue = function(v) return v == hidden end
+    ctl.api("IsFishingLoot", function() return hidden end)
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", true)
+    T.eq(cap(env).windows[1].ev[1].isFishing, "<secret>")
+    T.eq(#cap(env).catches, 0, "no catch record from a reading that cannot be used")
+    noErrors(env, ctl)
+  end)
+
+  T.it("survive a loot count the client hides (a secret is never used as a number)", function()
+    local env, ctl = setup()
+    local hidden = setmetatable({}, { __tostring = function() return "hidden" end }) -- unusable as a number
+    env.issecretvalue = function(v) return v == hidden end
+    ctl.api("GetNumLootItems", function() return hidden end)
+    ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_CLOSED")
+    local ev = cap(env).windows[1].ev
+    T.eq(ev[1].n, "<secret>")
+    T.eq(#ev[1].slots, 0)
+    T.eq(ev[2].n, "<secret>")
+    noErrors(env, ctl)
+  end)
+
+  T.it("LOOT_CLOSED records what GetNumLootItems() and IsFishingLoot() read at the close", function()
+    local env, ctl = setup()
+    cast(ctl)
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH), slot(JUNK) } }
+    ctl.fire("LOOT_READY", false)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.loot = { isFishing = true, slots = { slot(JUNK) } } -- the player closed it with the junk left
+    ctl.fire("LOOT_CLOSED")
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    local ev = cap(env).windows[1].ev
+    T.eq(ev[3].e, "LOOT_CLOSED")
+    T.eq(ev[3].n, 1)
+    T.eq(ev[3].isFishing, true)
+    T.eq(ev[4].n, 0)
+    T.eq(ev[4].isFishing, false)
+    local ring = cap(env).events
+    T.eq(ring[#ring].e, "LOOT_CLOSED")
+    T.eq(ring[#ring].n, 0, "the ring has the same fields")
+    noErrors(env, ctl)
+  end)
+
+  T.it("READY and OPENED record each slot's source kind, ID and spawn tag, so a pool repeating shows", function()
+    local env, ctl = setup()
+    for i = 1, 2 do
+      cast(ctl, FISHING, "Cast-" .. i)
+      ctl.advance(7)
+      ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+      ctl.fire("LOOT_READY", true)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(1)
+    end
+    local windows = cap(env).windows
+    T.eq(#windows, 2)
+    for i = 1, 2 do
+      local s = windows[i].ev[1].slots[1]
+      T.eq(s.srcKind, "GameObject")
+      T.eq(s.srcId, 990900)
+      T.eq(s.srcTag, "4E2A3B", "the last 6 characters of the source GUID")
+      T.eq(windows[i].ev[1].n, 1)
+    end
+    noErrors(env, ctl)
+  end)
+
+  -- Codex pass 2, finding 4: Catch infers fishing only when every source of every slot is a GameObject.
+  T.it("record the kind of every source a slot merges, not just the first", function()
+    local env, ctl = setup()
+    ctl.loot = { isFishing = false, slots = { { link = link(FISH), name = "Test Item", qty = 2, quality = 1,
+      texture = 991000, sources = { POOL, 1, MOB, 1 } } } }
+    ctl.fire("LOOT_READY", true)
+    local s = cap(env).windows[1].ev[1].slots[1]
+    T.eq(s.srcKind, "GameObject")
+    T.deepEq(s.srcKinds, { "GameObject", "Creature" })
+    noErrors(env, ctl)
+  end)
+
+  T.it("never tags a player's GUID, nor a secret one", function()
+    local env, ctl = setup()
+    local SECRET = "GameObject-0-1-2-3-990900-0000SECRET"
+    env.issecretvalue = function(v) return v == SECRET end
+    ctl.loot = { isFishing = false, slots = { slot(FISH, 1, "Player-1-0000000B"), slot(JUNK, 1, SECRET) } }
+    ctl.fire("LOOT_READY", false)
+    local slots = cap(env).windows[1].ev[1].slots
+    T.eq(slots[1].srcKind, "Player")
+    T.eq(slots[1].srcTag, nil)
+    T.eq(slots[2].srcTag, nil)
+    noErrors(env, ctl)
+  end)
+
+  T.it("keeps LOOT_SLOT_CLEARED's slot index and a UI error inside the window", function()
+    local env, ctl = setup()
+    cast(ctl)
+    ctl.advance(7)
+    ctl.loot = { isFishing = true, slots = { slot(FISH), slot(JUNK) } }
+    ctl.fire("LOOT_READY", false)
+    ctl.fire("LOOT_SLOT_CLEARED", 2)
+    ctl.fire("UI_ERROR_MESSAGE", 3, "Inventory is full.")
+    local ev = cap(env).windows[1].ev
+    T.deepEq(names(ev), { "LOOT_READY", "LOOT_SLOT_CLEARED", "UI_ERROR_MESSAGE" })
+    T.eq(ev[2].slot, 2)
+    T.eq(ev[3].errorType, 3)
+    T.eq(ev[3].message, "Inventory is full.")
+    noErrors(env, ctl)
+  end)
+end)
+
+-- tools/capture-report.lua, as a library: Report.lines(db) returns the report's lines.
+local Report = assert(loadfile("tools/capture-report.lua"))()
+
+local function hasLine(lines, pattern)
+  for _, l in ipairs(lines) do
+    if l:find(pattern, 1, true) then return l end
+  end
+  return nil
+end
+
+local function showLines(lines) return "\n" .. table.concat(lines, "\n") end
+
+T.describe("The capture report", function()
+  T.it("reads the committed crafting capture, which predates windows, errors and the self-test", function()
+    local db = Report.load("fixtures/captures/capture-20261201-043743-1.lua")
+    local lines = Report.lines(db)
+    T.truthy(hasLine(lines, "windows 0, errors 0"), showLines(lines))
+    T.truthy(hasLine(lines, "client 1.60.1 build 71139 toc 16001"), showLines(lines))
+    T.truthy(hasLine(lines, "self-test: none recorded"), showLines(lines))
+  end)
+
+  T.it("prints each window's events, its cast, receipts and verdicts, scored against the raw events", function()
+    local env, ctl = setup()
+    items(ctl)
+    fishOnce(ctl, FISH, "Cast-1")
+    local lines = Report.lines(env.AzerothAquariumDB)
+    local text = showLines(lines)
+    T.truthy(hasLine(lines, "window 1.1 at +0.000"), text)
+    T.truthy(hasLine(lines, "cast: SENT 990100 Fishing -7.000"), text)
+    T.truthy(hasLine(lines, "+0.000 LOOT_READY auto=true fishing=true n=1 [990001x1 GameObject:990900 #4E2A3B]"), text)
+    T.truthy(hasLine(lines, "+0.140 LOOT_CLOSED n=0 fishing=false"), text)
+    T.truthy(hasLine(lines, "+0.340 CHAT_MSG_LOOT mine 990001x1"), text)
+    T.truthy(hasLine(lines, "verdict +0.340 CONFIRMED 990001x1 fish fifo"), text)
+    T.truthy(hasLine(lines, "score: ok (listed 990001x1; received 990001x1; confirmed 990001x1)"), text)
+  end)
+
+  -- A window as the probe records it, written out by hand: a fishing window whose fish was received but
+  -- never confirmed, the trace a broken pipeline leaves.
+  local function window(id, t0, extra)
+    local w = { id = id, t0 = t0, ev = {}, receipts = {}, verdicts = {}, closes = 1, ended = "tail",
+      cast = { spell = FISHING, name = "Fishing", t = t0 - 6 } }
+    for k, v in pairs(extra or {}) do w[k] = v end
+    return w
+  end
+  local function ready(t, isFishing, n, id, tag)
+    local slots = {}
+    if n > 0 then slots[1] = { itemID = id, qty = 1, srcKind = "GameObject", srcId = 990900, srcTag = tag } end
+    return { t = t, e = "LOOT_READY", autoLoot = true, isFishing = isFishing, n = n, slots = slots }
+  end
+  local function closed(t, n) return { t = t, e = "LOOT_CLOSED", n = n, isFishing = false } end
+
+  T.it("flags a fishing window whose fish was received but never judged", function()
+    local w = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+      receipts = { { t = 100.3, itemID = FISH, count = 1 } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score: MISSED 990001 (received, never confirmed)"), showLines(lines))
+    T.truthy(hasLine(lines, "pipeline: 0 ok, 1 missed"), showLines(lines))
+  end)
+
+  -- Codex pass 1, finding 4: Catch is right to ignore a mob's loot, so its receipt with no verdict is fine.
+  T.it("does not call a mob window that got no verdict a missed catch", function()
+    local mobReady = { t = 100, e = "LOOT_READY", autoLoot = true, isFishing = false, n = 1,
+      slots = { { itemID = JUNK, qty = 1, srcKind = "Creature", srcId = 990800 } } }
+    local w = window("1.1", 100, { ev = { mobReady, closed(100.1, 0) }, receipts = { { t = 100.3, itemID = JUNK, count = 1 } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score: ok (not fishing loot)"), showLines(lines))
+    T.truthy(hasLine(lines, "pipeline: 1 ok, 0 missed"), showLines(lines))
+  end)
+
+  -- Codex pass 1, finding 5: a stack confirmed only in part is short.
+  T.it("flags a stack that was received whole but confirmed only in part", function()
+    local stack = { t = 100, e = "LOOT_READY", autoLoot = true, isFishing = true, n = 1,
+      slots = { { itemID = FISH, qty = 2, srcKind = "GameObject", srcId = 990900 } } }
+    local w = window("1.1", 100, { ev = { stack, closed(100.1, 0) }, receipts = { { t = 100.3, itemID = FISH, count = 2 } },
+      verdicts = { { t = 100.3, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score: SHORT 990001 (received 2, confirmed 1)"), showLines(lines))
+  end)
+
+  T.it("scores back-to-back windows of the same fish ok when the second one's receipt lands in the first's tail", function()
+    local function catchAt(id, t0, receipts, vt)
+      return window(id, t0, { ev = { ready(t0, true, 1, FISH, "4E2A3B"), closed(t0 + 0.1, 0) }, receipts = receipts,
+        verdicts = { { t = vt, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
+    end
+    local shared = { t = 103.5, itemID = FISH, count = 1 } -- after the second READY, inside the first's tail
+    local first = catchAt("1.1", 100, { { t = 100.3, itemID = FISH, count = 1 }, shared }, 100.3)
+    local second = catchAt("1.2", 103, { shared }, 103.5)
+    local lines = Report.lines({ schema = 1, capture = { windows = { first, second } } })
+    T.truthy(hasLine(lines, "pipeline: 2 ok, 0 missed, 0 other problems"), showLines(lines))
+  end)
+
+  T.it("expects no more confirmations than the window listed, however many receipts its tail saw", function()
+    local w = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+      receipts = { { t = 100.3, itemID = FISH, count = 1 }, { t = 104, itemID = FISH, count = 1 } }, -- one from elsewhere
+      verdicts = { { t = 100.3, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "pipeline: 1 ok, 0 missed, 0 other problems"), showLines(lines))
+  end)
+
+  T.it("does not charge an earlier window with the next window's receipt for the same fish", function()
+    local left = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+      receipts = { { t = 103.5, itemID = FISH, count = 1 } }, -- the second window's fish, inside this one's tail
+      verdicts = { { t = 103.15, confirmed = false, itemID = FISH, qty = 1, kind = "fish", how = "fifo", reason = "leftInWindow" } } })
+    local taken = window("1.2", 103, { ev = { ready(103, true, 1, FISH, "4E2A3B"), closed(103.1, 0) },
+      receipts = { { t = 103.5, itemID = FISH, count = 1 } },
+      verdicts = { { t = 103.5, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { left, taken } } })
+    T.truthy(hasLine(lines, "pipeline: 2 ok, 0 missed, 0 other problems"), showLines(lines))
+  end)
+
+  -- Codex pass 2, finding 2: a receipt that backs a confirmation in one window is not another's to miss.
+  T.it("does not charge the next window with a receipt that backed the earlier window's confirmation", function()
+    local late = { t = 103.5, itemID = FISH, count = 1 } -- the first window's own, after the second READY
+    local first = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+      receipts = { late }, verdicts = { { t = 103.5, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
+    local second = window("1.2", 103, { ev = { ready(103, true, 1, FISH, "4E2A3B"), closed(103.1, 0) },
+      receipts = { late }, verdicts = { { t = 106.15, confirmed = false, itemID = FISH, qty = 1, kind = "fish", how = "fifo",
+        reason = "leftInWindow" } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { first, second } } })
+    T.truthy(hasLine(lines, "pipeline: 2 ok, 0 missed, 0 other problems"), showLines(lines))
+  end)
+
+  T.it("scores a receipt no confirmation used, held by two windows of its fish, for neither, and says so", function()
+    local stray = { t = 103.5, itemID = FISH, count = 1 }
+    local function unconfirmed(id, t0, vt)
+      return window(id, t0, { ev = { ready(t0, true, 1, FISH, "4E2A3B"), closed(t0 + 0.1, 0) }, receipts = { stray },
+        verdicts = { { t = vt, confirmed = false, itemID = FISH, qty = 1, kind = "fish", how = "fifo", reason = "noReceipt" } } })
+    end
+    local lines = Report.lines({ schema = 1, capture = { windows = { unconfirmed("1.1", 100, 103.15), unconfirmed("1.2", 103, 106.15) } } })
+    T.truthy(hasLine(lines, "pipeline: 2 ok, 0 missed, 0 other problems"), showLines(lines))
+    T.truthy(hasLine(lines, "ambiguous receipts 990001x1"), showLines(lines))
+  end)
+
+  -- Codex pass 2, finding 3: GetTime restarts with the client, so times compare only within one session.
+  T.it("compares window times only within one session", function()
+    local stack = { t = 500, e = "LOOT_READY", autoLoot = true, isFishing = true, n = 1,
+      slots = { { itemID = FISH, qty = 2, srcKind = "GameObject", srcId = 990900 } } }
+    local short = window("1.1", 500, { ev = { stack, closed(500.1, 0) },
+      receipts = { { t = 500.3, itemID = FISH, count = 1 }, { t = 501, itemID = FISH, count = 1 } },
+      verdicts = { { t = 500.3, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
+    local nextSession = window("2.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+      receipts = { { t = 100.3, itemID = FISH, count = 1 } },
+      verdicts = { { t = 100.3, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { short, nextSession } } })
+    T.truthy(hasLine(lines, "score: SHORT 990001 (received 2, confirmed 1)"), showLines(lines))
+    T.truthy(hasLine(lines, "receipts after the next window's READY: 0"), showLines(lines))
+  end)
+
+  T.it("does not call a window whose slot also merged a creature's loot a missed catch", function()
+    local mixed = { t = 100, e = "LOOT_READY", autoLoot = true, isFishing = false, n = 1,
+      slots = { { itemID = FISH, qty = 2, srcKind = "GameObject", srcId = 990900, srcKinds = { "GameObject", "Creature" } } } }
+    local w = window("1.1", 100, { ev = { mixed, closed(100.1, 0) }, receipts = { { t = 100.3, itemID = FISH, count = 2 } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score: ok (not fishing loot)"), showLines(lines))
+  end)
+
+  -- Codex pass 2, finding 5.
+  T.it("counts a zero-slot READY followed by another zero-slot READY as a repeat", function()
+    local w = window("1.1", 100, { ev = { ready(100, true, 0), ready(100.2, true, 0), closed(100.3, 0) } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "READY listing zero slots before a repeat: 1 window(s): 1.1"), showLines(lines))
+  end)
+
+  -- Codex pass 3, finding 3: one Fishing cast vouches for one window (Catch consumes it).
+  T.it("does not infer a second GameObject window from a cast the first window already used", function()
+    local first = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+      receipts = { { t = 100.3, itemID = FISH, count = 1 } },
+      verdicts = { { t = 100.3, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
+    local object = { t = 103, e = "LOOT_READY", autoLoot = true, isFishing = false, n = 1,
+      slots = { { itemID = JUNK, qty = 1, srcKind = "GameObject", srcId = 990950 } } }
+    local second = window("1.2", 103, { ev = { object, closed(103.1, 0) },
+      receipts = { { t = 103.3, itemID = JUNK, count = 1 } }, cast = first.cast }) -- no new cast
+    local lines = Report.lines({ schema = 1, capture = { windows = { first, second } } })
+    T.truthy(hasLine(lines, "score: ok (not fishing loot)"), showLines(lines))
+    T.truthy(hasLine(lines, "pipeline: 2 ok, 0 missed, 0 other problems"), showLines(lines))
+  end)
+
+  -- Codex pass 3, finding 4.
+  T.it("flags more confirmations than the window listed", function()
+    local w = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+      receipts = { { t = 100.3, itemID = FISH, count = 1 }, { t = 103.5, itemID = FISH, count = 1 } },
+      verdicts = { { t = 100.3, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" },
+        { t = 103.5, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "item" } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "OVER 990001 (confirmed 2, listed 1)"), showLines(lines))
+  end)
+
+  -- Codex pass 3, finding 5: the late-receipt tally counts only receipts that belong to the window.
+  T.it("tallies as late only a window's own receipts, not the next window's copied into its tail", function()
+    local first = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+      receipts = { { t = 100.3, itemID = FISH, count = 1 }, { t = 103.4, itemID = JUNK, count = 1 } },
+      verdicts = { { t = 100.3, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
+    local second = window("1.2", 103, { ev = { ready(103, true, 1, JUNK, "4E2A3B"), closed(103.1, 0) },
+      receipts = { { t = 103.4, itemID = JUNK, count = 1 } },
+      verdicts = { { t = 103.4, confirmed = true, itemID = JUNK, qty = 1, kind = "junk", how = "fifo" } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { first, second } } })
+    T.truthy(hasLine(lines, "receipts after the next window's READY: 0"), showLines(lines))
+  end)
+
+  T.it("tallies the open questions across all windows", function()
+    local windows = {
+      window("1.1", 100, { ev = { ready(100, false, 0), ready(100.25, true, 1, FISH, "4E2A3B"), closed(100.4, 1) },
+        receipts = { { t = 108, itemID = FISH, count = 1 } } }),
+      window("1.2", 107, { ev = { ready(107, true, 1, FISH, "4E2A3B") }, closes = 0, ended = "timeout",
+        cast = { spell = 7620, name = "Fishing", t = 101 } }),
+      window("1.3", 115, { ev = { ready(115, true, 0) } }), -- zero slots, never repeated
+    }
+    local lines = Report.lines({ schema = 1, capture = { windows = windows } })
+    local text = showLines(lines)
+    T.truthy(hasLine(lines, "READY listing zero slots before a repeat: 1 window(s): 1.1"), text)
+    T.truthy(hasLine(lines, "windows that never saw LOOT_CLOSED: 1: 1.2 (timeout)"), text)
+    T.truthy(hasLine(lines, "receipts after the next window's READY: 1: 1.1 990001 at +1.000"), text)
+    T.truthy(hasLine(lines, "GetNumLootItems() at LOOT_CLOSED: 0 read 0, 1 read more"), text)
+    T.truthy(hasLine(lines, "IsFishingLoot() false at the first READY of a fishing window: 1: 1.1"), text)
+    T.truthy(hasLine(lines, "fishing loot sources: GameObject:990900 x2"), text)
+    T.truthy(hasLine(lines, "source tags seen in more than one window: #4E2A3B in 1.1 1.2"), text)
+    T.truthy(hasLine(lines, "SENT before fishing windows: 7620 Fishing x1, 990100 Fishing x2 (not in Data/FishingSpells.lua)"), text)
+  end)
+
+  T.it("prints errors, modules, the self-test and the bench with its screenshot times", function()
+    local env, ctl, ns = setup()
+    ns.Probe.RecordError("test:where", "a test error")
+    ns.Probe.RecordError("test:where", "a test error")
+    ctl.displayToFile[ns.BENCH_DISPLAY_ID] = 991245
+    ctl.api("Screenshot", function() end)
+    ns.Bench:Run(ns.capture)
+    local frame = ns.Bench.frame
+    while frame:GetScript("OnUpdate") do
+      ctl.advance(0.1)
+      frame:GetScript("OnUpdate")(frame, 0.1)
+    end
+    local lines = Report.lines(env.AzerothAquariumDB)
+    local text = showLines(lines)
+    T.truthy(hasLine(lines, "errors: 1 distinct"), text)
+    T.truthy(hasLine(lines, "2x test:where: a test error"), text)
+    T.truthy(hasLine(lines, "modules: boot savedData=ok probe=ok tank=ok"), text)
+    T.truthy(hasLine(lines, "self-test (login, quick): 6/6 passed, skipped rolls.murmur3"), text)
+    T.truthy(hasLine(lines, "bench display 245:"), text)
+    T.truthy(hasLine(lines, "screenshot scene30 server 1795000000"), text)
+    T.truthy(hasLine(lines, "screenshot tint server 1795000000"), text)
+  end)
+end)

@@ -18,6 +18,9 @@ local function setup(savedVars)
   ctl.items[JUNK] = { instant = { JUNK, "Miscellaneous", "Junk", "", 991002, 15, 0 },
     info = { "Test Boot", "|Hitem:990002|h", 0, 1, 0, "Miscellaneous", "Junk", 1, "", 991002, 3, 15, 0, 0, 0, nil, false } }
   local ns = W.boot(env, savedVars)
+  -- The synthetic SPELL plays the Fishing spell: the probe keeps spellcast events in its general ring
+  -- only for ns.FISHING_SPELLS or inside a fishing context (Capture/Probe.lua).
+  ns.FISHING_SPELLS[SPELL] = true
   return env, ctl, ns
 end
 
@@ -139,6 +142,7 @@ T.describe("Probe spell events", function()
     local env, ctl = setup()
     local SECRET = -424242
     env.issecretvalue = function(v) return v == SECRET end
+    ctl.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-3", SPELL) -- the cast whose channel this is
     ctl.spellNameCalls = {}
     ctl.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-3", SECRET)
     for _, id in ipairs(ctl.spellNameCalls) do T.truthy(id ~= SECRET, "GetSpellName got a secret") end

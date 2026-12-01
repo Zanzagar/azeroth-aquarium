@@ -6,6 +6,20 @@ local SavedData = ns.SavedData
 local boot = CreateFrame("Frame")
 ns.bootFrame = boot
 
+-- Lua errors inside our own handlers and hooks go into the capture (capture.errors, Capture/Probe.lua),
+-- so a broken handler shows there instead of looking like "no fishing".
+local function recordError(where, err)
+  local probe = ns.Probe
+  if probe and probe.RecordError then probe.RecordError(where, err) end
+end
+
+-- Recorded, then handed to the client's error handler as before.
+local function reportError(where, err, shown)
+  recordError(where, err)
+  local h = geterrorhandler()
+  h(shown or err)
+end
+
 local function onAddonLoaded()
   local db, report = SavedData.Load(AzerothAquariumDB, SavedData.AccountDefaults,
     SavedData.ACCOUNT_SCHEMA, SavedData.accountMigrations)
@@ -16,7 +30,7 @@ local function onAddonLoaded()
   ns.dbReport, ns.charDBReport = report, creport
   -- Saved data from a NEWER addon version: run read-only so a downgrade never destroys it.
   ns.readOnly = report.future or creport.future
-  ns.bus = ns.EventBus.new(function(err) local h = geterrorhandler(); h(err) end)
+  ns.bus = ns.EventBus.new(function(err, event) reportError("bus:" .. tostring(event), err) end)
   local store = ns.readOnly and { enabled = false } or db.capture
   ns.capture = ns.Capture.new(store, { isSecret = Env.isSecret, now = Env.now })
   if not ns.readOnly then db.capture.sessions = (db.capture.sessions or 0) + 1 end
@@ -63,6 +77,30 @@ local function startTank()
   ns.TankWindow:Create(tank)
 end
 
+-- What loaded and how each boot step and module hook went (capture meta.modules): "ok", "error", or
+-- "none" for a module without that hook. `loaded` lists the namespace's modules, so a file that failed
+-- to load shows by its absence.
+local status = { boot = {}, OnAddonLoaded = {}, OnLogin = {} }
+
+local function saveStatus()
+  if not ns.capture then return end
+  local loaded = {}
+  for k, v in pairs(ns) do
+    if type(k) == "string" and type(v) == "table" and k:find("^[A-Z]") then loaded[#loaded + 1] = k end
+  end
+  table.sort(loaded)
+  local order = {}
+  for i, name in ipairs(ns.moduleOrder) do order[i] = name end
+  status.order, status.loaded = order, loaded
+  ns.capture:SetMeta("modules", status)
+end
+
+local function step(name, fn)
+  local ok, err = pcall(fn)
+  status.boot[name] = ok and "ok" or "error"
+  if not ok then reportError("boot:" .. name, err) end
+end
+
 -- Modules registered with ns.RegisterModule(name, mod) get mod:OnAddonLoaded() after saved data
 -- loads and mod:OnLogin() at PLAYER_LOGIN, in registration (TOC) order. A failing module is reported
 -- and does not stop the others.
@@ -72,22 +110,47 @@ local function runModules(hook)
     local fn = mod and mod[hook]
     if type(fn) == "function" then
       local ok, err = pcall(fn, mod)
-      if not ok then local h = geterrorhandler(); h(("%s:%s: %s"):format(name, hook, tostring(err))) end
+      status[hook][name] = ok and "ok" or "error"
+      if not ok then reportError(name .. ":" .. hook, err, ("%s:%s: %s"):format(name, hook, tostring(err))) end
+    else
+      status[hook][name] = "none"
     end
   end
+  saveStatus()
+end
+
+-- A module's own event frame (mod.frame) gets the same recording: its OnEvent errors are recorded,
+-- then raised again unchanged, so the client and the tests see them exactly as before.
+local guarded = setmetatable({}, { __mode = "k" })
+local function guardFrame(name, frame)
+  if type(frame) ~= "table" or guarded[frame] or type(frame.GetScript) ~= "function" then return end
+  local inner = frame:GetScript("OnEvent")
+  if type(inner) ~= "function" then return end
+  guarded[frame] = true
+  frame:SetScript("OnEvent", function(f, event, ...)
+    local ok, err = pcall(inner, f, event, ...)
+    if not ok then
+      recordError(name .. ":" .. tostring(event), err)
+      error(err, 0)
+    end
+  end)
 end
 
 boot:RegisterEvent("ADDON_LOADED")
 boot:RegisterEvent("PLAYER_LOGIN")
 boot:SetScript("OnEvent", function(self, event, arg1)
   if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
-    onAddonLoaded()
+    step("savedData", onAddonLoaded)
     runModules("OnAddonLoaded")
     self:UnregisterEvent("ADDON_LOADED")
   elseif event == "PLAYER_LOGIN" then
-    ns.Probe:Init(ns.capture)
-    startTank()
+    step("probe", function() ns.Probe:Init(ns.capture) end)
+    step("tank", startTank)
     runModules("OnLogin")
+    for _, name in ipairs(ns.moduleOrder) do
+      local mod = ns.modules[name]
+      if type(mod) == "table" then guardFrame(name, rawget(mod, "frame")) end
+    end
     if ns.readOnly then
       Env.print("saved data is from a newer version; running read-only.")
     end
@@ -106,11 +169,14 @@ function commands.capture(arg)
   if not store then return end
   if arg == "on" then store.enabled = true
   elseif arg == "off" then store.enabled = false
-  elseif arg == "clear" then ns.capture:Clear()
+  elseif arg == "clear" then
+    ns.capture:Clear()
+    ns.Probe:ClearEvidence()
   end
-  Env.print(("capture %s: %d events, %d catches, %d sessions. /reload writes them to disk.")
-    :format(store.enabled == false and "OFF" or "ON", #(store.events or {}), #(store.catches or {}),
-      store.sessions or 0))
+  local function count(t) return type(t) == "table" and #t or 0 end
+  Env.print(("capture %s: %d events, %d catches, %d windows, %d errors, %d sessions. /reload writes them to disk.")
+    :format(store.enabled == false and "OFF" or "ON", count(store.events), count(store.catches),
+      count(store.windows), count(store.errors), store.sessions or 0))
 end
 
 function commands.models(arg)
@@ -150,15 +216,42 @@ function commands.commtest()
   else Env.print("comm test already running.") end
 end
 
+-- The in-client self-test (Capture/SelfTest.lua): a failed check means the client's Lua computes
+-- differently from the headless Lua the sim is tested on.
+function commands.selftest()
+  local ok, r = pcall(ns.SelfTest.Run, ns.SelfTest, "command", true)
+  if not ok or type(r) ~= "table" then
+    Env.print("self-test could not run: " .. tostring(r))
+    return
+  end
+  local failed = {}
+  for _, c in ipairs(r.checks) do
+    if not c.ok then failed[#failed + 1] = c.name end
+  end
+  local line = ("self-test: %d/%d passed"):format(r.passed, r.passed + r.failed)
+  if r.ms then line = line .. (" in %.1f ms"):format(r.ms) end
+  if #failed > 0 then line = line .. ". FAILED: " .. table.concat(failed, ", ") end
+  Env.print(line .. ". /reload to save.")
+end
+
 function commands.reloadtest()
   Env.print("testing whether addons may call ReloadUI (the UI should reload now)...")
   ns.Probe:RequestReload()
 end
 
+-- The owner's next play session, compact. docs/client-checklist.md has each step and what it proves.
+local CHECKLIST = {
+  "Next client session (each step and what it proves: docs/client-checklist.md):",
+  "1) Fish open water about 15 min with auto-loot ON, then about 5 min with auto-loot OFF.",
+  "2) Fish one pool until it is gone. 3) Cast, then loot a mob before the bobber bites.",
+  "4) /aquarium models, then /aquarium bench (it takes its 2 screenshots; keep the window in view).",
+  "5) /aquarium commtest in a guild or party. 6) /aquarium reloadtest, then /aquarium selftest.",
+  "7) /aquarium render scene, then /aquarium render models (look at the tank), then /aquarium render 2d.",
+  "8) Then log out: that writes the capture to SavedVariables.",
+}
+
 function commands.checklist()
-  Env.print("Client checklist (docs/client-checklist.md): 1) fish 10+ min with auto-loot ON, then 5 min OFF;"
-    .. " 2) fish a pool and open water; 3) /aquarium models; 4) /aquarium bench; 5) /aquarium commtest;"
-    .. " 6) /aquarium reloadtest; 7) /reload or log out to save.")
+  for _, line in ipairs(CHECKLIST) do Env.print(line) end
 end
 
 -- The tank's look (docs/design/owner-forks.md#decided-fish-look-2026-12-01): UI/TankWindow.lua saves it
@@ -177,7 +270,7 @@ end
 
 function commands.help()
   Env.print("/aquarium (toggle the tank) | version | capture [on|off|clear] | render [2d|scene|models] |"
-    .. " models [displayID ...] | bench | commtest | reloadtest | checklist")
+    .. " models [displayID ...] | bench | commtest | reloadtest | selftest | checklist")
 end
 
 function commands.tank() ns.TankWindow:Toggle() end

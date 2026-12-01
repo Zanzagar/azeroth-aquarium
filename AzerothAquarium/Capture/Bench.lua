@@ -6,6 +6,11 @@
 -- It records frame rate (GetFramerate) and this addon's per-tick cost (C_AddOnProfiler) per stage
 -- into AzerothAquariumDB.capture.meta.bench. The tint panel is for the owner's eyes; the results
 -- record only that it ran.
+--
+-- Screenshots: the owner allowed exactly 2 per run (docs/design/brief.md#decided-bench-screenshots-2026-12-01),
+-- one at the 30-actor ModelScene stage and one at the tint panel, each taken once that stage's models
+-- report loaded or SHOT_WAIT seconds have passed. meta.bench.screens records when (GetServerTime and the
+-- local date, to pick out exactly those files) and the client's SCREENSHOT_SUCCEEDED or _FAILED answer.
 local _, ns = ...
 local Env = ns.Env
 
@@ -13,15 +18,18 @@ local Bench = {}
 ns.Bench = Bench
 
 Bench.STAGE_SECONDS = 5
+Bench.MAX_SCREENSHOTS = 2
+Bench.SHOT_WAIT = 3
 Bench.STAGES = {
   { kind = "baseline", n = 0, label = "baseline (no models)" },
   { kind = "scene", n = 5, label = "5 actors in one ModelScene" },
   { kind = "scene", n = 15, label = "15 actors in one ModelScene" },
-  { kind = "scene", n = 30, label = "30 actors in one ModelScene" },
+  { kind = "scene", n = 30, label = "30 actors in one ModelScene", shot = "scene30" },
   { kind = "models", n = 5, label = "5 separate PlayerModels" },
   { kind = "models", n = 15, label = "15 separate PlayerModels" },
   { kind = "models", n = 30, label = "30 separate PlayerModels (some cross the edge: are they clipped?)" },
-  { kind = "tint", n = 6, label = "TINT CHECK: normal / gray / red light / blue light / glow / fog. Do they look different?" },
+  { kind = "tint", n = 6, label = "TINT CHECK: normal / gray / red light / blue light / glow / fog. Do they look different?",
+    shot = "tint" },
 }
 
 local W, H = 640, 420
@@ -62,9 +70,26 @@ function Bench:EnsureFrame()
   pcall(scene.SetCameraOrientationByYawPitchRoll, scene, 0, 0, 0)
   self.scene = scene
   self.actors, self.models, self.labels = {}, {}, {}
+  f:RegisterEvent("SCREENSHOT_SUCCEEDED")
+  f:RegisterEvent("SCREENSHOT_FAILED")
+  f:SetScript("OnEvent", function(_, event) self:OnScreenshot(event) end)
   f:Hide()
   self.frame = f
   return f
+end
+
+-- The client's answer to our oldest unanswered shot; a screenshot the player takes is not ours.
+function Bench:OnScreenshot(event)
+  local results = self.results
+  if not results then return end
+  for _, s in ipairs(results.screens) do
+    if s.result == "pending" then
+      s.result = event
+      s.answeredAfter = math.floor((Env.now() - s.gt) * 1000 + 0.5) / 1000
+      if self.capture then self.capture:SetMeta("bench", results) end
+      return
+    end
+  end
 end
 
 function Bench:HideAll()
@@ -177,69 +202,106 @@ function Bench:Animate(stage, t)
   end
 end
 
+-- How many of a stage's models report loaded.
+function Bench:Loaded(stage)
+  local loaded = 0
+  if stage.kind == "scene" then
+    for i = 1, stage.n do
+      local a = self.actors[i]
+      local ok, isLoaded = false, false
+      if a and a.IsLoaded then ok, isLoaded = pcall(a.IsLoaded, a) end
+      if ok and isLoaded then loaded = loaded + 1 end
+    end
+  elseif stage.kind == "models" or stage.kind == "tint" then
+    for i = 1, stage.n do
+      local m = self.models[i]
+      local ok, fileID = pcall(m.GetModelFileID, m)
+      if ok and fileID and fileID ~= 0 then loaded = loaded + 1 end
+    end
+  end
+  return loaded
+end
+
 function Bench:Run(capture, onDone)
   if self.running then return false end
   self:EnsureFrame()
   self.running = true
-  local results = { display = ns.BENCH_DISPLAY_ID, seconds = Bench.STAGE_SECONDS, stages = {} }
+  local results = { display = ns.BENCH_DISPLAY_ID, seconds = Bench.STAGE_SECONDS, stages = {}, screens = {} }
+  self.results, self.capture = results, capture
   local stageIndex, stageT, t, samples, sum, minFps = 0, 0, 0, 0, 0, math.huge
+  local shots, shotThisStage = 0, false
   local frame = self.frame
+
+  local function stop()
+    frame:SetScript("OnUpdate", nil)
+    self:HideAll()
+    frame:Hide()
+    self.running = false
+  end
 
   local function startStage()
     stageIndex = stageIndex + 1
     local stage = Bench.STAGES[stageIndex]
     if not stage then
-      frame:SetScript("OnUpdate", nil)
-      self:HideAll()
-      frame:Hide()
-      self.running = false
+      stop()
       capture:SetMeta("bench", results)
       if onDone then onDone(results) end
       return
     end
-    stageT, samples, sum, minFps = 0, 0, 0, math.huge
+    stageT, samples, sum, minFps, shotThisStage = 0, 0, 0, math.huge, false
     self:SetupStage(stage)
     self.status:SetText(("Stage %d/%d: %s"):format(stageIndex, #Bench.STAGES, stage.label))
   end
 
   local function endStage()
     local stage = Bench.STAGES[stageIndex]
-    local loaded = 0
-    if stage.kind == "scene" then
-      for i = 1, stage.n do
-        local a = self.actors[i]
-        local ok, isLoaded = false, false
-        if a and a.IsLoaded then ok, isLoaded = pcall(a.IsLoaded, a) end
-        if ok and isLoaded then loaded = loaded + 1 end
-      end
-    elseif stage.kind == "models" or stage.kind == "tint" then
-      for i = 1, stage.n do
-        local m = self.models[i]
-        local ok, fileID = pcall(m.GetModelFileID, m)
-        if ok and fileID and fileID ~= 0 then loaded = loaded + 1 end
-      end
-    end
     results.stages[#results.stages + 1] = {
       kind = stage.kind, n = stage.n,
       fpsAvg = samples > 0 and (sum / samples) or nil,
       fpsMin = minFps ~= math.huge and minFps or nil,
-      addonMs = profilerMs(), loaded = loaded,
+      addonMs = profilerMs(), loaded = self:Loaded(stage),
     }
   end
 
-  frame:Show()
-  startStage()
-  frame:SetScript("OnUpdate", function(_, elapsed)
+  -- At most MAX_SCREENSHOTS a run, one per stage that asks, once its models load or SHOT_WAIT passes.
+  local function maybeShoot(stage)
+    if not stage.shot or shotThisStage or shots >= Bench.MAX_SCREENSHOTS then return end
+    local loaded = self:Loaded(stage)
+    if loaded < stage.n and stageT < Bench.SHOT_WAIT then return end
+    shotThisStage, shots = true, shots + 1
+    local present = type(Env.resolve("Screenshot")) == "function"
+    results.screens[#results.screens + 1] = { stage = stage.shot, n = stage.n, loaded = loaded,
+      waited = math.floor(stageT * 1000 + 0.5) / 1000, gt = Env.now(), at = Env.call("GetServerTime"),
+      date = Env.call("date", "%Y-%m-%d %H:%M:%S"), result = present and "pending" or "no Screenshot()" }
+    Env.call("Screenshot")
+    capture:SetMeta("bench", results)
+  end
+
+  local function tick(elapsed)
     t, stageT = t + elapsed, stageT + elapsed
     local fps = Env.call("GetFramerate")
     if type(fps) == "number" then
       samples, sum = samples + 1, sum + fps
       if fps < minFps then minFps = fps end
     end
-    self:Animate(Bench.STAGES[stageIndex], t)
+    local stage = Bench.STAGES[stageIndex]
+    self:Animate(stage, t)
+    maybeShoot(stage)
     if stageT >= Bench.STAGE_SECONDS then
       endStage()
       startStage()
+    end
+  end
+
+  frame:Show()
+  startStage()
+  -- An error here would repeat every frame: record it once, stop the run, and raise it unchanged.
+  frame:SetScript("OnUpdate", function(_, elapsed)
+    local ok, err = pcall(tick, elapsed)
+    if not ok then
+      stop()
+      if ns.Probe then ns.Probe.RecordError("Bench:OnUpdate", err) end
+      error(err, 0)
     end
   end)
   return true

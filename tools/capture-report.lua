@@ -1,41 +1,474 @@
--- Summarise a client capture: lua tools/capture-report.lua fixtures/captures/<file>.lua
+-- Summarise a client capture: lua tools/capture-report.lua fixtures/captures/<file>.lua  (from the repo root)
 -- The SavedVariables file is loaded as DATA in an empty environment (no functions reachable).
-local path = assert(arg[1], "usage: capture-report.lua <SavedVariables file>")
-local chunk = assert(loadfile(path))
-local env = {}
-setfenv(chunk, env)
-chunk()
-local db = env.AzerothAquariumDB or {}
-local cap = db.capture or {}
-local meta = cap.meta or {}
-local function p(...) print(string.format(...)) end
-p("schema %s, sessions %s, events %d, catches %d", tostring(db.schema), tostring(cap.sessions),
-  #(cap.events or {}), #(cap.catches or {}))
-if meta.build then p("client %s build %s toc %s", tostring(meta.build.version), tostring(meta.build.build), tostring(meta.build.toc)) end
-if meta.fishingSkill then p("fishing skill %s/%s (+%s) skillLine %s", tostring(meta.fishingSkill.rank),
-  tostring(meta.fishingSkill.max), tostring(meta.fishingSkill.modifier), tostring(meta.fishingSkill.skillLine)) end
-local missing = {}
-for k, v in pairs(cap.apiPresence or {}) do if v ~= "function" then missing[#missing + 1] = k .. "=" .. tostring(v) end end
-table.sort(missing)
-p("APIs not functions: %s", #missing > 0 and table.concat(missing, ", ") or "none")
-local w = {}
-for k, v in pairs(meta.widgets or {}) do w[#w + 1] = k .. "=" .. tostring(v) end
-table.sort(w)
-p("widgets: %s", table.concat(w, " "))
-local reg = {}
-for k, v in pairs(meta.registeredEvents or {}) do if not v then reg[#reg + 1] = k end end
-p("events that failed to register: %s", #reg > 0 and table.concat(reg, ", ") or "none")
-for i, c in ipairs(cap.catches or {}) do
-  local info = c.itemInfo or {}
-  p("%3d %-28s id=%-6s q=%s x%s cls=%s/%s %s/%s map=%s src=%s:%s spell=%s(%s) skill=%s lure=%s hour=%s:%s",
-    i, tostring(c.name), tostring(c.itemID), tostring(c.quality), tostring(c.qty),
-    tostring(c.item and c.item.classID), tostring(c.item and c.item.subClassID),
-    tostring(c.zone), tostring(c.sub), tostring(c.map), tostring(c.srcKind), tostring(c.srcId),
-    tostring(c.channelName), tostring(c.channelSpell), tostring(c.skill and c.skill.rank),
-    tostring(c.lure and c.lure.enchantID), tostring(c.hour), tostring(c.minute))
-  if c.itemInfoPending then p("    (item info still pending)") end
-  local _ = info
+-- As a library (tests): local Report = loadfile("tools/capture-report.lua")(); Report.lines(db) -> { line, ... }
+--
+-- It prints the self-test, modules, errors and bench results (with the screenshot times), every loot
+-- window's event sequence with the catch pipeline's verdicts scored against the raw events, a tally for
+-- each open question, then the catch records and the last events of the general ring.
+local Report = {}
+
+local function s(v) return tostring(v) end
+local function list(t) return type(t) == "table" and t or {} end
+local function num(v) return type(v) == "number" and v or nil end
+
+-- Signed offset in seconds, to the millisecond.
+local function off(t, t0)
+  if not num(t) or not num(t0) then return "?" end
+  return ("%+.3f"):format(t - t0)
 end
-local seq = {}
-for _, e in ipairs(cap.events or {}) do seq[#seq + 1] = e.e end
-p("last events: %s", table.concat(seq, " > ", math.max(1, #seq - 40)))
+
+function Report.load(path)
+  local chunk = assert(loadfile(path))
+  local env = {}
+  setfenv(chunk, env)
+  chunk()
+  return env.AzerothAquariumDB or {}
+end
+
+-- The Fishing spell IDs the addon knows (AzerothAquarium/Data/FishingSpells.lua, loaded as data).
+local function fishingSpells()
+  local chunk = loadfile("AzerothAquarium/Data/FishingSpells.lua")
+  local ns = {}
+  if chunk then
+    setfenv(chunk, {})
+    pcall(chunk, "AzerothAquarium", ns)
+  end
+  return type(ns.FISHING_SPELLS) == "table" and ns.FISHING_SPELLS or {}
+end
+
+-- Header, client, modules, errors, self-test, bench ---------------------------------------------
+
+local function header(out, db, cap, meta)
+  out[#out + 1] = ("schema %s, sessions %s, events %d, catches %d, windows %d, errors %d"):format(s(db.schema),
+    s(cap.sessions), #list(cap.events), #list(cap.catches), #list(cap.windows), #list(cap.errors))
+  local b = meta.build
+  if type(b) == "table" then out[#out + 1] = ("client %s build %s toc %s"):format(s(b.version), s(b.build), s(b.toc)) end
+  local f = meta.fishingSkill
+  if type(f) == "table" then
+    out[#out + 1] = ("fishing skill %s/%s (+%s) skillLine %s"):format(s(f.rank), s(f.max), s(f.modifier), s(f.skillLine))
+  end
+  local missing = {}
+  for k, v in pairs(list(cap.apiPresence)) do if v ~= "function" then missing[#missing + 1] = k .. "=" .. s(v) end end
+  table.sort(missing)
+  out[#out + 1] = "APIs not functions: " .. (#missing > 0 and table.concat(missing, ", ") or "none")
+  local w = {}
+  for k, v in pairs(list(meta.widgets)) do w[#w + 1] = k .. "=" .. s(v) end
+  table.sort(w)
+  out[#out + 1] = "widgets: " .. table.concat(w, " ")
+  local reg = {}
+  for k, v in pairs(list(meta.registeredEvents)) do if not v then reg[#reg + 1] = k end end
+  table.sort(reg)
+  out[#out + 1] = "events that failed to register: " .. (#reg > 0 and table.concat(reg, ", ") or "none")
+  local dropped = {}
+  for k, v in pairs(list(meta.ringDropped)) do dropped[#dropped + 1] = k .. " x" .. s(v) end
+  table.sort(dropped)
+  if #dropped > 0 then out[#out + 1] = "ring dropped outside fishing: " .. table.concat(dropped, ", ") end
+end
+
+-- "name=status ...": the names in `first` in that order (Main.lua's boot steps run in this order), then
+-- the rest sorted.
+local function statusLine(t, first)
+  local parts, done = {}, {}
+  for _, k in ipairs(first or {}) do
+    if list(t)[k] ~= nil then
+      parts[#parts + 1] = k .. "=" .. s(t[k])
+      done[k] = true
+    end
+  end
+  local rest = {}
+  for k, v in pairs(list(t)) do
+    if not done[k] then rest[#rest + 1] = s(k) .. "=" .. s(v) end
+  end
+  table.sort(rest)
+  for _, p in ipairs(rest) do parts[#parts + 1] = p end
+  return table.concat(parts, " ")
+end
+
+local function modules(out, meta)
+  local m = meta.modules
+  if type(m) ~= "table" then
+    out[#out + 1] = "modules: none recorded"
+    return
+  end
+  out[#out + 1] = "modules: boot " .. statusLine(m.boot, { "savedData", "probe", "tank" })
+  out[#out + 1] = "  OnAddonLoaded " .. statusLine(m.OnAddonLoaded)
+  out[#out + 1] = "  OnLogin " .. statusLine(m.OnLogin)
+  out[#out + 1] = "  loaded " .. table.concat(list(m.loaded), " ")
+end
+
+local function errors(out, cap)
+  local e = list(cap.errors)
+  out[#out + 1] = ("errors: %d distinct"):format(#e)
+  for _, x in ipairs(e) do
+    out[#out + 1] = ("  %sx %s: %s (first %s, last %s)"):format(s(x.n), s(x.where), s(x.msg), s(x.first), s(x.last))
+  end
+end
+
+local function selftest(out, meta)
+  local r = meta.selftest
+  if type(r) ~= "table" then
+    out[#out + 1] = "self-test: none recorded"
+    return
+  end
+  local skipped = type(r.skipped) == "table" and #r.skipped > 0 and (", skipped " .. table.concat(r.skipped, " ")) or ""
+  out[#out + 1] = ("self-test (%s, %s): %s/%s passed%s%s, %s, at %s"):format(s(r.trigger), s(r.mode), s(r.passed),
+    s((num(r.passed) or 0) + (num(r.failed) or 0)), num(r.ms) and (" in %.1f ms"):format(r.ms) or "", skipped, s(r.lua), s(r.at))
+  for _, c in ipairs(list(r.checks)) do
+    if not c.ok then
+      out[#out + 1] = ("  FAILED %s: got %s want %s%s"):format(s(c.name), s(c.got), s(c.want),
+        c.err and (" error " .. s(c.err)) or "")
+    end
+  end
+end
+
+local function bench(out, meta)
+  local b = meta.bench
+  if type(b) ~= "table" then
+    out[#out + 1] = "bench: none recorded"
+    return
+  end
+  local parts = {}
+  for _, st in ipairs(list(b.stages)) do
+    parts[#parts + 1] = ("%s%s=%s(min %s, loaded %s)"):format(s(st.kind), s(st.n),
+      num(st.fpsAvg) and ("%.0f"):format(st.fpsAvg) or "?", num(st.fpsMin) and ("%.0f"):format(st.fpsMin) or "?", s(st.loaded))
+  end
+  out[#out + 1] = ("bench display %s: %s"):format(s(b.display), table.concat(parts, " "))
+  for _, sc in ipairs(list(b.screens)) do
+    out[#out + 1] = ("  screenshot %s server %s local %s: %s/%s loaded after %s s, %s"):format(s(sc.stage), s(sc.at),
+      s(sc.date), s(sc.loaded), s(sc.n), s(sc.waited), s(sc.result))
+  end
+end
+
+-- Windows ----------------------------------------------------------------------------------------
+
+local function slotText(sl)
+  return ("%sx%s %s:%s%s"):format(s(sl.itemID), s(sl.qty), s(sl.srcKind), s(sl.srcId), sl.srcTag and (" #" .. s(sl.srcTag)) or "")
+end
+
+local function eventText(e)
+  local name = s(e.e)
+  if name == "LOOT_READY" or name == "LOOT_OPENED" then
+    local slots = {}
+    for _, sl in ipairs(list(e.slots)) do slots[#slots + 1] = slotText(sl) end
+    return ("%s auto=%s fishing=%s n=%s [%s]"):format(name, s(e.autoLoot), s(e.isFishing), s(e.n), table.concat(slots, ", "))
+  elseif name == "LOOT_CLOSED" then
+    return ("%s n=%s fishing=%s"):format(name, s(e.n), s(e.isFishing))
+  elseif name == "LOOT_SLOT_CLEARED" then
+    return ("%s slot=%s"):format(name, s(e.slot))
+  elseif name == "CHAT_MSG_LOOT" then
+    if e.mine then return ("%s mine %sx%s"):format(name, s(e.itemID), s(e.count)) end
+    return name .. " (another player)"
+  elseif name:sub(1, 15) == "UNIT_SPELLCAST_" then
+    return ("%s %s %s"):format(name, s(e.spellID), s(e.name))
+  elseif name == "UI_ERROR_MESSAGE" then
+    return ("%s %s %q"):format(name, s(e.errorType), s(e.message))
+  end
+  local fields = {}
+  for k, v in pairs(e) do
+    if k ~= "t" and k ~= "e" and type(v) ~= "table" then fields[#fields + 1] = k .. "=" .. s(v) end
+  end
+  table.sort(fields)
+  return name .. (#fields > 0 and (" " .. table.concat(fields, " ")) or "")
+end
+
+-- The raw facts of one window: was it fishing loot, what did it list, what did the player receive.
+local function facts(w)
+  local f = { fishing = false, listed = {}, firstReadyFishing = nil, zeroBeforeRepeat = false, closesRead = {},
+    objectSources = 0, otherSources = 0 }
+  local reads = 0
+  for _, e in ipairs(list(w.ev)) do
+    if e.e == "LOOT_READY" or e.e == "LOOT_OPENED" then
+      reads = reads + 1
+      if e.isFishing == true then f.fishing = true end
+      if e.e == "LOOT_READY" and f.firstReadyFishing == nil then f.firstReadyFishing = e.isFishing == true end
+      if e.e == "LOOT_READY" then
+        if f.zeroSeen then f.zeroBeforeRepeat = true end -- a READY after one that listed nothing
+        if num(e.n) == 0 then f.zeroSeen = true end
+      end
+      local byItem = {}
+      for _, sl in ipairs(list(e.slots)) do
+        if sl.itemID ~= nil then byItem[sl.itemID] = (byItem[sl.itemID] or 0) + (num(sl.qty) or 1) end
+        -- Every source the slot merges (srcKinds), else its first (srcKind).
+        for _, kind in ipairs(type(sl.srcKinds) == "table" and sl.srcKinds or { sl.srcKind }) do
+          if kind == "GameObject" then f.objectSources = f.objectSources + 1 else f.otherSources = f.otherSources + 1 end
+        end
+      end
+      for id, q in pairs(byItem) do
+        if q > (f.listed[id] or 0) then f.listed[id] = q end
+      end
+    elseif e.e == "LOOT_CLOSED" then
+      if e.isFishing == true then f.fishing = true end
+      f.closesRead[#f.closesRead + 1] = e.n
+    end
+  end
+  f.received = {}
+  for _, r in ipairs(list(w.receipts)) do
+    if r.itemID ~= nil then f.received[r.itemID] = (f.received[r.itemID] or 0) + (num(r.count) or 1) end
+  end
+  f.confirmed, f.unconfirmed = {}, {}
+  for _, v in ipairs(list(w.verdicts)) do
+    local into = v.confirmed and f.confirmed or f.unconfirmed
+    if v.itemID ~= nil then into[v.itemID] = (into[v.itemID] or 0) + (num(v.qty) or 1) end
+  end
+  return f
+end
+
+local function counts(t)
+  local keys = {}
+  for k in pairs(t) do keys[#keys + 1] = k end
+  table.sort(keys, function(a, b) return s(a) < s(b) end)
+  local parts = {}
+  for _, k in ipairs(keys) do parts[#parts + 1] = s(k) .. "x" .. s(t[k]) end
+  return #parts > 0 and table.concat(parts, " ") or "none"
+end
+
+-- A window the catch pipeline should judge: IsFishingLoot() read true at some point, or Catch's inferred
+-- rule holds (every source of every slot a GameObject, after a Fishing cast at most 30 s before it that
+-- no earlier window used: Catch lets one cast vouch for one window).
+local function isCandidate(w, f, spells, used)
+  if f.fishing then return true end
+  local c = w.cast
+  if f.objectSources == 0 or f.otherSources > 0 or type(c) ~= "table" or not num(c.t) or not num(w.t0) then return false end
+  if used[f.castKey] then return false end
+  return w.t0 - c.t <= 30 and (spells[c.spell] == true or c.name == "Fishing")
+end
+
+-- GetTime restarts with the client, so window times compare only within one session ("<session>.<n>").
+local function session(w) return s(w.id):match("^([^%.]+)%.") or "?" end
+local function receiptKey(w, itemID, t) return session(w) .. "|" .. s(t) .. "|" .. s(itemID) end
+
+-- Which window each receipt belongs to. A receipt can sit in several windows' lists (each keeps the ones
+-- in its own receipt period). One that a confirmation used (same session, time and item: Catch confirms
+-- inside the receipt's own event) is that window's; an unused one is a window's only when no other
+-- window that lists its item holds it too. Ambiguous ones are scored for no window.
+local function ownReceipts(ws, all)
+  local usedBy, holders = {}, {}
+  for i, w in ipairs(ws) do
+    for _, v in ipairs(list(w.verdicts)) do
+      local key = receiptKey(w, v.itemID, v.t)
+      if v.confirmed and usedBy[key] == nil then usedBy[key] = i end
+    end
+    for _, r in ipairs(list(w.receipts)) do
+      if all[i].listed[r.itemID] then
+        local key = receiptKey(w, r.itemID, r.t)
+        holders[key] = (holders[key] or 0) + 1
+      end
+    end
+  end
+  for i, w in ipairs(ws) do
+    local own, ambiguous = {}, {}
+    all[i].ownKeys = {}
+    for _, r in ipairs(list(w.receipts)) do
+      if r.itemID ~= nil then
+        local key, n = receiptKey(w, r.itemID, r.t), num(r.count) or 1
+        local by = usedBy[key]
+        if by == i or (by == nil and (holders[key] or 0) <= 1) then
+          own[r.itemID] = (own[r.itemID] or 0) + n
+          all[i].ownKeys[key] = true
+        elseif by == nil then
+          ambiguous[r.itemID] = (ambiguous[r.itemID] or 0) + n
+        end
+      end
+    end
+    all[i].own, all[i].ambiguous = own, ambiguous
+  end
+end
+
+-- The pipeline's verdicts against the raw events: a list of problems (empty when it did right).
+local function score(w, f, spells, used)
+  local problems = {}
+  local judged = next(f.confirmed) ~= nil or next(f.unconfirmed) ~= nil
+  local candidate = isCandidate(w, f, spells, used)
+  if candidate and next(f.listed) ~= nil and f.castKey then used[f.castKey] = true end
+  if candidate then
+    for id, q in pairs(f.listed) do
+      local expect, got = math.min(q, f.own[id] or 0), f.confirmed[id] or 0
+      if expect > 0 and got == 0 then
+        problems[#problems + 1] = ("MISSED %s (received, never confirmed)"):format(s(id))
+      elseif got < expect then
+        problems[#problems + 1] = ("SHORT %s (received %s, confirmed %s)"):format(s(id), s(expect), s(got))
+      end
+    end
+    if next(f.listed) ~= nil and not judged then problems[#problems + 1] = "UNJUDGED (fishing loot, no verdict)" end
+  else
+    f.notFishing = true
+    if judged then
+      local cast = w.cast
+      problems[#problems + 1] = ("JUDGED NON-FISHING? (IsFishingLoot never true; cast %s)"):format(type(cast) == "table" and s(cast.name) or "none")
+    end
+  end
+  for id, c in pairs(f.confirmed) do
+    if (f.received[id] or 0) == 0 then
+      problems[#problems + 1] = ("UNBACKED %s (confirmed x%s, no receipt)"):format(s(id), s(c))
+    end
+    if c > (f.listed[id] or 0) then
+      problems[#problems + 1] = ("OVER %s (confirmed %s, listed %s)"):format(s(id), s(c), s(f.listed[id] or 0))
+    end
+  end
+  table.sort(problems)
+  return problems
+end
+
+local function windows(out, cap, spells)
+  local ws = list(cap.windows)
+  out[#out + 1] = ("windows: %d"):format(#ws)
+  local tally = { ok = 0, missed = 0, other = 0 }
+  local all = {}
+  for i, w in ipairs(ws) do
+    all[i] = facts(w)
+    if type(w.cast) == "table" and num(w.cast.t) then all[i].castKey = session(w) .. "|" .. s(w.cast.t) end
+  end
+  ownReceipts(ws, all)
+  local used = {} -- casts a window already used (one cast vouches for one window)
+  for i, w in ipairs(ws) do
+    local f = all[i]
+    out[#out + 1] = ("window %s at +0.000 (GetTime %s, time %s, map %s): %s, %s close(s)%s"):format(s(w.id), s(w.t0),
+      s(w.at), s(w.map), s(w.ended or "open"), s(w.closes), w.dropped and (", " .. s(w.dropped) .. " events dropped") or "")
+    local c = w.cast
+    if type(c) == "table" then
+      local parts = { ("cast: SENT %s %s %s"):format(s(c.spell), s(c.name), off(c.t, w.t0)) }
+      if type(c.start) == "table" then parts[#parts + 1] = ("CHANNEL_START %s %s"):format(s(c.start.spell), off(c.start.t, w.t0)) end
+      if type(c.stop) == "table" then parts[#parts + 1] = ("CHANNEL_STOP %s %s"):format(s(c.stop.spell), off(c.stop.t, w.t0)) end
+      out[#out + 1] = "  " .. table.concat(parts, ", ")
+    end
+    for _, e in ipairs(list(w.ev)) do out[#out + 1] = ("  %s %s"):format(off(e.t, w.t0), eventText(e)) end
+    for _, r in ipairs(list(w.receipts)) do
+      out[#out + 1] = ("  receipt %s %sx%s"):format(off(r.t, w.t0), s(r.itemID), s(r.count))
+    end
+    for _, v in ipairs(list(w.verdicts)) do
+      out[#out + 1] = ("  verdict %s %s %sx%s %s %s%s%s"):format(off(v.t, w.t0), v.confirmed and "CONFIRMED" or "UNCONFIRMED",
+        s(v.itemID), s(v.qty), s(v.kind), s(v.how), v.reason and (" " .. s(v.reason)) or "", v.inferred and " inferred" or "")
+    end
+    local problems = score(w, f, spells, used)
+    if #problems == 0 then
+      tally.ok = tally.ok + 1
+      if f.notFishing then
+        out[#out + 1] = "  score: ok (not fishing loot)"
+      else
+        out[#out + 1] = ("  score: ok (listed %s; received %s; confirmed %s)%s"):format(counts(f.listed), counts(f.own),
+          counts(f.confirmed), next(f.ambiguous) and ("; ambiguous receipts " .. counts(f.ambiguous)) or "")
+      end
+    else
+      local missed = false
+      for _, p in ipairs(problems) do if p:find("^MISSED") then missed = true end end
+      if missed then tally.missed = tally.missed + 1 else tally.other = tally.other + 1 end
+      out[#out + 1] = "  score: " .. table.concat(problems, "; ")
+    end
+  end
+  out[#out + 1] = ("pipeline: %d ok, %d missed, %d other problems"):format(tally.ok, tally.missed, tally.other)
+  return ws, all
+end
+
+-- The open questions, tallied over every window.
+local function questions(out, ws, all, spells)
+  local zero, noClose, late, closedZero, closedMore, falseFirst, sources, tags, sent = {}, {}, {}, 0, 0, {}, {}, {}, {}
+  for i, w in ipairs(ws) do
+    local f = all[i]
+    if f.zeroBeforeRepeat then zero[#zero + 1] = s(w.id) end
+    if num(w.closes) == 0 then noClose[#noClose + 1] = ("%s (%s)"):format(s(w.id), s(w.ended or "open")) end
+    local nextW = ws[i + 1]
+    if nextW and num(nextW.t0) and session(nextW) == session(w) then
+      for _, r in ipairs(list(w.receipts)) do
+        local mine = f.ownKeys and f.ownKeys[receiptKey(w, r.itemID, r.t)]
+        if mine and num(r.t) and r.t > nextW.t0 then late[#late + 1] = ("%s %s at %s"):format(s(w.id), s(r.itemID), off(r.t, nextW.t0)) end
+      end
+    end
+    for _, n in ipairs(f.closesRead) do
+      if n == 0 then closedZero = closedZero + 1 else closedMore = closedMore + 1 end
+    end
+    if f.fishing then
+      if f.firstReadyFishing == false then falseFirst[#falseFirst + 1] = s(w.id) end
+      local seen = {}
+      for _, e in ipairs(list(w.ev)) do
+        for _, sl in ipairs(list(e.slots)) do
+          local key = s(sl.srcKind) .. ":" .. s(sl.srcId)
+          if not seen[key] then
+            seen[key] = true
+            sources[key] = (sources[key] or 0) + 1
+          end
+          if sl.srcTag then
+            local t = tags[sl.srcTag] or {}
+            if t[#t] ~= s(w.id) then t[#t + 1] = s(w.id) end
+            tags[sl.srcTag] = t
+          end
+        end
+      end
+      local c = w.cast
+      if type(c) == "table" then
+        local key = s(c.spell) .. " " .. s(c.name)
+        sent[key] = (sent[key] or 0) + 1
+      end
+    end
+  end
+  local function joined(t) return #t > 0 and (#t .. ": " .. table.concat(t, ", ")) or "0" end
+  out[#out + 1] = "open questions:"
+  out[#out + 1] = ("  READY listing zero slots before a repeat: %d window(s)%s"):format(#zero, #zero > 0 and (": " .. table.concat(zero, " ")) or "")
+  out[#out + 1] = "  windows that never saw LOOT_CLOSED: " .. joined(noClose)
+  out[#out + 1] = "  receipts after the next window's READY: " .. joined(late)
+  out[#out + 1] = ("  GetNumLootItems() at LOOT_CLOSED: %d read 0, %d read more"):format(closedZero, closedMore)
+  out[#out + 1] = "  IsFishingLoot() false at the first READY of a fishing window: " .. joined(falseFirst)
+  local src = {}
+  for k, v in pairs(sources) do src[#src + 1] = k .. " x" .. v end
+  table.sort(src)
+  out[#out + 1] = "  fishing loot sources: " .. (#src > 0 and table.concat(src, ", ") or "none")
+  local rep = {}
+  for tag, ids in pairs(tags) do
+    if #ids > 1 then rep[#rep + 1] = ("#%s in %s"):format(tag, table.concat(ids, " ")) end
+  end
+  table.sort(rep)
+  out[#out + 1] = "  source tags seen in more than one window: " .. (#rep > 0 and table.concat(rep, "; ") or "none")
+  local casts = {}
+  for k, v in pairs(sent) do
+    local id = tonumber(k:match("^(%d+)"))
+    casts[#casts + 1] = k .. " x" .. v .. ((id and not spells[id]) and " (not in Data/FishingSpells.lua)" or "")
+  end
+  table.sort(casts)
+  out[#out + 1] = "  SENT before fishing windows: " .. (#casts > 0 and table.concat(casts, ", ") or "none")
+end
+
+-- Catch records and the ring ------------------------------------------------------------------
+
+local function catches(out, cap)
+  for i, c in ipairs(list(cap.catches)) do
+    out[#out + 1] = ("%3d %-28s id=%-6s q=%s x%s cls=%s/%s %s/%s map=%s src=%s:%s spell=%s(%s) skill=%s lure=%s hour=%s:%s"):format(
+      i, s(c.name), s(c.itemID), s(c.quality), s(c.qty),
+      s(type(c.item) == "table" and c.item.classID), s(type(c.item) == "table" and c.item.subClassID),
+      s(c.zone), s(c.sub), s(c.map), s(c.srcKind), s(c.srcId),
+      s(c.channelName), s(c.channelSpell), s(type(c.skill) == "table" and c.skill.rank),
+      s(type(c.lure) == "table" and c.lure.enchantID), s(c.hour), s(c.minute))
+    if c.itemInfoPending then out[#out + 1] = "    (item info still pending)" end
+  end
+  local seq = {}
+  for _, e in ipairs(list(cap.events)) do seq[#seq + 1] = s(e.e) end
+  out[#out + 1] = "last events: " .. table.concat(seq, " > ", math.max(1, #seq - 40))
+end
+
+function Report.lines(db)
+  db = type(db) == "table" and db or {}
+  local cap = type(db.capture) == "table" and db.capture or {}
+  local meta = type(cap.meta) == "table" and cap.meta or {}
+  local out = {}
+  header(out, db, cap, meta)
+  modules(out, meta)
+  errors(out, cap)
+  selftest(out, meta)
+  bench(out, meta)
+  local spells = fishingSpells()
+  local ws, all = windows(out, cap, spells)
+  questions(out, ws, all, spells)
+  catches(out, cap)
+  return out
+end
+
+-- Run as a script: print the report for the file named on the command line.
+local isMain = type(arg) == "table" and type(arg[0]) == "string" and arg[0]:find("capture%-report%.lua$") ~= nil
+if isMain then
+  local path = ...
+  if type(path) ~= "string" then
+    io.stderr:write("usage: lua tools/capture-report.lua <SavedVariables file>\n")
+    os.exit(2)
+  end
+  for _, line in ipairs(Report.lines(Report.load(path))) do print(line) end
+end
+
+return Report
