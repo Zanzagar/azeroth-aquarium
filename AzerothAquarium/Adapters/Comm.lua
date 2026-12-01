@@ -37,6 +37,7 @@ Comm.HELLO_COOLDOWN = 60 -- seconds between answers to one peer's hello
 -- reassembly after 30 s without a new part (Wire's receiver timeout).
 Comm.RESEND_AFTER = 25
 Comm.MAX_PEERS = 200     -- peers remembered from their hello; the longest-unheard is forgotten
+Comm.RECENT_SENDERS = 128 -- senders whose message ids the receiver remembers (a tunable, untested pick)
 
 -- Enum.SendAddonMessageResult, from the client when it has it, else the values its docs list
 -- (ForeverAPI docs/systems/ChatConstants.md, build 70862).
@@ -58,8 +59,11 @@ function Comm:Init()
   if self.frame then return end
   self.registry = Wire.newRegistry(Wire.SCHEMAS)
   -- Receivers remember finished ids for as long as a sender may still be sending another route's
-  -- copy of a broadcast (a data message may wait Comm.MAX_AGE.data), so it is delivered once.
-  self.receiver = Wire.newReceiver(self.registry, { recentTTL = Comm.MAX_AGE.data + 30, maxRecent = 1024 })
+  -- copy of a broadcast (a data message may wait Comm.MAX_AGE.data), so it is delivered once. The
+  -- memory is per sender: a sender sends at most MAX_QUEUED other messages between a broadcast's two
+  -- copies, and the RECENT_SENDERS heard most recently are remembered (verifier wire-1).
+  self.receiver = Wire.newReceiver(self.registry, { recentTTL = Comm.MAX_AGE.data + 30,
+    maxRecent = Comm.MAX_QUEUED + 1, maxRecentSenders = Comm.RECENT_SENDERS })
   self.bucket = Wire.newBucket(Comm.BURST, Comm.RATE, Env.now())
   self.queues, self.order, self.rr, self.queued = {}, {}, 0, 0
   self.blockedUntil, self.backoffLevel = 0, {}

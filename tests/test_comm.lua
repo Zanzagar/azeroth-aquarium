@@ -584,6 +584,26 @@ T.describe("Comm hello handshake", function()
     T.eq(Comm:Peer("Cy Doe"), nil)
   end)
 
+  T.it("delivers a broadcast once even if another sender's 1024 lines arrive between its copies (verifier wire-1)", function()
+    local _, ctl, got = boot()
+    deliver(ctl, hello("a", NO_ASK), "GUILD", "Ann Lee")
+    T.eq(#got, 1)
+    local digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    for n = 1, 1024 do -- valid headers whose chunks do not decode, as fast as whispers may come
+      local id, m = "", n
+      repeat
+        local d = m % 36
+        id = digits:sub(d + 1, d + 1) .. id
+        m = math.floor(m / 36)
+      until m == 0
+      deliver(ctl, "1:hello:" .. id .. ":1:1:x", "WHISPER", "Bob Ray")
+    end
+    ctl.advance(1.25)
+    deliver(ctl, hello("a", NO_ASK), "PARTY", "Ann Lee") -- the same broadcast's second route
+    T.eq(#got, 1, "delivered twice")
+    T.eq(#ctl.errors, 0)
+  end)
+
   T.it("keeps at most 200 peers, forgetting the one heard from longest ago", function()
     local Comm, ctl = boot()
     for i = 1, 201 do

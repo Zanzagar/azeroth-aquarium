@@ -459,7 +459,8 @@ local RECEIVER_DEFAULTS = {
   maxPending = 64,         -- reassemblies open at once in total
   maxPendingBytes = 65536, -- buffered bytes in total
   recentTTL = 60,          -- seconds a finished message id is remembered (duplicates, other routes)
-  maxRecent = 256,
+  maxRecent = 64,          -- finished ids remembered per sender; that sender's own oldest goes first
+  maxRecentSenders = 128,  -- senders whose ids are remembered; the one heard from longest ago goes first
   maxSender = 64,          -- bytes in a sender name
 }
 
@@ -467,7 +468,7 @@ function Wire.newReceiver(registry, opts)
   local o = {}
   for k, v in pairs(RECEIVER_DEFAULTS) do o[k] = (opts and opts[k]) or v end
   return setmetatable({ registry = registry, opts = o, pending = {}, pendingCount = 0, pendingBytes = 0,
-    recent = {}, recentQueue = {}, recentHead = 1, recentTail = 0, nextPrune = 0 }, Receiver)
+    recent = {}, recentBy = {}, recentSenders = 0, nextPrune = 0 }, Receiver)
 end
 
 local function headerNumber(s, maxLen)
@@ -494,31 +495,56 @@ function Receiver:Prune(now)
       if now - entry.last > self.opts.timeout then self:drop(sender, id) end
     end
   end
-  local q = self.recentQueue
-  while self.recentHead <= self.recentTail and q[self.recentHead].expires <= now do
-    self:forgetOldest()
+  for sender, q in pairs(self.recentBy) do
+    while q.head <= q.tail and q[q.head].expires <= now do self:forgetOldest(q) end
+    if q.head > q.tail then self:forgetSender(sender) end
   end
 end
 
--- The queue keeps explicit head and tail indexes: '#' is unreliable once the front is nil.
-function Receiver:forgetOldest()
-  local q = self.recentQueue
-  local item = q[self.recentHead]
+-- Finished ids sit in their sender's own queue, so one sender's lines (even ones that never decode)
+-- can push out only that sender's ids, never another's (verifier wire-1). Each queue keeps explicit
+-- head and tail indexes: '#' is unreliable once the front is nil.
+function Receiver:forgetOldest(q)
+  local item = q[q.head]
   if self.recent[item.key] == item.expires then self.recent[item.key] = nil end
-  q[self.recentHead] = nil
-  self.recentHead = self.recentHead + 1
+  q[q.head] = nil
+  q.head = q.head + 1
 end
 
-function Receiver:remember(key, now)
-  local expires = now + self.opts.recentTTL
+function Receiver:forgetSender(sender)
+  local q = self.recentBy[sender]
+  while q.head <= q.tail do self:forgetOldest(q) end
+  self.recentBy[sender] = nil
+  self.recentSenders = self.recentSenders - 1
+end
+
+-- At most maxRecentSenders senders keep a queue: a new one makes room by forgetting the sender
+-- heard from longest ago (q.seen is refreshed by every line of theirs that Receive reads).
+function Receiver:remember(sender, key, now)
+  local o = self.opts
+  local q = self.recentBy[sender]
+  if not q then
+    if self.recentSenders >= o.maxRecentSenders then
+      local oldest, when
+      for s, sq in pairs(self.recentBy) do
+        if not when or sq.seen < when then oldest, when = s, sq.seen end
+      end
+      if oldest then self:forgetSender(oldest) end
+    end
+    q = { head = 1, tail = 0 }
+    self.recentBy[sender] = q
+    self.recentSenders = self.recentSenders + 1
+  end
+  q.seen = now
+  local expires = now + o.recentTTL
   self.recent[key] = expires
-  self.recentTail = self.recentTail + 1
-  self.recentQueue[self.recentTail] = { key = key, expires = expires }
-  if self.recentTail - self.recentHead + 1 > self.opts.maxRecent then self:forgetOldest() end
+  q.tail = q.tail + 1
+  q[q.tail] = { key = key, expires = expires }
+  if q.tail - q.head + 1 > o.maxRecent then self:forgetOldest(q) end
 end
 
 function Receiver:finish(sender, msgType, id, body, now)
-  self:remember(sender .. ":" .. id, now)
+  self:remember(sender, sender .. ":" .. id, now)
   local payload = Wire.Decode(body)
   if type(payload) ~= "table" then return nil, "decode" end
   if not self.registry:Validate(msgType, payload) then return nil, "schema" end
@@ -542,6 +568,8 @@ function Receiver:Receive(sender, text, now)
     self:Prune(now)
     self.nextPrune = now + 1
   end
+  local heard = self.recentBy[sender]
+  if heard then heard.seen = now end -- this sender was heard now
   local key = sender .. ":" .. id
   local seen = self.recent[key]
   if seen and seen > now then return nil, "dup" end
@@ -599,7 +627,8 @@ end
 function Receiver:Stats()
   local recent = 0
   for _ in pairs(self.recent) do recent = recent + 1 end
-  return { pending = self.pendingCount, pendingBytes = self.pendingBytes, recent = recent }
+  return { pending = self.pendingCount, pendingBytes = self.pendingBytes, recent = recent,
+    recentSenders = self.recentSenders }
 end
 
 -- Token bucket --------------------------------------------------------------------------------

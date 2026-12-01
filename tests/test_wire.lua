@@ -416,6 +416,45 @@ T.describe("Wire framing and reassembly", function()
     end
   end)
 
+  -- Verifier wire-1: the duplicate memory was one FIFO for every sender, so another sender's lines
+  -- (even undecodable ones) could push out a broadcast's id before its second route's copy arrived.
+  local function base36(n)
+    local digits, out = "0123456789abcdefghijklmnopqrstuvwxyz", ""
+    repeat
+      local d = n % 36
+      out = digits:sub(d + 1, d + 1) .. out
+      n = math.floor(n / 36)
+    until n == 0
+    return out
+  end
+
+  T.it("one sender's lines never push out another sender's remembered ids (verifier wire-1)", function()
+    local r = registry()
+    local rx = receiver(r, { maxRecent = 3, recentTTL = 1000 })
+    local ann = Wire.Pack(r, "hello", { proto = 1, min = 1, addon = "x" }, 1)[1]
+    T.truthy(rx:Receive("Ann Lee", ann, 0), "Ann's message")
+    for id = 100, 109 do -- a valid header with a chunk that will not decode
+      T.eq(select(2, rx:Receive("Bob Ray", "1:hello:" .. base36(id) .. ":1:1:x", 1)), "decode")
+    end
+    for id = 200, 204 do T.truthy(rx:Receive("Bob Ray", Wire.Pack(r, "hello", { proto = 1, min = 1, addon = "y" }, id)[1], 2)) end
+    T.eq(select(2, rx:Receive("Ann Lee", ann, 3)), "dup", "Ann's second route copy")
+    T.eq(select(2, rx:Receive("Bob Ray", Wire.Pack(r, "hello", { proto = 1, min = 1, addon = "y" }, 204)[1], 3)), "dup",
+      "Bob's newest id is still his")
+  end)
+
+  T.it("remembers at most maxRecentSenders senders, forgetting the one heard from longest ago", function()
+    local r = registry()
+    local rx = receiver(r, { maxRecentSenders = 2, recentTTL = 1000 })
+    local function hello(id) return Wire.Pack(r, "hello", { proto = 1, min = 1, addon = "x" }, id)[1] end
+    T.truthy(rx:Receive("Ann Lee", hello(1), 0))
+    T.truthy(rx:Receive("Bob Ray", hello(2), 1))
+    T.eq(select(2, rx:Receive("Ann Lee", hello(1), 2)), "dup", "hearing Ann again makes her the recent one")
+    T.truthy(rx:Receive("Cy Doe", hello(3), 3), "a third sender")
+    T.eq(rx:Stats().recentSenders, 2)
+    T.eq(select(2, rx:Receive("Ann Lee", hello(1), 4)), "dup", "Ann is still remembered")
+    T.truthy(rx:Receive("Bob Ray", hello(2), 5), "Bob, heard longest ago, was forgotten")
+  end)
+
   T.it("drops wrong versions, unknown types, bad headers, oversized lines and invalid payloads", function()
     local rx = receiver()
     local cases = {
@@ -448,7 +487,9 @@ T.describe("Wire receiver under fuzz", function()
   T.it("never raises, answers only with known reasons, and stays inside its memory caps", function()
     local r = Wire.newRegistry(Wire.SCHEMAS)
     r:Register("blob", { priority = "data", fields = { text = { type = "string", maxLen = 5000 } } })
-    local rx = Wire.newReceiver(r, { maxPending = 3, maxPendingBytes = 600, maxRecent = 16 }) -- caps the fuzz reaches
+    -- Caps the fuzz reaches: it opens 3+ reassemblies, finishes 2 ids within one sender's memory and
+    -- hears 3 valid senders, so 1 id per sender and 2 senders are both pressed (verifier wire-1).
+    local rx = Wire.newReceiver(r, { maxPending = 3, maxPendingBytes = 600, maxRecent = 1, maxRecentSenders = 2 })
     local state = 4242
     local function pick(n)
       state = state * 16807 % 2147483647
@@ -457,7 +498,7 @@ T.describe("Wire receiver under fuzz", function()
     local valid = Wire.Pack(r, "blob", { text = string.rep("q", 300) }, 77) -- 2 parts, fits the byte cap
     local senders = { "Ann Lee", "Bob Ray", "Cy", "", 5, nil, string.rep("n", 70) }
     local heads = { "1:blob:", "1:hello:", "1:tank-card:", "2:blob:", "1:Blob:", "", "1:blob:zz:" }
-    local delivered, peak = 0, 0
+    local delivered, peak, peakSenders = 0, 0, 0
     for i = 1, 8000 do
       local text
       local k = pick(4)
@@ -483,11 +524,14 @@ T.describe("Wire receiver under fuzz", function()
         T.truthy(REASONS[why], "unknown reason " .. tostring(why))
       end
       local st = rx:Stats()
-      T.truthy(st.pending <= 3 and st.pendingBytes <= 600 and st.recent <= 16, "caps hold at step " .. i)
+      T.truthy(st.pending <= 3 and st.pendingBytes <= 600 and st.recent <= 1 * 2 and st.recentSenders <= 2,
+        "caps hold at step " .. i)
       peak = math.max(peak, st.pending)
+      peakSenders = math.max(peakSenders, st.recentSenders)
     end
     T.truthy(delivered > 0, "some valid messages got through (" .. delivered .. ")")
     T.eq(peak, 3, "the fuzz pressed the reassembly cap")
+    T.eq(peakSenders, 2, "the fuzz pressed the sender cap")
   end)
 end)
 
