@@ -49,6 +49,22 @@ Date: 2026-12-01 · Status: research
 | `R/wow-progression-systems.md` | WoW progression, rarity and collection systems, and which of them Forever actually ships (the Legacy System, achievements, Collections, calendar). Housing, garrisons and Archaeology are absent, and battle pets are unconfirmed. Ends with 12 ranked tank mappings and Blizzard's own fixes for common pitfalls. |
 | `R/wow-assets.md` | Forever-client art and audio an addon can use: creature displays, fish icons, frames and atlases, water, backdrops, decor and effect models, sounds and music. Each item is graded A / B / Blizz / DB2 / Listed against the 71139 tables, with a starter palette and a probe list. |
 
+### Later studies (not re-checked by this critic)
+
+These came after the critic's pass. Each one's own V/L/I tags stand until a later check re-grades them.
+
+| Document | What it covers | Source |
+|---|---|---|
+| `R/fishing-log-addon.md` | The Fishing Log addon: a systems study. | commit 9d63a9e |
+| `R/blizzlike-ui.md` | Blizzlike UI in Forever: which mainline templates load (no standard-only ones such as the Encounter Journal), the 368 Forever-only atlases, the in-combat close-button limit, and the Legacy window as the model for progression UI. | workflow wf_a7cfbb31-fec |
+| `R/instances-and-bosses.md` | Forever's aquatic dungeons, raids and rares: encounter, NPC and map IDs. | Depths & Shores, wf_2d578535-694 |
+| `R/instance-signals.md` | What a passive addon can see in Forever dungeons and raids: encounter events, kill credit, restrictions and secret values. | Depths & Shores, wf_2d578535-694 |
+| `R/boss-and-shore-assets.md` | Boss, rare and shore assets in the client: displays, animations, spell visual kits and shore props. | Depths & Shores, wf_2d578535-694 |
+| `R/in-game-second-screen.md` | A live tank on a second monitor inside the Forever client. | Desktop companion, wf_31ef91ee-083 |
+| `R/companion-data-channel.md` | Getting the tank's data out of the client, and how fresh it can be. SavedVariables are written only at logout, /reload, quit or disconnect. | Desktop companion, wf_31ef91ee-083 |
+| `R/companion-assets.md` | WoW-looking fish and backdrops for a desktop companion, outside the client. | Desktop companion, wf_31ef91ee-083 |
+| `R/screensaver-tech.md` | Building the Windows screensaver/companion from this WSL machine (webview host, cross-build, Lua 5.1 in WASM). | Desktop companion, wf_31ef91ee-083 |
+
 ## Premise errors (the brief versus the evidence)
 
 | # | Premise | Evidence | Verdict |
