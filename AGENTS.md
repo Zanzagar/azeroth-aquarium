@@ -32,6 +32,10 @@ WoW-style RPG progression and a rarity system. Harness:
 - **The sim core never calls the WoW API.** Clock, RNG and events are injected,
   so headless tests exercise real logic. WoW glue lives in thin adapters.
 - **SavedVariables are versioned from day one.** Every schema change ships a migration and a test.
+- **Blizzlike UI, always** (owner, `docs/design/brief.md#decided-blizzlike-ui-2026-12-01`). Every frame, button,
+  font, colour, icon, toast and sound uses Blizzard's own Forever templates, atlases and SOUNDKITs first. The
+  binding guide is `docs/design/ui-style.md`. Our own art is allowed only where the client has nothing, and
+  then in Blizzard's palette.
 - **IP.** Take mechanics only from Insaniquarium: never its names, characters, art or
   look. Reference Blizzard art in-client by path or fileID; never extract it into the
   repo. Take ideas only from unlicensed addons (e.g. Vibe), never code or media.
