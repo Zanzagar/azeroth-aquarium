@@ -356,7 +356,7 @@ for _, mode in ipairs({ "scene", "models" }) do
       local r = c.ns.Renderer3D.new(c.layer, { mode = mode })
       local tank = c.ns.Tank.new(c.ns.Motion.newRng(5), 4)
       for i = 1, 100 do
-        tank:AddFromCatch({ itemID = 6000 + i, quality = (i % 5 == 0) and 3 or 1, name = "Fish" })
+        tank:AddFromCatch({ itemID = 6000 + i, quality = (i % 5 == 0) and 3 or 1, name = "Fish" }, "fish")
         tank:Step(1 / 30)
         frame(r, tank.swimmers)
       end

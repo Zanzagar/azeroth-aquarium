@@ -1,23 +1,75 @@
 local T = ...
 local W = dofile("tests/stubs/wow_env.lua")
 
+-- A capture record of a raw fish (class 7/8, Trade Goods: Cooking) as Capture/Probe.lua stores one;
+-- Sim/Classify's fallback calls it a fish (the IDs are synthetic, so not in the catalog).
 local function catch(id, quality)
-  return { itemID = id, name = "Fish " .. id, quality = quality or 1, item = { icon = 990000 + id } }
+  return { itemID = id, name = "Fish " .. id, quality = quality or 1, item = { icon = 990000 + id, classID = 7, subClassID = 8 } }
+end
+
+-- A CATCH_CONFIRMED event as Adapters/Catch.lua emits it (flat fields).
+local function confirmed(id, quality)
+  return { itemID = id, name = "Fish " .. id, qty = 1, quality = quality or 1, kind = "fish", classID = 7,
+    subclassID = 8, icon = 990000 + id, confirmed = true }
 end
 
 T.describe("Tank", function()
   local env = W.new()
   local ns = W.loadAddon(env)
+  local FISH = { kind = "fish", destinations = { "tank" } }
   T.it("adds swimmers from catches and enforces capacity (oldest leaves)", function()
     local tank = ns.Tank.new(ns.Motion.newRng(1), 3)
-    for i = 1, 5 do tank:AddFromCatch(catch(i)) end
+    for i = 1, 5 do tank:AddFromCatch(catch(i), "fish", FISH) end
     T.eq(tank:Count(), 3)
     T.eq(tank.swimmers[1].itemID, 3)
     T.eq(tank.swimmers[3].icon, 990005)
+    T.eq(tank.swimmers[3].kind, "fish")
+    T.eq(tank.swimmers[3].details, FISH)
   end)
   T.it("ignores catches without an item (e.g. money)", function()
     local tank = ns.Tank.new(ns.Motion.newRng(1))
-    T.eq(tank:AddFromCatch({ name = "Copper" }), nil)
+    T.eq(tank:AddFromCatch({ name = "Copper" }, "fish", FISH), nil)
+    T.eq(tank:Admit({ name = "Copper" }, "fish", FISH), nil)
+    T.eq(tank:Count(), 0)
+    T.eq(#tank.finds, 0)
+  end)
+  T.it("lets only fish swim: a catch with no kind, or a kind that is not a living fish, adds no swimmer", function()
+    local tank = ns.Tank.new(ns.Motion.newRng(1))
+    T.eq(tank:AddFromCatch(catch(1)), nil, "unclassified")
+    for _, kind in ipairs({ "junk", "coin", "treasure", "trophy", "quest", "reagent", "other" }) do
+      T.eq(tank:AddFromCatch(catch(2), kind, { kind = kind, destinations = {} }), nil, kind)
+    end
+    T.eq(tank:Count(), 0)
+    T.eq(ns.Tank.IsResident("trophy", { destinations = { "trophyWall" } }), false, "the classifier's trophy")
+    T.eq(ns.Tank.IsResident("trophy", { destinations = { "trophyWall", "tank" } }), true, "a trophy marked living")
+    T.eq(ns.Tank.IsResident("junk", { destinations = { "tank" } }), false, "junk never swims")
+  end)
+  T.it("admits a fish as one swimmer per unit (a Luremaster stack of 2 is two fish), at most a tankful", function()
+    local tank = ns.Tank.new(ns.Motion.newRng(1), 3)
+    local stack = confirmed(7)
+    stack.qty = 2
+    local where, added = tank:Admit(stack, "fish", FISH)
+    T.eq(where, "swim")
+    T.eq(#added, 2)
+    T.eq(tank:Count(), 2)
+    T.eq(tank.swimmers[2].icon, 990007, "the event's flat icon")
+    stack.qty = 40
+    tank:Admit(stack, "fish", FISH)
+    T.eq(tank:Count(), 3)
+    T.eq(tank.nextId, 5, "a huge stack adds at most a tankful")
+    T.eq(#tank.finds, 0)
+  end)
+  T.it("keeps every other catch in a capped list of finds, oldest first out", function()
+    local tank = ns.Tank.new(ns.Motion.newRng(1))
+    local junk = { kind = "junk", destinations = { "decor" } }
+    for i = 1, ns.Tank.MAX_FINDS + 5 do
+      local where, find = tank:Admit(confirmed(1000 + i), "junk", junk)
+      T.eq(where, "find")
+      T.eq(find.kind, "junk")
+    end
+    T.eq(#tank.finds, ns.Tank.MAX_FINDS)
+    T.eq(tank.finds[1].itemID, 1006, "the oldest five went first")
+    T.eq(tank.finds[1].details, junk)
     T.eq(tank:Count(), 0)
   end)
 end)
@@ -25,7 +77,7 @@ end)
 T.describe("Tank window", function()
   local env, ctl = W.new()
   local ns = W.boot(env, { AzerothAquariumDB = { schema = 1, capture = { enabled = true,
-    catches = { catch(1), catch(2, 0), catch(3, 2) }, events = {}, meta = {}, apiPresence = {} } } })
+    catches = { catch(1), catch(2, 4), catch(3, 2) }, events = {}, meta = {}, apiPresence = {} } } })
   T.it("loads recent catches into the tank at login and registers for Escape", function()
     T.eq(ns.tank:Count(), 3)
     T.truthy(env.tContains(env.UISpecialFrames, "AzerothAquariumTankFrame"))
@@ -49,16 +101,29 @@ T.describe("Tank window", function()
     end
     T.eq(shown, 3)
     T.truthy(win.countText:GetText():find("3 / 12"))
-    -- A new catch arrives through the bus and swims in.
-    ns.bus:Emit("CATCH", catch(4))
+    -- A new confirmed catch arrives through the bus and swims in.
+    ns.bus:Emit("CATCH_CONFIRMED", confirmed(4))
     win.frame:GetScript("OnUpdate")(win.frame, 1 / 30)
     T.eq(ns.tank:Count(), 4)
     T.eq(#ctl.errors, 0)
   end)
-  T.it("a live fishing catch reaches the tank through the probe", function()
+  T.it("a live fishing catch swims in once Catch confirms it, not on the Probe's record alone", function()
+    ctl.items[990009] = { instant = { 990009, "Trade Goods", "Cooking", "", 991009, 7, 8 } }
+    local before, records = ns.tank:Count(), #ns.db.capture.catches
     ctl.loot = { isFishing = true, slots = { { link = "|Hitem:990009::|h[x]|h", name = "x", qty = 1, quality = 1, texture = 1 } } }
     ctl.fire("LOOT_READY", true)
-    T.eq(ns.tank.swimmers[#ns.tank.swimmers].itemID, 990009)
+    T.eq(#ns.db.capture.catches, records + 1, "the Probe still records the catch")
+    T.eq(ns.tank:Count(), before, "the Probe's CATCH adds no swimmer")
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    ctl.fire("CHAT_MSG_LOOT", "You receive loot: |Hitem:990009::|h[x]|h.", "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+    local s = ns.tank.swimmers[#ns.tank.swimmers]
+    T.eq(s.itemID, 990009)
+    T.eq(s.kind, "fish")
+    T.eq(s.details.source, "fallback", "classified from its client class (7/8)")
+    T.eq(s.icon, 991009)
+    T.eq(#ctl.errors, 0)
   end)
 end)
 
@@ -75,7 +140,7 @@ local function boot(charDB)
     return frame
   end
   local ns = W.boot(env, { AzerothAquariumCharDB = charDB, AzerothAquariumDB = { schema = 1, capture = { enabled = true,
-    catches = { catch(1), catch(2, 0), catch(3, 2) }, events = {}, meta = {}, apiPresence = {} } } })
+    catches = { catch(1), catch(2, 4), catch(3, 2) }, events = {}, meta = {}, apiPresence = {} } } })
   for _, a in pairs(ns.Visuals.ARCHETYPES) do
     for _, id in ipairs(a.displayIDs) do ctl.displayToFile[id] = 990000 + id end
   end
@@ -221,7 +286,7 @@ T.describe("Tank window render modes", function()
     c.ns.tank.capacity = 3
     c.step(2)
     for i = 4, 23 do
-      c.ns.bus:Emit("CATCH", catch(i))
+      c.ns.bus:Emit("CATCH_CONFIRMED", confirmed(i))
       c.step(1)
     end
     local st = c.win.renderer:Stats()

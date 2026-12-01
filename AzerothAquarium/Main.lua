@@ -1,4 +1,4 @@
--- Bootstrap: load saved data, start the capture probe, slash commands.
+-- Bootstrap: load saved data, start the capture probe, wire catches to the tank, slash commands.
 local ADDON_NAME, ns = ...
 local Env = ns.Env
 local SavedData = ns.SavedData
@@ -23,13 +23,43 @@ local function onAddonLoaded()
   ns.tank = ns.Tank.new(ns.Motion.newRng(math.floor(Env.call("time") or 1)))
 end
 
--- First slice: the tank shows the most recent fishing catches, and new catches swim in live.
+-- Sim/Classify's answer for a catch of either shape: Catch's CATCH_CONFIRMED event (flat classID
+-- and subclassID) or a capture record from Capture/Probe.lua (item.classID and item.subClassID, or
+-- itemInfo.classID and itemInfo.subclassID once the client loaded the item).
+local function classify(rec)
+  local item = type(rec.item) == "table" and rec.item or {}
+  local info = type(rec.itemInfo) == "table" and rec.itemInfo or {}
+  return ns.Classify.catch({
+    itemID = rec.itemID,
+    quality = rec.quality or info.quality,
+    classID = rec.classID or item.classID or info.classID,
+    subclassID = rec.subclassID or item.subClassID or info.subclassID,
+  }, ns.Catalog)
+end
+
+-- The tank (docs/design/owner-forks.md#decided-catch-types-2026-12-01): residents come from Catch's
+-- CATCH_CONFIRMED (the item reached the bags), never from the Probe's CATCH, which only records
+-- evidence. Only fish swim; junk, coins, treasure and the rest go to the tank's in-memory finds.
+-- At login the tank shows the newest capture records that are fish, reclassified, so junk never swims.
 local function startTank()
+  local tank = ns.tank
   local catches = (ns.db and ns.db.capture and ns.db.capture.catches) or {}
-  local first = math.max(1, #catches - ns.tank.capacity + 1)
-  for i = first, #catches do ns.tank:AddFromCatch(catches[i]) end
-  ns.bus:On("CATCH", function(catch) ns.tank:AddFromCatch(catch) end)
-  ns.TankWindow:Create(ns.tank)
+  local picked = {}
+  for i = #catches, 1, -1 do
+    if #picked >= tank.capacity then break end -- each record is at least one fish
+    local rec = catches[i]
+    if type(rec) == "table" and rec.itemID then
+      local kind, details = classify(rec)
+      if ns.Tank.IsResident(kind, details) then table.insert(picked, 1, { rec = rec, kind = kind, details = details }) end
+    end
+  end
+  for _, p in ipairs(picked) do tank:Admit(p.rec, p.kind, p.details) end
+  ns.bus:On("CATCH_CONFIRMED", function(catch)
+    if type(catch) ~= "table" then return end
+    local kind, details = classify(catch)
+    tank:Admit(catch, kind, details)
+  end)
+  ns.TankWindow:Create(tank)
 end
 
 -- Modules registered with ns.RegisterModule(name, mod) get mod:OnAddonLoaded() after saved data
@@ -130,9 +160,23 @@ function commands.checklist()
     .. " 6) /aquarium reloadtest; 7) /reload or log out to save.")
 end
 
+-- The tank's look (docs/design/owner-forks.md#decided-fish-look-2026-12-01): UI/TankWindow.lua saves it
+-- per character. 2d is the default until /aquarium bench shows the 3D looks are affordable.
+function commands.render(arg)
+  local mode = tostring(arg or ""):lower()
+  local win = ns.TankWindow
+  if mode == "" then
+    Env.print(("render mode: %s. /aquarium render 2d|scene|models"):format(win:GetRenderMode()))
+  elseif win:SetRenderMode(mode) then
+    Env.print("render mode: " .. mode)
+  else
+    Env.print("render modes: 2d, scene or models")
+  end
+end
+
 function commands.help()
-  Env.print("/aquarium (toggle the tank) | version | capture [on|off|clear] | models [displayID ...] |"
-    .. " bench | commtest | reloadtest | checklist")
+  Env.print("/aquarium (toggle the tank) | version | capture [on|off|clear] | render [2d|scene|models] |"
+    .. " models [displayID ...] | bench | commtest | reloadtest | checklist")
 end
 
 function commands.tank() ns.TankWindow:Toggle() end

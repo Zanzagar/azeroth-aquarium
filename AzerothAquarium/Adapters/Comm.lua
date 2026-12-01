@@ -5,7 +5,7 @@
 --   Comm:Send(type, payload, route, target) -> true, id | false, reason
 --       route: GUILD | PARTY | RAID | WHISPER (target = the name exactly as the client gave it)
 --   Comm:Broadcast(type, payload) -> true, id, routes | false, reason  (guild + raid or party)
---   Comm:Hello(route, target)       version handshake; peers answer by whisper
+--   Comm:Hello(route, target)       version handshake; peers answer by whisper once ANSWER_HELLO is on (R3)
 --   Comm:RegisterType(name, spec)   a social feature's message type (Wire schema spec)
 --   Comm:Peer(name), Comm:Status(), Comm:Stats()
 -- Bus events:
@@ -33,6 +33,10 @@ Comm.MAX_ERRORS = 3 -- attempts for a message that keeps failing with GeneralErr
 Comm.MAX_QUEUED = 64 -- messages waiting, all routes together; more are refused, never piled up
 Comm.MAX_AGE = { control = 60, data = 300 } -- seconds a message may wait before it is dropped
 Comm.HELLO_COOLDOWN = 60 -- seconds between answers to one peer's hello
+-- Comm sends nothing on its own until the social milestone (R3 in docs/design/gdd.md): it registers
+-- its prefix and receives, but answering a hello that asks would be a send no one chose, so it is off.
+-- R3 (or a test) turns it on; Hello, Send and Broadcast still send what a caller asks for.
+Comm.ANSWER_HELLO = false
 -- A message whose parts stopped for longer than this starts again at part 1: receivers drop a
 -- reassembly after 30 s without a new part (Wire's receiver timeout).
 Comm.RESEND_AFTER = 25
@@ -500,7 +504,7 @@ function Comm:OnHello(p, info, now)
   end
   peer.proto, peer.min, peer.addon, peer.seen = p.proto, p.min, p.addon, now
   peer.compatible = p.proto >= Wire.MIN_PROTOCOL and p.min <= Wire.PROTOCOL
-  if p.ask and (not peer.answered or now - peer.answered >= Comm.HELLO_COOLDOWN) then
+  if Comm.ANSWER_HELLO and p.ask and (not peer.answered or now - peer.answered >= Comm.HELLO_COOLDOWN) then
     peer.answered = now
     self:Hello("WHISPER", info.name, false)
   end
