@@ -31,7 +31,8 @@ local function classify(rec)
   local info = type(rec.itemInfo) == "table" and rec.itemInfo or {}
   return ns.Classify.catch({
     itemID = rec.itemID,
-    quality = rec.quality or info.quality,
+    -- tonumber: Capture stores a secret as the string "<secret>", which must not mask the real quality.
+    quality = tonumber(rec.quality) or tonumber(info.quality),
     classID = rec.classID or item.classID or info.classID,
     subclassID = rec.subclassID or item.subClassID or info.subclassID,
   }, ns.Catalog)

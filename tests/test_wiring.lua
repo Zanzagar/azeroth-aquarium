@@ -194,3 +194,19 @@ T.describe("Wiring (c): Comm at login", function()
     T.eq(#ctl.errors, 0)
   end)
 end)
+
+T.describe("Wiring (a): secret values in capture history", function()
+  -- Capture stores a secret value as the string "<secret>" (Core/Capture.lua). On reload, that string
+  -- must not mask the real quality the client loaded later (itemInfo), or a Poor item would be
+  -- classified by class alone and swim. Found by the integration verifier, 2026-12-01.
+  T.it("a record whose quality was secret uses itemInfo's quality, so a Poor item never swims", function()
+    local W2 = dofile("tests/stubs/wow_env.lua")
+    local env = W2.new()
+    local saved = { AzerothAquariumDB = { schema = 1, capture = { enabled = true, events = {}, meta = {}, apiPresence = {},
+      catches = { { itemID = 990777, name = "Secret Poor Thing", quality = "<secret>",
+        item = { icon = 1, classID = 7, subClassID = 8 },
+        itemInfo = { name = "Secret Poor Thing", quality = 0, classID = 7, subclassID = 8 } } } } } }
+    local ns = W2.boot(env, saved)
+    T.eq(ns.tank:Count(), 0, "the Poor item does not swim")
+  end)
+end)
