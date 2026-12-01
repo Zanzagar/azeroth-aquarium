@@ -2127,6 +2127,80 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score: ok (listed 990001x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
   end)
 
+  -- Codex run 2, finding 3: each slot index the window's reads list is one unit, the item the first read shows there,
+  -- as Catch (AddPending) and the probe (List) count units; one read may not show them all.
+  for _, mode in ipairs(MODES) do
+    T.it("counts a slot a repeated READY reveals after slot 1 of the same fish was taken (" .. mode .. ")", function()
+      local env, ctl = setupFor(mode)
+      items(ctl)
+      cast(ctl)
+      ctl.advance(7)
+      ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+      ctl.fire("LOOT_READY", false)
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.2)
+      receipt(ctl, FISH)
+      ctl.advance(0.3)
+      ctl.loot = { isFishing = true, slots = { { slotType = 0 }, slot(FISH) } } -- slot 1 now empty: LootSlotType None
+      ctl.fire("LOOT_READY", false)
+      ctl.fire("LOOT_SLOT_CLEARED", 2)
+      ctl.advance(0.2)
+      receipt(ctl, FISH)
+      ctl.advance(0.3)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(10)
+      T.eq(#cap(env).windows, 1)
+      T.eq(#cap(env).windows[1].verdicts, 2, "Catch confirmed both fish, one per slot")
+      local lines = Report.lines(env.AzerothAquariumDB)
+      T.truthy(hasLine(lines, "score: ok (listed 990001x2; received 990001x2; confirmed 990001x2)"), showLines(lines))
+      noErrors(env, ctl)
+    end)
+
+    T.it("adds no unit for another item a later read shows at a slot already listed (" .. mode .. ")", function()
+      local env, ctl = setupFor(mode)
+      items(ctl)
+      cast(ctl)
+      ctl.advance(7)
+      ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+      ctl.fire("LOOT_READY", true)
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.14)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(0.2)
+      receipt(ctl, FISH)
+      ctl.advance(1)
+      -- The same pool looted again with no cast, 1.34 s after the first READY: the probe and Catch both join it, and
+      -- both skip its junk, listed at slot 1, which the fish already holds.
+      ctl.loot = { isFishing = false, slots = { slot(JUNK), slot(FISH) } }
+      ctl.fire("LOOT_READY", true)
+      ctl.fire("LOOT_SLOT_CLEARED", 2)
+      ctl.advance(0.14)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(0.2)
+      receipt(ctl, FISH)
+      ctl.advance(10)
+      T.eq(#cap(env).windows, 1)
+      T.eq(#cap(env).windows[1].verdicts, 2, "Catch confirmed the fish at slot 1, then the one at slot 2")
+      local lines = Report.lines(env.AzerothAquariumDB)
+      T.truthy(hasLine(lines, "score: ok (listed 990001x2; received 990001x2; confirmed 990001x2)"), showLines(lines))
+      noErrors(env, ctl)
+    end)
+  end
+
+  T.it("keeps a slot's largest stack when a later read of it shows less", function()
+    local function stackRead(t, qty)
+      return { t = t, e = "LOOT_READY", autoLoot = true, isFishing = true, n = 1,
+        slots = { { itemID = FISH, qty = qty, srcKind = "GameObject", srcId = 990900 } } }
+    end
+    local w = window("1.1", 100, { ev = { stackRead(100, 2), stackRead(100.25, "<secret>"), closed(100.4, 0) },
+      receipts = { { t = 100.5, itemID = FISH, count = 2 } }, verdicts = { confirmedFish(100.5, 2) } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score: ok (listed 990001x2; received 990001x2; confirmed 990001x2)"), showLines(lines))
+  end)
+
   -- Codex pass 3, finding 5: the late-receipt tally counts only receipts that belong to the window.
   T.it("tallies as late only a window's own receipts, not the next window's copied into its tail", function()
     local first = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },

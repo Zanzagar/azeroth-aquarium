@@ -176,6 +176,9 @@ local function facts(w)
   local f = { fishing = false, listed = {}, firstReadyFishing = nil, zeroBeforeRepeat = false, closesRead = {},
     objectSources = 0, otherSources = 0 }
   local reads = 0
+  -- Each slot index is one unit, as Adapters/Catch.lua (AddPending) and Capture/Probe.lua (List) count them: the item
+  -- the first read lists there, at the most any read shows of it. One read may not show them all.
+  local units = {}
   for _, e in ipairs(list(w.ev)) do
     if e.e == "LOOT_READY" or e.e == "LOOT_OPENED" then
       reads = reads + 1
@@ -185,22 +188,22 @@ local function facts(w)
         if f.zeroSeen then f.zeroBeforeRepeat = true end -- a READY after one that listed nothing
         if num(e.n) == 0 then f.zeroSeen = true end
       end
-      local byItem = {}
-      for _, sl in ipairs(list(e.slots)) do
-        if sl.itemID ~= nil then byItem[sl.itemID] = (byItem[sl.itemID] or 0) + (num(sl.qty) or 1) end
+      for i, sl in ipairs(list(e.slots)) do
+        local u = units[i]
+        if sl.itemID ~= nil and (u == nil or u.id == sl.itemID) then
+          units[i] = { id = sl.itemID, qty = math.max(u and u.qty or 0, num(sl.qty) or 1) }
+        end
         -- Every source the slot merges (srcKinds), else its first (srcKind).
         for _, kind in ipairs(type(sl.srcKinds) == "table" and sl.srcKinds or { sl.srcKind }) do
           if kind == "GameObject" then f.objectSources = f.objectSources + 1 else f.otherSources = f.otherSources + 1 end
         end
-      end
-      for id, q in pairs(byItem) do
-        if q > (f.listed[id] or 0) then f.listed[id] = q end
       end
     elseif e.e == "LOOT_CLOSED" then
       if e.isFishing == true then f.fishing = true end
       f.closesRead[#f.closesRead + 1] = e.n
     end
   end
+  for _, u in pairs(units) do f.listed[u.id] = (f.listed[u.id] or 0) + u.qty end
   f.confirmed, f.unconfirmed = {}, {}
   for _, v in ipairs(list(w.verdicts)) do
     local into = v.confirmed and f.confirmed or f.unconfirmed
