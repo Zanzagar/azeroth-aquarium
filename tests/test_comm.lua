@@ -617,6 +617,38 @@ T.describe("Comm hello handshake", function()
     T.eq(#ctl.errors, 0)
   end)
 
+  -- Codex integration pass 1: MAX_QUEUED bounds a sender's backlog, not its sends between a
+  -- broadcast's two copies; the PARTY copy may wait while newer control messages go first.
+  T.it("delivers a broadcast once even when its sender sends all its bucket allows between the copies", function()
+    local Comm, ctl, got = boot()
+    local digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    local function b36(n)
+      local out = ""
+      repeat
+        local d = n % 36
+        out = digits:sub(d + 1, d + 1) .. out
+        n = math.floor(n / 36)
+      until n == 0
+      return out
+    end
+    local ttl, pace = Comm.MAX_AGE.data + 30, 1 / Comm.RATE -- the receiver's memory; one refill
+    deliver(ctl, hello("zz", NO_ASK), "GUILD", "Sam Fox") -- the broadcast's GUILD copy
+    local n, t = 0, 0
+    for _ = 2, Comm.BURST do n = n + 1; deliver(ctl, hello(b36(n), NO_ASK), "GUILD", "Sam Fox") end
+    while t + 2 * pace < ttl do -- every token Sam's bucket refills, leaving one for the PARTY copy
+      ctl.advance(pace)
+      t = t + pace
+      n = n + 1
+      deliver(ctl, hello(b36(n), NO_ASK), "GUILD", "Sam Fox")
+    end
+    ctl.advance(pace)
+    deliver(ctl, hello("zz", NO_ASK), "PARTY", "Sam Fox") -- the same broadcast's PARTY copy
+    T.truthy(n > 250, "Sam sent " .. n .. " other messages between the copies")
+    T.eq(#got, n + 1, "the broadcast was delivered twice")
+    T.eq(Comm:Stats().dropped.dup, 1)
+    T.eq(#ctl.errors, 0)
+  end)
+
   T.it("keeps at most 200 peers, forgetting the one heard from longest ago", function()
     local Comm, ctl = boot()
     for i = 1, 201 do

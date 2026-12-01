@@ -64,10 +64,13 @@ function Comm:Init()
   self.registry = Wire.newRegistry(Wire.SCHEMAS)
   -- Receivers remember finished ids for as long as a sender may still be sending another route's
   -- copy of a broadcast (a data message may wait Comm.MAX_AGE.data), so it is delivered once. The
-  -- memory is per sender: a sender sends at most MAX_QUEUED other messages between a broadcast's two
-  -- copies, and the RECENT_SENDERS heard most recently are remembered (verifier wire-1).
-  self.receiver = Wire.newReceiver(self.registry, { recentTTL = Comm.MAX_AGE.data + 30,
-    maxRecent = Comm.MAX_QUEUED + 1, maxRecentSenders = Comm.RECENT_SENDERS })
+  -- memory is per sender (verifier wire-1) and holds every message a sender's own bucket lets it
+  -- finish in that time: newer control messages may go before a waiting copy, so MAX_QUEUED, which
+  -- bounds a backlog, is not enough (Codex integration pass 1). The RECENT_SENDERS heard most
+  -- recently are remembered.
+  local ttl = Comm.MAX_AGE.data + 30
+  self.receiver = Wire.newReceiver(self.registry, { recentTTL = ttl,
+    maxRecent = math.ceil(Comm.BURST + Comm.RATE * ttl) + 1, maxRecentSenders = Comm.RECENT_SENDERS })
   self.bucket = Wire.newBucket(Comm.BURST, Comm.RATE, Env.now())
   self.queues, self.order, self.rr, self.queued = {}, {}, 0, 0
   self.blockedUntil, self.backoffLevel = 0, {}
