@@ -112,6 +112,35 @@ T.describe("a fishing window with auto-loot off", function()
   end)
 end)
 
+-- Each verdict names the loot window Catch judged it in, so Capture/Probe.lua files it under that window's record
+-- and tools/replay.lua compares it with that window alone: the window's number, counting up within a session, and
+-- the GetTime of the read that opened it.
+T.describe("the loot window each verdict judged", function()
+  T.it("carries the window's number, counting up, and its opening GetTime, however often its reads repeat", function()
+    local _, ctl, _, got = setup()
+    openWindow(ctl, true, { slot(FISH, 1) })
+    ctl.fire("LOOT_READY", false) -- at 1000: the first window opens
+    ctl.advance(0.25)
+    ctl.fire("LOOT_READY", false) -- the same window, read again
+    ctl.fire("LOOT_OPENED", false, false)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    receipt(ctl, FISH)
+    closeWindow(ctl)
+    ctl.advance(4.75) -- at 1005: the second window
+    openWindow(ctl, true, { slot(JUNK, 1) })
+    ctl.fire("LOOT_READY", true)
+    closeWindow(ctl) -- the junk is left: unconfirmed 3 s later
+    ctl.advance(5)
+    T.eq(#got.confirmed, 1)
+    T.eq(#got.unconfirmed, 1)
+    T.eq(got.confirmed[1].windowID, 1)
+    T.eq(got.confirmed[1].windowAt, 1000, "when the window opened, not when the receipt came")
+    T.eq(got.unconfirmed[1].windowID, 2)
+    T.eq(got.unconfirmed[1].windowAt, 1005)
+    T.eq(#ctl.errors, 0)
+  end)
+end)
+
 T.describe("items that never reach the bags", function()
   T.it("bags full: no receipt within 3 s of the window closing makes one unconfirmed catch", function()
     local _, ctl, _, got = setup()

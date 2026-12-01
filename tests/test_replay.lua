@@ -1,0 +1,419 @@
+-- tools/replay.lua: a capture's loot windows replayed through Adapters/Catch in the stub client, verdict by verdict
+-- against the ones the client recorded. Stub-verified: the fixtures under fixtures/replay/ are SYNTHETIC (99xxxx IDs),
+-- recorded from the stub client by fixtures/replay/generator/make-fixtures.lua; only fixtures/captures/ holds client
+-- evidence.
+local T = ...
+local Replay = assert(loadfile("tools/replay.lua"))()
+
+-- Replay.main with its printed lines collected: returns the exit status and the lines.
+local function run(path, opts)
+  local lines = {}
+  opts = opts or {}
+  opts.print = function(line) lines[#lines + 1] = line end
+  local status = Replay.main({ path }, opts)
+  return status, lines
+end
+
+local function hasLine(lines, text)
+  for _, l in ipairs(lines) do
+    if l:find(text, 1, true) then return l end
+  end
+  return nil
+end
+
+local function shown(lines) return "\n" .. table.concat(lines, "\n") end
+
+T.describe("Replaying a capture", function()
+  T.it("reports nothing to replay for the crafting capture, which has no capture.windows, and exits 0", function()
+    local status, lines = run("fixtures/captures/capture-20261201-043743-1.lua")
+    T.eq(status, 0, shown(lines))
+    T.truthy(hasLine(lines, "nothing to replay"), shown(lines))
+  end)
+end)
+
+-- Each synthetic fixture (fixtures/replay/make-fixtures.lua says what it plays), and what each of its windows should
+-- be judged, written out from the scenario: { window id, status, the recorded verdicts }.
+local FIXTURES = {
+  { "auto-loot-on", {
+    { "1.1", "MATCH", "CONFIRMED 990001x1" },
+    { "1.2", "MATCH", "CONFIRMED 990002x1 inferred" }, -- IsFishingLoot read false at the only READY
+    { "1.3", "MATCH", "CONFIRMED 990001x2" }, -- a stack of 2 in one slot, one "x2" receipt
+    { "1.4", "NO-VERDICT", "" } } }, -- a chest after the catch, no new cast: 1.3 used the cast
+  { "auto-loot-off", {
+    { "1.1", "MATCH", "CONFIRMED 990001x1" },
+    { "1.2", "MATCH", "UNCONFIRMED 990001x1 leftInWindow" },
+    { "1.3", "MATCH", "CONFIRMED 990001x1, UNCONFIRMED 990002x1 noReceipt" } } },
+  { "double-ready", {
+    { "1.1", "MATCH", "CONFIRMED 990001x1" },
+    { "1.2", "MATCH", "CONFIRMED 990001x1" },
+    { "1.3", "MATCH", "CONFIRMED 990003x1" } } },
+  { "late-receipt", {
+    { "1.1", "MATCH", "CONFIRMED 990001x1" }, -- its receipt came after window 1.2's READY
+    { "1.2", "MATCH", "CONFIRMED 990002x1" },
+    { "1.3", "MATCH", "CONFIRMED 990003x1" }, -- the same: its receipt came during 1.4, which holds the same fish
+    { "1.4", "MATCH", "UNCONFIRMED 990003x1 leftInWindow" } } },
+  { "mob-after-cast", {
+    { "1.1", "NO-VERDICT", "" }, -- the mob: no catch, on either side
+    { "1.2", "MATCH", "CONFIRMED 990001x1 inferred" } } },
+  { "pool", {
+    { "1.1", "MATCH", "CONFIRMED 990001x1" },
+    { "1.2", "MATCH", "UNCONFIRMED 990003x1 leftInWindow" },
+    { "1.3", "MATCH", "CONFIRMED 990003x1" }, -- taken while 1.2's fish of the same kind still awaited a receipt
+    { "1.4", "MATCH", "CONFIRMED 990001x1" } } },
+  { "full-bags", {
+    { "1.1", "MATCH", "UNCONFIRMED 990001x1 bagsFull" },
+    { "1.2", "MATCH", "CONFIRMED 990003x1" } } },
+}
+
+local function fixturePath(name) return "fixtures/replay/" .. name .. ".lua" end
+
+local function readFile(path)
+  local f = assert(io.open(path, "rb"))
+  local text = f:read("*a")
+  f:close()
+  return text
+end
+
+local function listing(dir)
+  local p = assert(io.popen("ls -1 " .. dir))
+  local names = {}
+  for line in p:lines() do names[#names + 1] = line end
+  p:close()
+  table.sort(names) -- ls sorts by the locale's collation; compare in byte order whatever it is
+  return names
+end
+
+T.describe("The fixture files", function()
+  T.it("are exactly the captures listed here: every capture in fixtures/replay/ is replayed below", function()
+    local want = { "README.md", "generator", "mismatch" }
+    for _, fx in ipairs(FIXTURES) do want[#want + 1] = fx[1] .. ".lua" end
+    table.sort(want)
+    T.eq(table.concat(listing("fixtures/replay"), " "), table.concat(want, " "))
+    T.eq(table.concat(listing("fixtures/replay/mismatch"), " "), "stack-counted-as-one.lua")
+  end)
+
+  T.it("are what fixtures/replay/generator/make-fixtures.lua records today (regenerate them when it differs)", function()
+    local F = dofile("fixtures/replay/generator/make-fixtures.lua")
+    local files = F.files()
+    T.eq(#files, #FIXTURES + 1)
+    for _, file in ipairs(files) do
+      T.truthy(readFile(file.path) == file.text, file.path .. " differs from what the generator records now")
+    end
+  end)
+end)
+
+local function statusOf(result)
+  local out = {}
+  for _, w in ipairs(result.windows) do out[#out + 1] = ("%s %s: %s"):format(w.id, w.status, table.concat(w.recorded, ", ")) end
+  return table.concat(out, "\n")
+end
+
+T.describe("The synthetic fixtures", function()
+  for _, fx in ipairs(FIXTURES) do
+    local name, want = fx[1], fx[2]
+    T.it(name .. ": every window replays to the verdicts the client recorded, and the replay exits 0", function()
+      local result = Replay.run(Replay.load(fixturePath(name)))
+      T.eq(#result.windows, #want, statusOf(result))
+      for i, w in ipairs(want) do
+        local got = result.windows[i]
+        T.eq(got.id, w[1])
+        T.eq(table.concat(got.recorded, ", "), w[3], "what the client recorded for " .. w[1])
+        T.eq(got.status, w[2], w[1] .. "\n" .. statusOf(result) .. "\nreplayed " .. table.concat(got.replayed, ", "))
+      end
+      T.eq(result.counts.MISMATCH, 0)
+      local status, lines = run(fixturePath(name))
+      T.eq(status, 0, shown(lines))
+      T.truthy(hasLine(lines, "SYNTHETIC"), "the report says the capture is synthetic" .. shown(lines))
+    end)
+  end
+
+  -- The build deployed before window ids (Capture/Probe.lua filing verdicts by inference) records verdicts without
+  -- catchWindow: a verdict it misfiled shows as a MISMATCH in two neighbouring windows, so the report says so.
+  T.it("notes when the client's verdicts carry no Catch window, as a probe before window ids recorded them", function()
+    local db = Replay.load(fixturePath("pool"))
+    for _, w in ipairs(db.capture.windows) do
+      for _, v in ipairs(w.verdicts) do v.catchWindow, v.catchAt, v.how = nil, nil, "fifo" end
+    end
+    local result = Replay.run(db)
+    T.eq(result.counts.MISMATCH, 0, statusOf(result))
+    local lines = Replay.lines(result, "pool")
+    T.truthy(hasLine(lines, "carry no Catch window"), shown(lines))
+    local current = Replay.lines(Replay.run(Replay.load(fixturePath("pool"))), "pool")
+    T.falsy(hasLine(current, "carry no Catch window"), "verdicts that name their window need no note")
+  end)
+end)
+
+-- Three deliberate Catch mutations, each injected into every fresh Catch the replay boots (opts.prepare), and the
+-- windows each must turn into a MISMATCH ("<fixture> <window>").
+local MUTATIONS = {
+  { "confirm from any window", function(ns)
+    -- Catch lets a receipt confirm a unit of an earlier window only if that window has more clears than confirmed
+    -- slots (w.clears > w.taken); a taken count that never catches up lets every window's units count.
+    local windowFor = ns.Catch.WindowFor
+    ns.Catch.WindowFor = function(self, ...)
+      local w = windowFor(self, ...)
+      w.taken = -math.huge
+      return w
+    end
+  end, { "pool 1.2", "pool 1.3" } }, -- 1.3's receipt confirms the fish left in 1.2
+  { "a stack counted as 1", function(ns)
+    local read = ns.Catch.ReadSlots
+    ns.Catch.ReadSlots = function(self)
+      local slots = read(self)
+      for _, s in ipairs(slots) do s.qty = 1 end
+      return slots
+    end
+  end, { "auto-loot-on 1.3" } },
+  { "inference disabled", function(ns) ns.Catch.Inferable = function() return false end end,
+    { "auto-loot-on 1.2", "mob-after-cast 1.2" } }, -- the two windows IsFishingLoot never vouched for
+  -- Not in the brief's three: the replay must also catch verdicts the client never made.
+  { "anything inferred (a mob or a chest is a catch)", function(ns) ns.Catch.Inferable = function() return true end end,
+    { "auto-loot-on 1.4", "mob-after-cast 1.1" } },
+}
+
+T.describe("Catch mutations the replay catches", function()
+  for _, m in ipairs(MUTATIONS) do
+    local label, mutate, want = m[1], m[2], m[3]
+    T.it(label .. ": exactly the windows it changes are MISMATCHes, and the replay exits 1", function()
+      local mismatched = {}
+      for _, fx in ipairs(FIXTURES) do
+        local result = Replay.run(Replay.load(fixturePath(fx[1])), { prepare = mutate })
+        for _, w in ipairs(result.windows) do
+          if w.status == "MISMATCH" then mismatched[#mismatched + 1] = fx[1] .. " " .. w.id end
+        end
+      end
+      T.eq(table.concat(mismatched, ", "), table.concat(want, ", "))
+      local status, lines = run(fixturePath(want[1]:match("^(%S+)")), { prepare = mutate })
+      T.eq(status, 1, shown(lines))
+      T.truthy(hasLine(lines, "window " .. want[1]:match("(%S+)$") .. " MISMATCH"), shown(lines))
+    end)
+  end
+end)
+
+-- Regression tests from the slice's first adversarial (Codex) review: each reproduced a claim before its fix. The
+-- scenarios are played live in the stub client the way the fixtures were (fixtures/replay/generator/make-fixtures.lua),
+-- then replayed from what the probe recorded.
+local F = dofile("fixtures/replay/generator/make-fixtures.lua")
+local ids = F.ids
+
+local function played(play)
+  local s, env, ctl = F.session()
+  play(s, ctl)
+  T.eq(#ctl.errors, 0, "a Lua error while playing")
+  local db = env.AzerothAquariumDB
+  db.capture.meta.fishingSpells = { ids.FISHING }
+  return db
+end
+
+T.describe("What a window's replay feeds Catch (Codex review, pass 1)", function()
+  -- Finding 4: warm-up reached back 35 s from a window's opening, missing a window opened 41 s before whose fish was
+  -- still due, so its receipt confirmed the next window's fish in the replay.
+  T.it("every earlier window of the session: a window open for 39 s still owns the receipt after it", function()
+    local db = played(function(s)
+      s.cast(1000)
+      s.read(1001, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, F.bobber(1)) })
+      s.read(1001.016, "LOOT_OPENED", false, true, { F.slot(ids.FISH, 1, F.bobber(1)) })
+      s.clear(1040, 1) -- the player takes the fish after reading the window for 39 s
+      s.close(1040.1, 1)
+      s.cast(1040.3)
+      s.read(1042.5, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, F.bobber(2)) })
+      s.read(1042.516, "LOOT_OPENED", false, true, { F.slot(ids.FISH, 1, F.bobber(2)) })
+      s.receipt(1042.8, ids.FISH) -- the first window's fish, after the second window opened
+      s.close(1043.5, 1, { F.slot(ids.FISH, 1, F.bobber(2)) }) -- the second fish is left in its window
+      s.finish(1060)
+    end)
+    local result = Replay.run(db)
+    T.eq(statusOf(result), "1.1 MATCH: CONFIRMED 990001x1\n1.2 MATCH: UNCONFIRMED 990001x1 leftInWindow")
+  end)
+
+  -- Finding 5: only the next window's opening read was fed, so an "Inventory is full." in it, while the previous
+  -- window's fish was still due, never reached the replay: Catch marks every pending unit bagsFull.
+  T.it("what happens after the window until its fish are due: an Inventory is full. in the next window", function()
+    local db = played(function(s)
+      s.read(1000, "LOOT_READY", true, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.close(1000.1, 1, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.read(1002.5, "LOOT_READY", true, true, { F.slot(ids.FISH2, 1, F.bobber(1)) })
+      s.bagsFull(1002.6)
+      s.close(1002.7, 1, { F.slot(ids.FISH2, 1, F.bobber(1)) })
+      s.finish(1010)
+    end)
+    local result = Replay.run(db)
+    T.eq(statusOf(result), "1.1 MATCH: UNCONFIRMED 990001x1 bagsFull\n1.2 MATCH: UNCONFIRMED 990003x1 bagsFull")
+  end)
+
+  -- Finding 6: a cast and the window's first read with one time stamp were fed read first, so nothing vouched for
+  -- the inferred catch.
+  T.it("the cast before a window ahead of that window's first read when both carry the same time", function()
+    local db = Replay.load(fixturePath("auto-loot-on"))
+    local w = db.capture.windows[2] -- the inferred junk: only the cast before it vouches for it
+    w.cast.t = w.ev[1].t
+    T.eq(statusOf(Replay.run(db)):match("1%.2 [^\n]*"), "1.2 MATCH: CONFIRMED 990002x1 inferred")
+  end)
+
+  -- Finding 3: the second source of a merged slot was rebuilt with a made-up identity, so a re-read naming only that
+  -- source split the window in the replay. The probe now keeps every source's ID and spawn tag.
+  local function mergedThenOne()
+    local A, B = ids.POOL, F.bobber(9)
+    return played(function(s)
+      local both = F.slot(ids.FISH, 1, A)
+      both.sources = { A, 1, B, 1 }
+      s.read(1000, "LOOT_READY", false, true, { both })
+      s.read(1000.25, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, B) }) -- the same slot, naming only B
+      s.clear(1001, 1)
+      s.receipt(1001.05, ids.FISH)
+      s.close(1001.1, 1)
+      s.finish(1010)
+    end)
+  end
+  T.it("every source of a merged slot as the probe kept it: a re-read naming one of them is the same window", function()
+    local result = Replay.run(mergedThenOne())
+    T.eq(statusOf(result), "1.1 MATCH: CONFIRMED 990001x1")
+    T.eq(#result.windows[1].notes, 0)
+  end)
+
+  T.it("notes a merged slot whose sources a probe before srcIds kept only the kinds of", function()
+    local db = mergedThenOne()
+    for _, e in ipairs(db.capture.windows[1].ev) do
+      for _, sl in ipairs(e.slots or {}) do sl.srcIds, sl.srcTags = nil, nil end
+    end
+    local lines = Replay.lines(Replay.run(db), "legacy")
+    T.truthy(hasLine(lines, "merges several loot sources"), shown(lines))
+  end)
+
+  -- Codex pass 2, finding 2: the probe starts a new record at a re-read after a new cast, but Catch keeps its window
+  -- (the same source within 2 s), and that window's fish was confirmed 9 s later. The replay fed record 1 only up
+  -- to 5 s after its activity; it now feeds on while a window opened at one of the record's reads has fish pending.
+  T.it("everything until the record's own windows have nothing pending, even past the next record", function()
+    local db = played(function(s)
+      s.read(1000, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.cast(1000.5)
+      s.read(1001, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) }) -- a new record; the same Catch window
+      s.clear(1010, 1)
+      s.receipt(1010.1, ids.FISH)
+      s.close(1010.2, 1)
+      s.finish(1030)
+    end)
+    local result = Replay.run(db)
+    T.eq(statusOf(result), "1.1 MATCH: CONFIRMED 990001x1\n1.2 NO-VERDICT: ")
+  end)
+
+  -- The window's own fish is judged at once, then a re-read the probe files in the next record (a cast came between)
+  -- joins the window 1.5 s after it opened and lists a second slot: that slot's verdict is the first record's.
+  T.it("a later read that joins one of the record's windows after its fish were all judged", function()
+    local db = played(function(s)
+      s.read(1000, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.clear(1000, 1)
+      s.receipt(1000.05, ids.FISH) -- the window's only fish, confirmed
+      s.cast(1000.3)
+      s.read(1000.5, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) }) -- a new record after the cast
+      s.read(1001.5, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL), F.slot(ids.JUNK, 1, ids.POOL) })
+      s.close(1002, 1, { F.slot(ids.JUNK, 1, ids.POOL) }) -- the junk is left
+      s.finish(1020)
+    end)
+    local result = Replay.run(db)
+    T.eq(statusOf(result), "1.1 MATCH: CONFIRMED 990001x1, UNCONFIRMED 990002x1 noReceipt\n1.2 NO-VERDICT: ")
+  end)
+
+  -- Codex pass 2, finding 3: a receipt the 200-event cap kept only in rec.receipts came in the same millisecond as the
+  -- next record's first read, before it (the next record's list lacks it); it was fed after that read.
+  T.it("a receipt kept only in a capped record's list ahead of a later record's read with the same time", function()
+    local db = played(function(s, ctl)
+      s.read(1000, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      for _ = 1, 205 do ctl.fire("BAG_UPDATE_DELAYED") end -- the record's events are full from here on
+      s.clear(1001, 1)
+      s.receipt(1001.05, ids.FISH) -- window 1's fish ...
+      s.read(1001.05, "LOOT_READY", true, true, { F.slot(ids.FISH2, 1, F.bobber(1)) }) -- ... then, at that time, window 2
+      s.clear(1001.05, 1)
+      s.receipt(1001.2, ids.FISH2)
+      s.close(1001.3, 1)
+      s.finish(1020)
+    end)
+    local result = Replay.run(db)
+    T.eq(statusOf(result), "1.1 MATCH: CONFIRMED 990001x1\n1.2 MATCH: CONFIRMED 990003x1")
+  end)
+
+  -- Codex pass 3, finding 2: two receipts for one fish in one millisecond, the first before the next record's read
+  -- (only the capped record lists it) and the second after it (both list it, and the next record's events hold it).
+  T.it("each of two same-time receipts for one fish in its own place around a later record's read", function()
+    local db = played(function(s, ctl)
+      s.read(1000, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      for _ = 1, 205 do ctl.fire("BAG_UPDATE_DELAYED") end -- the record's events are full from here on
+      s.clear(1001, 1)
+      s.receipt(1001.05, ids.FISH) -- window 1's fish ...
+      s.read(1001.05, "LOOT_READY", true, true, { F.slot(ids.FISH, 1, F.bobber(1)) }) -- ... then window 2, the same fish
+      s.clear(1001.05, 1)
+      s.receipt(1001.05, ids.FISH) -- window 2's, in the same millisecond
+      s.close(1001.2, 1)
+      s.finish(1020)
+    end)
+    local w = db.capture.windows
+    T.eq(#w[1].receipts, 2, "the capped record lists both")
+    T.eq(#w[2].receipts, 1, "the next record lists the second")
+    T.eq(statusOf(Replay.run(db)), "1.1 MATCH: CONFIRMED 990001x1\n1.2 MATCH: CONFIRMED 990001x1")
+  end)
+
+  -- A record keeps at most 200 events (Capture/Probe.lua MAX_WINDOW_EVENTS); its receipts list is kept apart, so a
+  -- receipt the cap dropped from the events is still fed.
+  T.it("the receipts a record kept past its 200-event cap", function()
+    local db = played(function(s, ctl)
+      s.cast(1000)
+      s.read(1007, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, F.bobber(1)) })
+      for _ = 1, 205 do ctl.fire("BAG_UPDATE_DELAYED") end -- bag noise fills the record
+      s.clear(1009, 1)
+      s.receipt(1009.05, ids.FISH)
+      s.close(1009.1, 1)
+      s.finish(1020)
+    end)
+    local w = db.capture.windows[1]
+    T.truthy((w.dropped or 0) > 0, "the record dropped events")
+    T.eq(#w.receipts, 1)
+    local result = Replay.run(db)
+    T.eq(statusOf(result), "1.1 MATCH: CONFIRMED 990001x1")
+    T.truthy(hasLine(Replay.lines(result, "capped"), "dropped"), "the report says events were dropped")
+  end)
+
+  -- Finding 1: two windows whose reads share a millisecond in the capture cannot be told apart, and the replay said
+  -- NO-VERDICT and MATCH where the probe had misfiled one window's verdict.
+  T.it("calls two windows whose reads share a millisecond MISMATCH: their verdicts cannot be told apart", function()
+    local db = played(function(s)
+      s.read(1000.0001, "LOOT_READY", true, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.close(1000.0001, 1, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.read(1000.0004, "LOOT_READY", true, true, { F.slot(ids.FISH2, 1, F.bobber(1)) })
+      s.close(1000.0004, 1, { F.slot(ids.FISH2, 1, F.bobber(1)) })
+      s.finish(1010)
+    end)
+    local result = Replay.run(db)
+    T.eq(#result.windows, 2)
+    for _, w in ipairs(result.windows) do
+      T.eq(w.status, "MISMATCH", w.id)
+      T.truthy(table.concat(w.problems, " "):find("same millisecond", 1, true), w.id .. ": " .. table.concat(w.problems, " "))
+    end
+  end)
+end)
+
+-- The command line, as `make replay FILE=<capture>` runs it, with the interpreter running this suite.
+local function cli(path)
+  local lua = type(arg) == "table" and arg[-1]
+  assert(type(lua) == "string", "the suite's interpreter is unknown")
+  local p = assert(io.popen(("%q tools/replay.lua %q 2>&1; echo \"exit=$?\""):format(lua, path)))
+  local lines = {}
+  for line in p:lines() do lines[#lines + 1] = line end
+  p:close()
+  local status = tonumber((lines[#lines] or ""):match("^exit=(%d+)$"))
+  return status, lines
+end
+
+T.describe("The replay command", function()
+  T.it("exits 0 on a capture that matches, 1 on one the client recorded differently, 0 with nothing to replay", function()
+    local status, lines = cli(fixturePath("pool"))
+    T.eq(status, 0, shown(lines))
+    T.truthy(hasLine(lines, "summary: 4 windows: 4 MATCH, 0 MISMATCH, 0 NO-VERDICT"), shown(lines))
+    status, lines = cli("fixtures/replay/mismatch/stack-counted-as-one.lua")
+    T.eq(status, 1, shown(lines))
+    T.truthy(hasLine(lines, "window 1.3 MISMATCH: the client recorded CONFIRMED 990001x1; the replay gave CONFIRMED 990001x2"),
+      shown(lines))
+    status, lines = cli("fixtures/captures/capture-20261201-043743-1.lua")
+    T.eq(status, 0, shown(lines))
+    T.truthy(hasLine(lines, "nothing to replay"), shown(lines))
+  end)
+end)

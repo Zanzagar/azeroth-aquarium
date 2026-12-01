@@ -5,7 +5,7 @@ WOW      ?= /mnt/c/Program Files (x86)/World of Warcraft/_forever_
 ADDONS   := $(WOW)/Interface/AddOns
 SV_DIR   := $(WOW)/WTF/Account
 
-.PHONY: all setup test lint check gen deploy captures package clean
+.PHONY: all setup test lint check gen deploy captures replay package clean
 
 all: check
 
@@ -45,6 +45,12 @@ deploy: check
 # Copy the client's SavedVariables for this addon into fixtures/captures/ (dated).
 captures:
 	./tools/pull-captures.sh "$(SV_DIR)"
+
+# Replay a capture's loot windows through Adapters/Catch in the stub client and compare its verdicts with the ones
+# the client recorded (tools/replay.lua): make replay FILE=fixtures/captures/<file>.lua. Exits 1 on any MISMATCH.
+replay: $(LUA) tools/forever_globals.lua
+	@test -n "$(FILE)" || { echo "usage: make replay FILE=<capture.lua>"; exit 2; }
+	$(LUA) tools/replay.lua "$(FILE)"
 
 # Build the release package exactly as the release workflow does (pinned BigWigs packager; no upload).
 package: check

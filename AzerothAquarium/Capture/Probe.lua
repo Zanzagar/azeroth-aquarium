@@ -35,12 +35,19 @@ Probe.CONTEXT_SECONDS = 40
 Probe.NOISE = { BAG_UPDATE_DELAYED = true, ITEM_PUSH = true }
 
 -- The catch pipeline's verdicts (Adapters/Catch.lua's CATCH_CONFIRMED and CATCH_UNCONFIRMED) go into the
--- window whose loot they judge, so one session scores the pipeline against the raw events. A verdict
--- carries no window id, so it goes to the oldest recent window still owed a unit of that item from that
--- loot source (Catch confirms the oldest pending unit first), else the newest window that listed the
--- item at all. A verdict that no window lists is held in the current window as "unlisted"; if a READY
--- that lists it follows within LOOSE_SECONDS (Catch confirmed inside that same READY before the probe
--- saw it), it moves there. With no current window it goes into the general ring, as "none".
+-- window whose loot they judge, so one session scores the pipeline against the raw events. A verdict names
+-- the window Catch judged it in: windowID (Catch's number for it) and windowAt (the GetTime of the read that
+-- opened it). The probe saw that read too, so the verdict goes to the record holding it ("window": RecordOfRead),
+-- keeping windowID as catchWindow and windowAt as catchAt (two Catch windows can share a record: Catch starts a new
+-- one for a read more than SAME_WINDOW_SECONDS into an open window). With no record holding that read (capture was
+-- off, or cleared), or two records holding reads equally near it, the verdict goes into the general ring as
+-- "none", never to a guessed record.
+-- Only a verdict without windowID (from an older Catch) is matched by inference: it goes to the oldest recent
+-- window still owed a unit of that item from that loot source (Catch confirms the oldest pending unit
+-- first), else the newest window that listed the item at all. A verdict that no window lists is held in the
+-- current window as "unlisted"; if a READY that lists it follows within LOOSE_SECONDS (Catch confirmed inside
+-- that same READY before the probe saw it), it moves there. With no current window it goes into the general
+-- ring, as "none". (That inference can misfile: a window Catch rejected still owes the probe its units.)
 Probe.MAX_VERDICTS = 30
 Probe.VERDICT_GRACE = 10 -- seconds after a window ends that it still takes verdicts (Catch waits 3)
 Probe.LOOSE_SECONDS = 1
@@ -313,16 +320,19 @@ function Probe:ReadSlot(i)
   if slot.srcKind and slot.srcKind ~= "Player" then slot.srcTag = sources[1]:sub(-6) end
   -- GetLootSourceInfo returns guid, quantity pairs: the plain GUIDs decide which window this is. A slot
   -- that merges several sources also records each one's kind (Catch infers fishing only when all are
-  -- GameObjects).
-  local guids, kinds = {}, {}
+  -- GameObjects), ID and spawn tag (so tools/replay.lua rebuilds each source; false where there is none,
+  -- and never a player's tag).
+  local guids, kinds, ids, tags = {}, {}, {}, {}
   for k = 1, #sources, 2 do
     local guid = sources[k]
     if type(guid) == "string" and not Env.isSecret(guid) then
       guids[#guids + 1] = guid
-      kinds[#kinds + 1] = (Env.guidKind(guid))
+      local kind, id = Env.guidKind(guid)
+      kinds[#kinds + 1], ids[#ids + 1] = kind, id or false
+      tags[#tags + 1] = kind ~= "Player" and guid:sub(-6) or false
     end
   end
-  if #kinds > 1 then slot.srcKinds = kinds end
+  if #kinds > 1 then slot.srcKinds, slot.srcIds, slot.srcTags = kinds, ids, tags end
   return slot, guids
 end
 
@@ -352,7 +362,7 @@ function Probe:BeginWindow(now)
   }
   Util.pushCapped(store.windows, rec, Probe.MAX_WINDOWS)
   local w = { rec = rec, firstAt = now, lastLootAt = now, castRef = self.cast, sources = {},
-    units = {}, unitAt = {}, listedItem = {}, taken = 0, clears = 0 }
+    units = {}, unitAt = {}, listedItem = {}, taken = 0, clears = 0, readAt = {} }
   self.win = w
   Util.pushCapped(self.recent, w, Probe.RECENT_WINDOWS)
   return w
@@ -388,6 +398,7 @@ function Probe:WindowFor(now, sources)
   end
   for guid in pairs(sources or {}) do w.sources[guid] = true end
   w.closedSinceRead, w.sentSinceRead, w.lastLootAt = false, false, now
+  w.readAt[now] = true -- the exact GetTime of each read it holds (a Catch verdict names its window's opening one)
   return w
 end
 
@@ -506,6 +517,39 @@ function Probe:MatchVerdict(key, itemID, now, confirmed, ts)
   return nil
 end
 
+-- The record holding the read that opened a Catch window at GetTime `at`: the recent record with the read nearest to
+-- `at`, within READ_SLACK. Catch and the probe each read GetTime at that event: it has millisecond precision, and
+-- that it holds one value for the whole frame is not client-verified, so the two readings may be a tick apart,
+-- while two different loot reads are a frame or more apart. None when the probe never saw that read (no record's
+-- reads merely surrounding it count), and none when two records' reads are equally near: they cannot be told apart.
+Probe.READ_SLACK = 0.0015
+-- Distances closer than this are equal: GetTime values are milliseconds held in floating point, so two reads a
+-- millisecond either side of `at` come out a hair apart.
+Probe.READ_EPSILON = 1e-6
+function Probe:RecordOfRead(at)
+  local best, nearest, tied = nil, nil, false
+  local eps = Probe.READ_EPSILON
+  for _, w in ipairs(self.recent) do
+    for t in pairs(w.readAt) do
+      local d = math.abs(t - at)
+      if d <= Probe.READ_SLACK + eps then
+        if nearest == nil or d < nearest - eps then
+          best, nearest, tied = w, d, false
+        elseif d <= nearest + eps and w ~= best then
+          tied = true
+        end
+      end
+    end
+  end
+  if tied then return nil end
+  return best
+end
+
+local function plainNumber(v)
+  if v == nil or Env.isSecret(v) or type(v) ~= "number" then return nil end
+  return v
+end
+
 function Probe:Attach(w, v, how, unit)
   v.how, v.window = how, w.rec.id
   if unit then
@@ -531,6 +575,14 @@ function Probe:OnVerdict(ok, c)
   local S = function(x) return self.capture:Sanitize(x) end
   local v = { t = ms(now), confirmed = ok, itemID = S(c.itemID), qty = S(c.qty), kind = S(kind), reason = S(c.reason),
     inferred = S(c.inferred) }
+  local id, at = plainNumber(c.windowID), plainNumber(c.windowAt)
+  if id and at then
+    v.catchWindow, v.catchAt = id, ms(at)
+    local w = self:RecordOfRead(at)
+    if w then return self:Attach(w, v, "window") end
+    v.how = "none"
+    return self.capture:Event(ok and "CATCH_CONFIRMED" or "CATCH_UNCONFIRMED", v)
+  end
   local key = verdictKey(c.itemID, c.sourceKind, c.sourceID)
   local ts = (not Env.isSecret(c.ts) and type(c.ts) == "number") and c.ts or nil
   local w, how, unit = self:MatchVerdict(key, c.itemID, now, ok, ts)

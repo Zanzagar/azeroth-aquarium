@@ -3,7 +3,9 @@
 --   CATCH_CONFIRMED   the item reached the bags (the player's own CHAT_MSG_LOOT receipt arrived)
 --   CATCH_UNCONFIRMED no receipt within CONFIRM_SECONDS of the loot window ending (e.g. bags full)
 -- Each event is a fresh table: itemID, name, qty, quality, kind, classID, subclassID, icon, zone,
--- subzone, mapID, hour, minute, ts, sourceKind, sourceID, inferred, confirmed. CATCH_UNCONFIRMED
+-- subzone, mapID, hour, minute, ts, sourceKind, sourceID, inferred, confirmed, and the loot window it
+-- judged: windowID (this session's number for that window, counting up from 1) and windowAt (the
+-- GetTime of the read that opened it). CATCH_UNCONFIRMED
 -- also carries reason = "bagsFull" | "leftInWindow" | "noReceipt". qty counts the units that event
 -- covers: a stack confirmed by two receipts makes two events. kind comes from ns.Classify.catch
 -- (Sim/Classify.lua) with ns.Catalog (Data/Catalog.lua); names are the client's own when it gives one.
@@ -55,6 +57,7 @@ function Catch:OnLogin()
   self.pending = {}
   self.held = {}
   self.window = nil
+  self.windowCount = 0
   local frame = CreateFrame("Frame")
   self.frame = frame
   for _, ev in ipairs(Catch.EVENTS) do frame:RegisterEvent(ev) end
@@ -167,7 +170,8 @@ function Catch:WindowFor(now, sources)
     end
   end
   if w then self:EndWindow(w, now) end
-  w = { beganAt = now, entries = {}, slots = {}, sources = {}, clears = 0, taken = 0, fishing = false }
+  self.windowCount = self.windowCount + 1
+  w = { id = self.windowCount, beganAt = now, entries = {}, slots = {}, sources = {}, clears = 0, taken = 0, fishing = false }
   self.window = w
   return w
 end
@@ -274,6 +278,7 @@ function Catch:Emit(event, p, qty, confirmed)
   for k, v in pairs(p.catch) do out[k] = v end
   out.qty = qty
   out.confirmed = confirmed
+  out.windowID, out.windowAt = p.window.id, p.window.beganAt
   if not confirmed then out.reason = reasonOf(p) end
   if ns.bus then ns.bus:Emit(event, out) end
 end
