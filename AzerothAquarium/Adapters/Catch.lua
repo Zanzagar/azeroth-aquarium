@@ -296,10 +296,15 @@ function Catch:Take(p, count)
 end
 
 -- A receipt confirms the oldest pending units of its item; returns how many of the count are left.
+-- A unit of an earlier window counts only if something was taken from that window: a fish left in
+-- a window the player closed cannot be confirmed by a later window's receipt for the same item
+-- (verifier catch-1: a mob's drop, or the next cast's catch).
 function Catch:Confirm(itemID, count)
   for _, p in ipairs(self.pending) do
     if count <= 0 then break end
-    if not p.done and p.catch.itemID == itemID then count = self:Take(p, count) end
+    if not p.done and (p.window == self.window or p.window.clears > 0) and p.catch.itemID == itemID then
+      count = self:Take(p, count)
+    end
   end
   return count
 end

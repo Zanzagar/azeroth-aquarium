@@ -937,3 +937,55 @@ T.describe("a fish that reached the bags is never reported unconfirmed", functio
     T.eq(#ctl.errors, 0)
   end)
 end)
+
+-- Verifier catch-1 (N07, X02): a receipt confirmed the oldest pending unit of its item from ANY
+-- window, so a fish left in a closed window could be confirmed by another window's receipt for the
+-- same item. A receipt may confirm a unit of an earlier window only if something was taken from it.
+T.describe("receipts never confirm a unit left in an earlier window (verifier catch-1)", function()
+  local POOL2_GUID = "GameObject-0-1-2-3-990900-0000AC"
+
+  T.it("a mob's drop of the same item after a fishing window closed untaken confirms nothing (N07)", function()
+    local _, ctl, _, got = setup()
+    openWindow(ctl, true, { slot(FISH, 1) })
+    ctl.fire("LOOT_READY", false)
+    ctl.fire("LOOT_OPENED", false, false)
+    ctl.advance(2)
+    closeWindow(ctl) -- closed with the fish still in it
+    ctl.advance(1.5)
+    openWindow(ctl, false, { slot(FISH, 1, "Creature-0-1-2-3-990800-0000CD") })
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    closeWindow(ctl, 2)
+    receipt(ctl, FISH) -- the mob's fish reached the bags
+    ctl.advance(5)
+    T.eq(#got.confirmed, 0, "the mob's loot is no catch")
+    T.eq(#got.unconfirmed, 1)
+    T.eq(got.unconfirmed[1].reason, "leftInWindow")
+    T.eq(#ctl.errors, 0)
+  end)
+
+  T.it("the next cast's catch of the same fish confirms its own window, not the untaken one (X02)", function()
+    local _, ctl, _, got = setup()
+    ctl.serverTime = 1795000000
+    openWindow(ctl, true, { slot(FISH, 1) })
+    ctl.fire("LOOT_READY", false)
+    ctl.fire("LOOT_OPENED", false, false)
+    ctl.advance(0.6)
+    closeWindow(ctl) -- closed with the fish still in it
+    ctl.advance(2.4)
+    ctl.serverTime = 1795000003
+    openWindow(ctl, true, { slot(FISH, 1, POOL2_GUID) })
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    closeWindow(ctl, 2)
+    ctl.advance(0.18)
+    receipt(ctl, FISH)
+    ctl.advance(5)
+    T.eq(#got.confirmed, 1)
+    T.eq(got.confirmed[1].ts, 1795000003, "the confirmed catch is the second window's")
+    T.eq(#got.unconfirmed, 1)
+    T.eq(got.unconfirmed[1].ts, 1795000000, "the untaken fish is the first window's")
+    T.eq(got.unconfirmed[1].reason, "leftInWindow")
+    T.eq(#ctl.errors, 0)
+  end)
+end)
