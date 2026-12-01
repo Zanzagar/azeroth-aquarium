@@ -195,7 +195,13 @@ function Catch:OnLoot()
   local sources = sourcesOf(slots)
   local w = self:WindowFor(now, sources)
   if not w.fishing then
-    if not (isFishing or self:Inferable(slots, now)) then return end
+    if not (isFishing or self:Inferable(slots, now)) then
+      -- Not a catch, but remember where its loot came from: a fishing window from another source
+      -- within SAME_WINDOW_SECONDS is then a new window, never this one (Codex integration pass 2: a
+      -- mob window whose LOOT_CLOSED went missing was joined, and its held receipt claimed).
+      for guid in pairs(sources or {}) do w.sources[guid] = true end
+      return
+    end
     w.fishing = true
     w.stamp = stamp()
   elseif not (isFishing or overlaps(sources, w.sources)) then

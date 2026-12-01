@@ -1037,3 +1037,27 @@ T.describe("a window's clears vouch for its own taken slots only (Codex integrat
     T.eq(#ctl.errors, 0)
   end)
 end)
+
+-- Codex integration pass 2: a non-fishing window kept no loot sources, so when its LOOT_CLOSED went
+-- missing, a fishing window within SAME_WINDOW_SECONDS was taken for it and claimed its held receipt.
+T.describe("a non-fishing window remembers its loot sources (Codex integration pass 2)", function()
+  T.it("a mob's fish whose LOOT_CLOSED went missing does not confirm a fishing window's fish 1 s later", function()
+    local _, ctl, _, got = setup()
+    openWindow(ctl, false, { slot(FISH, 1, MOB_GUID) })
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    receipt(ctl, FISH) -- the mob's fish reached the bags; no fishing unit claims it, so it is held
+    ctl.loot = nil -- the mob window's LOOT_CLOSED never arrives
+    ctl.advance(1)
+    openWindow(ctl, true, { slot(FISH, 1) }) -- a fishing window with the same fish, from the pool
+    ctl.fire("LOOT_READY", false)
+    ctl.fire("LOOT_OPENED", false, false)
+    ctl.advance(1)
+    closeWindow(ctl) -- the player leaves the fish
+    ctl.advance(5)
+    T.eq(#got.confirmed, 0, "the mob's receipt confirmed the untaken fish")
+    T.eq(#got.unconfirmed, 1)
+    T.eq(got.unconfirmed[1].reason, "leftInWindow")
+    T.eq(#ctl.errors, 0)
+  end)
+end)
