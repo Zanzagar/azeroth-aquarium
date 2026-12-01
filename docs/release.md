@@ -22,6 +22,9 @@ After that, every version release also uploads to CurseForge.
   GitHub only.
 - **Locally:** `make package` lints, tests, and builds `.release/AzerothAquarium` with the same pinned
   packager. It never uploads.
+- **Not yet run on GitHub.** The publish path was verified by reading the packager and evaluating the
+  workflow expressions, not by a real run. The first tag after any change to `release.yml` should be a
+  `-beta`/`-alpha` tag, checked end to end before any real release.
 
 ## Every release
 

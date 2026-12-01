@@ -19,24 +19,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out (full history, for the version and changelog)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false # the packager needs no git credentials (no externals)
 
       - name: Package and release
         uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
         with:
           # Only a pushed version tag publishes anything. A manual run builds the zip and skips every
           # upload (-d), so it can never push an untagged "alpha" to CurseForge or Wago.
-          args: ${{ startsWith(github.ref, 'refs/tags/v') && '' || '-d' }}
+          # (Actions has no ternary; '' is falsy, so the non-empty '-d' must sit in the middle slot.)
+          args: ${{ (github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')) && '-d' || '' }}
         env: # secrets reach only this step (least privilege)
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
           WAGO_API_TOKEN: ${{ secrets.WAGO_API_TOKEN }}
           GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Keep the zip as a run artifact (also for manual, untagged runs)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: AzerothAquarium-package
           path: .release/*.zip
+          include-hidden-files: true # .release is a dot-directory, which v4.6+ skips by default
           if-no-files-found: error
