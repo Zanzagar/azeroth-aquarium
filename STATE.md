@@ -2,11 +2,15 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
-- **Phase (2026-12-01, morning):** design decided; 5 implementation tracks built and verified; integration running.
-  - Integration workflow `wf_c683b2ad-2de` works on branch `integrate/tracks-20261201` (worktree
-    `~/projects/azeroth-aquarium-wt/integrate`). It applies the 5 track patches, the 4 verifier fixes and the
-    wiring, then runs a Codex review and a write-nothing verifier. Report: `~/.cache/azeroth-aquarium-scratch/integrate-20261201/`.
-  - The MAIN SESSION reviews the branch, then fast-forwards `main`, pushes and deploys. Nothing is merged yet.
+- **Phase (2026-12-01, afternoon):** design decided; the 5 tracks are INTEGRATED on `main` (a1b2d45), 450 tests,
+  deployed to the client.
+  - Integrated modules: Sim/Rolls, Sim/Genetics, Core/Wire, Adapters/Comm (silent: sends nothing until R3),
+    Data/Catalog (166 items from DB2 71139), Sim/Classify, Adapters/Catch, Data/Visuals, UI/Renderer3D.
+  - Confirmed fishing catches now fill the tank through Catch, Classify and Tank. Only fish swim; other
+    kinds go to in-memory `finds`. `/aquarium render 2d|scene|models` switches the look. Character schema is 2.
+  - Open before R3: Comm message ids reuse after 46 h 39 m uptime (persist the counter). Catch edge cases
+    wait on a fishing capture (integration report: `~/.cache/azeroth-aquarium-scratch/integrate-20261201/`).
+  - Next build rung: R1 "Living Barrel" (GDD section 14).
 - **Repository:** PUBLIC at github.com/Zanzagar/azeroth-aquarium (MIT), fresh history since 2026-12-01. The
   private `azeroth-aquarium-archive` holds the earlier history. Commit as the GitHub no-reply address.
 - **Design:** `docs/design/gdd.md`, spine Living Tank (Glimmer, 5 chambers, Keeper ranks, Tidemarks, Codex with
@@ -31,7 +35,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
   - Client-verified (crafting capture `fixtures/captures/capture-20261201-043743-1.lua`): every probed API and event
     exists; the model widgets exist; Fishing reads 1/75; own cast spellIDs are plain; skill-up text is readable;
     own-loot detection works; links use `|cnIQ`.
-  - NOT client-verified: any fishing window, the bench, the comm test, ReloadUI, and all 5 tracks.
+  - NOT client-verified: any fishing window, the bench, the comm test, ReloadUI, and all integrated modules.
 - **Next client session (owner):** fish 10+ min with auto-loot on, then off (a pool, open water, a mob nearby). Then
   run `/aquarium models`, `/aquarium bench`, `/aquarium commtest` (in a guild or party) and `/aquarium reloadtest`,
   then log out.
