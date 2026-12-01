@@ -6,12 +6,16 @@ One page, current truth. Correct a line where it stands; history lives in git.
   DEPLOYED, so the owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
   - New since the afternoon: capture.windows and capture.errors, Catch verdicts, 2 bench screenshots,
     `/aquarium selftest`, `Data/Constants.lua` (K1-K70), `tools/pacing.lua`, account schema 2.
-  - Running: the replay harness (`wf_5f322c1a-3fa`, worktree `~/projects/azeroth-aquarium-wt/replay`) and a
-    Codex review of the run-2 merge. Also the design runs: Depths & Shores, Feats, the desktop companion,
-    idle progression. The consolidation pass comes after them.
+  - Replay harness: built in `~/projects/azeroth-aquarium-wt/replay` (branch `evidence/replay`, uncommitted,
+    619 tests, stub-verified) but NOT merged. A money-only mob window misfiles the next fish's verdict, and the
+    Codex pass-3 fixes are unreviewed. A follow-up run fixes this, adds account schema 3 for the new verdict
+    fields, and fixes Codex run-2 findings 2-4 (`tools/capture-report.lua`). See the 2026-12-01-recovery handoff.
+  - Design drafts committed (aea08ae..32f5aa7): Depths & Shores, Feats, the desktop companion, idle
+    progression. Each checker's verdict is in `docs/design/checks/`. The consolidation pass is running.
   - Open before R3: Comm message ids reuse after 46 h 39 m uptime. Catch edge cases wait on a fishing
     capture.
-  - Next build rung: R1 "Living Barrel" (GDD section 14) after the capture replay passes. R1's schema is account 3.
+  - Next build rung: R1 "Living Barrel" (GDD section 14) after the capture replay passes. R1's schema is account 4
+    (account 3 goes to the replay's verdict fields; the account-2 precedent bumps even additive changes).
 - **Repository:** PUBLIC at github.com/Zanzagar/azeroth-aquarium (MIT), fresh history since 2026-12-01. The
   private `azeroth-aquarium-archive` holds the earlier history. Commit as the GitHub no-reply address.
 - **Design:** `docs/design/gdd.md`, spine Living Tank (Glimmer, 5 chambers, Keeper ranks, Tidemarks, Codex with
