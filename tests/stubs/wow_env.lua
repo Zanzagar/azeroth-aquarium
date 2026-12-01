@@ -1,0 +1,380 @@
+-- Headless stand-in for the WoW Forever client, for the "stub-verified" evidence tier.
+-- It encodes our belief about the client, so passing here proves our logic against those
+-- beliefs, never client behaviour. Beliefs are pinned to the client's own data where possible:
+--   * every stubbed API must exist in the in-game dump (tools/forever_globals.lua);
+--   * documented argument types are checked (tests/stubs/signatures.lua);
+--   * widget mocks refuse methods the client's widgets lack (tests/stubs/widgets.lua);
+--   * RegisterEvent refuses events the client does not know (tests/stubs/events.lua).
+-- All four are generated from the ForeverAPI dump by tools/gen_api_tables.py.
+local M = {}
+
+local SIG = dofile("tests/stubs/signatures.lua")
+local WIDGETS = dofile("tests/stubs/widgets.lua")
+local EVENTS = dofile("tests/stubs/events.lua")
+local DUMP = dofile("tools/forever_globals.lua")
+
+-- Lua-side mixin methods (not C methods, so absent from widgets.lua) that FrameXML templates add.
+-- Each needs a source; add entries only with one.
+local TEMPLATE_METHODS = {
+  -- Blizzard_SharedXML BackdropTemplateMixin (dump: BackdropTemplateMixin is a table global).
+  BackdropTemplate = { SetBackdrop = true, SetBackdropColor = true, SetBackdropBorderColor = true,
+    ApplyBackdrop = true, ClearBackdrop = true, GetBackdrop = true },
+}
+
+-- Index the dump once for fast lookups.
+local DUMP_INDEX = {}
+for k, v in pairs(DUMP) do
+  if type(k) == "number" then DUMP_INDEX[v] = true else DUMP_INDEX[k] = v end
+end
+local function present(path)
+  local top, field = path:match("^([^.]+)%.?(.*)$")
+  local entry = DUMP_INDEX[top]
+  if entry == nil then return false end
+  if field == "" then return true end
+  if entry == true then return false end
+  if entry.other_fields then return true end
+  for _, f in ipairs(entry.fields or {}) do if f == field then return true end end
+  return false
+end
+M.present = present
+
+local TYPEMAP = {
+  number = "number", luaIndex = "number", fileID = "number", time_t = "number", uiMapID = "number",
+  WOWMONEY = "number", BigInteger = "number", BigUInteger = "number", size = "number", float = "number",
+  cstring = "string", string = "string", WOWGUID = "string", UnitToken = "string",
+  bool = "boolean", boolean = "boolean",
+  TimerCallback = "function", LuaFunction = "function",
+  ItemInfo = { number = true, string = true },
+}
+
+local function checkArgs(name, ...)
+  local sig = SIG[name]
+  if not sig or not sig.args then return end
+  local n = select("#", ...)
+  if n > #sig.args then
+    error(("%s called with %d args; the client documents %d"):format(name, n, #sig.args), 3)
+  end
+  for i, a in ipairs(sig.args) do
+    local v = select(i, ...)
+    if v == nil then
+      if not a.nilable then error(("%s: argument %d (%s) is required"):format(name, i, a.name), 3) end
+    else
+      local want = TYPEMAP[a.type]
+      local ok = want == nil or (type(want) == "string" and type(v) == want) or (type(want) == "table" and want[type(v)])
+      if not ok then
+        error(("%s: argument %d (%s) should be %s, got %s"):format(name, i, a.name, a.type, type(v)), 3)
+      end
+    end
+  end
+end
+
+function M.new()
+  local ctl = {
+    clock = 1000.0, timers = {}, eventFrames = {}, printed = {}, errors = {},
+    loot = nil, items = {}, spells = {}, displayToFile = {},
+    professions = { indices = {} , info = {} },
+    zone = { real = "Elwynn Forest", sub = "", map = nil },
+    gameTime = { 12, 0 }, equip = {}, lure = { false }, playerGUID = "Player-1-0000000A",
+    buildInfo = { "1.60.1", "70862", "Nov  6 2026", 16001 },
+    serverTime = 1795000000,
+  }
+  local env = setmetatable({}, { __index = _G })
+  env._G = env
+  env.__ctl = ctl
+
+  local function api(path, impl)
+    assert(present(path), "stub for " .. path .. " but the Forever dump has no such API")
+    local wrapped = function(...)
+      checkArgs(path, ...)
+      return impl(...)
+    end
+    local top, field = path:match("^([^.]+)%.?(.*)$")
+    if field == "" then env[top] = wrapped
+    else
+      env[top] = rawget(env, top) or {}
+      env[top][field] = wrapped
+    end
+  end
+
+  -- Tests may add more stubs locally: ctl.api("C_Foo.Bar", impl). Each must exist in the dump.
+  ctl.api = api
+
+  -- WoW Lua extras -----------------------------------------------------------------------
+  env.strsplit = function(delims, s)
+    local set, out, cur = {}, {}, {}
+    for i = 1, #delims do set[delims:sub(i, i)] = true end
+    for i = 1, #s do
+      local ch = s:sub(i, i)
+      if set[ch] then out[#out + 1] = table.concat(cur); cur = {} else cur[#cur + 1] = ch end
+    end
+    out[#out + 1] = table.concat(cur)
+    return unpack(out)
+  end
+  env.strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+  env.wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
+  env.tinsert, env.tremove, env.format = table.insert, table.remove, string.format
+  env.time, env.date = function(...) if select("#", ...) == 0 then return ctl.serverTime end return os.time(...) end, os.date
+  env.tContains = function(t, v) for _, x in pairs(t) do if x == v then return true end end return false end
+  env.CopyTable = function(t)
+    local function cp(x) if type(x) ~= "table" then return x end local o = {} for k, v in pairs(x) do o[k] = cp(v) end return o end
+    return cp(t)
+  end
+  env.Mixin = function(obj, ...) for i = 1, select("#", ...) do for k, v in pairs((select(i, ...))) do obj[k] = v end end return obj end
+  env.CreateFromMixins = function(...) return env.Mixin({}, ...) end
+  env.issecretvalue = function() return false end
+  env.geterrorhandler = function() return function(err) ctl.errors[#ctl.errors + 1] = err end end
+  env.hooksecurefunc = function(a, b, c)
+    local t, name, fn = env, a, b
+    if type(a) == "table" then t, name, fn = a, b, c end
+    local orig = t[name]
+    t[name] = function(...) local r = { orig(...) }; fn(...); return unpack(r) end
+  end
+  env.print = function(...)
+    local parts = {}
+    for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
+    ctl.printed[#ctl.printed + 1] = table.concat(parts, " ")
+  end
+  env.WOW_PROJECT_ID = 18
+  env.SlashCmdList = {}
+  env.UISpecialFrames = {}
+  env.CreateColor = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
+  env.CreateVector3D = function(x, y, z) return { x = x, y = y, z = z } end
+  env.Enum = { AddOnProfilerMetric = { RecentAverageTime = 1 }, SendAddonMessageResult = { Success = 0 } }
+
+  -- Widgets ----------------------------------------------------------------------------------
+  local newWidget
+  local impl = {}
+  function impl.GetObjectType(self) return self.__type end
+  function impl.GetName(self) return self.__name end
+  function impl.SetScript(self, s, fn) self.__scripts[s] = fn end
+  function impl.GetScript(self, s) return self.__scripts[s] end
+  function impl.HookScript(self, s, fn)
+    local old = self.__scripts[s]
+    self.__scripts[s] = function(...) if old then old(...) end return fn(...) end
+  end
+  function impl.RegisterEvent(self, e)
+    if not EVENTS[e] then error("Attempt to register unknown event \"" .. tostring(e) .. "\"", 2) end
+    self.__events[e] = true
+    ctl.eventFrames[self] = true
+  end
+  function impl.RegisterUnitEvent(self, e, ...)
+    if not EVENTS[e] then error("Attempt to register unknown event \"" .. tostring(e) .. "\"", 2) end
+    self.__events[e] = { ... }
+    ctl.eventFrames[self] = true
+  end
+  function impl.UnregisterEvent(self, e) self.__events[e] = nil end
+  function impl.UnregisterAllEvents(self) self.__events = {} end
+  function impl.IsEventRegistered(self, e) return self.__events[e] ~= nil end
+  function impl.Show(self)
+    local was = self.__shown
+    self.__shown = true
+    if not was and self.__scripts.OnShow then self.__scripts.OnShow(self) end
+  end
+  function impl.Hide(self)
+    local was = self.__shown
+    self.__shown = false
+    if was and self.__scripts.OnHide then self.__scripts.OnHide(self) end
+  end
+  function impl.SetShown(self, v) if v then self:Show() else self:Hide() end end
+  function impl.IsShown(self) return self.__shown end
+  function impl.IsVisible(self)
+    local w = self
+    while w do if not w.__shown then return false end w = w.__parent end
+    return true
+  end
+  function impl.SetSize(self, w, h) self.__w, self.__h = w, h end
+  function impl.GetSize(self) return self.__w, self.__h end
+  function impl.SetWidth(self, w) self.__w = w end
+  function impl.SetHeight(self, h) self.__h = h end
+  function impl.GetWidth(self) return self.__w end
+  function impl.GetHeight(self) return self.__h end
+  function impl.SetPoint(self, ...) self.__points[#self.__points + 1] = { ... } end
+  function impl.ClearAllPoints(self) self.__points = {} end
+  function impl.GetNumPoints(self) return #self.__points end
+  function impl.SetAllPoints(self, rel) self.__points = { { "ALL", rel } } end
+  function impl.SetParent(self, p) self.__parent = p end
+  function impl.GetParent(self) return self.__parent end
+  function impl.SetAlpha(self, a) self.__alpha = a end
+  function impl.GetAlpha(self) return self.__alpha end
+  function impl.SetText(self, t) self.__text = t end
+  function impl.GetText(self) return self.__text end
+  function impl.SetTexture(self, t) self.__texture = t; return true end
+  function impl.GetTexture(self) return self.__texture end
+  function impl.SetFrameStrata(self, s) self.__strata = s end
+  function impl.GetFrameStrata(self) return self.__strata or "MEDIUM" end
+  function impl.CreateTexture(self, name) return newWidget("Texture", name, self) end
+  function impl.CreateMaskTexture(self, name) return newWidget("MaskTexture", name, self) end
+  function impl.CreateFontString(self, name) return newWidget("FontString", name, self) end
+  function impl.CreateLine(self, name) return newWidget("Line", name, self) end
+  function impl.CreateAnimationGroup(self, name) return newWidget("AnimationGroup", name, self) end
+  function impl.CreateAnimation(self, atype, name) return newWidget(atype or "Animation", name, self) end
+  function impl.CreateActor(self) local a = newWidget("ModelSceneActor", nil, self); return a end
+  function impl.SetDisplayInfo(self, id) self.__displayID = id; self.__modelFileID = ctl.displayToFile[id] end
+  function impl.SetModelByCreatureDisplayID(self, id) impl.SetDisplayInfo(self, id); return self.__modelFileID ~= nil end
+  function impl.GetModelFileID(self) return self.__modelFileID end
+  function impl.IsLoaded(self) return self.__modelFileID ~= nil end
+  function impl.GetDisplayInfo(self) return self.__displayID end
+
+  newWidget = function(wtype, name, parent, template)
+    local allowed = WIDGETS[wtype]
+    assert(allowed, "CreateFrame: the Forever client has no widget type " .. tostring(wtype))
+    local extras = {}
+    for t in tostring(template or ""):gmatch("[^,%s]+") do
+      for m in pairs(TEMPLATE_METHODS[t] or {}) do extras[m] = true end
+    end
+    local w = { __type = wtype, __name = name, __parent = parent, __scripts = {}, __events = {},
+      __shown = true, __points = {}, __calls = {}, __alpha = 1, __w = 0, __h = 0 }
+    setmetatable(w, { __index = function(_, k)
+      if allowed[k] or extras[k] then
+        return impl[k] or function(self, ...) self.__calls[#self.__calls + 1] = { k, ... } end
+      end
+      error(("%s:%s is not a method the Forever client's %s widget has"):format(wtype, tostring(k), wtype), 2)
+    end })
+    if type(name) == "string" then env[name] = w end
+    return w
+  end
+  M.newWidget = newWidget
+
+  env.CreateFrame = function(ftype, name, parent, template)
+    return newWidget(ftype, name, parent, template)
+  end
+  env.UIParent = newWidget("Frame", "UIParent")
+  env.DEFAULT_CHAT_FRAME = newWidget("ScrollingMessageFrame", "DEFAULT_CHAT_FRAME", env.UIParent)
+  rawset(env.DEFAULT_CHAT_FRAME, "AddMessage", function(_, msg) ctl.printed[#ctl.printed + 1] = msg end)
+
+  -- APIs (each must exist in the dump) -------------------------------------------------------
+  api("GetTime", function() return ctl.clock end)
+  api("GetServerTime", function() return ctl.serverTime end)
+  api("GetBuildInfo", function() return unpack(ctl.buildInfo) end)
+  api("GetLocale", function() return "enUS" end)
+  api("GetGameTime", function() return ctl.gameTime[1], ctl.gameTime[2] end)
+  api("GetRealZoneText", function() return ctl.zone.real end)
+  api("GetSubZoneText", function() return ctl.zone.sub end)
+  api("GetZoneText", function() return ctl.zone.real end)
+  api("C_Map.GetBestMapForUnit", function() return ctl.zone.map end)
+  api("UnitGUID", function(unit) if unit == "player" then return ctl.playerGUID end end)
+  api("IsSwimming", function() return false end)
+  api("GetInventoryItemID", function(_, slot) return ctl.equip[slot] end)
+  api("GetWeaponEnchantInfo", function() return unpack(ctl.lure) end)
+  ctl.spellNameCalls = {}
+  api("C_Spell.GetSpellName", function(id) ctl.spellNameCalls[#ctl.spellNameCalls + 1] = id; return ctl.spells[id] end)
+  api("C_SkillInfo.GetSkillLineInfoByID", function(id) return ctl.skillLines and ctl.skillLines[id] end)
+  api("C_Timer.After", function(sec, fn) ctl.timers[#ctl.timers + 1] = { due = ctl.clock + sec, fn = fn } end)
+  api("GetProfessions", function() local i = ctl.professions.indices return i[1], i[2], i[3], i[4], i[5] end)
+  api("GetProfessionInfo", function(index) local info = ctl.professions.info[index]; if info then return unpack(info) end end)
+  api("IsFishingLoot", function() return ctl.loot ~= nil and ctl.loot.isFishing == true end)
+  api("GetNumLootItems", function() return ctl.loot and #ctl.loot.slots or 0 end)
+  local function slot(i) return ctl.loot and ctl.loot.slots[i] end
+  api("GetLootSlotType", function(i) local s = slot(i) return s and (s.slotType or 1) end)
+  api("GetLootSlotLink", function(i) local s = slot(i) return s and s.link end)
+  api("GetLootSlotInfo", function(i)
+    local s = slot(i)
+    if s then return s.texture, s.name, s.qty or 1, s.currencyID, s.quality or 1, false, s.isQuest or false, s.questID, false end
+  end)
+  api("GetLootSourceInfo", function(i) local s = slot(i) if s and s.sources then return unpack(s.sources) end end)
+  api("C_Item.GetItemInfoInstant", function(item)
+    local it = ctl.items[tonumber(item)]
+    if it and it.instant then return unpack(it.instant) end
+  end)
+  api("C_Item.GetItemInfo", function(item)
+    local it = ctl.items[tonumber(item)]
+    if it and it.info and it.cached ~= false then return unpack(it.info, 1, 17) end
+  end)
+  ctl.framerate = 60
+  api("GetFramerate", function() return ctl.framerate end)
+  api("C_AddOnProfiler.GetAddOnMetric", function() return 0.05 end)
+  ctl.guild, ctl.group, ctl.raid, ctl.playerName = false, false, false, "Tester"
+  api("IsInGuild", function() return ctl.guild end)
+  api("IsInGroup", function() return ctl.group end)
+  api("IsInRaid", function() return ctl.raid end)
+  api("UnitName", function(unit) if unit == "player" then return ctl.playerName end end)
+  ctl.prefixes, ctl.addonSends = {}, {}
+  -- Returns Enum.RegisterAddonMessagePrefixResult: 0 Success, 1 DuplicatePrefix, 2 InvalidPrefix (client docs).
+  api("C_ChatInfo.RegisterAddonMessagePrefix", function(prefix)
+    if #prefix == 0 or #prefix > 16 then return 2 end
+    if ctl.prefixes[prefix] then return 1 end
+    ctl.prefixes[prefix] = true
+    return 0
+  end)
+  api("C_ChatInfo.SendAddonMessage", function(prefix, msg, chatType, target)
+    ctl.addonSends[#ctl.addonSends + 1] = { prefix = prefix, msg = msg, chatType = chatType, target = target }
+    return ctl.sendResult or 0
+  end)
+  ctl.reloadCalls = 0
+  api("ReloadUI", function() ctl.reloadCalls = ctl.reloadCalls + 1 end)
+  api("C_Item.RequestLoadItemDataByID", function(item)
+    local it = ctl.items[tonumber(item)]
+    if it then it.requested = true end
+  end)
+
+  -- Controller helpers ---------------------------------------------------------------------
+  function ctl.fire(event, ...)
+    local fired = 0
+    for frame in pairs(ctl.eventFrames) do
+      local reg = frame.__events[event]
+      if reg then
+        local units = type(reg) == "table" and reg or nil
+        local unitOk = true
+        if units and #units > 0 then
+          unitOk = false
+          for _, u in ipairs(units) do if u == (...) then unitOk = true end end
+        end
+        local handler = frame.__scripts.OnEvent
+        if unitOk and handler then handler(frame, event, ...); fired = fired + 1 end
+      end
+    end
+    return fired
+  end
+  function ctl.advance(dt)
+    local target = ctl.clock + dt
+    while true do
+      local nextI, nextDue = nil, math.huge
+      for i, t in ipairs(ctl.timers) do if t.due <= target and t.due < nextDue then nextI, nextDue = i, t.due end end
+      if not nextI then break end
+      local t = table.remove(ctl.timers, nextI)
+      ctl.clock = math.max(ctl.clock, t.due)
+      t.fn()
+    end
+    ctl.clock = target
+  end
+  function ctl.slash(msg) return env.SlashCmdList.AZEROTHAQUARIUM(msg) end
+
+  return env, ctl
+end
+
+-- Load the addon the way the client does: TOC order, each file called with (addonName, ns).
+function M.loadAddon(env, addonDir, savedVars)
+  addonDir = addonDir or "AzerothAquarium"
+  local name = addonDir:match("([^/]+)$")
+  local toc = assert(io.open(addonDir .. "/" .. name .. ".toc", "r"))
+  local files, meta = {}, {}
+  for line in toc:lines() do
+    line = line:gsub("\r$", "")
+    local k, v = line:match("^##%s*([%w%-_]+):%s*(.-)%s*$")
+    if k then meta[k] = v
+    elseif line:match("%S") and not line:match("^#") then
+      files[#files + 1] = (line:gsub("\\", "/"):gsub("^%s+", ""):gsub("%s+$", ""))
+    end
+  end
+  toc:close()
+  for k, v in pairs(savedVars or {}) do env[k] = v end
+  local ns = {}
+  for _, f in ipairs(files) do
+    local chunk = assert(loadfile(addonDir .. "/" .. f))
+    setfenv(chunk, env)
+    chunk(name, ns)
+  end
+  env.__ctl.toc = meta
+  env.__ctl.files = files
+  return ns, meta
+end
+
+-- Boot sequence the client runs for an addon at login.
+function M.boot(env, savedVars)
+  local ns, meta = M.loadAddon(env, "AzerothAquarium", savedVars)
+  env.__ctl.fire("ADDON_LOADED", "AzerothAquarium")
+  env.__ctl.fire("PLAYER_LOGIN")
+  return ns, meta
+end
+
+return M

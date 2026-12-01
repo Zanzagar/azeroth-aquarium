@@ -1,0 +1,5 @@
+#!/bin/sh
+# Run the vendored luacheck on our Lua 5.1 (see tools/setup-luacheck.sh).
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+C="$ROOT/tools/.cache"
+LUA_PATH="$ROOT/tools/lfs_shim/?.lua;$C/luacheck/src/?.lua;$C/luacheck/src/?/init.lua;$C/argparse/src/?.lua;;" exec "$ROOT/tools/lua51/bin/lua" "$C/luacheck/bin/luacheck.lua" "$@"

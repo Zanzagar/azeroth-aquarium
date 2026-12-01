@@ -1,0 +1,2 @@
+-- Placeholder, filled by the 'renderer' track of the 2026-12-01 implementation run.
+-- Implements docs/design/owner-forks.md#decided-fish-look-2026-12-01

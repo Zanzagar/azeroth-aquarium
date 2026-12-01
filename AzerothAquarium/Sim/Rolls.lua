@@ -1,0 +1,2 @@
+-- Placeholder, filled by the 'rolls' track of the 2026-12-01 implementation run.
+-- Implements docs/design/brief.md#decided-brief-2026-12-01

@@ -1,0 +1,17 @@
+# build output
+/dist/
+/build/
+# local tools built from source (see tools/README.md)
+/tools/lua51/
+/tools/.cache/
+# generated locally by tools/setup-foreverapi.sh (not distributed; see THIRD-PARTY-NOTICES.md)
+/tools/forever_globals.lua
+# editor / OS
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+# never commit secrets
+.env*
+*.pem
+*.key

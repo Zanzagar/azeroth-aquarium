@@ -1,0 +1,87 @@
+# Owner forks: round 1 (after research)
+
+Date: 2026-12-01 · Status: decided (the owner's answers), plus Claude's defaults marked as such
+
+Context: the research in `docs/research/` (index: `docs/research/README.md`) surfaced design forks
+that only the owner can settle. Each was asked with a recommended option. The owner's choice is
+quoted below, and the notes record what each choice implies for the design.
+
+<a id="decided-tank-scope-2026-12-01"></a>
+## Decided: one account-wide aquarium (2026-12-01)
+
+Answer: "One account-wide aquarium". Every character's catches feed one shared tank, collection and
+progression, and each character's own fishing still counts. Implication: the tank, the journal and the
+progression live in account-wide SavedVariables (`AzerothAquariumDB`). Per-character data holds
+only what is truly per character, such as window layout and that character's fishing skill reads.
+
+<a id="decided-fish-care-2026-12-01"></a>
+## Decided: owned fish never die; neglect makes them sulk (2026-12-01)
+
+Answer: "Never die; neglect = sulk". This is Insaniquarium's Virtual Tank rule: hungry fish turn sad and stop
+producing until fed, and nothing the player owns is ever lost. Both rival Forever addons have
+permanent death; this is a deliberate difference.
+
+<a id="decided-fish-look-2026-12-01"></a>
+## Decided: hybrid look, 3D creature models plus exact item icons (2026-12-01)
+
+Answer: "Hybrid 3D + icons". Fish swim as real WoW creature models: Forever has about 30 sea-life
+models, so species share bodies, scaled or skinned per species. The exact item icon shows on
+labels, the journal and toasts, and the icon is the fallback where no model fits. Condition: an
+in-game performance check (N models vs frame rate) comes before building on it.
+
+<a id="decided-away-2026-12-01"></a>
+## Decided: rested bonus while away, no decay (2026-12-01)
+
+Answer: "Rested bonus, no decay". Nothing starves or decays while logged out. Returning players
+get a capped "rested tank" bonus, modelled on WoW's rested XP.
+
+<a id="decided-social-2026-12-01"></a>
+## Decided: social features from the start (2026-12-01)
+
+Answer: "Social from the start". Guild and party tank sharing or visiting, fishing derbies and
+leaderboards are part of the first full version, not a later phase. Constraints from research:
+- addon messages are throttled (prefix up to 16 characters, 255-byte messages, about 10 per prefix
+  refilling at 1/s)
+- Trial and Veteran accounts cannot send addon messages
+- custom chat channels have been refused by the server (The Fishing Log had to move)
+- rolled values are trust-based, so leaderboards must be labelled or designed to be verifiable
+
+<a id="decided-catch-types-2026-12-01"></a>
+## Decided: non-fish catches matter too (2026-12-01)
+
+Answer: all three of "Junk becomes decor", "Coins/treasure collectibles" and "Trophy wall".
+- Fished junk (old boots, waterlogged crates) becomes placeable decor.
+- Fished coins (Forever's 44 Dalaran hero coins) and treasure become collections and treasure decor.
+- Tournament or trophy fish and record weights get mounted on a trophy wall.
+
+<a id="decided-beyond-fishing-2026-12-01"></a>
+## Decided: other WoW activities feed the aquarium (2026-12-01)
+
+Answer: all four of the options offered.
+- **Cooking & inns:** cooking skill unlocks premium fish foods; resting in inns banks the rested-tank
+  bonus; innkeepers share rumours of missing fish.
+- **Exploring zones:** visiting zones unlocks themed tank biomes and decor.
+- **Holidays & Extravaganza:** WoW holidays and the weekly Stranglethorn Fishing Extravaganza bring
+  tank events, visitors and seasonal decor.
+- **Quests, dungeons, rep:** real quests, dungeon clears and reputations unlock rare decor, visitors
+  and themes.
+
+Fishing stays the centre. These are inputs and unlocks, not replacements.
+
+<a id="decided-breeding-2026-12-01"></a>
+## Decided: full two-parent genetics (2026-12-01)
+
+Answer: "Full genetics", with inherited traits and mutations, in the deep style of Fish Tycoon. The
+owner chose it over the recommended one-heir model, knowing it is the larger scope.
+
+## Defaults Claude set (unconfirmed; the owner may override)
+
+These are **DEFAULT (unconfirmed)**. No `Decided:` trailer may point at them until the owner confirms.
+1. **Randomness with pity, never gambling.** Rolls (rarity, variants, sizes, genetics) are fine and
+   get bad-luck protection. No loot boxes or keys, no gambling trees, no real-money anything.
+2. **Distinct from My Aquarium.** Don't reuse its framing: no "pearls" as the main currency, no
+   catch "bucket", no dungeon "ornaments" naming. Use WoW-native terms instead.
+3. **Food.** Basic food is free; premium foods come from tank currency and cooking unlocks. The
+   addon never consumes, moves or deletes real WoW items.
+4. **Seasonal content returns every year and carries no power.** Seasonal fish and decor are
+   cosmetic or collection-only and are never missable.

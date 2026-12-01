@@ -1,0 +1,2 @@
+-- Placeholder, filled by the 'catch' track of the 2026-12-01 implementation run.
+-- Implements docs/design/owner-forks.md#decided-catch-types-2026-12-01

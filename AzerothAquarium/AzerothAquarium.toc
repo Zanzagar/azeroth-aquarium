@@ -1,0 +1,34 @@
+## Interface: 16001
+## Title: Azeroth Aquarium
+## Notes: A virtual aquarium filled with the fish you really catch, with RPG-style progression.
+## Author: Zanzagar
+## Version: 0.1.0-dev
+## IconTexture: Interface\Icons\INV_Misc_Fish_02
+## SavedVariables: AzerothAquariumDB
+## SavedVariablesPerCharacter: AzerothAquariumCharDB
+
+# Load order matters: Core (pure) -> Sim (pure) -> Data -> Adapters (WoW glue) -> Capture -> UI -> Main
+Core\Init.lua
+Core\Util.lua
+Core\EventBus.lua
+Core\SavedData.lua
+Core\Capture.lua
+Core\Wire.lua
+Sim\Motion.lua
+Sim\Tank.lua
+Sim\Genetics.lua
+Sim\Rolls.lua
+Sim\Classify.lua
+Data\ModelCandidates.lua
+Data\FishingSpells.lua
+Data\Catalog.lua
+Data\Visuals.lua
+Adapters\WoWEnv.lua
+Adapters\Catch.lua
+Adapters\Comm.lua
+Capture\Probe.lua
+Capture\Bench.lua
+Capture\CommTest.lua
+UI\Renderer3D.lua
+UI\TankWindow.lua
+Main.lua

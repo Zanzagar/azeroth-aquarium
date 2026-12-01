@@ -1,0 +1,46 @@
+{
+  "_comment": "Merged from claude-harness settings/permissions-deny.snippet.json + settings/git-hygiene.snippet.json at harness main 05058cc (2026-12-01). Deny = credentials + unrecoverable git history + skipping the commit-msg hook. Ask = unrecoverable/remote-deleting actions only. `Workflow` is deliberately NOT in ask: owner's decision 2026-12-01 (announce every run instead). See docs/git-hygiene.md in the harness for the rules.",
+  "permissions": {
+    "deny": [
+      "Read(~/.ssh/*)",
+      "Read(~/.aws/*)",
+      "Read(~/.env)",
+      "Read(**/credentials*)",
+      "Read(**/.env*)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Write(~/.ssh/*)",
+      "Write(~/.aws/*)",
+      "Write(**/.env*)",
+      "Write(**/*.pem)",
+      "Write(**/*.key)",
+      "Write(**/credentials*)",
+      "Bash(git * push --force *)",
+      "Bash(git * push -f *)",
+      "Bash(git * push --force-with-lease *)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(git push --force-with-lease *)",
+      "Bash(git branch -D main)",
+      "Bash(git branch -D master)",
+      "Bash(git commit --no-verify *)",
+      "Bash(git commit * --no-verify)",
+      "Bash(git commit * --no-verify *)",
+      "Bash(git commit -n *)",
+      "Bash(git commit * -n)",
+      "Bash(git commit * -n *)",
+      "Bash(git * commit --no-verify *)",
+      "Bash(git * commit * --no-verify)",
+      "Bash(git * commit * --no-verify *)",
+      "Bash(git * commit -n *)",
+      "Bash(git * commit * -n)",
+      "Bash(git * commit * -n *)"
+    ],
+    "ask": [
+      "Bash(git reset --hard *)",
+      "Bash(git push --delete *)",
+      "Bash(git push origin --delete *)",
+      "Bash(gh repo delete *)"
+    ]
+  }
+}
