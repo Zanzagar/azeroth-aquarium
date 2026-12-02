@@ -48,6 +48,11 @@ Replay.WINDOW_TAIL, Replay.WINDOW_TIMEOUT = 5, 120
 -- A replayed verdict made more than TICK after the last moment its session shows came after the capture ends (GetTime
 -- is kept to the millisecond).
 Replay.TICK = 0.0015
+-- A run that begins past its session's first record (the probe keeps the last 400 records, and /aquarium capture clear
+-- drops them all) starts Catch without the state those records left. Catch forgets it within STATE_SECONDS of the
+-- run's first read: Adapters/Catch.lua's CAST_SECONDS (a cast vouches for loot), SAME_WINDOW_SECONDS (a read joins a
+-- window) and CONFIRM_SECONDS (a unit is due after its window ends).
+Replay.STATE_SECONDS = 30 + 2 + 3
 
 local function list(t) return type(t) == "table" and t or {} end
 local function num(v) return type(v) == "number" and v or nil end
@@ -326,6 +331,9 @@ local function replayRecord(ws, i, tl, opts, spells)
       .. "their verdicts cannot be told apart"):format(tostring(t))
   end
 
+  -- A record of a run whose session's earlier records are gone, close enough to the run's start that their state matters.
+  out.stateUnknown = tl.lost ~= nil and num(rec.t0) ~= nil and rec.t0 - tl.startAt <= Replay.STATE_SECONDS
+  out.lostBefore = tl.lost
   local horizon = horizonOf(ws, i)
   local env, ctl = W.new()
   ctl.clock = (tl.inputs[1] and tl.inputs[1].t or horizon) - 1
@@ -433,7 +441,7 @@ local function replayRecord(ws, i, tl, opts, spells)
   if #out.problems > 0 then
     out.status = "MISMATCH"
   elseif #out.missing > 0 or #out.extra > 0 then
-    out.status = (explained and noneOver) and "INCONCLUSIVE" or "MISMATCH"
+    out.status = ((explained or out.stateUnknown) and noneOver) and "INCONCLUSIVE" or "MISMATCH"
   elseif #out.beyond > 0 then
     out.status = "INCONCLUSIVE"
   elseif #out.recorded == 0 then
@@ -456,6 +464,9 @@ function Replay.run(db, opts)
   for _, id in ipairs(list(meta.fishingSpells)) do if num(id) then spells[#spells + 1] = id end end
   for _, run in ipairs(runsOf(ws)) do
     local tl = timeline(ws, run)
+    local first = ws[run[1]]
+    local _, n = idOf(first)
+    if n and n > 1 and num(first.t0) then tl.lost, tl.startAt = tostring(first.id), first.t0 end
     for _, i in ipairs(run) do
       local w = replayRecord(ws, i, tl, opts, spells)
       result.windows[#result.windows + 1] = w
@@ -488,10 +499,15 @@ function Replay.lines(result, path)
         joined(w.replayed))
       if #w.missing > 0 then out[#out + 1] = "  only the client: " .. table.concat(w.missing, ", ") end
       if #w.extra > 0 then out[#out + 1] = "  only the replay: " .. table.concat(w.extra, ", ") end
-      if w.status == "INCONCLUSIVE" and (#w.missing > 0 or #w.extra > 0) then
+      if w.status == "INCONCLUSIVE" and (#w.missing > 0 or #w.extra > 0) and #w.unseenItems > 0 then
         out[#out + 1] = ("  no LOOT_CLOSED ended a Catch window holding %s, so the capture does not show when its loot "
           .. "went away (Catch's watcher ends a window once the client shows none), or that it had by the capture's end; "
           .. "the client judged no more of any item than the replay"):format(table.concat(w.unseenItems, ", "))
+      end
+      if w.status == "INCONCLUSIVE" and (#w.missing > 0 or #w.extra > 0) and w.stateUnknown then
+        out[#out + 1] = ("  the capture holds no record of its session before %s (the probe keeps only its latest; "
+          .. "/aquarium capture clear drops them), so Catch's state from those windows is unknown here; the client judged "
+          .. "no more of any item than the replay"):format(w.lostBefore)
       end
       if #w.beyond > 0 then
         out[#out + 1] = ("  the capture ends at GetTime %s, before the replay's %s: the client may not have judged it yet")

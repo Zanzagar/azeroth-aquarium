@@ -609,6 +609,63 @@ T.describe("What the capture cannot show", function()
     T.eq(statusOf(Replay.run(db)), "1.1 MISMATCH: \n1.2 INCONCLUSIVE: ")
   end)
 
+  -- Codex review of the whole branch, pass 2, finding 2: the probe keeps the last 400 records (and /aquarium capture
+  -- clear drops them all), so a session's run can begin past its first record. Here only auto-loot-on's chest window
+  -- (1.4) is left: the record before it, whose window used the Fishing cast, is gone, so the replay let the cast vouch
+  -- for the chest. Catch's state from the lost records is unknown.
+  T.it("a record whose session's earlier records are gone, where the replay differs: INCONCLUSIVE", function()
+    local db = Replay.load(fixturePath("auto-loot-on"))
+    db.capture.windows = { db.capture.windows[4] }
+    local result = Replay.run(db)
+    T.eq(statusOf(result), "1.4 INCONCLUSIVE: ")
+    local lines = Replay.lines(result, "evicted")
+    T.truthy(hasLine(lines, "the capture holds no record of its session before 1.4"), shown(lines))
+  end)
+
+  -- Catch forgets: a cast vouches for loot within CAST_SECONDS, a read joins a window within SAME_WINDOW_SECONDS of its
+  -- first read, and a unit is due CONFIRM_SECONDS after its window ends. A record STATE_SECONDS after the run's first
+  -- read no longer depends on what the lost records left, so a difference there is a MISMATCH.
+  T.it("a record of such a run far enough past its first read: compared as usual", function()
+    local db = played(function(s)
+      for k, t in ipairs({ 1010, 1020, 1060 }) do
+        s.cast(t - 5)
+        s.read(t, "LOOT_READY", true, true, { F.slot(ids.FISH, 1, F.bobber(k)) })
+        s.clear(t, 1)
+        s.close(t + 0.14, 1)
+        s.receipt(t + 0.2, ids.FISH)
+      end
+      s.finish(1080)
+    end)
+    local ws = db.capture.windows
+    T.eq(#ws, 3)
+    table.remove(ws, 1) -- the session's first record, gone
+    ws[1].verdicts, ws[2].verdicts = {}, {} -- TAMPERED: the client judged neither fish
+    T.eq(statusOf(Replay.run(db)), "1.2 INCONCLUSIVE: \n1.3 MISMATCH: ")
+  end)
+
+  -- What the lost records left can make Catch judge fewer units, or judge them otherwise, but never more than the replay.
+  T.it("a record of such a run where the client judged more of an item: still a MISMATCH", function()
+    local db = played(function(s)
+      for k, t in ipairs({ 1010, 1020 }) do
+        s.cast(t - 5)
+        s.read(t, "LOOT_READY", true, true, { F.slot(ids.FISH, 1, F.bobber(k)) })
+        s.clear(t, 1)
+        s.close(t + 0.14, 1)
+        s.receipt(t + 0.2, ids.FISH)
+      end
+      s.finish(1040)
+    end)
+    local ws = db.capture.windows
+    table.remove(ws, 1) -- the session's first record, gone
+    ws[1].verdicts[1].qty = 2 -- TAMPERED
+    T.eq(statusOf(Replay.run(db)), "1.2 MISMATCH: CONFIRMED 990001x2")
+  end)
+
+  T.it("forgets the lost records' state as late as Catch can", function()
+    local _, _, _, ns = F.session()
+    T.eq(Replay.STATE_SECONDS, ns.Catch.CAST_SECONDS + ns.Catch.SAME_WINDOW_SECONDS + ns.Catch.CONFIRM_SECONDS)
+  end)
+
   -- The watcher's timing moves units between confirmed and unconfirmed, and a window still open at the capture's end has
   -- judged fewer; neither makes the client judge more of an item than the replay. That is a MISMATCH even where the
   -- capture does not show the window's end.
