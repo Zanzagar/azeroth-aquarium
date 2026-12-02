@@ -469,6 +469,86 @@ T.describe("What a window's replay feeds Catch (Codex review, pass 1)", function
   end)
 end)
 
+-- Codex review of the whole branch, pass 1, finding 2: what a capture does not show makes a window INCONCLUSIVE (exit 0),
+-- not a MISMATCH.
+T.describe("What the capture cannot show", function()
+  -- Finding 2: the capture was saved 0.1 s after the window closed, before Catch's deadline for the fish left in it, so
+  -- the client recorded no verdict; the replay ran on 10 s and reported its own UNCONFIRMED as a MISMATCH.
+  local function savedEarly()
+    return played(function(s)
+      s.read(1000, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.close(1000.1, 1, { F.slot(ids.FISH, 1, ids.POOL) }) -- the fish is left in the window
+    end)
+  end
+
+  T.it("a verdict Catch would make only after the capture ends: INCONCLUSIVE, and the replay exits 0", function()
+    local db = savedEarly()
+    T.eq(#db.capture.windows[1].verdicts, 0, "the client had not judged the fish yet")
+    local result = Replay.run(db)
+    T.eq(statusOf(result), "1.1 INCONCLUSIVE: ")
+    T.eq(result.counts.MISMATCH, 0)
+    local lines = Replay.lines(result, "saved-early")
+    T.truthy(hasLine(lines, "the capture ends at GetTime 1000.1, before the replay's UNCONFIRMED 990001x1 leftInWindow"),
+      shown(lines))
+    T.truthy(hasLine(lines, "summary: 1 windows: 0 MATCH, 0 MISMATCH, 0 NO-VERDICT, 1 INCONCLUSIVE"), shown(lines))
+  end)
+
+  -- The record's tail ran out (the probe ended it at an event 5 s after its LOOT_CLOSED), so the session went past
+  -- Catch's deadline: a verdict the client did not record there is a MISMATCH.
+  T.it("a verdict the client lacks though its session went past the deadline: still a MISMATCH", function()
+    local db = played(function(s)
+      s.read(1000, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.close(1000.1, 1, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.finish(1006) -- the event that ends the record by its tail
+    end)
+    local w = db.capture.windows[1]
+    T.eq(w.ended, "tail")
+    T.eq(#w.verdicts, 1, "the client judged the fish")
+    w.verdicts = {} -- the trace a client that never judged it leaves (TAMPERED)
+    local result = Replay.run(db)
+    T.eq(statusOf(result), "1.1 MISMATCH: ")
+  end)
+
+  -- Two of Catch's windows in one record each leave the same fish: the first is due at 1005.55, the second at 1005.65,
+  -- and the capture ends at 1005.6. The client's verdict is the first one, so the replay's second is the one the
+  -- capture ends before.
+  T.it("matches the client's verdicts with the replay's made before the capture ends, not the ones after", function()
+    local db = played(function(s)
+      s.read(1000, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.read(1002.5, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) }) -- 2.5 s on: a new Catch window
+      s.close(1002.6, 1, { F.slot(ids.FISH, 1, ids.POOL) }) -- both fish left
+      s.finish(1005.6) -- the last moment the capture shows
+    end)
+    T.eq(#db.capture.windows, 1)
+    T.eq(#db.capture.windows[1].verdicts, 1, "the client judged the first window's fish, not yet the second's")
+    local result = Replay.run(db)
+    T.eq(statusOf(result), "1.1 INCONCLUSIVE: UNCONFIRMED 990001x1 leftInWindow")
+    T.eq(table.concat(result.windows[1].beyond, ", "), "UNCONFIRMED 990001x1 leftInWindow")
+  end)
+
+  T.it("knows how long the probe's tail and timeout ran when it ended a record so", function()
+    local _, _, _, ns = F.session()
+    T.eq(Replay.WINDOW_TAIL, ns.Probe.WINDOW_TAIL)
+    T.eq(Replay.WINDOW_TIMEOUT, ns.Probe.WINDOW_TIMEOUT)
+  end)
+
+  -- A record the probe timed out shows that its session went on WINDOW_TIMEOUT past its last read, so a verdict an
+  -- earlier window owed by then is one the client should have recorded.
+  T.it("takes a later record's timeout as proof that its session went past an earlier window's deadline", function()
+    local db = played(function(s)
+      s.read(1000, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.close(1000.1, 1, { F.slot(ids.FISH, 1, ids.POOL) }) -- the fish is left: unconfirmed at 1003.15
+      s.read(1001, "LOOT_READY", false, true, { F.slot(ids.FISH2, 1, F.bobber(1)) }) -- another window, never closed
+      s.finish(1122) -- the probe's next event times it out
+    end)
+    local ws = db.capture.windows
+    T.eq(ws[2].ended, "timeout")
+    T.eq(#ws[1].verdicts, 1, "the client judged the first window's fish")
+    ws[1].verdicts = {} -- the trace a client that never judged it leaves (TAMPERED)
+    T.eq(Replay.run(db).windows[1].status, "MISMATCH")
+  end)
+end)
+
 -- The command line, as `make replay FILE=<capture>` runs it, with the interpreter running this suite.
 local function cli(path)
   local lua = type(arg) == "table" and arg[-1]

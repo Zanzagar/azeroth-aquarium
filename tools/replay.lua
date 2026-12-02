@@ -1,7 +1,7 @@
 -- Replay a client capture's loot windows through Adapters/Catch and compare its verdicts with the client's:
 --   lua tools/replay.lua <SavedVariables file>        (from the repository root; or: make replay FILE=<file>)
--- Exit status: 0 when no window is a MISMATCH (also when there is nothing to replay), 1 on any MISMATCH, 2 when the
--- file cannot be read.
+-- Exit status: 0 when no window is a MISMATCH (also when there is nothing to replay, or a window is INCONCLUSIVE), 1 on
+-- any MISMATCH, 2 when the file cannot be read.
 -- As a library (tests): local Replay = assert(loadfile("tools/replay.lua"))()
 --   Replay.load(path) -> db; Replay.run(db, opts) -> result; Replay.lines(result, path) -> { line, ... };
 --   Replay.main({ path }, opts) -> exit status. opts.prepare(ns, env, ctl) runs on each fresh addon before its replay
@@ -25,8 +25,10 @@
 -- in a later record than the read that opened its Catch window (Catch reads only item slots, so a mob window of money
 -- alone names no loot source for it, and Catch joins the next read to that window while the probe starts a new
 -- record). They are compared as multisets of (confirmed, item, quantity, reason, inferred): MATCH, MISMATCH (with the
--- difference) or NO-VERDICT (neither side judged anything: not a catch). Times and kinds are not compared: Catch's
--- timers fire on the client's next frame, and kinds come from item data a capture does not hold.
+-- difference), NO-VERDICT (neither side judged anything: not a catch) or INCONCLUSIVE, where what differs is what the
+-- capture cannot show: verdicts Catch makes only after the last moment the capture shows of its session (the client may
+-- have saved before them). Times and kinds are not compared: Catch's timers fire on the client's next frame, and kinds
+-- come from item data a capture does not hold.
 local W = dofile("tests/stubs/wow_env.lua")
 
 local Replay = {}
@@ -38,6 +40,12 @@ Replay.DUE_SECONDS = 5
 -- After the last input, time for every timer still set to run out.
 Replay.SETTLE_SECONDS = 10
 Replay.SECRET = "<secret>" -- what Core/Capture.lua stores for a secret value
+-- Capture/Probe.lua ends a record at its first event WINDOW_TAIL seconds after its last LOOT_CLOSED ("tail"), or
+-- WINDOW_TIMEOUT seconds after its last read ("timeout"): its session went on at least that long.
+Replay.WINDOW_TAIL, Replay.WINDOW_TIMEOUT = 5, 120
+-- A replayed verdict made more than TICK after the last moment its session shows came after the capture ends (GetTime
+-- is kept to the millisecond).
+Replay.TICK = 0.0015
 
 local function list(t) return type(t) == "table" and t or {} end
 local function num(v) return type(v) == "number" and v or nil end
@@ -75,16 +83,34 @@ local function runsOf(ws)
 end
 
 local function isRead(e) return e.e == "LOOT_READY" or e.e == "LOOT_OPENED" end
+
+-- The latest GetTime a record shows its session reached: its events, receipts and verdicts, and the time its tail or
+-- timeout took when the probe ended it so.
+local function reachedOf(rec)
+  local t, lastRead, lastClose = num(rec.t0) or -math.huge, nil, nil
+  for _, field in ipairs({ "ev", "receipts", "verdicts" }) do
+    for _, x in ipairs(list(rec[field])) do if num(x.t) and x.t > t then t = x.t end end
+  end
+  for _, e in ipairs(list(rec.ev)) do
+    if num(e.t) and isRead(e) then lastRead = e.t end
+    if num(e.t) and e.e == "LOOT_CLOSED" then lastClose = e.t end
+  end
+  if rec.ended == "tail" and lastClose then t = math.max(t, lastClose + Replay.WINDOW_TAIL) end
+  if rec.ended == "timeout" and lastRead then t = math.max(t, lastRead + Replay.WINDOW_TIMEOUT) end
+  return t
+end
 local function receiptKey(t, itemID, count) return tostring(t) .. "|" .. tostring(itemID) .. "|" .. tostring(count or 1) end
 -- The recorded events feed() passes on: the ones Adapters/Catch.lua listens to (Catch.EVENTS, Catch.UNIT_EVENTS).
 local FED = { LOOT_READY = true, LOOT_OPENED = true, LOOT_CLOSED = true, LOOT_SLOT_CLEARED = true, CHAT_MSG_LOOT = true,
   UI_ERROR_MESSAGE = true, UNIT_SPELLCAST_SENT = true }
 
 -- Everything a run feeds, in recorded order: inputs { t, kind = "event" | "cast" | "receipt", data }; each record's
--- read times (reads[i][t]); and how many of the run's records hold a read at each time (owners[t]). At one time a
--- cast goes first (it came before its window's first read), then each record's inputs in the run's order.
+-- read times (reads[i][t]); how many of the run's records hold a read at each time (owners[t]); and the last moment the
+-- capture shows of the run's session (reached: a session's records are one run). At one time a cast goes first (it came
+-- before its window's first read), then each record's inputs in the run's order.
 local function timeline(ws, run)
-  local inputs, reads, owners = {}, {}, {}
+  local inputs, reads, owners, reached = {}, {}, {}, -math.huge
+  for _, i in ipairs(run) do reached = math.max(reached, reachedOf(ws[i])) end
   local function add(t, kind, data, rank, ord)
     if num(t) then inputs[#inputs + 1] = { t = t, kind = kind, data = data, rank = rank, ord = ord, seq = #inputs + 1 } end
   end
@@ -144,7 +170,7 @@ local function timeline(ws, run)
     if a.ord ~= b.ord then return a.ord < b.ord end
     return a.seq < b.seq
   end)
-  return { inputs = inputs, reads = reads, owners = owners }
+  return { inputs = inputs, reads = reads, owners = owners, reached = reached }
 end
 
 -- The probe keeps each loot source of a slot as its kind, ID and the spawn part's last 6 characters (never a
@@ -302,8 +328,8 @@ local function replayRecord(ws, i, tl, opts, spells)
   local ns = W.boot(env)
   for _, id in ipairs(spells) do ns.FISHING_SPELLS[id] = true end
   local got = {}
-  ns.bus:On("CATCH_CONFIRMED", function(c) got[#got + 1] = { ok = true, c = c } end)
-  ns.bus:On("CATCH_UNCONFIRMED", function(c) got[#got + 1] = { ok = false, c = c } end)
+  ns.bus:On("CATCH_CONFIRMED", function(c) got[#got + 1] = { ok = true, c = c, t = ctl.clock } end)
+  ns.bus:On("CATCH_UNCONFIRMED", function(c) got[#got + 1] = { ok = false, c = c, t = ctl.clock } end)
   if opts.prepare then opts.prepare(ns, env, ctl) end
 
   local state = {}
@@ -320,17 +346,28 @@ local function replayRecord(ws, i, tl, opts, spells)
   if not ok then out.problems[#out.problems + 1] = "the replay raised: " .. tostring(err) end
   for _, e in ipairs(ctl.errors) do out.problems[#out.problems + 1] = "a handler raised: " .. tostring(e) end
 
+  -- Replayed verdicts made after the last moment the capture shows of the session (late) are ones the client may not
+  -- have made before it saved: they count only where the client recorded them too.
+  local early, late = {}, {}
   for _, g in ipairs(got) do
     local at = num(g.c.unitAt) or num(g.c.windowAt) -- the read that listed the unit (a Catch before unitAt: its window's)
     if at == nil or own[at] then
       if at == nil then out.notes[#out.notes + 1] = "a replayed verdict named no window; counted as this one's" end
-      out.replayed[#out.replayed + 1] = verdictText(g.ok, g.c.itemID, g.c.qty, g.c.reason, g.c.inferred)
+      local text = verdictText(g.ok, g.c.itemID, g.c.qty, g.c.reason, g.c.inferred)
+      out.replayed[#out.replayed + 1] = text
+      if g.t > tl.reached + Replay.TICK then late[#late + 1] = text else early[#early + 1] = text end
     end
   end
   table.sort(out.replayed)
-  out.missing, out.extra = without(out.recorded, out.replayed), without(out.replayed, out.recorded)
+  table.sort(early)
+  table.sort(late)
+  out.reached = tl.reached
+  out.missing, out.extra = without(out.recorded, out.replayed), without(early, out.recorded)
+  out.beyond = without(late, without(out.recorded, early))
   if #out.problems > 0 or #out.missing > 0 or #out.extra > 0 then
     out.status = "MISMATCH"
+  elseif #out.beyond > 0 then
+    out.status = "INCONCLUSIVE"
   elseif #out.recorded == 0 then
     out.status = "NO-VERDICT"
   else
@@ -344,8 +381,8 @@ function Replay.run(db, opts)
   local cap = type(db) == "table" and type(db.capture) == "table" and db.capture or {}
   local meta = type(cap.meta) == "table" and cap.meta or {}
   local ws = list(cap.windows)
-  local result = { windows = {}, nothing = #ws == 0, counts = { MATCH = 0, MISMATCH = 0, ["NO-VERDICT"] = 0 },
-    synthetic = meta.synthetic }
+  local result = { windows = {}, nothing = #ws == 0,
+    counts = { MATCH = 0, MISMATCH = 0, ["NO-VERDICT"] = 0, INCONCLUSIVE = 0 }, synthetic = meta.synthetic }
   -- A synthetic capture casts a made-up spell as Fishing and names it; a client capture names none.
   local spells = {}
   for _, id in ipairs(list(meta.fishingSpells)) do if num(id) then spells[#spells + 1] = id end end
@@ -379,10 +416,14 @@ function Replay.lines(result, path)
     elseif w.status == "NO-VERDICT" then
       out[#out + 1] = ("window %s NO-VERDICT: neither the client nor the replay judged it"):format(w.id)
     else
-      out[#out + 1] = ("window %s MISMATCH: the client recorded %s; the replay gave %s"):format(w.id, joined(w.recorded),
+      out[#out + 1] = ("window %s %s: the client recorded %s; the replay gave %s"):format(w.id, w.status, joined(w.recorded),
         joined(w.replayed))
       if #w.missing > 0 then out[#out + 1] = "  only the client: " .. table.concat(w.missing, ", ") end
       if #w.extra > 0 then out[#out + 1] = "  only the replay: " .. table.concat(w.extra, ", ") end
+      if #w.beyond > 0 then
+        out[#out + 1] = ("  the capture ends at GetTime %s, before the replay's %s: the client may not have judged it yet")
+          :format(tostring(w.reached), table.concat(w.beyond, ", "))
+      end
       for _, p in ipairs(w.problems) do out[#out + 1] = "  " .. p end
     end
     for _, n in ipairs(w.notes) do out[#out + 1] = "  note: " .. n end
@@ -392,8 +433,8 @@ function Replay.lines(result, path)
       .. "so a misfiled one shows as a MISMATCH in two neighbouring windows"
   end
   local c = result.counts
-  out[#out + 1] = ("summary: %d windows: %d MATCH, %d MISMATCH, %d NO-VERDICT"):format(#result.windows, c.MATCH, c.MISMATCH,
-    c["NO-VERDICT"])
+  out[#out + 1] = ("summary: %d windows: %d MATCH, %d MISMATCH, %d NO-VERDICT%s"):format(#result.windows, c.MATCH, c.MISMATCH,
+    c["NO-VERDICT"], c.INCONCLUSIVE > 0 and (", %d INCONCLUSIVE"):format(c.INCONCLUSIVE) or "")
   return out
 end
 
