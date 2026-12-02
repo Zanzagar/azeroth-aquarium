@@ -32,8 +32,8 @@ the read that opened Catch's window (`catchAt`), as in `mob-money-only.lua`.
   say) put a read at the same GetTime in two records. The probe files a verdict whose read two records hold in the
   general ring as `"none"`, and the replay calls both records MISMATCH ("same millisecond"). That holds whichever frame
   the client calls first: a verdict Catch makes inside the read that lists its unit (it claims a held receipt there)
-  waits until the probe has recorded that read, or until the next frame, before it is filed. Whether the client fires
-  two loot windows' reads in one frame is not client-verified.
+  waits for the next frame, when the probe has recorded every read of that frame, before it is filed. Whether the
+  client fires two loot windows' reads in one frame is not client-verified.
 - **Money and currency sources are assumed.** The money and currency fixtures assume that `GetLootSourceInfo` names a
   source for money and currency slots, as it does for items. That is not client-verified; a lead is that the installed
   Farscribe addon reads it for those slots.

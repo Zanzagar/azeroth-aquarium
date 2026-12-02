@@ -577,8 +577,8 @@ function Probe:Unfiled(v)
   return self.capture:Event(v.confirmed and "CATCH_CONFIRMED" or "CATCH_UNCONFIRMED", v)
 end
 
--- Verdicts judged inside (or in the same frame as) the read that listed their unit wait until the probe has recorded
--- that read (OnLoot), or until the next frame, then go to the record holding the nearest read, else into the ring.
+-- Verdicts judged inside (or in the same frame as) the read that listed their unit wait for the next frame, when the
+-- probe has recorded every read of that frame, then go to the record holding the nearest read, else into the ring.
 function Probe:SettleEarly()
   local early = self.early
   if #early == 0 then return end
@@ -605,8 +605,9 @@ function Probe:OnVerdict(ok, c)
     if unitAt and math.abs(unitAt - now) <= Probe.READ_SLACK + Probe.READ_EPSILON then
       -- Catch judged the unit inside the read that listed it (a receipt it held, claimed at that LOOT_READY), or in the
       -- same frame. If the client called Catch's frame first, the probe has not recorded that read yet, and a record
-      -- already holding a read as near (a millisecond before, or at the same GetTime) must not take it: the verdict
-      -- waits for the probe's read (OnLoot), then goes by every read the records hold; by the next frame, the ring.
+      -- already holding a read as near (a millisecond before, or at the same GetTime) must not take it; nor may the
+      -- listing read's record, while another read of that frame may still come. The verdict waits for the next frame,
+      -- then goes by every read the records hold.
       self.early[#self.early + 1] = { v = v, at = unitAt }
       Env.call("C_Timer.After", 0, function() self:SettleEarly() end)
       return
@@ -666,7 +667,6 @@ function Probe:OnLoot(event, autoLoot, isFromItem)
   end
   local channel = self.lastChannel
   if self.capture:Enabled() then self:List(self:WindowFor(now, sources), slots) end
-  if #self.early > 0 then self:SettleEarly() end
   self:Log(event, {
     autoLoot = autoLoot, isFromItem = isFromItem, isFishing = isFishingRead, n = nRead, slots = slots,
     channelSpell = channel and channel.spellID, channelAge = channel and (now - channel.t),

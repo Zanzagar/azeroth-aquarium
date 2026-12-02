@@ -1442,6 +1442,39 @@ T.describe("Verdicts filed by the window Catch judged", function()
     end)
   end
 
+  -- Codex review of the whole branch, pass 2, finding 3: a held receipt claimed at one pool's READY, and another pool's
+  -- READY at the same GetTime. With Catch's frame first the probe filed the waiting verdict at its own OnLoot of the
+  -- first read, before the second read made the two records equally near; with the probe's frame first it went to the
+  -- ring. The verdict now waits for the next frame in both orders, when both reads are recorded: a tie, so the ring.
+  for _, catchFirst in ipairs(ORDERS) do
+    T.it(("file a verdict judged inside a read only once every read of that GetTime is recorded (%s)")
+      :format(orderName(catchFirst)), function()
+      local env, ctl, ns = setup()
+      items(ctl)
+      inOrder(ctl, ns, catchFirst)
+      ctl.loot = { isFishing = true, slots = {} }
+      ctl.fire("LOOT_READY", true) -- at 1000: the first READY lists nothing
+      receipt(ctl, FISH) -- Catch holds it
+      ctl.advance(0.2)
+      ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+      ctl.fire("LOOT_READY", true) -- at 1000.2: lists the fish; Catch claims the receipt inside it
+      ctl.loot = { isFishing = true, slots = { slot(FISH2, 1, POOL2) } }
+      ctl.fire("LOOT_READY", true) -- also at 1000.2: another pool, a second record
+      ctl.advance(0.02) -- the next frame
+      local windows = cap(env).windows
+      T.eq(#windows, 2)
+      T.eq(#windows[1].verdicts + #windows[2].verdicts, 0, "both records hold a read at 1000.2: neither can be told to be the one")
+      local verdict
+      for _, e in ipairs(cap(env).events) do
+        if e.e == "CATCH_CONFIRMED" then verdict = e end
+      end
+      T.truthy(verdict, "the verdict is in the ring")
+      T.eq(verdict.how, "none")
+      T.eq(verdict.catchUnitAt, 1000.2)
+      noErrors(env, ctl)
+    end)
+  end
+
   -- When no read follows (the probe never recorded the read that listed the unit), the waiting verdict goes to the ring
   -- by the next frame.
   T.it("keep a verdict judged inside a read the probe never records in the ring, by the next frame", function()
