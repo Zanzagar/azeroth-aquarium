@@ -556,6 +556,17 @@ T.describe("What the capture cannot show", function()
     T.truthy(hasLine(lines, "no LOOT_CLOSED ended a Catch window holding 990001"), shown(lines))
   end)
 
+  -- Codex review of the whole branch, pass 3, finding 4: an INCONCLUSIVE window exits 0, as the command promises.
+  T.it("exits 0 on a capture whose windows are INCONCLUSIVE", function()
+    local load = Replay.load
+    Replay.load = function() return savedEarly() end
+    local ok, status, lines = pcall(run, "saved-early")
+    Replay.load = load
+    T.truthy(ok, tostring(status))
+    T.eq(status, 0, shown(lines))
+    T.truthy(hasLine(lines, "window 1.1 INCONCLUSIVE"), shown(lines))
+  end)
+
   -- Codex review of the whole branch, pass 2, finding 1: one record holds a Catch window no LOOT_CLOSED ended (the fish,
   -- confirmed) and, 3 s on, a Catch window that one did (the junk, left). The first window's unknown end explains a
   -- difference only in its own items, so the junk's missing verdict is a MISMATCH.
