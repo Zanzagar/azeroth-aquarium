@@ -745,6 +745,7 @@ T.describe("Catch verdicts in their windows", function()
     ctl.loot = { isFishing = true, slots = { slot(FISH) } }
     local frames = catchFirst and { ns.Catch.frame, ns.Probe.frame } or { ns.Probe.frame, ns.Catch.frame }
     for _, f in ipairs(frames) do f:GetScript("OnEvent")(f, "LOOT_READY", true) end
+    ctl.advance(0.02) -- the next frame: a verdict judged inside a read is filed once both frames have seen that read
     noErrors(env, ctl)
     return cap(env).windows
   end
@@ -776,6 +777,7 @@ T.describe("Catch verdicts in their windows", function()
     local frames = { ns.Catch.frame, ns.Probe.frame }
     if not catchFirst then frames = { ns.Probe.frame, ns.Catch.frame } end
     for _, f in ipairs(frames) do f:GetScript("OnEvent")(f, "LOOT_READY", true) end
+    ctl.advance(0.02) -- the next frame: a verdict judged inside a read is filed once both frames have seen that read
     noErrors(env, ctl)
     return cap(env).windows
   end
@@ -1379,6 +1381,64 @@ T.describe("Verdicts filed by the window Catch judged", function()
           T.eq(v.catchUnitAt, 1003.25, "the read that listed the fish")
         end
       end
+    end)
+  end
+
+  -- Codex review of the whole branch, pass 1, finding 1: a verdict judged inside the read that listed its unit (a held
+  -- receipt claimed there) reached the probe before that read when the client called Catch's frame first, and the
+  -- probe filed it at once under any record already holding a read within READ_SLACK of it: the mob's record, whose
+  -- bobber READY came a millisecond (or no time at all) before the read that listed the fish. It now waits for the
+  -- probe's own read, then files it by every read the records hold: the nearer read wins, and equally near ones tie.
+  local function heldAtListingRead(catchFirst, gap)
+    local env, ctl, ns = setup()
+    items(ctl)
+    inOrder(ctl, ns, catchFirst)
+    cast(ctl)
+    ctl.advance(2)
+    ctl.loot = { isFishing = false, slots = { MOB_ONLY[1][2] } }
+    ctl.fire("LOOT_READY", true) -- at 1002: the mob, money only; its LOOT_CLOSED never arrives
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(1)
+    ctl.loot = { isFishing = true, slots = {} }
+    ctl.fire("LOOT_READY", true) -- at 1003: the bobber's first READY lists nothing (the mob's record)
+    receipt(ctl, FISH) -- Catch holds it
+    ctl.advance(gap)
+    ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+    ctl.fire("LOOT_READY", true) -- lists the fish from the pool (a second record); Catch claims the receipt inside it
+    ctl.fire("LOOT_SLOT_CLEARED", 1)
+    ctl.advance(0.14)
+    ctl.loot = nil
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(4)
+    noErrors(env, ctl)
+    local windows = cap(env).windows
+    T.eq(#windows, 2)
+    T.eq(#windows[1].verdicts, 0, "the mob's record, whose reads never listed the fish")
+    return env, windows
+  end
+
+  for _, catchFirst in ipairs(ORDERS) do
+    T.it(("file a verdict judged inside its listing read under that read's record, not one with a read 1 ms before (%s)")
+      :format(orderName(catchFirst)), function()
+      local _, windows = heldAtListingRead(catchFirst, 0.001)
+      local v = only(windows[2].verdicts, "the record whose read listed the fish")
+      T.eq(v.itemID, FISH)
+      T.eq(v.confirmed, true)
+      T.eq(v.how, "window")
+      T.eq(v.catchUnitAt, 1003.001, "the read that listed the fish")
+    end)
+
+    T.it(("keep a verdict judged inside its listing read in the ring when another record holds a read at that GetTime (%s)")
+      :format(orderName(catchFirst)), function()
+      local env, windows = heldAtListingRead(catchFirst, 0)
+      T.eq(#windows[2].verdicts, 0, "the records' reads at 1003 are equally near: neither can be told to be the one")
+      local verdict
+      for _, e in ipairs(cap(env).events) do
+        if e.e == "CATCH_CONFIRMED" then verdict = e end
+      end
+      T.truthy(verdict, "the verdict is in the ring")
+      T.eq(verdict.how, "none")
+      T.eq(verdict.catchUnitAt, 1003)
     end)
   end
 

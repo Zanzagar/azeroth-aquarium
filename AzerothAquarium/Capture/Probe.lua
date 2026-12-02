@@ -577,8 +577,8 @@ function Probe:Unfiled(v)
   return self.capture:Event(v.confirmed and "CATCH_CONFIRMED" or "CATCH_UNCONFIRMED", v)
 end
 
--- Verdicts that came before the probe recorded the read that listed their unit go to the record holding that read
--- once the probe has recorded it (OnLoot), else, by the next frame, into the ring.
+-- Verdicts judged inside (or in the same frame as) the read that listed their unit wait until the probe has recorded
+-- that read (OnLoot), or until the next frame, then go to the record holding the nearest read, else into the ring.
 function Probe:SettleEarly()
   local early = self.early
   if #early == 0 then return end
@@ -602,15 +602,17 @@ function Probe:OnVerdict(ok, c)
   if unitAt then v.catchUnitAt = ms(unitAt) end
   local read = unitAt or (id and at)
   if read then
-    local w = self:RecordOfRead(read)
-    if w then return self:Attach(w, v, "window") end
     if unitAt and math.abs(unitAt - now) <= Probe.READ_SLACK + Probe.READ_EPSILON then
-      -- Catch judged the unit inside the read that listed it (a receipt it held, claimed at that LOOT_READY), and the
-      -- client called Catch's frame first, so the probe has not recorded that read yet: the verdict waits for it.
+      -- Catch judged the unit inside the read that listed it (a receipt it held, claimed at that LOOT_READY), or in the
+      -- same frame. If the client called Catch's frame first, the probe has not recorded that read yet, and a record
+      -- already holding a read as near (a millisecond before, or at the same GetTime) must not take it: the verdict
+      -- waits for the probe's read (OnLoot), then goes by every read the records hold; by the next frame, the ring.
       self.early[#self.early + 1] = { v = v, at = unitAt }
-      Env.call("C_Timer.After", 0, function() self:SettleEarly() end) -- the read never came: the ring
+      Env.call("C_Timer.After", 0, function() self:SettleEarly() end)
       return
     end
+    local w = self:RecordOfRead(read)
+    if w then return self:Attach(w, v, "window") end
     return self:Unfiled(v)
   end
   local key = verdictKey(c.itemID, c.sourceKind, c.sourceID)
