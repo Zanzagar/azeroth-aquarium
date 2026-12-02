@@ -2332,6 +2332,24 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score: UNBACKED 990001 (confirmed x5, receipts back x1)"), showLines(lines))
   end)
 
+  -- Closeout verifier, A1 and A10: a confirmation counts as many units as its quantity, so one verdict of a stack
+  -- needs receipts for the whole stack (a report that counted each verdict as one unit scored both ok).
+  T.it("backs a confirmation by its quantity: one verdict of five against a receipt of one", function()
+    local w = window("1.1", 100, { ev = { fiveListed(100), closed(100.1, 0) },
+      receipts = { { t = 100.3, itemID = FISH, count = 1 } }, verdicts = { confirmedFish(100.3, 5) } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score: UNBACKED 990001 (confirmed x5, receipts back x1)"), showLines(lines))
+  end)
+
+  T.it("backs a confirmation by its quantity: a stack of two confirmed whole against a receipt of one", function()
+    local stack = { t = 100, e = "LOOT_READY", autoLoot = true, isFishing = true, n = 1,
+      slots = { { itemID = FISH, qty = 2, srcKind = "GameObject", srcId = 990900 } } }
+    local w = window("1.1", 100, { ev = { stack, closed(100.1, 0) },
+      receipts = { { t = 100.3, itemID = FISH, count = 1 } }, verdicts = { confirmedFish(100.3, 2) } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score: UNBACKED 990001 (confirmed x2, receipts back x1)"), showLines(lines))
+  end)
+
   T.it("counts a receipt that two windows hold once, so two confirmations cannot both use it", function()
     local shared = { t = 103.5, itemID = FISH, count = 1 } -- in the first window's tail and the second's own period
     local function confirmedAt(id, t0)
