@@ -1629,6 +1629,124 @@ T.describe("Verdicts filed by the window Catch judged", function()
     end)
   end
 
+  -- Closeout verifier, E1 to E3d: the probe looked for the read a verdict names only in its RECENT_WINDOWS (8) newest
+  -- records. Eight more loot windows inside Catch's 3 s (clams opened from the bags, mobs looted) put the read in an
+  -- older record: the verdict went to the ring, or, where the newer of two records holding a read at that GetTime was
+  -- still among the 8, to that wrong record. Every record still in capture.windows counts.
+  local function clam(k) return ("Item-0-1-2-3-990700-0000EF%04d"):format(k) end -- opened from the bags
+  local function corpse(k) return ("Creature-0-1-2-3-%d-0000CD%04d"):format(990810 + k, k) end
+  -- `count` loot windows that are no catch, `gap` seconds apart: each auto-looted from its own source (item 992000 + k,
+  -- SYNTHETIC), then its receipt.
+  local function otherWindows(ctl, count, gap, source)
+    for k = 1, count do
+      ctl.advance(gap)
+      ctl.loot = { isFishing = false, slots = { slot(992000 + k, 1, source(k)) } }
+      ctl.fire("LOOT_READY", true)
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.1)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      receipt(ctl, 992000 + k)
+    end
+  end
+
+  local function ringVerdicts(env)
+    local ring = {}
+    for _, e in ipairs(cap(env).events) do
+      if e.e == "CATCH_CONFIRMED" or e.e == "CATCH_UNCONFIRMED" then ring[#ring + 1] = e end
+    end
+    return ring
+  end
+
+  -- A fish at 1007, then 8 clams one every 0.35 s, all before Catch judges the fish: left in its window (E1, unconfirmed
+  -- at 1010.55), or taken with its receipt 2.9 s after the close (E2, confirmed at 1010.04).
+  for _, taken in ipairs({ false, true }) do
+    for _, catchFirst in ipairs(ORDERS) do
+      T.it(("file a fish's verdict under its record after 8 newer loot windows: %s (%s)"):format(
+        taken and "taken, its receipt late (E2)" or "left in its window (E1)", orderName(catchFirst)), function()
+        local env, ctl, ns = setup()
+        items(ctl)
+        inOrder(ctl, ns, catchFirst)
+        cast(ctl)
+        ctl.advance(7)
+        ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+        ctl.fire("LOOT_READY", true) -- at 1007
+        if taken then ctl.fire("LOOT_SLOT_CLEARED", 1) end
+        ctl.advance(taken and 0.14 or 0.5)
+        ctl.loot = nil
+        ctl.fire("LOOT_CLOSED")
+        otherWindows(ctl, 8, 0.25, clam)
+        if taken then
+          ctl.advance(0.1)
+          receipt(ctl, FISH) -- at 1010.04, inside Catch's 3 s
+        end
+        ctl.advance(10)
+        noErrors(env, ctl)
+        local windows = cap(env).windows
+        T.eq(#windows, 9, "the fish's record and 8 newer ones")
+        local v = only(windows[1].verdicts, "the record whose read listed the fish")
+        T.eq(v.itemID, FISH)
+        T.eq(v.confirmed, taken)
+        if not taken then T.eq(v.reason, "leftInWindow") end
+        T.eq(v.how, "window")
+        T.eq(v.catchUnitAt, 1007)
+        T.eq(#ringVerdicts(env), 0, "no verdict in the ring")
+      end)
+    end
+  end
+
+  -- Two pools' READYs at one GetTime (1007), the first pool's fish left (E3), or taken with its receipt too late (E3c);
+  -- the second's fish taken and confirmed. Then 7 loot windows, clams (E3, E3c) or mobs (E3d), keep the second record
+  -- among the 8 newest but not the first. At 1010.05 Catch judges the first fish: two records hold the read at 1007, so
+  -- the ring, never the second record.
+  local SAME_TIME = {
+    { "the first fish left, then 7 clams (E3)", false, clam },
+    { "the first fish taken, its receipt too late, then 7 clams (E3c)", true, clam },
+    { "the first fish left, then 7 mobs (E3d)", false, corpse },
+  }
+  for _, case in ipairs(SAME_TIME) do
+    for _, catchFirst in ipairs(ORDERS) do
+      T.it(("keep the verdict of a read two records hold in the ring after 7 newer loot windows: %s (%s)"):format(case[1],
+        orderName(catchFirst)), function()
+        local firstTaken, source = case[2], case[3]
+        local env, ctl, ns = setup()
+        items(ctl)
+        inOrder(ctl, ns, catchFirst)
+        cast(ctl)
+        ctl.advance(7)
+        ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+        ctl.fire("LOOT_READY", true) -- at 1007
+        if firstTaken then ctl.fire("LOOT_SLOT_CLEARED", 1) end
+        ctl.loot = { isFishing = true, slots = { slot(FISH2, 1, POOL2) } }
+        ctl.fire("LOOT_READY", true) -- also at 1007: another pool, a second record; Catch's first window ends here
+        ctl.fire("LOOT_SLOT_CLEARED", 1)
+        ctl.advance(0.14)
+        ctl.loot = nil
+        ctl.fire("LOOT_CLOSED")
+        receipt(ctl, FISH2)
+        otherWindows(ctl, 7, 0.3, source)
+        if firstTaken then
+          ctl.advance(0.4)
+          receipt(ctl, FISH) -- at 1010.34: Catch judged the first fish at 1010.05
+        end
+        ctl.advance(10)
+        noErrors(env, ctl)
+        local windows = cap(env).windows
+        T.eq(#windows, 9, "the two pools' records and 7 newer ones")
+        T.eq(#windows[1].verdicts + #windows[2].verdicts, 0, "neither record can be told to be the one")
+        local first
+        for _, e in ipairs(ringVerdicts(env)) do
+          if e.itemID == FISH then first = e end
+        end
+        T.truthy(first, "the ring holds the first fish's verdict")
+        T.eq(first.confirmed, false)
+        T.eq(first.reason, firstTaken and "noReceipt" or "leftInWindow")
+        T.eq(first.how, "none")
+        T.eq(first.catchUnitAt, 1007)
+      end)
+    end
+  end
+
   -- Codex pass 3, finding 1: reads a millisecond either side of windowAt are equally near, though in floating point
   -- one distance comes out a hair shorter: a tie, so the ring.
   T.it("treat reads a millisecond either side of windowAt as equally near: a tie, so the ring", function()

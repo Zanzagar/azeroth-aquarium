@@ -25,7 +25,7 @@ Probe.WINDOW_TIMEOUT = 120     -- seconds an open window waits for a LOOT_CLOSED
 -- A READY or OPENED after a window's LOOT_CLOSED joins it only within this many seconds of its first
 -- event (auto-loot's second LOOT_READY); Adapters/Catch.lua's SAME_WINDOW_SECONDS, for the same reason.
 Probe.SAME_WINDOW_SECONDS = 2
-Probe.RECENT_WINDOWS = 8       -- windows still matched against late receipts and catch verdicts
+Probe.RECENT_WINDOWS = 8       -- windows still matched against late receipts, and verdicts by inference
 
 -- The general ring (capture.events, 600 events) once filled with one hour of crafting. Pure noise is
 -- kept there only in a fishing context: within CONTEXT_SECONDS of a Fishing UNIT_SPELLCAST_SENT, or
@@ -111,6 +111,7 @@ function Probe:ClearEvidence()
   if not store then return end
   store.windows, store.errors = {}, {}
   self.win, self.recent, self.loose, self.early = nil, {}, {}, {}
+  self.readable = {}
 end
 
 -- A plain Fishing spellID. A secret is never compared or used as a table key.
@@ -181,6 +182,7 @@ function Probe:Init(capture)
   self.lootWindowAt = -1
   self.inCombat = false
   self.win, self.recent, self.cast, self.windowCount, self.loose, self.early = nil, {}, nil, 0, {}, {}
+  self.readable = {} -- every window whose record is still in capture.windows: RecordOfRead looks in all of them
   if ns.bus then
     for _, token in ipairs(self.busTokens or {}) do ns.bus:Off(token) end
     self.busTokens = {
@@ -369,6 +371,7 @@ function Probe:BeginWindow(now)
     units = {}, unitAt = {}, listedItem = {}, taken = 0, clears = 0, readAt = {} }
   self.win = w
   Util.pushCapped(self.recent, w, Probe.RECENT_WINDOWS)
+  Util.pushCapped(self.readable, w, Probe.MAX_WINDOWS)
   return w
 end
 
@@ -521,11 +524,12 @@ function Probe:MatchVerdict(key, itemID, now, confirmed, ts)
   return nil
 end
 
--- The record holding the read that opened a Catch window at GetTime `at`: the recent record with the read nearest to
--- `at`, within READ_SLACK. Catch and the probe each read GetTime at that event: it has millisecond precision, and
--- that it holds one value for the whole frame is not client-verified, so the two readings may be a tick apart,
--- while two different loot reads are a frame or more apart. None when the probe never saw that read (no record's
--- reads merely surrounding it count), and none when two records' reads are equally near: they cannot be told apart.
+-- The record holding the read that opened a Catch window at GetTime `at`: of every record still in capture.windows (a
+-- verdict can come after more loot windows than RECENT_WINDOWS), the one with the read nearest to `at`, within
+-- READ_SLACK. Catch and the probe each read GetTime at that event: it has millisecond precision, and that it holds one
+-- value for the whole frame is not client-verified, so the two readings may be a tick apart, while two different loot
+-- reads are a frame or more apart. None when the probe never saw that read (no record's reads merely surrounding it
+-- count), and none when two records' reads are equally near: they cannot be told apart.
 Probe.READ_SLACK = 0.0015
 -- Distances closer than this are equal: GetTime values are milliseconds held in floating point, so two reads a
 -- millisecond either side of `at` come out a hair apart.
@@ -533,7 +537,7 @@ Probe.READ_EPSILON = 1e-6
 function Probe:RecordOfRead(at)
   local best, nearest, tied = nil, nil, false
   local eps = Probe.READ_EPSILON
-  for _, w in ipairs(self.recent) do
+  for _, w in ipairs(self.readable) do
     for t in pairs(w.readAt) do
       local d = math.abs(t - at)
       if d <= Probe.READ_SLACK + eps then
