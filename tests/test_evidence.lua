@@ -914,10 +914,10 @@ T.describe("Errors and modules", function()
   end)
 end)
 
--- capture.windows and capture.errors are new keys inside the account's evidence store. This slice cannot
--- bump the account schema (Core/SavedData.lua is outside it; whether these keys need a bump is left to
--- the main session): the keys are created when first needed and a damaged value is replaced, so a save
--- from the previous build works either way.
+-- capture.windows and capture.errors are keys of the account's evidence store since account schema 2
+-- (Core/SavedData.lua: its migration makes a damaged value a table; schema 3 added fields inside their
+-- records). The probe also creates each key when it first needs it and replaces a damaged value, so a
+-- save from the build before them works either way.
 T.describe("Windows and errors in the saved data", function()
   T.it("are created on a save from the previous build, and replace damaged values", function()
     local saved = { schema = 1, capture = { enabled = true, events = {}, catches = {}, meta = {}, apiPresence = {},
