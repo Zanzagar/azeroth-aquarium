@@ -180,30 +180,16 @@ local function facts(w)
   local f = { fishing = false, listed = {}, firstReadyFishing = nil, zeroBeforeRepeat = false, closesRead = {},
     objectSources = 0, otherSources = 0 }
   local reads = 0
-  -- Each slot index is one unit of Catch's window, as Adapters/Catch.lua (AddPending) and Capture/Probe.lua (List)
-  -- count them: the item the first read lists there, at the most any read shows of it (one read may not show them
-  -- all). A later Catch window in the record has slots of its own, and counts only if IsFishingLoot vouches for one
-  -- of its reads: the record's cast went to its first window with loot, so nothing else can (Catch's OnLoot).
-  local wins, cur = {}, nil
-  for i, e in ipairs(list(w.ev)) do
+  for _, e in ipairs(list(w.ev)) do
     if e.e == "LOOT_READY" or e.e == "LOOT_OPENED" then
       reads = reads + 1
-      if cur == nil or (num(e.t) and num(cur.at) and e.t - cur.at > Report.SAME_WINDOW_SECONDS) then
-        cur = { at = e.t, first = i, units = {}, fishing = false, items = false }
-        wins[#wins + 1] = cur
-      end
-      if e.isFishing == true then f.fishing, cur.fishing = true, true end
+      if e.isFishing == true then f.fishing = true end
       if e.e == "LOOT_READY" and f.firstReadyFishing == nil then f.firstReadyFishing = e.isFishing == true end
       if e.e == "LOOT_READY" then
         if f.zeroSeen then f.zeroBeforeRepeat = true end -- a READY after one that listed nothing
         if num(e.n) == 0 then f.zeroSeen = true end
       end
-      for idx, sl in ipairs(list(e.slots)) do
-        local u = cur.units[idx]
-        if sl.itemID ~= nil then cur.items = true end
-        if sl.itemID ~= nil and (u == nil or u.id == sl.itemID) then
-          cur.units[idx] = { id = sl.itemID, qty = math.max(u and u.qty or 0, num(sl.qty) or 1) }
-        end
+      for _, sl in ipairs(list(e.slots)) do
         -- Every source the slot merges (srcKinds), else its first (srcKind).
         for _, kind in ipairs(type(sl.srcKinds) == "table" and sl.srcKinds or { sl.srcKind }) do
           if kind == "GameObject" then f.objectSources = f.objectSources + 1 else f.otherSources = f.otherSources + 1 end
@@ -214,14 +200,6 @@ local function facts(w)
       f.closesRead[#f.closesRead + 1] = e.n
     end
   end
-  local withLoot = false
-  for _, win in ipairs(wins) do
-    if win.fishing or (win.items and not withLoot) then
-      for _, u in pairs(win.units) do f.listed[u.id] = (f.listed[u.id] or 0) + u.qty end
-    end
-    withLoot = withLoot or win.items
-  end
-  f.lastWindow = wins[#wins] -- where the record's last Catch window began: its read's time and place in w.ev
   f.confirmed, f.unconfirmed = {}, {}
   for _, v in ipairs(list(w.verdicts)) do
     local into = v.confirmed and f.confirmed or f.unconfirmed
@@ -253,6 +231,85 @@ end
 -- GetTime restarts with the client, so window times compare only within one session ("<session>.<n>").
 local function session(w) return s(w.id):match("^([^%.]+)%.") or "?" end
 local function receiptKey(w, itemID, t) return session(w) .. "|" .. s(t) .. "|" .. s(itemID) end
+
+-- The loot sources a read's item slots name (Catch reads only item slots: Adapters/Catch.lua ReadSlots), each as the
+-- kind, ID and spawn tag Capture/Probe.lua keeps of its GUID; nil when they name none.
+local function itemSources(e)
+  local set
+  for _, sl in ipairs(list(e.slots)) do
+    if sl.itemID ~= nil then
+      local merged = type(sl.srcKinds) == "table" and type(sl.srcIds) == "table" and type(sl.srcTags) == "table"
+      for k = 1, merged and #sl.srcKinds or 1 do
+        local kind, id, tag = sl.srcKind, sl.srcId, sl.srcTag
+        if merged then kind, id, tag = sl.srcKinds[k], sl.srcIds[k], sl.srcTags[k] end
+        if type(kind) == "string" and kind ~= "<secret>" then
+          set = set or {}
+          set[kind .. ":" .. s(id) .. ":" .. s(tag)] = true
+        end
+      end
+    end
+  end
+  return set
+end
+
+-- Catch's windows over each session's reads in order, across the probe's records (Adapters/Catch.lua WindowFor: a read
+-- joins the current window within SAME_WINDOW_SECONDS of its first read if their item sources overlap or, where either
+-- names none, if that window was fishing or is still open; a LOOT_CLOSED ends it, and so does the read that starts the
+-- next one). Each slot index is one unit of its window, as Catch (AddPending) and Capture/Probe.lua (List) count
+-- them: the item the first read lists there, at the most any read shows of it, listed by the record holding that read.
+-- all[i].listed counts a record's units by item. A later window among them counts only if IsFishingLoot vouches for one
+-- of its reads: the record's cast went to its first window with loot, and nothing else can (Catch's OnLoot).
+-- all[i].windows: the windows of the counted units, each with endAt where the capture shows when it ended.
+local function catchWindows(ws, all)
+  local cw, sess
+  for i, w in ipairs(ws) do
+    if session(w) ~= sess then sess, cw = session(w), nil end
+    local units = {}
+    all[i].units = units
+    for _, e in ipairs(list(w.ev)) do
+      if e.e == "LOOT_CLOSED" then
+        if cw and not cw.ended then cw.ended, cw.endAt = true, num(e.t) end
+      elseif e.e == "LOOT_READY" or e.e == "LOOT_OPENED" then
+        local t, srcs = num(e.t), itemSources(e)
+        local joined = false
+        if cw and t and num(cw.at) and t - cw.at <= Report.SAME_WINDOW_SECONDS then
+          if srcs and next(cw.sources) ~= nil then
+            for k in pairs(srcs) do joined = joined or cw.sources[k] == true end
+          else
+            joined = cw.fishing or not cw.ended
+          end
+        end
+        if not joined then
+          if cw and not cw.ended then cw.ended, cw.endAt = true, t end
+          cw = { at = t, sources = {}, slots = {}, fishing = false, ended = false }
+        end
+        if e.isFishing == true then cw.fishing = true end
+        for k in pairs(srcs or {}) do cw.sources[k] = true end
+        for idx, sl in ipairs(list(e.slots)) do
+          local u = cw.slots[idx]
+          if sl.itemID ~= nil and u == nil then
+            u = { id = sl.itemID, qty = num(sl.qty) or 1, win = cw }
+            cw.slots[idx], units[#units + 1] = u, u
+          elseif sl.itemID ~= nil and u.id == sl.itemID then
+            u.qty = math.max(u.qty, num(sl.qty) or 1)
+          end
+        end
+      end
+    end
+  end
+  for _, f in ipairs(all) do
+    local counted, any = {}, false
+    f.listed, f.windows = {}, {}
+    for _, u in ipairs(f.units) do
+      if counted[u.win] == nil then
+        counted[u.win] = u.win.fishing or not any
+        any = true
+        if counted[u.win] then f.windows[#f.windows + 1] = u.win end
+      end
+      if counted[u.win] then f.listed[u.id] = (f.listed[u.id] or 0) + u.qty end
+    end
+  end
+end
 
 -- Which window each receipt belongs to. A receipt can sit in several windows' lists (each keeps the ones
 -- in its own receipt period). One that a confirmation used (same session, time and item: Catch confirms
@@ -364,33 +421,22 @@ local function reached(w)
   return t
 end
 
--- When the record's last Catch window (f.lastWindow) surely ended, and its earlier ones with it: at the first LOOT_CLOSED
--- after that window's first read, else at the next record's first read if that came more than SAME_WINDOW_SECONDS after
--- it (Catch starts a new window there). Nil when the capture does not show it: the probe's tail runs from the record's
--- last LOOT_CLOSED, its timeout proves nothing (Catch keeps a window open while the client shows its loot), and Catch
--- joins a read of the same loot within SAME_WINDOW_SECONDS where the probe starts a new record (after a cast, say).
-local function catchEnded(w, f, nextW)
-  local last = f.lastWindow
-  if not last then return nil end
-  local ev = list(w.ev)
-  for i = last.first + 1, #ev do
-    if ev[i].e == "LOOT_CLOSED" and num(ev[i].t) then return ev[i].t end
-  end
-  if nextW and num(nextW.t0) and num(last.at) and nextW.t0 - last.at > Report.SAME_WINDOW_SECONDS then return nextW.t0 end
-  return nil
-end
-
--- Which records are past Catch's deadline, so that every unit they list has had its verdict (all[i].settled): Catch's
--- windows for the record surely ended (catchEnded), and the record or a later one of its session reached a time
--- CONFIRM_SECONDS and SWEEP_SLACK after that. Another session's records never count: GetTime restarts with the client.
+-- Which records are past Catch's deadline, so that every unit they list has had its verdict (all[i].settled): every
+-- Catch window holding one of their counted units ended where the capture shows it (catchWindows: at a LOOT_CLOSED, or
+-- at the read that started the next window), and the record or a later one of its session reached a time
+-- CONFIRM_SECONDS and SWEEP_SLACK after the last of those ends. The probe's tail runs from the record's last LOOT_CLOSED
+-- and its timeout proves nothing (Catch keeps a window open while the client shows its loot), so neither ends a
+-- window. Another session's records never count: GetTime restarts with the client.
 local function settle(ws, all)
   local latest = -math.huge -- over the record and the later records of its session
   for i = #ws, 1, -1 do
     local w, nextW = ws[i], ws[i + 1]
-    local same = nextW ~= nil and session(nextW) == session(w)
-    if not same then latest = -math.huge end
+    if not (nextW ~= nil and session(nextW) == session(w)) then latest = -math.huge end
     latest = math.max(latest, reached(w))
-    local ended = catchEnded(w, all[i], same and nextW or nil)
+    local ended = #all[i].windows > 0 and -math.huge or nil
+    for _, win in ipairs(all[i].windows) do
+      ended = (ended and num(win.endAt)) and math.max(ended, win.endAt) or nil
+    end
     all[i].settled = ended ~= nil and latest >= ended + Report.CONFIRM_SECONDS + Report.SWEEP_SLACK
   end
 end
@@ -447,6 +493,7 @@ local function windows(out, cap, spells)
     all[i] = facts(w)
     if type(w.cast) == "table" and num(w.cast.t) then all[i].castKey = session(w) .. "|" .. s(w.cast.t) end
   end
+  catchWindows(ws, all)
   ownReceipts(ws, all)
   backReceipts(ws, all)
   settle(ws, all)

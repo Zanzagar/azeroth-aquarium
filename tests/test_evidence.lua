@@ -2346,6 +2346,17 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score: ok (listed 990001x2; received 990001x2; confirmed 990001x2)"), showLines(lines))
   end)
 
+  T.it("keeps a slot's largest stack when a later read of it shows more", function()
+    local function stackRead(t, qty)
+      return { t = t, e = "LOOT_READY", autoLoot = true, isFishing = true, n = 1,
+        slots = { { itemID = FISH, qty = qty, srcKind = "GameObject", srcId = 990900 } } }
+    end
+    local w = window("1.1", 100, { ev = { stackRead(100, "<secret>"), stackRead(100.25, 2), closed(100.4, 0) },
+      receipts = { { t = 100.5, itemID = FISH, count = 2 } }, verdicts = { confirmedFish(100.5, 2) } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score: ok (listed 990001x2; received 990001x2; confirmed 990001x2)"), showLines(lines))
+  end)
+
   -- Codex run 2, finding 4: once Catch's confirmation deadline has passed, every unit a window listed has a verdict.
   local function fishAndJunk(t)
     return { t = t, e = "LOOT_READY", autoLoot = false, isFishing = true, n = 2, slots = {
@@ -2558,6 +2569,112 @@ T.describe("The capture report", function()
       local lines = Report.lines(env.AzerothAquariumDB)
       T.truthy(hasLine(lines, "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
       T.falsy(hasLine(lines, "UNJUDGED 990002 (listed 1, judged 0)"), showLines(lines))
+      noErrors(env, ctl)
+    end)
+
+    -- Codex review of the whole branch, pass 2, finding 4: Catch's window can begin in the record before. A mob window
+    -- of money alone that missed LOOT_CLOSED names no item source for Catch, so Catch joins the bobber's read 1 s later
+    -- to it, and a repeated READY 2.5 s after the mob's read opens a second Catch window inside the bobber's record.
+    -- Each window's slot 1 is a unit of its own.
+    T.it("counts slot units by Catch's windows across the probe's records (" .. mode .. ")", function()
+      local env, ctl = setupFor(mode)
+      items(ctl)
+      cast(ctl)
+      ctl.advance(2)
+      ctl.loot = { isFishing = false, slots = { { slotType = 2, name = "12 Copper", qty = 0, texture = 991004,
+        sources = { MOB, 12 } } } }
+      ctl.fire("LOOT_READY", true) -- at 1002: the mob, money only; its LOOT_CLOSED never arrives
+      ctl.advance(1)
+      ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+      ctl.fire("LOOT_READY", false) -- at 1003: the bobber, a second record; Catch joins it to the mob's window
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.1)
+      receipt(ctl, FISH)
+      ctl.advance(1.4)
+      ctl.fire("LOOT_READY", false) -- at 1004.5, 2.5 s after the mob's read: Catch's second window, the same record
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.1)
+      receipt(ctl, FISH)
+      ctl.advance(0.1)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(10)
+      local windows = cap(env).windows
+      T.eq(#windows, 2)
+      T.eq(#windows[2].verdicts, 2, "Catch confirmed the fish of each of its windows")
+      local lines = Report.lines(env.AzerothAquariumDB)
+      T.truthy(hasLine(lines, "score: ok (listed 990001x2; received 990001x2; confirmed 990001x2)"), showLines(lines))
+      noErrors(env, ctl)
+    end)
+
+    -- The same with the mob's LOOT_CLOSED: Catch joins a read naming no shared source to its window only while that
+    -- window is open or fishing, so the bobber's read opens a window of its own, and the READY 1.5 s later joins it.
+    T.it("opens a new Catch window after a closed window that was no catch, as Catch does (" .. mode .. ")", function()
+      local env, ctl = setupFor(mode)
+      items(ctl)
+      cast(ctl)
+      ctl.advance(2)
+      ctl.loot = { isFishing = false, slots = { { slotType = 2, name = "12 Copper", qty = 0, texture = 991004,
+        sources = { MOB, 12 } } } }
+      ctl.fire("LOOT_READY", true) -- at 1002: the mob, money only
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.1)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(0.9)
+      ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+      ctl.fire("LOOT_READY", false) -- at 1003: the bobber, a window of its own
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.1)
+      receipt(ctl, FISH)
+      ctl.advance(1.4)
+      ctl.fire("LOOT_READY", false) -- at 1004.5, 1.5 s into the bobber's window: the same window, no new unit
+      ctl.advance(0.2)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(10)
+      ctl.fire("ZONE_CHANGED") -- ends the record by its tail
+      local windows = cap(env).windows
+      T.eq(#windows, 2)
+      T.eq(#windows[2].verdicts, 1, "Catch listed the fish once")
+      local lines = Report.lines(env.AzerothAquariumDB)
+      T.truthy(hasLine(lines, "score: ok (listed 990001x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
+      noErrors(env, ctl)
+    end)
+
+    -- Codex review of the whole branch, pass 2, finding 5: a mob's loot from another source 1 s after the fishing loot
+    -- ends Catch's window there (no shared source), so the junk left in it is due 3 s later, and the session went on.
+    T.it("takes a read from another source as the end of Catch's window (" .. mode .. ")", function()
+      local env, ctl = setupFor(mode)
+      items(ctl)
+      cast(ctl)
+      ctl.advance(7)
+      ctl.loot = { isFishing = true, slots = { slot(FISH), slot(JUNK) } }
+      ctl.fire("LOOT_READY", false) -- at 1007
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.2)
+      receipt(ctl, FISH)
+      ctl.advance(0.8)
+      ctl.loot = { isFishing = false, slots = { slot(JUNK, 1, MOB) } }
+      ctl.fire("LOOT_READY", true) -- at 1008: a mob, another source: a new record, and a new Catch window
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.1)
+      receipt(ctl, JUNK) -- the mob's junk
+      ctl.advance(0.1)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(6)
+      cast(ctl, FISHING, "Cast-2") -- ends the mob's record by its tail
+      local w = cap(env).windows[1]
+      T.eq(w.ended, "next")
+      T.eq(#w.verdicts, 2, "the fish confirmed, the junk unconfirmed")
+      local lines = Report.lines(env.AzerothAquariumDB)
+      T.truthy(hasLine(lines, "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
+      for i = #w.verdicts, 1, -1 do -- the trace a pipeline that drops the junk's verdict leaves
+        if not w.verdicts[i].confirmed then table.remove(w.verdicts, i) end
+      end
+      lines = Report.lines(env.AzerothAquariumDB)
+      T.truthy(hasLine(lines, "score: UNJUDGED 990002 (listed 1, judged 0)"), showLines(lines))
       noErrors(env, ctl)
     end)
   end
