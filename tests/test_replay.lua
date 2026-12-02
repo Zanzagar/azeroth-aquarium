@@ -469,8 +469,8 @@ T.describe("What a window's replay feeds Catch (Codex review, pass 1)", function
   end)
 end)
 
--- Codex review of the whole branch, pass 1, finding 2: what a capture does not show makes a window INCONCLUSIVE (exit 0),
--- not a MISMATCH.
+-- Codex review of the whole branch, pass 1, findings 2 and 3: what a capture does not show makes a window INCONCLUSIVE
+-- (exit 0), not a MISMATCH.
 T.describe("What the capture cannot show", function()
   -- Finding 2: the capture was saved 0.1 s after the window closed, before Catch's deadline for the fish left in it, so
   -- the client recorded no verdict; the replay ran on 10 s and reported its own UNCONFIRMED as a MISMATCH.
@@ -532,6 +532,52 @@ T.describe("What the capture cannot show", function()
     T.eq(Replay.WINDOW_TIMEOUT, ns.Probe.WINDOW_TIMEOUT)
   end)
 
+  -- Finding 3: the loot went away with no LOOT_CLOSED. Catch's watcher saw it go at 1001 and ended the window, so the
+  -- receipt at 1005 came after the fish's deadline (1004). The capture does not show when the loot went, so the
+  -- replay's Catch kept the window open and confirmed the fish.
+  local function lootGone()
+    return played(function(s, ctl)
+      s.read(1000, "LOOT_READY", true, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.clear(1000.1, 1)
+      ctl.loot = nil -- the loot is gone, and no LOOT_CLOSED comes
+      s.receipt(1005, ids.FISH)
+      s.finish(1010)
+    end)
+  end
+
+  T.it("a window whose loot went away without a LOOT_CLOSED, where the replay differs: INCONCLUSIVE", function()
+    local db = lootGone()
+    T.eq(only(db.capture.windows[1].verdicts, "the client's verdict").confirmed, false)
+    local result = Replay.run(db)
+    T.eq(statusOf(result), "1.1 INCONCLUSIVE: UNCONFIRMED 990001x1 noReceipt")
+    T.eq(result.counts.MISMATCH, 0)
+    local lines = Replay.lines(result, "loot-gone")
+    T.truthy(hasLine(lines, "only the replay: CONFIRMED 990001x1"), shown(lines))
+    T.truthy(hasLine(lines, "no LOOT_CLOSED ended its Catch window"), shown(lines))
+  end)
+
+  -- The watcher's timing moves units between confirmed and unconfirmed, and a window still open at the capture's end has
+  -- judged fewer; neither makes the client judge more of an item than the replay. That is a MISMATCH even where the
+  -- capture does not show the window's end.
+  T.it("a window without a LOOT_CLOSED where the client judged more of an item: still a MISMATCH", function()
+    local db = lootGone()
+    db.capture.windows[1].verdicts[1].qty = 2 -- TAMPERED
+    T.eq(statusOf(Replay.run(db)), "1.1 MISMATCH: UNCONFIRMED 990001x2 noReceipt")
+  end)
+
+  -- The fish still shows 121 s on, when the probe times the record out: the client's Catch window is still open, so it
+  -- judged nothing, while the replay assumed the loot gone once the capture showed no more of it.
+  T.it("a window whose loot the client may still show when the capture ends: INCONCLUSIVE", function()
+    local db = played(function(s)
+      s.read(1000, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.finish(1121) -- the probe's next event times the record out
+    end)
+    local w = db.capture.windows[1]
+    T.eq(w.ended, "timeout")
+    T.eq(#w.verdicts, 0, "the client's window is still open")
+    T.eq(statusOf(Replay.run(db)), "1.1 INCONCLUSIVE: ")
+  end)
+
   -- A record the probe timed out shows that its session went on WINDOW_TIMEOUT past its last read, so a verdict an
   -- earlier window owed by then is one the client should have recorded.
   T.it("takes a later record's timeout as proof that its session went past an earlier window's deadline", function()
@@ -545,7 +591,7 @@ T.describe("What the capture cannot show", function()
     T.eq(ws[2].ended, "timeout")
     T.eq(#ws[1].verdicts, 1, "the client judged the first window's fish")
     ws[1].verdicts = {} -- the trace a client that never judged it leaves (TAMPERED)
-    T.eq(Replay.run(db).windows[1].status, "MISMATCH")
+    T.eq(statusOf(Replay.run(db)), "1.1 MISMATCH: \n1.2 INCONCLUSIVE: ")
   end)
 end)
 
