@@ -25,9 +25,11 @@ local GRABBER_DOWN = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down"
 local GRABBER_HL = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight"
 local FALLBACK_ICON = "Interface\\Icons\\INV_Misc_Fish_02"
 
+-- The character's saved window layout, created when missing; nil while the saved data is read-only (a newer addon
+-- version's), so not even an empty table is written into it.
 local function savedLayout()
   local db = ns.charDB
-  if not db then return nil end
+  if not db or ns.readOnly then return nil end
   db.ui = db.ui or {}
   db.ui.tank = db.ui.tank or {}
   return db.ui.tank

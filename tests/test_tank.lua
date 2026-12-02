@@ -277,7 +277,27 @@ T.describe("Tank window render modes", function()
     T.truthy(c.ns.readOnly)
     T.eq(c.win:SetRenderMode("scene"), true)
     T.eq(c.win:GetRenderMode(), "scene")
-    T.eq(c.env.AzerothAquariumCharDB.ui.renderMode, nil, "nothing written")
+    T.eq(c.env.AzerothAquariumCharDB.ui, nil, "nothing written")
+  end)
+
+  -- Closeout verifier (verify-schema): opening the window at login created an empty ui.tank in a character save from a
+  -- newer version, which the addon had opened read-only. Moving or resizing the window writes nothing either.
+  T.it("with read-only saved data, writes no window layout into the character save", function()
+    local function future() return { schema = 99, ui = { renderMode = "models", futureField = { 1, 2 } } } end
+    local saved = future()
+    local c = boot(saved)
+    T.truthy(c.ns.readOnly)
+    T.eq(c.env.AzerothAquariumCharDB, saved, "the save the client loaded")
+    c.win.frame:GetScript("OnDragStop")(c.win.frame)
+    T.deepEq(saved, future(), "the character save after login and a moved window")
+  end)
+
+  T.it("writes no window layout into a character save while the account save is read-only", function()
+    local env = W.new()
+    local account = { schema = 99, capture = { enabled = true } }
+    local ns = W.boot(env, { AzerothAquariumDB = account, AzerothAquariumCharDB = { schema = 2 } })
+    T.truthy(ns.readOnly)
+    T.eq(env.AzerothAquariumCharDB.ui, nil, "no layout table created")
   end)
 
   T.it("a fish that leaves a full tank gives its model back to the next catch", function()

@@ -229,6 +229,16 @@ T.describe("SavedData account schema 3 (the probe's verdict and slot fields)", f
     T.deepEq(db.capture, before)
   end)
 
+  -- The deployed build before schema 3 (account schema 2) must open a save this build wrote read-only, as a schema-1 build
+  -- opens schema-2 data (above): a downgrade never rewrites it.
+  T.it("a schema-2 build opens schema-3 data read-only rather than rewriting it", function()
+    local raw = { schema = 3, capture = {} }
+    local db, rep = SD3.Load(raw, SD3.AccountDefaults, 2, SD3.accountMigrations)
+    T.truthy(rep.future)
+    T.eq(db, raw)
+    T.deepEq(raw, { schema = 3, capture = {} }, "nothing written into it")
+  end)
+
   -- The GDD's R1 persistent tank is account schema 4, so a schema-4 save is the first one this build cannot read.
   T.it("returns a schema-4 save untouched and flags it, and the addon then runs read-only", function()
     local function schema4Save()
