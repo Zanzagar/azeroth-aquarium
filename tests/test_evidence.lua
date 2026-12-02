@@ -2477,6 +2477,11 @@ T.describe("The capture report", function()
     T.eq(Report.SAME_WINDOW_SECONDS, ns.Catch.SAME_WINDOW_SECONDS)
   end)
 
+  T.it("infers a fishing window from a Fishing cast as long after it as Catch does", function()
+    local _, _, ns = setup()
+    T.eq(Report.CAST_SECONDS, ns.Catch.CAST_SECONDS)
+  end)
+
   T.it("knows how long the probe's tail and timeout ran when it ended a record so", function()
     local _, _, ns = setup()
     T.eq(Report.WINDOW_TAIL, ns.Probe.WINDOW_TAIL)
@@ -2637,6 +2642,42 @@ T.describe("The capture report", function()
       local windows = cap(env).windows
       T.eq(#windows, 2)
       T.eq(#windows[2].verdicts, 1, "Catch listed the fish once")
+      local lines = Report.lines(env.AzerothAquariumDB)
+      T.truthy(hasLine(lines, "score: ok (listed 990001x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
+      noErrors(env, ctl)
+    end)
+
+    -- Codex review of the whole branch, pass 3, finding 3: an inferred catch (IsFishingLoot false, the cast vouches)
+    -- closes, an empty READY follows, then a READY that IsFishingLoot vouches for repeats the fish, all within 2 s. Catch
+    -- joins both to its window, which is fishing though no read said so, and lists the fish once.
+    T.it("keeps an inferred window fishing when later reads join it, as Catch does (" .. mode .. ")", function()
+      local env, ctl = setupFor(mode)
+      items(ctl)
+      cast(ctl)
+      ctl.advance(1)
+      ctl.loot = { isFishing = false, slots = { slot(FISH) } }
+      ctl.fire("LOOT_READY", true) -- at 1001: inferred from the cast
+      ctl.advance(0.1)
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.05)
+      receipt(ctl, FISH)
+      ctl.advance(0.05)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(0.1)
+      ctl.loot = { isFishing = false, slots = {} }
+      ctl.fire("LOOT_READY", true) -- at 1001.3: empty
+      ctl.advance(0.1)
+      ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+      ctl.fire("LOOT_READY", true) -- at 1001.4: the fish again
+      ctl.advance(0.1)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(9)
+      ctl.fire("ZONE_CHANGED") -- ends the record by its tail
+      local windows = cap(env).windows
+      T.eq(#windows, 1)
+      T.eq(#windows[1].verdicts, 1, "Catch listed the fish once")
       local lines = Report.lines(env.AzerothAquariumDB)
       T.truthy(hasLine(lines, "score: ok (listed 990001x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
       noErrors(env, ctl)

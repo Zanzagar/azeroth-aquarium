@@ -174,6 +174,9 @@ end
 -- Adapters/Catch.lua's SAME_WINDOW_SECONDS: a read more than this many seconds after the first read of Catch's window
 -- starts a new Catch window, even inside one of the probe's records (no LOOT_CLOSED or cast between them).
 Report.SAME_WINDOW_SECONDS = 2
+-- Adapters/Catch.lua's CAST_SECONDS: loot whose every item source is a GameObject, within this many seconds of a Fishing
+-- cast no window has used yet, makes Catch's window a fishing window though IsFishingLoot reads false (inferred).
+Report.CAST_SECONDS = 30
 
 -- The raw facts of one window: was it fishing loot, what did it list, what did the pipeline judge.
 local function facts(w)
@@ -233,9 +236,10 @@ local function session(w) return s(w.id):match("^([^%.]+)%.") or "?" end
 local function receiptKey(w, itemID, t) return session(w) .. "|" .. s(t) .. "|" .. s(itemID) end
 
 -- The loot sources a read's item slots name (Catch reads only item slots: Adapters/Catch.lua ReadSlots), each as the
--- kind, ID and spawn tag Capture/Probe.lua keeps of its GUID; nil when they name none.
+-- kind, ID and spawn tag Capture/Probe.lua keeps of its GUID; nil when they name none. The second value says whether
+-- every one is a GameObject (Catch's Inferable).
 local function itemSources(e)
-  local set
+  local set, objects = nil, true
   for _, sl in ipairs(list(e.slots)) do
     if sl.itemID ~= nil then
       local merged = type(sl.srcKinds) == "table" and type(sl.srcIds) == "table" and type(sl.srcTags) == "table"
@@ -245,11 +249,12 @@ local function itemSources(e)
         if type(kind) == "string" and kind ~= "<secret>" then
           set = set or {}
           set[kind .. ":" .. s(id) .. ":" .. s(tag)] = true
+          objects = objects and kind == "GameObject"
         end
       end
     end
   end
-  return set
+  return set, set ~= nil and objects
 end
 
 -- Catch's windows over each session's reads in order, across the probe's records (Adapters/Catch.lua WindowFor: a read
@@ -257,20 +262,30 @@ end
 -- names none, if that window was fishing or is still open; a LOOT_CLOSED ends it, and so does the read that starts the
 -- next one). Each slot index is one unit of its window, as Catch (AddPending) and Capture/Probe.lua (List) count
 -- them: the item the first read lists there, at the most any read shows of it, listed by the record holding that read.
--- all[i].listed counts a record's units by item. A later window among them counts only if IsFishingLoot vouches for one
--- of its reads: the record's cast went to its first window with loot, and nothing else can (Catch's OnLoot).
+-- all[i].listed counts a record's units by item: those of its first window with loot, and of a later one only if that is
+-- fishing. A window is fishing once IsFishingLoot vouches for one of its reads, or Catch infers it from a Fishing cast
+-- (`spells`, or the name; any other cast ends that) within CAST_SECONDS that no fishing window has listed units since
+-- (Catch's OnLoot: one cast, one window).
 -- all[i].windows: the windows of the counted units, each with endAt where the capture shows when it ended.
-local function catchWindows(ws, all)
-  local cw, sess
+local function catchWindows(ws, all, spells)
+  local cw, sess, cast, sentAt
+  local function sent(spell, name, t)
+    if not num(t) or sentAt[t] then return end
+    sentAt[t] = true
+    cast = (spells[spell] == true or name == "Fishing") and t or nil
+  end
   for i, w in ipairs(ws) do
-    if session(w) ~= sess then sess, cw = session(w), nil end
+    if session(w) ~= sess then sess, cw, cast, sentAt = session(w), nil, nil, {} end
     local units = {}
     all[i].units = units
+    if type(w.cast) == "table" then sent(w.cast.spell, w.cast.name, w.cast.t) end -- the cast before the record
     for _, e in ipairs(list(w.ev)) do
-      if e.e == "LOOT_CLOSED" then
+      if e.e == "UNIT_SPELLCAST_SENT" then
+        sent(e.spellID, e.name, e.t)
+      elseif e.e == "LOOT_CLOSED" then
         if cw and not cw.ended then cw.ended, cw.endAt = true, num(e.t) end
       elseif e.e == "LOOT_READY" or e.e == "LOOT_OPENED" then
-        local t, srcs = num(e.t), itemSources(e)
+        local t, srcs, objects = num(e.t), itemSources(e)
         local joined = false
         if cw and t and num(cw.at) and t - cw.at <= Report.SAME_WINDOW_SECONDS then
           if srcs and next(cw.sources) ~= nil then
@@ -283,17 +298,19 @@ local function catchWindows(ws, all)
           if cw and not cw.ended then cw.ended, cw.endAt = true, t end
           cw = { at = t, sources = {}, slots = {}, fishing = false, ended = false }
         end
-        if e.isFishing == true then cw.fishing = true end
+        if e.isFishing == true or (objects and cast and t and t - cast <= Report.CAST_SECONDS) then cw.fishing = true end
         for k in pairs(srcs or {}) do cw.sources[k] = true end
+        local added = false
         for idx, sl in ipairs(list(e.slots)) do
           local u = cw.slots[idx]
           if sl.itemID ~= nil and u == nil then
             u = { id = sl.itemID, qty = num(sl.qty) or 1, win = cw }
-            cw.slots[idx], units[#units + 1] = u, u
+            cw.slots[idx], units[#units + 1], added = u, u, true
           elseif sl.itemID ~= nil and u.id == sl.itemID then
             u.qty = math.max(u.qty, num(sl.qty) or 1)
           end
         end
+        if added and cw.fishing then cast = nil end -- one cast, one window (Catch's OnLoot)
       end
     end
   end
@@ -493,7 +510,7 @@ local function windows(out, cap, spells)
     all[i] = facts(w)
     if type(w.cast) == "table" and num(w.cast.t) then all[i].castKey = session(w) .. "|" .. s(w.cast.t) end
   end
-  catchWindows(ws, all)
+  catchWindows(ws, all, spells)
   ownReceipts(ws, all)
   backReceipts(ws, all)
   settle(ws, all)
