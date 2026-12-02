@@ -421,18 +421,16 @@ local function replayRecord(ws, i, tl, opts, spells)
   out.unseenItems = {}
   for item in pairs(items) do out.unseenItems[#out.unseenItems + 1] = item end
   table.sort(out.unseenItems)
-  -- How many of each item the record judged, recorded and replayed (the late ones the client lacks left out). The
-  -- watcher's timing moves units between confirmed and unconfirmed, and a window still open when the capture ends has
-  -- judged fewer, but neither makes the client judge more of an item than the replay.
+  -- How many of each item the record judged, recorded and replayed (the replay's late verdicts too: made after the
+  -- capture ends, they still show what it judged). The watcher's timing moves units between confirmed and
+  -- unconfirmed, and a window still open when the capture ends has judged fewer, but neither makes the client judge
+  -- more of an item than the replay.
   local counts = { recorded = {}, replayed = {} }
   for _, v in ipairs(list(rec.verdicts)) do
     local k = tostring(v.itemID)
     counts.recorded[k] = (counts.recorded[k] or 0) + (num(v.qty) or 1)
   end
-  local compared = {}
-  for _, text in ipairs(early) do compared[#compared + 1] = text end
-  for _, text in ipairs(without(late, out.beyond)) do compared[#compared + 1] = text end
-  for _, text in ipairs(compared) do
+  for _, text in ipairs(out.replayed) do
     local x = info[text]
     counts.replayed[x.item] = (counts.replayed[x.item] or 0) + x.qty
   end

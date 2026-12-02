@@ -556,6 +556,23 @@ T.describe("What the capture cannot show", function()
     T.truthy(hasLine(lines, "no LOOT_CLOSED ended a Catch window holding 990001"), shown(lines))
   end)
 
+  -- Codex review of the whole branch, pass 3, finding 1: the loot went with no LOOT_CLOSED, so the client's watcher ended
+  -- the window and the fish went noReceipt at 1004.05; an "Inventory is full." at 1004.2 marked nothing. The replay kept
+  -- the window open, so the error marked the fish, judged bagsFull after the capture ends. That late verdict still
+  -- shows how many fish the replay judged: the client judged no more.
+  T.it("counts the replay's late verdicts in how many of each item it judged", function()
+    local db = played(function(s, ctl)
+      s.read(1000, "LOOT_READY", true, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.clear(1000.1, 1)
+      ctl.loot = nil -- the loot is gone, and no LOOT_CLOSED comes
+      s.bagsFull(1004.2)
+      s.finish(1004.3)
+    end)
+    local result = Replay.run(db)
+    T.eq(statusOf(result), "1.1 INCONCLUSIVE: UNCONFIRMED 990001x1 noReceipt")
+    T.eq(table.concat(result.windows[1].beyond, ", "), "UNCONFIRMED 990001x1 bagsFull")
+  end)
+
   -- Codex review of the whole branch, pass 3, finding 4: an INCONCLUSIVE window exits 0, as the command promises.
   T.it("exits 0 on a capture whose windows are INCONCLUSIVE", function()
     local load = Replay.load
