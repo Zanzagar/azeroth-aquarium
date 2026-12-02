@@ -553,7 +553,60 @@ T.describe("What the capture cannot show", function()
     T.eq(result.counts.MISMATCH, 0)
     local lines = Replay.lines(result, "loot-gone")
     T.truthy(hasLine(lines, "only the replay: CONFIRMED 990001x1"), shown(lines))
-    T.truthy(hasLine(lines, "no LOOT_CLOSED ended its Catch window"), shown(lines))
+    T.truthy(hasLine(lines, "no LOOT_CLOSED ended a Catch window holding 990001"), shown(lines))
+  end)
+
+  -- Codex review of the whole branch, pass 2, finding 1: one record holds a Catch window no LOOT_CLOSED ended (the fish,
+  -- confirmed) and, 3 s on, a Catch window that one did (the junk, left). The first window's unknown end explains a
+  -- difference only in its own items, so the junk's missing verdict is a MISMATCH.
+  T.it("a difference in an item only windows a LOOT_CLOSED ended hold: a MISMATCH, whatever another window's end", function()
+    local db = played(function(s)
+      s.read(1000, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.clear(1000.1, 1)
+      s.receipt(1000.2, ids.FISH)
+      s.read(1003, "LOOT_READY", false, true, { F.slot(ids.JUNK, 1, ids.POOL) }) -- 3 s on: a new Catch window
+      s.close(1003.1)
+      s.finish(1010)
+    end)
+    local w = db.capture.windows[1]
+    T.eq(#w.verdicts, 2, "the fish confirmed, the junk unconfirmed")
+    for i = #w.verdicts, 1, -1 do
+      if w.verdicts[i].itemID == ids.JUNK then table.remove(w.verdicts, i) end -- the junk's verdict, gone (TAMPERED)
+    end
+    T.eq(statusOf(Replay.run(db)), "1.1 MISMATCH: CONFIRMED 990001x1")
+  end)
+
+  -- The first window's loot went away with no LOOT_CLOSED (Catch's watcher ended it at 1001, its fish due at 1004); a
+  -- second window from another source lists the same fish. The receipt at 1004.5 confirmed the second window's fish in
+  -- the client, but the first window's in the replay, which ended that window only at the second read. The second
+  -- record's difference is in an item of a window with an unknown end that was still pending when the record began.
+  T.it("a later record whose receipt an earlier window of unknown end may have taken: INCONCLUSIVE", function()
+    local db = played(function(s, ctl)
+      s.read(1000, "LOOT_READY", true, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.clear(1000.1, 1)
+      ctl.loot = nil -- the first window's loot is gone, and no LOOT_CLOSED comes
+      s.read(1002.5, "LOOT_READY", true, true, { F.slot(ids.FISH, 1, F.bobber(1)) }) -- another source: a new record
+      s.clear(1002.5, 1)
+      s.close(1002.6, 1)
+      s.receipt(1004.5, ids.FISH)
+      s.finish(1020)
+    end)
+    T.eq(statusOf(Replay.run(db)), "1.1 INCONCLUSIVE: UNCONFIRMED 990001x1 noReceipt\n1.2 INCONCLUSIVE: CONFIRMED 990001x1")
+  end)
+
+  -- A window of unknown end that opened later, with none of the record's units, explains none of its differences, though
+  -- it holds the same fish.
+  T.it("a later window of unknown end that bears on none of the record's units explains none of its differences", function()
+    local db = played(function(s)
+      s.read(1000, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, ids.POOL) })
+      s.close(1000.1, 1, { F.slot(ids.FISH, 1, ids.POOL) }) -- the fish is left: unconfirmed at 1003.15
+      s.read(1001, "LOOT_READY", false, true, { F.slot(ids.FISH, 1, F.bobber(1)) }) -- another window, never closed
+      s.finish(1122)
+    end)
+    local ws = db.capture.windows
+    T.eq(#ws[1].verdicts, 1, "the client judged the first window's fish")
+    ws[1].verdicts = {} -- TAMPERED
+    T.eq(statusOf(Replay.run(db)), "1.1 MISMATCH: \n1.2 INCONCLUSIVE: ")
   end)
 
   -- The watcher's timing moves units between confirmed and unconfirmed, and a window still open at the capture's end has

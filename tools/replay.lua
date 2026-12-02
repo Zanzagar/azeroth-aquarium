@@ -295,8 +295,11 @@ end
 local function replayRecord(ws, i, tl, opts, spells)
   local rec = ws[i]
   local out = { id = tostring(rec.id), recorded = {}, replayed = {}, problems = {}, notes = {} }
+  local info = {} -- each verdict text's item and quantity
   for _, v in ipairs(list(rec.verdicts)) do
-    out.recorded[#out.recorded + 1] = verdictText(v.confirmed, v.itemID, v.qty, v.reason, v.inferred)
+    local text = verdictText(v.confirmed, v.itemID, v.qty, v.reason, v.inferred)
+    info[text] = { item = tostring(v.itemID), qty = num(v.qty) or 1 }
+    out.recorded[#out.recorded + 1] = text
     if v.catchWindow == nil then out.filedByInference = true end
   end
   table.sort(out.recorded)
@@ -334,8 +337,9 @@ local function replayRecord(ws, i, tl, opts, spells)
   ns.bus:On("CATCH_UNCONFIRMED", function(c) got[#got + 1] = { ok = false, c = c, t = ctl.clock } end)
   if opts.prepare then opts.prepare(ns, env, ctl) end
 
-  -- Each window the replayed Catch opens (ns.Catch.window), and the ones that were current at a recorded LOOT_CLOSED.
-  local windows, seen, closed = {}, {}, {}
+  -- Each window the replayed Catch opens (ns.Catch.window), the ones that were current at a recorded LOOT_CLOSED, and
+  -- the ones with a unit still pending (ns.Catch.pending) when the record's first read came.
+  local windows, seen, closed, overlapping, atOwn = {}, {}, {}, {}, false
   local function current()
     local cw = type(ns.Catch) == "table" and type(ns.Catch.window) == "table" and ns.Catch.window or nil
     if cw and not seen[cw] then seen[cw], windows[#windows + 1] = true, cw end
@@ -346,6 +350,12 @@ local function replayRecord(ws, i, tl, opts, spells)
     if input.t > horizon and not ownPending(ns, own) then break end
     ctl.advance(math.max(0, input.t - ctl.clock))
     ctl.clock = input.t
+    if not atOwn and input.kind == "event" and isRead(input.data) and own[input.t] then
+      atOwn = true
+      for _, p in ipairs(list(ns.Catch and ns.Catch.pending)) do
+        if not p.done and type(p.window) == "table" then overlapping[p.window] = true end
+      end
+    end
     local closing = input.kind == "event" and input.data.e == "LOOT_CLOSED" and current()
     local ok, err = pcall(feed, ctl, input, state)
     if not ok then out.problems[#out.problems + 1] = "the replay raised: " .. tostring(err) end
@@ -360,7 +370,7 @@ local function replayRecord(ws, i, tl, opts, spells)
 
   -- Replayed verdicts made after the last moment the capture shows of the session (late) are ones the client may not
   -- have made before it saved: they count only where the client recorded them too.
-  local early, late, info = {}, {}, {}
+  local early, late = {}, {}
   for _, g in ipairs(got) do
     local at = num(g.c.unitAt) or num(g.c.windowAt) -- the read that listed the unit (a Catch before unitAt: its window's)
     if at == nil or own[at] then
@@ -377,15 +387,32 @@ local function replayRecord(ws, i, tl, opts, spells)
   out.reached = tl.reached
   out.missing, out.extra = without(out.recorded, out.replayed), without(early, out.recorded)
   out.beyond = without(late, without(out.recorded, early))
-  -- A unit listed at one of the record's reads whose Catch window no recorded LOOT_CLOSED ended: the replay cannot know
-  -- when the client stopped showing that window's loot (Catch's watcher ends it then), so it may end it later.
+  -- The items of each Catch window no recorded LOOT_CLOSED ended that bears on the record: it holds a unit listed at one
+  -- of the record's reads, or had a unit still pending when its first read came. The replay cannot know when the client
+  -- stopped showing that window's loot (Catch's watcher ends it then), so it may end it later. That can change how
+  -- those items were judged, in that window or in another whose unit a receipt confirmed instead, and nothing else.
+  local unseen = {}
   for _, cw in ipairs(windows) do
     if not closed[cw] then
+      local bears = overlapping[cw]
       for _, p in ipairs(list(cw.entries)) do
-        if p.listedAt ~= nil and own[p.listedAt] then out.unseenEnd = true end
+        if p.listedAt ~= nil and own[p.listedAt] then bears = true end
+      end
+      for _, p in ipairs(bears and list(cw.entries) or {}) do
+        if type(p.catch) == "table" then unseen[tostring(p.catch.itemID)] = true end
       end
     end
   end
+  local explained, items = true, {}
+  for _, diff in ipairs({ out.missing, out.extra }) do
+    for _, text in ipairs(diff) do
+      local item = info[text].item
+      if unseen[item] then items[item] = true else explained = false end
+    end
+  end
+  out.unseenItems = {}
+  for item in pairs(items) do out.unseenItems[#out.unseenItems + 1] = item end
+  table.sort(out.unseenItems)
   -- How many of each item the record judged, recorded and replayed (the late ones the client lacks left out). The
   -- watcher's timing moves units between confirmed and unconfirmed, and a window still open when the capture ends has
   -- judged fewer, but neither makes the client judge more of an item than the replay.
@@ -406,7 +433,7 @@ local function replayRecord(ws, i, tl, opts, spells)
   if #out.problems > 0 then
     out.status = "MISMATCH"
   elseif #out.missing > 0 or #out.extra > 0 then
-    out.status = (out.unseenEnd and noneOver) and "INCONCLUSIVE" or "MISMATCH"
+    out.status = (explained and noneOver) and "INCONCLUSIVE" or "MISMATCH"
   elseif #out.beyond > 0 then
     out.status = "INCONCLUSIVE"
   elseif #out.recorded == 0 then
@@ -462,9 +489,9 @@ function Replay.lines(result, path)
       if #w.missing > 0 then out[#out + 1] = "  only the client: " .. table.concat(w.missing, ", ") end
       if #w.extra > 0 then out[#out + 1] = "  only the replay: " .. table.concat(w.extra, ", ") end
       if w.status == "INCONCLUSIVE" and (#w.missing > 0 or #w.extra > 0) then
-        out[#out + 1] = "  no LOOT_CLOSED ended its Catch window, so the capture does not show when its loot went away "
-          .. "(Catch's watcher ends a window once the client shows none), or that it had by the capture's end; the client "
-          .. "judged no more of any item than the replay"
+        out[#out + 1] = ("  no LOOT_CLOSED ended a Catch window holding %s, so the capture does not show when its loot "
+          .. "went away (Catch's watcher ends a window once the client shows none), or that it had by the capture's end; "
+          .. "the client judged no more of any item than the replay"):format(table.concat(w.unseenItems, ", "))
       end
       if #w.beyond > 0 then
         out[#out + 1] = ("  the capture ends at GetTime %s, before the replay's %s: the client may not have judged it yet")
