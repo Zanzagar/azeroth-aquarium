@@ -2,14 +2,20 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
-- **Phase (2026-12-01, evening):** the 5 tracks plus run 2 are on `main` (93e9624, 578 tests). The hardened probe is
-  DEPLOYED, so the owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
+- **Phase (2026-12-01, night):** `main` 08a1a0c (717 tests) is DEPLOYED: the hardened probe, exact verdict filing and
+  account schema 3. The owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
   - New since the afternoon: capture.windows and capture.errors, Catch verdicts, 2 bench screenshots,
     `/aquarium selftest`, `Data/Constants.lua` (K1-K70), `tools/pacing.lua`, account schema 2.
-  - Replay harness: built in `~/projects/azeroth-aquarium-wt/replay` (branch `evidence/replay`, uncommitted,
-    619 tests, stub-verified) but NOT merged. A money-only mob window misfiles the next fish's verdict, and the
-    Codex pass-3 fixes are unreviewed. A follow-up run fixes this, adds account schema 3 for the new verdict
-    fields, and fixes Codex run-2 findings 2-4 (`tools/capture-report.lua`). See the 2026-12-01-recovery handoff.
+  - Merged (22 commits, stub-verified): the replay (`make replay FILE=...`); verdicts filed by the read that listed
+    each unit; account schema 3; capture-report fixes for Codex run-2 findings 2-4. Not yet fixed (a closeout run):
+    - the probe looks up a verdict's read in only its 8 newest records (base had the same limit, wider);
+    - Catch joins a fish read to a money-only mob window. The fix makes Catch read every slot's source, which works
+      only if the client names money-slot sources: the capture's `srcKind`/`nSources` on money slots settle it;
+    - capture-report regresses vs base in two contrived cases (T1b, a receipt from an unrelated record). Cite no
+      capture-report "ok" as evidence until the closeout lands;
+    - z1: two reads at one GetTime now go to the ring, where base filed them right;
+    - 4 commits after Codex pass 3 are unreviewed. Read every INCONCLUSIVE replay window by hand on the first
+      real capture.
   - Design drafts committed (aea08ae..32f5aa7): Depths & Shores, Feats, the desktop companion, idle
     progression. Each checker's verdict is in `docs/design/checks/`. The consolidation pass is running.
   - Open before R3: Comm message ids reuse after 46 h 39 m uptime. Catch edge cases wait on a fishing
@@ -45,6 +51,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
   - NOT client-verified: any fishing window, the bench, the comm test, ReloadUI, and all integrated modules.
 - **Deploys:** every build merged to `main` that passes `make check` is deployed at once, even mid-session; the owner
   always tests the newest (`brief.md#decided-test-latest-build-2026-12-01`).
+  `make deploy` runs `make check` in the tree it is run from. Uncommitted `gdd.md` edits break `test_constants`, which
+  checks `Data/Constants.lua`'s GDD line citations, and worktrees lack the built `tools/luacheck`.
 - **Next client session (owner):** fish 10+ min with auto-loot on, then off (a pool, open water, a mob nearby). Then
   run `/aquarium models`, `/aquarium bench`, `/aquarium commtest` (in a guild or party) and `/aquarium reloadtest`,
   then log out.

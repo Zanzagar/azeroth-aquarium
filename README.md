@@ -57,9 +57,11 @@ item counts as working only once it is seen working in the real game.
   addon-message limits reported for Forever.
 - Drawing fish as 3D models, with item icons as the fallback.
 - Saved data that upgrades itself from one version to the next.
+- A replay tool that turns the developer's fishing sessions into automatic tests (the first session
+  is still to come).
 
-**In progress:** a replay tool that will turn the developer's fishing sessions (the first is still to
-come) into automatic tests, and a pass that tightens the design before milestone 1 is built.
+**In progress:** a last round of fixes to the test tools, and a pass that tightens the design before
+milestone 1 is built.
 
 ## What it will do
 
