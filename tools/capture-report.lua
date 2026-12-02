@@ -338,39 +338,60 @@ local function backReceipts(ws, all)
   end
 end
 
--- Catch reports a unit unconfirmed CONFIRM_SECONDS after its window ends (Adapters/Catch.lua).
+-- Catch reports a unit unconfirmed CONFIRM_SECONDS after its window ends (Adapters/Catch.lua), on a timer that runs
+-- 0.05 s later (StartClocks), on the client's next frame: SWEEP_SLACK covers both.
 Report.CONFIRM_SECONDS = 3
+Report.SWEEP_SLACK = 0.5
+-- Capture/Probe.lua ends a record at its first event WINDOW_TAIL seconds after its last LOOT_CLOSED ("tail"), or
+-- WINDOW_TIMEOUT seconds after its last read ("timeout"): its session went on at least that long.
+Report.WINDOW_TAIL, Report.WINDOW_TIMEOUT = 5, 120
 
--- The latest GetTime a record shows.
-local function lastTime(w)
-  local t = num(w.t0) or -math.huge
+-- The latest GetTime a record shows its session reached: its own events, receipts and verdicts, and the time its tail
+-- or timeout took when the probe ended it so.
+local function reached(w)
+  local t, lastRead, lastClose = num(w.t0) or -math.huge, nil, nil
   for _, field in ipairs({ "ev", "receipts", "verdicts" }) do
     for _, x in ipairs(list(w[field])) do
       if num(x.t) and x.t > t then t = x.t end
     end
   end
+  for _, e in ipairs(list(w.ev)) do
+    if num(e.t) and (e.e == "LOOT_READY" or e.e == "LOOT_OPENED") then lastRead = e.t end
+    if num(e.t) and e.e == "LOOT_CLOSED" then lastClose = e.t end
+  end
+  if w.ended == "tail" and lastClose then t = math.max(t, lastClose + Report.WINDOW_TAIL) end
+  if w.ended == "timeout" and lastRead then t = math.max(t, lastRead + Report.WINDOW_TIMEOUT) end
   return t
 end
 
--- Which records are past Catch's deadline, so that every unit they list has had its verdict (all[i].settled). The
--- probe ends a record at its first event WINDOW_TAIL seconds after its last LOOT_CLOSED, or WINDOW_TIMEOUT after its
--- last read (Capture/Probe.lua). One ended by its tail is past the deadline; so is one ended by timeout, unless the
--- client still showed its loot (Catch keeps that window open). One the next window ended is past it once its session
--- shows a time CONFIRM_SECONDS after that window began, or a later record ended by its tail or by timeout. An open
--- one is not: the capture may have been saved before the deadline.
+-- When the record's last Catch window (f.lastWindow) surely ended, and its earlier ones with it: at the first LOOT_CLOSED
+-- after that window's first read, else at the next record's first read if that came more than SAME_WINDOW_SECONDS after
+-- it (Catch starts a new window there). Nil when the capture does not show it: the probe's tail runs from the record's
+-- last LOOT_CLOSED, its timeout proves nothing (Catch keeps a window open while the client shows its loot), and Catch
+-- joins a read of the same loot within SAME_WINDOW_SECONDS where the probe starts a new record (after a cast, say).
+local function catchEnded(w, f, nextW)
+  local last = f.lastWindow
+  if not last then return nil end
+  local ev = list(w.ev)
+  for i = last.first + 1, #ev do
+    if ev[i].e == "LOOT_CLOSED" and num(ev[i].t) then return ev[i].t end
+  end
+  if nextW and num(nextW.t0) and num(last.at) and nextW.t0 - last.at > Report.SAME_WINDOW_SECONDS then return nextW.t0 end
+  return nil
+end
+
+-- Which records are past Catch's deadline, so that every unit they list has had its verdict (all[i].settled): Catch's
+-- windows for the record surely ended (catchEnded), and the record or a later one of its session reached a time
+-- CONFIRM_SECONDS and SWEEP_SLACK after that. Another session's records never count: GetTime restarts with the client.
 local function settle(ws, all)
-  local latest, waited = -math.huge, false -- over the records after the current one in its session
+  local latest = -math.huge -- over the record and the later records of its session
   for i = #ws, 1, -1 do
     local w, nextW = ws[i], ws[i + 1]
     local same = nextW ~= nil and session(nextW) == session(w)
-    if not same then latest, waited = -math.huge, false end
-    local seen, out = lastTime(w), w.ended == "tail" or w.ended == "timeout"
-    if out then
-      all[i].settled = true
-    elseif w.ended == "next" and same and num(nextW.t0) then
-      all[i].settled = waited or math.max(seen, latest) >= nextW.t0 + Report.CONFIRM_SECONDS
-    end
-    latest, waited = math.max(latest, seen), waited or out
+    if not same then latest = -math.huge end
+    latest = math.max(latest, reached(w))
+    local ended = catchEnded(w, all[i], same and nextW or nil)
+    all[i].settled = ended ~= nil and latest >= ended + Report.CONFIRM_SECONDS + Report.SWEEP_SLACK
   end
 end
 

@@ -2341,11 +2341,32 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score: UNJUDGED 990002 (listed 1, judged 0)"), showLines(lines))
   end)
 
-  T.it("reconciles each listed item in a window that timed out", function()
-    local w = window("1.1", 100, { ev = { fishAndJunk(100) }, closes = 0, ended = "timeout",
-      receipts = { { t = 100.5, itemID = FISH, count = 1 } }, verdicts = { confirmedFish(100.5) } })
+  -- Codex review of the whole branch, pass 1, finding 5: the probe times a record out 120 s after its last read when no
+  -- LOOT_CLOSED came, but Catch keeps its window open while the client still shows the loot, so the timeout proves
+  -- nothing. A later window's read (more than 2 s on) ends Catch's window, and the verdicts are due 3 s after that.
+  T.it("reconciles a window that timed out once a later window's read ended Catch's window and 3 s went by", function()
+    local function timedOut()
+      return window("1.1", 100, { ev = { fishAndJunk(100) }, closes = 0, ended = "timeout",
+        receipts = { { t = 100.5, itemID = FISH, count = 1 } }, verdicts = { confirmedFish(100.5) } })
+    end
+    local ok = "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"
+    local alone = reportOf(timedOut())
+    T.truthy(hasLine(alone, ok), "no later window: the client may still show the junk" .. showLines(alone))
+    local soon = reportOf(timedOut(), nextOpen(300, 303.2)) -- saved 3.2 s after the later window's read
+    T.truthy(hasLine(soon, ok), "Catch's timer may not have run yet" .. showLines(soon))
+    local later = reportOf(timedOut(), nextOpen(300, 303.5)) -- a cast 3.5 s after it
+    T.truthy(hasLine(later, "score: UNJUDGED 990002 (listed 1, judged 0)"), showLines(later))
+  end)
+
+  -- The probe's tail runs from the record's last LOOT_CLOSED. A READY 3.5 s after the record's first one (the probe
+  -- joins it: nothing closed the record since the READY before) opened a new Catch window, which nothing has closed.
+  T.it("waits for a Catch window that opened after the record's last LOOT_CLOSED, though the probe's tail ran out", function()
+    local w = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0),
+      ready(101, true, 1, FISH, "4E2A3B"), fishAndJunk(103.5) },
+      receipts = { { t = 100.05, itemID = FISH, count = 1 }, { t = 103.6, itemID = FISH, count = 1 } },
+      verdicts = { confirmedFish(100.05), confirmedFish(103.6) } })
     local lines = reportOf(w)
-    T.truthy(hasLine(lines, "score: UNJUDGED 990002 (listed 1, judged 0)"), showLines(lines))
+    T.truthy(hasLine(lines, "score: ok (listed 990001x2 990002x1; received 990001x2; confirmed 990001x2)"), showLines(lines))
   end)
 
   T.it("flags the rest of a stack that got no verdict", function()
@@ -2372,7 +2393,7 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
   end)
 
-  T.it("waits for a window the next one ended until its session shows CONFIRM_SECONDS after that one began", function()
+  T.it("waits for a window the next one ended until its session shows Catch's deadline after its LOOT_CLOSED passed", function()
     local lines = reportOf(junkUnjudged(100, "next"), nextOpen(101.5)) -- saved 0.3 s into the next window
     T.truthy(hasLine(lines, "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
   end)
@@ -2392,6 +2413,15 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
   end)
 
+  -- GetTime from another session is not on this session's clock: its first read never ends this session's window.
+  T.it("never takes another session's first read as the end of a Catch window", function()
+    local timedOut = window("1.1", 100, { ev = { fishAndJunk(100) }, closes = 0, ended = "timeout",
+      receipts = { { t = 100.5, itemID = FISH, count = 1 } }, verdicts = { confirmedFish(100.5) } })
+    local nextSession = window("2.1", 150, { ev = { ready(150, true, 1, FISH2, "4E2A3B"), closed(150.1, 0) } })
+    local lines = reportOf(timedOut, nextSession)
+    T.truthy(hasLine(lines, "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
+  end)
+
   T.it("waits as long as Catch does, and a record ended by its tail has waited longer", function()
     local _, _, ns = setup()
     T.eq(Report.CONFIRM_SECONDS, ns.Catch.CONFIRM_SECONDS)
@@ -2401,6 +2431,21 @@ T.describe("The capture report", function()
   T.it("starts a new Catch window inside a record where Catch does", function()
     local _, _, ns = setup()
     T.eq(Report.SAME_WINDOW_SECONDS, ns.Catch.SAME_WINDOW_SECONDS)
+  end)
+
+  T.it("knows how long the probe's tail and timeout ran when it ended a record so", function()
+    local _, _, ns = setup()
+    T.eq(Report.WINDOW_TAIL, ns.Probe.WINDOW_TAIL)
+    T.eq(Report.WINDOW_TIMEOUT, ns.Probe.WINDOW_TIMEOUT)
+  end)
+
+  -- A record the probe timed out shows that its session went on WINDOW_TIMEOUT past its last read, so an earlier
+  -- record whose Catch window closed is past its deadline by then.
+  T.it("takes a later record's timeout as proof that its session went past the deadline", function()
+    local left = junkUnjudged(100, "next")
+    local timedOut = window("1.2", 101.5, { ev = { ready(101.5, true, 1, FISH2, "C0FFEE") }, closes = 0, ended = "timeout" })
+    local lines = reportOf(left, timedOut)
+    T.truthy(hasLine(lines, "score: UNJUDGED 990002 (listed 1, judged 0)"), showLines(lines))
   end)
 
   for _, mode in ipairs(MODES) do
@@ -2429,6 +2474,57 @@ T.describe("The capture report", function()
       end
       lines = Report.lines(env.AzerothAquariumDB)
       T.truthy(hasLine(lines, "score: UNJUDGED 990002 (listed 1, judged 0)"), showLines(lines))
+      noErrors(env, ctl)
+    end)
+
+    -- Finding 5 through Catch and the probe: the junk is left in a window that never closes, and the client still shows
+    -- it 120 s on, when the probe times the record out. Catch's window is still open, so no verdict for the junk is due.
+    T.it("expects no verdict for loot the client still shows when the probe times its record out (" .. mode .. ")", function()
+      local env, ctl = setupFor(mode)
+      items(ctl)
+      cast(ctl)
+      ctl.advance(7)
+      ctl.loot = { isFishing = true, slots = { slot(FISH), slot(JUNK) } }
+      ctl.fire("LOOT_READY", false) -- at 1007
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.2)
+      receipt(ctl, FISH)
+      ctl.advance(121) -- the junk still shows; no LOOT_CLOSED
+      ctl.fire("ZONE_CHANGED") -- the probe's next event ends the record by timeout
+      local w = cap(env).windows[1]
+      T.eq(w.ended, "timeout")
+      T.eq(#w.verdicts, 1, "the fish confirmed; the junk still in Catch's open window")
+      local lines = Report.lines(env.AzerothAquariumDB)
+      T.truthy(hasLine(lines, "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
+      noErrors(env, ctl)
+    end)
+
+    -- Finding 5's second case: a cast, then a READY of the same pool 1 s after the first one. The probe starts a new
+    -- record (a cast came between); Catch joins the read to its window (the same source within 2 s), which stays open
+    -- while the junk shows. The next record's read did not end it, so the first record's junk is not yet due.
+    T.it("expects no verdict yet for loot a later record's read leaves in Catch's open window (" .. mode .. ")", function()
+      local env, ctl = setupFor(mode)
+      items(ctl)
+      cast(ctl)
+      ctl.advance(7)
+      ctl.loot = { isFishing = true, slots = { slot(FISH), slot(JUNK) } }
+      ctl.fire("LOOT_READY", false) -- at 1007
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.2)
+      receipt(ctl, FISH)
+      ctl.advance(0.3)
+      cast(ctl, FISHING, "Cast-2")
+      ctl.advance(0.5)
+      ctl.fire("LOOT_READY", false) -- at 1008: the same pool's loot, a new record
+      ctl.advance(4)
+      cast(ctl, FISHING, "Cast-3") -- at 1012: the session goes on
+      local windows = cap(env).windows
+      T.eq(#windows, 2)
+      T.eq(windows[1].ended, "next")
+      T.eq(#windows[1].verdicts, 1, "the fish confirmed; the junk still in Catch's open window")
+      local lines = Report.lines(env.AzerothAquariumDB)
+      T.truthy(hasLine(lines, "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
+      T.falsy(hasLine(lines, "UNJUDGED 990002 (listed 1, judged 0)"), showLines(lines))
       noErrors(env, ctl)
     end)
   end
