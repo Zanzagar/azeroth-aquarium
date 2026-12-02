@@ -29,6 +29,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Release:** `.pkgmeta` and `.github/workflows/release.yml` run the BigWigs packager (v2.7.0 pin). A tag publishes a
   GitHub Release; manual runs never upload. CurseForge switches on when the TOC ID and `CF_API_KEY` exist. The
   readiness gates are in `docs/release.md`. A real GitHub run has not happened yet; make the first tag a beta.
+- **README Progress section:** for the owner's guildmates (`brief.md#decided-readme-status-2026-12-01`). Update it with
+  every milestone, client-verified item or release. It says "not ready to download" until the owner gives the word.
 - **Target client:** WoW Forever 1.60.1 (build 71139), `## Interface: 16001`, one unsuffixed TOC.
 - **Research:** `docs/research/`: 8 studies (plus Curator and The Fishing Log) and the critic's README index.
 - **Tooling:**

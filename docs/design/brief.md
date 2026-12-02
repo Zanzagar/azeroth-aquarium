@@ -137,3 +137,19 @@ What this decides: every owner fishing or test session runs the newest build on 
 Claude runs `make deploy` as soon as such a build is merged, without waiting for the owner. Deploying while the
 client runs is fine: the new files load at the next `/reload` or login, and the running build saves its data at
 logout as usual. This settles the build question the recovery handoff left open.
+
+<a id="decided-readme-status-2026-12-01"></a>
+## Decided: the README tells guildmates what is playable (2026-12-01)
+
+The owner, verbatim: "Can you also advertise on the readme the playability status/what is implemented so
+guildies can track progress? Some wanted to dowmload tonight but i told them to hold off until i gave word".
+
+What this decides:
+- `README.md` opens with a plain status: whether to install yet, and where the first release will appear.
+- Its Progress section lists every milestone with its status, and what is built so far in plain words. It
+  separates "confirmed in the game" (client-verified) from "built and tested, not yet confirmed" (stub-verified),
+  so it never overclaims.
+- Claude updates that section in the same commit whenever a milestone lands, an item becomes client-verified, or
+  a release is cut.
+- The README says "not ready to download" until the owner gives the word. Whether guildmates should install is
+  the owner's call.
