@@ -19,20 +19,23 @@ T.describe("the K-table", function()
     T.eq(n, 70, "entries")
   end)
 
-  T.it("has every K-code the GDD mentions", function()
+  -- The GDD owns the block K1-K70. The codes it cites from other docs' blocks (K71 and up) are theirs, not
+  -- ns.K's (gdd.md section 5; docs/design/consolidation.md section 4.1).
+  T.it("has every code of the GDD's own block, K1-K70, that the GDD mentions", function()
     local f = assert(io.open("docs/design/gdd.md", "r"))
     local text = f:read("*a")
     f:close()
     local seen, missing = {}, {}
-    for code in text:gmatch("%f[%w]K%d+%f[%W]") do
-      if not seen[code] then
+    for code, digits in text:gmatch("%f[%w](K(%d+))%f[%W]") do
+      local i = tonumber(digits)
+      if i >= 1 and i <= 70 and not seen[code] then
         seen[code] = true
         if K[code] == nil then missing[#missing + 1] = code end
       end
     end
     table.sort(missing)
     T.truthy(seen.K1 and seen.K37 and seen.K70, "the scan finds codes in the GDD")
-    T.eq(table.concat(missing, " "), "", "codes the GDD mentions but ns.K lacks")
+    T.eq(table.concat(missing, " "), "", "K1-K70 codes the GDD mentions but ns.K lacks")
   end)
 
   T.it("cites, on each entry's first line, the GDD line that defines it", function()
@@ -71,7 +74,7 @@ T.describe("the K-table against the GDD's own arithmetic", function()
     T.eq(round(got[50]), 83967, "L50")
   end)
 
-  T.it("the one-time sinks total about 789,000 Glimmer (gdd.md:165)", function()
+  T.it("the one-time sinks total about 789,000 Glimmer (gdd.md:196)", function()
     local total = 0
     for _, ch in ipairs(K.K26.chambers) do
       for level = (ch.startLevel or 0) + 1, #ch.cost do total = total + ch.cost[level] end
@@ -82,24 +85,24 @@ T.describe("the K-table against the GDD's own arithmetic", function()
     T.eq(round(total / 1000), 789, "thousands")
   end)
 
-  T.it("the chambers display 48 fish at full size (gdd.md:499)", function()
+  T.it("the chambers display 48 fish at full size (gdd.md:487)", function()
     local slots = 0
     for _, ch in ipairs(K.K26.chambers) do slots = slots + ch.capacity[#ch.capacity] end
     T.eq(slots, 48)
   end)
 
-  T.it("orders pay 1,030 Glimmer a week, 74 a played hour at 2 h a day (gdd.md:174)", function()
+  T.it("orders pay 1,030 Glimmer a week, 74 a played hour at 2 h a day (gdd.md:205)", function()
     local o = K.K29
     local week = o.weekly.count * o.weekly.glimmer + 7 * o.daily.count * o.daily.glimmer
     T.eq(week, 1030, "a week")
     T.eq(round(week / (7 * K.K35.hoursPerDay)), 74, "a played hour")
   end)
 
-  T.it("a 2 h a day player banks 2.75 rested hours a day (gdd.md:174, gdd.md:617)", function()
+  T.it("a 2 h a day player banks 2.75 rested hours a day (gdd.md:205, gdd.md:611)", function()
     T.eq((24 - K.K35.hoursPerDay) / K.K31.loggedOutHoursPerRested, 2.75)
   end)
 
-  T.it("K13's grades are a whole distribution worth 3.4 XP a catch (gdd.md:312)", function()
+  T.it("K13's grades are a whole distribution worth 3.4 XP a catch (gdd.md:342)", function()
     local odds, sum, bonus = K.K13.odds, 0, 0
     local sound
     for i, g in ipairs(K.K13.grades) do if g == "Sound" then sound = i end end

@@ -7,3 +7,14 @@ trailer (claude-harness git-hygiene rule 14).
 
 A design default Claude proposed but the owner has not confirmed is labelled
 **DEFAULT (unconfirmed)**, and no `Decided:` trailer may point at it.
+
+## Index
+
+- `brief.md`, `owner-forks.md`: the owner's decisions (every `decided-` anchor).
+- `ui-style.md`: the binding Blizzlike style guide.
+- `gdd.md`: the spine and build plan. Its chapters: `keepers-path.md` (Keeper level), `feats.md` (Feats),
+  `depths-and-shores.md` (dungeons, bosses, the Shore), `idle-progression.md` (idle progress) and
+  `desktop-companion.md` (second screen and screensaver).
+- `consolidation.md`: the decision ledger for those six (pillar map, numbering, findings, edit lists).
+- `forks-round-3.md`: the owner's third round of questions, drawn from `consolidation.md` §7.
+- `checks/`, `pitches/`, `depths/`, `feats/`, `idle/`: checker verdicts, and the pitches and judges behind the docs.
