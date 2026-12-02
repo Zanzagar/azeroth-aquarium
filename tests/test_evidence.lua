@@ -2848,6 +2848,76 @@ T.describe("The capture report", function()
       noErrors(env, ctl)
     end)
 
+    -- Closeout verifier, T1 and T1b: a recast 0.5 s after a fish was taken (its LOOT_CLOSED never came), then a READY
+    -- 1 s into Catch's fishing window that names no loot source and that IsFishingLoot denies. Catch joins that read to
+    -- its window and ignores it (Adapters/Catch.lua OnLoot), so the recast still vouches for the next bobber, which it
+    -- infers; that read also joins the new bobber's read in the probe's second record. The report spent the cast at the
+    -- ignored read, so it never inferred the bobber, dropped its fish (OVER) and listed the ignored read's junk.
+    for _, twoSlots in ipairs({ true, false }) do
+      T.it(("lists nothing at a read Catch ignores, and leaves its cast for the next bobber: %s (%s)"):format(
+        twoSlots and "a repeat READY reveals the bobber's second fish (T1)" or "one fish (T1b)", mode), function()
+        for _, catchFirst in ipairs(ORDERS) do
+          local env, ctl, ns = setupFor(mode)
+          items(ctl)
+          inOrder(ctl, ns, catchFirst)
+          local function wait(dt)
+            ctl.advance(dt)
+            ctl.serverTime = 1795000000 + math.floor(ctl.clock - 1000) -- time() follows the clock, as in the client
+          end
+          local BOBBER2 = "GameObject-0-1-2-3-990903-0000000002"
+          local unsourced = slot(JUNK)
+          unsourced.sources = nil
+          cast(ctl, FISHING, "Cast-1")
+          wait(7)
+          ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+          ctl.fire("LOOT_READY", true) -- at 1007: Catch's fishing window 1; its LOOT_CLOSED never comes
+          ctl.fire("LOOT_SLOT_CLEARED", 1)
+          wait(0.2)
+          receipt(ctl, FISH)
+          wait(0.3)
+          cast(ctl, FISHING, "Cast-2") -- at 1007.5
+          wait(0.5)
+          ctl.loot = { isFishing = false, slots = { { slotType = 0 }, unsourced } }
+          ctl.fire("LOOT_READY", true) -- at 1008: the probe's second record; Catch joins it to window 1 and ignores it
+          wait(2.5)
+          ctl.loot = { isFishing = false, slots = { slot(FISH2, 1, BOBBER2) } }
+          ctl.fire("LOOT_READY", true) -- at 1010.5: the new bobber; Catch infers it from Cast-2
+          ctl.fire("LOOT_SLOT_CLEARED", 1)
+          wait(0.1)
+          receipt(ctl, FISH2)
+          if twoSlots then
+            wait(0.15)
+            ctl.loot = { isFishing = false, slots = { { slotType = 0 }, slot(FISH2, 1, BOBBER2) } }
+            ctl.fire("LOOT_READY", true) -- at 1010.75: the repeat reveals slot 2, the same fish
+            ctl.fire("LOOT_SLOT_CLEARED", 2)
+            wait(0.1)
+            receipt(ctl, FISH2)
+            wait(0.2)
+          else
+            wait(0.3)
+          end
+          ctl.loot = nil
+          ctl.fire("LOOT_CLOSED")
+          wait(10)
+          ctl.fire("ZONE_CHANGED") -- ends the second record by its tail
+          local windows = cap(env).windows
+          T.eq(#windows, 2, orderName(catchFirst))
+          local confirmed = 0
+          for _, v in ipairs(windows[2].verdicts) do
+            if v.confirmed and v.itemID == FISH2 then confirmed = confirmed + 1 end
+          end
+          T.eq(confirmed, twoSlots and 2 or 1, orderName(catchFirst) .. ": Catch inferred the bobber and confirmed its fish")
+          local lines = Report.lines(env.AzerothAquariumDB)
+          local n = twoSlots and 2 or 1
+          T.truthy(hasLine(lines, ("score: ok (listed 990003x%d; received 990003x%d; confirmed 990003x%d)"):format(n, n, n)),
+            orderName(catchFirst) .. showLines(lines))
+          T.falsy(hasLine(lines, "OVER"), showLines(lines))
+          T.falsy(hasLine(lines, "UNJUDGED"), showLines(lines))
+          noErrors(env, ctl)
+        end
+      end)
+    end
+
     -- Codex review of the whole branch, pass 2, finding 5: a mob's loot from another source 1 s after the fishing loot
     -- ends Catch's window there (no shared source), so the junk left in it is due 3 s later, and the session went on.
     T.it("takes a read from another source as the end of Catch's window (" .. mode .. ")", function()

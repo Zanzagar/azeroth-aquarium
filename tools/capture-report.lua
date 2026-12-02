@@ -265,7 +265,8 @@ end
 -- all[i].listed counts a record's units by item: those of its first window with loot, and of a later one only if that is
 -- fishing. A window is fishing once IsFishingLoot vouches for one of its reads, or Catch infers it from a Fishing cast
 -- (`spells`, or the name; any other cast ends that) within CAST_SECONDS that no fishing window has listed units since
--- (Catch's OnLoot: one cast, one window).
+-- (Catch's OnLoot: one cast, one window). A read joined to a fishing window that neither IsFishingLoot nor one of the
+-- window's sources vouches for lists nothing: Catch's OnLoot ignores it.
 -- all[i].windows: the windows of the counted units, each with endAt where the capture shows when it ended and recs,
 -- the records holding its reads.
 local function catchWindows(ws, all, spells)
@@ -300,10 +301,16 @@ local function catchWindows(ws, all, spells)
           cw = { at = t, sources = {}, slots = {}, fishing = false, ended = false, recs = {} }
         end
         cw.recs[i] = true
+        -- Catch's OnLoot ignores a read joined to a fishing window that neither IsFishingLoot nor the window's own loot
+        -- source vouches for: it lists no unit there, takes none of its sources and leaves the cast unspent.
+        local vouched = not cw.fishing or e.isFishing == true
+        for k in pairs(srcs or {}) do vouched = vouched or cw.sources[k] == true end
         if e.isFishing == true or (objects and cast and t and t - cast <= Report.CAST_SECONDS) then cw.fishing = true end
-        for k in pairs(srcs or {}) do cw.sources[k] = true end
+        if vouched then
+          for k in pairs(srcs or {}) do cw.sources[k] = true end
+        end
         local added = false
-        for idx, sl in ipairs(list(e.slots)) do
+        for idx, sl in ipairs(vouched and list(e.slots) or {}) do
           local u = cw.slots[idx]
           if sl.itemID ~= nil and u == nil then
             u = { id = sl.itemID, qty = num(sl.qty) or 1, win = cw }
