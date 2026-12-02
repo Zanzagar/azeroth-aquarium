@@ -1695,6 +1695,52 @@ T.describe("Verdicts filed by the window Catch judged", function()
     end
   end
 
+  -- The same eviction for receipts: a receipt goes to every record whose receipt period covers it (RECEIPT_TAIL after
+  -- its end), however many newer records came since. In E2 the fish's receipt comes 2.9 s after its record's close,
+  -- behind 8 clams' records; that record must hold it, or the capture report, which backs a confirmation only with the
+  -- receipts its own Catch window's records hold, finds nothing behind the fish's confirmation.
+  for _, catchFirst in ipairs(ORDERS) do
+    T.it(("keep a fish's receipt in its record after 8 newer loot windows (E2, %s)"):format(orderName(catchFirst)), function()
+      local env, ctl, ns = setup()
+      items(ctl)
+      inOrder(ctl, ns, catchFirst)
+      cast(ctl)
+      ctl.advance(7)
+      ctl.loot = { isFishing = true, slots = { slot(FISH, 1, POOL) } }
+      ctl.fire("LOOT_READY", true) -- at 1007
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.14)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED") -- at 1007.14: the record's receipt period runs to 1012.14
+      otherWindows(ctl, 8, 0.25, clam)
+      ctl.advance(0.1)
+      receipt(ctl, FISH) -- at 1010.04
+      ctl.advance(10)
+      ctl.fire("ZONE_CHANGED")
+      noErrors(env, ctl)
+      local windows = cap(env).windows
+      T.eq(#windows, 9)
+      local fish = 0
+      for _, r in ipairs(windows[1].receipts) do
+        if r.itemID == FISH then fish = fish + 1 end
+      end
+      T.eq(fish, 1, "the fish's record holds its receipt")
+      T.eq(#windows[1].receipts, 9, "and every clam's: each came inside its receipt period")
+      local lines = assert(loadfile("tools/capture-report.lua"))().lines(env.AzerothAquariumDB)
+      local score
+      for i, l in ipairs(lines) do
+        if l:find("^window 1%.1 ") then
+          for k = i + 1, #lines do
+            if lines[k]:find("^  score: ") then score = lines[k] break end
+          end
+          break
+        end
+      end
+      T.truthy(score and score:find("^  score: ok %(listed 990001x1; received 990001x1 .*; confirmed 990001x1%)$"),
+        "the fish's record scores ok: " .. tostring(score))
+    end)
+  end
+
   -- Two pools' READYs at one GetTime (1007), the first pool's fish left (E3), or taken with its receipt too late (E3c);
   -- the second's fish taken and confirmed. Then 7 loot windows, clams (E3, E3c) or mobs (E3d), keep the second record
   -- among the 8 newest but not the first. At 1010.05 Catch judges the first fish: two records hold the read at 1007, so

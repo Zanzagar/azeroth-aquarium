@@ -25,7 +25,7 @@ Probe.WINDOW_TIMEOUT = 120     -- seconds an open window waits for a LOOT_CLOSED
 -- A READY or OPENED after a window's LOOT_CLOSED joins it only within this many seconds of its first
 -- event (auto-loot's second LOOT_READY); Adapters/Catch.lua's SAME_WINDOW_SECONDS, for the same reason.
 Probe.SAME_WINDOW_SECONDS = 2
-Probe.RECENT_WINDOWS = 8       -- windows still matched against late receipts, and verdicts by inference
+Probe.RECENT_WINDOWS = 8       -- windows still matched against verdicts by inference
 
 -- The general ring (capture.events, 600 events) once filled with one hour of crafting. Pure noise is
 -- kept there only in a fishing context: within CONTEXT_SECONDS of a Fishing UNIT_SPELLCAST_SENT, or
@@ -182,7 +182,7 @@ function Probe:Init(capture)
   self.lootWindowAt = -1
   self.inCombat = false
   self.win, self.recent, self.cast, self.windowCount, self.loose, self.early = nil, {}, nil, 0, {}, {}
-  self.readable = {} -- every window whose record is still in capture.windows: RecordOfRead looks in all of them
+  self.readable = {} -- every window whose record is still in capture.windows: RecordOfRead and Receipt look in all
   if ns.bus then
     for _, token in ipairs(self.busTokens or {}) do ns.bus:Off(token) end
     self.busTokens = {
@@ -442,9 +442,10 @@ function Probe:Append(w, event, fields, now)
   rec.ev[#rec.ev + 1] = e
 end
 
--- The player's own loot receipt counts for every recent window whose receipt period covers it.
+-- The player's own loot receipt counts for every window whose receipt period covers it, of all whose records are still
+-- in capture.windows (more loot windows than RECENT_WINDOWS can open inside one receipt period).
 function Probe:Receipt(itemID, count, now)
-  for _, w in ipairs(self.recent) do
+  for _, w in ipairs(self.readable) do
     if not w.ended or now <= w.endAt + Probe.RECEIPT_TAIL then
       local list = w.rec.receipts
       if #list < Probe.MAX_RECEIPTS then list[#list + 1] = { t = ms(now), itemID = itemID, count = count } end
