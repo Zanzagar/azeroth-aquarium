@@ -2501,6 +2501,20 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score: UNBACKED 990001 (confirmed x1, receipts back x0)"), showLines(lines))
   end)
 
+  -- Closeout verifier (a_unrelated): a confirmation at the very GetTime of a receipt that only a later record of another
+  -- Catch window holds (another pool, 30 s on, whose own fish went unconfirmed). Catch confirms inside the receipt's own
+  -- event, and every record whose receipt period covers a receipt holds it, so that receipt was never this window's.
+  T.it("never backs a confirmation with a receipt at its time that only another Catch window's record holds", function()
+    local first = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+      verdicts = { confirmedFish(130.3) } })
+    local second = window("1.2", 130, { ev = { ready(130, true, 1, FISH, "C0FFEE"), closed(130.1, 0) },
+      receipts = { { t = 130.3, itemID = FISH, count = 1 } },
+      verdicts = { { t = 133.15, confirmed = false, itemID = FISH, qty = 1, kind = "fish", how = "window", reason = "noReceipt" } } })
+    local lines = Report.lines({ schema = 3, capture = { windows = { first, second } } })
+    T.truthy(hasLine(lines, "score: UNBACKED 990001 (confirmed x1, receipts back x0)"), showLines(lines))
+    T.truthy(hasLine(lines, "pipeline: 1 ok, 0 missed, 1 other problems"), showLines(lines))
+  end)
+
   -- The record's first Catch window with loot counts without IsFishingLoot: the Fishing cast before it vouches for it.
   T.it("lists the loot of an inferred window, which IsFishingLoot never vouched for", function()
     local w = window("1.1", 100, { ev = { ready(100, false, 1, JUNK, "4E2A3B"), closed(100.1, 0) },

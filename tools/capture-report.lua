@@ -378,13 +378,14 @@ end
 local TICK = 0.0015
 
 -- How many of each window's confirmations no receipt backs (all[i].unbacked). A receipt backs at most its count,
--- however many windows' lists hold it. Catch confirms inside the receipt's own event (same session, time and item:
--- matched first, over all windows), or claims a receipt it held at the later read that lists the unit: an earlier
--- receipt of that item, still unspent, in the record's own list or in that of another record its Catch window spans
--- (catchWindows: a money-only mob window's record holds a receipt that the bobber's read, in the next record, claims).
+-- however many windows' lists hold it. A confirmation draws only on the receipts its own Catch window's records hold:
+-- the record's own list and those of the other records its Catch windows span (catchWindows: a money-only mob window's
+-- record holds a receipt that the bobber's read, in the next record, claims), since every record whose receipt period
+-- covers a receipt holds it. Catch confirms inside the receipt's own event (same session, time and item: matched first),
+-- or claims a receipt it held at the later read that lists the unit: an earlier receipt of that item, still unspent.
 local function backReceipts(ws, all)
-  local left = {}
-  for _, w in ipairs(ws) do
+  local left, holds, spans = {}, {}, {}
+  for i, w in ipairs(ws) do
     local here = {} -- two receipts of one item in one frame share a key: each window covering them holds both
     for _, r in ipairs(list(w.receipts)) do
       if r.itemID ~= nil then
@@ -393,6 +394,10 @@ local function backReceipts(ws, all)
       end
     end
     for key, n in pairs(here) do left[key] = math.max(left[key] or 0, n) end
+    holds[i], spans[i] = here, { [i] = true }
+    for _, win in ipairs(all[i].windows) do
+      for j in pairs(win.recs) do spans[i][j] = true end
+    end
   end
   local owed = {}
   for i, w in ipairs(ws) do
@@ -400,20 +405,19 @@ local function backReceipts(ws, all)
     for _, v in ipairs(list(w.verdicts)) do
       if v.confirmed and v.itemID ~= nil then
         local key, n = receiptKey(w, v.itemID, v.t), num(v.qty) or 1
-        local take = math.min(n, left[key] or 0)
+        local held = false
+        for j in pairs(spans[i]) do held = held or holds[j][key] ~= nil end
+        local take = held and math.min(n, left[key] or 0) or 0
         if take > 0 then left[key] = left[key] - take end
         if n > take then owed[i][#owed[i] + 1] = { v = v, n = n - take } end
       end
     end
   end
   for i, w in ipairs(ws) do
-    local unbacked, spans = {}, { [i] = true }
-    for _, win in ipairs(all[i].windows) do
-      for j in pairs(win.recs) do spans[j] = true end
-    end
+    local unbacked = {}
     local receipts = {}
     for j = 1, #ws do
-      if spans[j] then
+      if spans[i][j] then
         for _, r in ipairs(list(ws[j].receipts)) do receipts[#receipts + 1] = r end
       end
     end
