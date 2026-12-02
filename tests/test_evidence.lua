@@ -2248,7 +2248,59 @@ T.describe("The capture report", function()
       T.truthy(hasLine(lines, "score: ok (listed 990001x2; received 990001x2; confirmed 990001x2)"), showLines(lines))
       noErrors(env, ctl)
     end)
+
+    -- Codex review of the whole branch, pass 1, finding 4: a READY 3 s into an open window is in the probe's record
+    -- (no LOOT_CLOSED, no cast between) but opens a new Catch window, whose slot 1 is a unit of its own. Counting slot 1
+    -- once for the whole record dropped the second window's fish and called its confirmation OVER.
+    T.it("counts a slot index once per Catch window, not once per record (" .. mode .. ")", function()
+      local env, ctl = setupFor(mode)
+      items(ctl)
+      cast(ctl)
+      ctl.advance(7)
+      ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+      ctl.fire("LOOT_READY", false) -- at 1007: Catch's window 1
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.1)
+      receipt(ctl, FISH)
+      ctl.advance(2.9)
+      ctl.loot = { isFishing = true, slots = { slot(FISH2) } }
+      ctl.fire("LOOT_READY", false) -- at 1010, the window still open: Catch's window 2, the same record
+      ctl.fire("LOOT_SLOT_CLEARED", 1)
+      ctl.advance(0.1)
+      receipt(ctl, FISH2)
+      ctl.advance(0.1)
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(10)
+      T.eq(#cap(env).windows, 1)
+      T.eq(#cap(env).windows[1].verdicts, 2, "Catch confirmed the fish of each of its windows")
+      local lines = Report.lines(env.AzerothAquariumDB)
+      T.truthy(hasLine(lines, "score: ok (listed 990001x1 990003x1; received 990001x1 990003x1; confirmed 990001x1 990003x1)"),
+        showLines(lines))
+      noErrors(env, ctl)
+    end)
   end
+
+  -- A later Catch window in the record counts its units only if IsFishingLoot vouches for it: with no cast since the
+  -- first window took the record's cast, nothing else can (Adapters/Catch.lua OnLoot), and Catch judges none of them.
+  T.it("lists nothing for a later Catch window in the record that IsFishingLoot never vouched for", function()
+    local again = { t = 103, e = "LOOT_READY", autoLoot = true, isFishing = false, n = 1,
+      slots = { { itemID = JUNK, qty = 1, srcKind = "GameObject", srcId = 990900, srcTag = "4E2A3B" } } }
+    local w = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), again, closed(103.1, 0) },
+      receipts = { { t = 100.3, itemID = FISH, count = 1 }, { t = 103.3, itemID = JUNK, count = 1 } },
+      verdicts = { confirmedFish(100.3) } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score: ok (listed 990001x1; received 990001x1 990002x1; confirmed 990001x1)"), showLines(lines))
+  end)
+
+  -- The record's first Catch window with loot counts without IsFishingLoot: the Fishing cast before it vouches for it.
+  T.it("lists the loot of an inferred window, which IsFishingLoot never vouched for", function()
+    local w = window("1.1", 100, { ev = { ready(100, false, 1, JUNK, "4E2A3B"), closed(100.1, 0) },
+      receipts = { { t = 100.3, itemID = JUNK, count = 1 } },
+      verdicts = { { t = 100.3, confirmed = true, itemID = JUNK, qty = 1, kind = "junk", how = "window", inferred = true } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score: ok (listed 990002x1; received 990002x1; confirmed 990002x1)"), showLines(lines))
+  end)
 
   T.it("keeps a slot's largest stack when a later read of it shows less", function()
     local function stackRead(t, qty)
@@ -2344,6 +2396,11 @@ T.describe("The capture report", function()
     local _, _, ns = setup()
     T.eq(Report.CONFIRM_SECONDS, ns.Catch.CONFIRM_SECONDS)
     T.truthy(ns.Probe.WINDOW_TAIL > ns.Catch.CONFIRM_SECONDS, "the probe's tail outlasts Catch's deadline")
+  end)
+
+  T.it("starts a new Catch window inside a record where Catch does", function()
+    local _, _, ns = setup()
+    T.eq(Report.SAME_WINDOW_SECONDS, ns.Catch.SAME_WINDOW_SECONDS)
   end)
 
   for _, mode in ipairs(MODES) do

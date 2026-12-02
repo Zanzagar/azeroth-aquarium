@@ -171,27 +171,38 @@ local function eventText(e)
   return name .. (#fields > 0 and (" " .. table.concat(fields, " ")) or "")
 end
 
+-- Adapters/Catch.lua's SAME_WINDOW_SECONDS: a read more than this many seconds after the first read of Catch's window
+-- starts a new Catch window, even inside one of the probe's records (no LOOT_CLOSED or cast between them).
+Report.SAME_WINDOW_SECONDS = 2
+
 -- The raw facts of one window: was it fishing loot, what did it list, what did the pipeline judge.
 local function facts(w)
   local f = { fishing = false, listed = {}, firstReadyFishing = nil, zeroBeforeRepeat = false, closesRead = {},
     objectSources = 0, otherSources = 0 }
   local reads = 0
-  -- Each slot index is one unit, as Adapters/Catch.lua (AddPending) and Capture/Probe.lua (List) count them: the item
-  -- the first read lists there, at the most any read shows of it. One read may not show them all.
-  local units = {}
-  for _, e in ipairs(list(w.ev)) do
+  -- Each slot index is one unit of Catch's window, as Adapters/Catch.lua (AddPending) and Capture/Probe.lua (List)
+  -- count them: the item the first read lists there, at the most any read shows of it (one read may not show them
+  -- all). A later Catch window in the record has slots of its own, and counts only if IsFishingLoot vouches for one
+  -- of its reads: the record's cast went to its first window with loot, so nothing else can (Catch's OnLoot).
+  local wins, cur = {}, nil
+  for i, e in ipairs(list(w.ev)) do
     if e.e == "LOOT_READY" or e.e == "LOOT_OPENED" then
       reads = reads + 1
-      if e.isFishing == true then f.fishing = true end
+      if cur == nil or (num(e.t) and num(cur.at) and e.t - cur.at > Report.SAME_WINDOW_SECONDS) then
+        cur = { at = e.t, first = i, units = {}, fishing = false, items = false }
+        wins[#wins + 1] = cur
+      end
+      if e.isFishing == true then f.fishing, cur.fishing = true, true end
       if e.e == "LOOT_READY" and f.firstReadyFishing == nil then f.firstReadyFishing = e.isFishing == true end
       if e.e == "LOOT_READY" then
         if f.zeroSeen then f.zeroBeforeRepeat = true end -- a READY after one that listed nothing
         if num(e.n) == 0 then f.zeroSeen = true end
       end
-      for i, sl in ipairs(list(e.slots)) do
-        local u = units[i]
+      for idx, sl in ipairs(list(e.slots)) do
+        local u = cur.units[idx]
+        if sl.itemID ~= nil then cur.items = true end
         if sl.itemID ~= nil and (u == nil or u.id == sl.itemID) then
-          units[i] = { id = sl.itemID, qty = math.max(u and u.qty or 0, num(sl.qty) or 1) }
+          cur.units[idx] = { id = sl.itemID, qty = math.max(u and u.qty or 0, num(sl.qty) or 1) }
         end
         -- Every source the slot merges (srcKinds), else its first (srcKind).
         for _, kind in ipairs(type(sl.srcKinds) == "table" and sl.srcKinds or { sl.srcKind }) do
@@ -203,7 +214,14 @@ local function facts(w)
       f.closesRead[#f.closesRead + 1] = e.n
     end
   end
-  for _, u in pairs(units) do f.listed[u.id] = (f.listed[u.id] or 0) + u.qty end
+  local withLoot = false
+  for _, win in ipairs(wins) do
+    if win.fishing or (win.items and not withLoot) then
+      for _, u in pairs(win.units) do f.listed[u.id] = (f.listed[u.id] or 0) + u.qty end
+    end
+    withLoot = withLoot or win.items
+  end
+  f.lastWindow = wins[#wins] -- where the record's last Catch window began: its read's time and place in w.ev
   f.confirmed, f.unconfirmed = {}, {}
   for _, v in ipairs(list(w.verdicts)) do
     local into = v.confirmed and f.confirmed or f.unconfirmed
