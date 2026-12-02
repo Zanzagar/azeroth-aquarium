@@ -266,7 +266,8 @@ end
 -- fishing. A window is fishing once IsFishingLoot vouches for one of its reads, or Catch infers it from a Fishing cast
 -- (`spells`, or the name; any other cast ends that) within CAST_SECONDS that no fishing window has listed units since
 -- (Catch's OnLoot: one cast, one window).
--- all[i].windows: the windows of the counted units, each with endAt where the capture shows when it ended.
+-- all[i].windows: the windows of the counted units, each with endAt where the capture shows when it ended and recs,
+-- the records holding its reads.
 local function catchWindows(ws, all, spells)
   local cw, sess, cast, sentAt
   local function sent(spell, name, t)
@@ -296,8 +297,9 @@ local function catchWindows(ws, all, spells)
         end
         if not joined then
           if cw and not cw.ended then cw.ended, cw.endAt = true, t end
-          cw = { at = t, sources = {}, slots = {}, fishing = false, ended = false }
+          cw = { at = t, sources = {}, slots = {}, fishing = false, ended = false, recs = {} }
         end
+        cw.recs[i] = true
         if e.isFishing == true or (objects and cast and t and t - cast <= Report.CAST_SECONDS) then cw.fishing = true end
         for k in pairs(srcs or {}) do cw.sources[k] = true end
         local added = false
@@ -371,7 +373,8 @@ local TICK = 0.0015
 -- How many of each window's confirmations no receipt backs (all[i].unbacked). A receipt backs at most its count,
 -- however many windows' lists hold it. Catch confirms inside the receipt's own event (same session, time and item:
 -- matched first, over all windows), or claims a receipt it held at the later read that lists the unit: an earlier
--- receipt of that item in the window's own list, still unspent.
+-- receipt of that item, still unspent, in the record's own list or in that of another record its Catch window spans
+-- (catchWindows: a money-only mob window's record holds a receipt that the bobber's read, in the next record, claims).
 local function backReceipts(ws, all)
   local left = {}
   for _, w in ipairs(ws) do
@@ -397,9 +400,18 @@ local function backReceipts(ws, all)
     end
   end
   for i, w in ipairs(ws) do
-    local unbacked = {}
+    local unbacked, spans = {}, { [i] = true }
+    for _, win in ipairs(all[i].windows) do
+      for j in pairs(win.recs) do spans[j] = true end
+    end
+    local receipts = {}
+    for j = 1, #ws do
+      if spans[j] then
+        for _, r in ipairs(list(ws[j].receipts)) do receipts[#receipts + 1] = r end
+      end
+    end
     for _, o in ipairs(owed[i]) do
-      for _, r in ipairs(list(w.receipts)) do
+      for _, r in ipairs(receipts) do
         local key = receiptKey(w, r.itemID, r.t)
         if o.n > 0 and r.itemID == o.v.itemID and (left[key] or 0) > 0 and num(r.t) and num(o.v.t) and r.t <= o.v.t + TICK then
           local take = math.min(o.n, left[key])

@@ -2326,6 +2326,17 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score: ok (listed 990001x1; received 990001x1 990002x1; confirmed 990001x1)"), showLines(lines))
   end)
 
+  -- A held receipt backs a claim only from a record its Catch window spans: an earlier unspent receipt of the same fish in
+  -- another window's record backs nothing here.
+  T.it("never backs a confirmation with an earlier receipt from another Catch window's record", function()
+    local first = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 1) },
+      receipts = { { t = 100.3, itemID = FISH, count = 1 } } })
+    local second = window("1.2", 110, { ev = { ready(110, true, 1, FISH, "C0FFEE"), closed(110.1, 0) },
+      verdicts = { confirmedFish(110) } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { first, second } } })
+    T.truthy(hasLine(lines, "score: UNBACKED 990001 (confirmed x1, receipts back x0)"), showLines(lines))
+  end)
+
   -- The record's first Catch window with loot counts without IsFishingLoot: the Fishing cast before it vouches for it.
   T.it("lists the loot of an inferred window, which IsFishingLoot never vouched for", function()
     local w = window("1.1", 100, { ev = { ready(100, false, 1, JUNK, "4E2A3B"), closed(100.1, 0) },
@@ -2646,6 +2657,42 @@ T.describe("The capture report", function()
       T.truthy(hasLine(lines, "score: ok (listed 990001x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
       noErrors(env, ctl)
     end)
+
+    -- Codex review of the whole branch, pass 3, finding 2: the fish's receipt came while the money-only mob's record was
+    -- open (the bobber's first READY listed nothing), so only that record lists it. Catch held it for its window and
+    -- claimed it at the READY that listed the fish, which starts the probe's next record. The receipt backs that
+    -- confirmation: one Catch window spans both records.
+    for _, catchFirst in ipairs(ORDERS) do
+      T.it(("backs a confirmation with the receipt its Catch window held in the record before (%s, %s)")
+        :format(mode, orderName(catchFirst)), function()
+        local env, ctl, ns = setupFor(mode)
+        items(ctl)
+        inOrder(ctl, ns, catchFirst)
+        ctl.loot = { isFishing = false, slots = { { slotType = 2, name = "12 Copper", qty = 0, texture = 991004,
+          sources = { MOB, 12 } } } }
+        ctl.fire("LOOT_READY", true) -- at 1000: the mob, money only; its LOOT_CLOSED never arrives
+        ctl.advance(1)
+        ctl.loot = { isFishing = true, slots = {} }
+        ctl.fire("LOOT_READY", true) -- at 1001: the bobber's first READY lists nothing (the mob's record)
+        ctl.advance(0.1)
+        receipt(ctl, FISH) -- Catch holds it
+        ctl.advance(0.15)
+        ctl.loot = { isFishing = true, slots = { slot(FISH) } }
+        ctl.fire("LOOT_READY", true) -- at 1001.25: lists the fish, a new record; Catch claims the receipt inside it
+        ctl.advance(0.1)
+        ctl.loot = nil
+        ctl.fire("LOOT_CLOSED")
+        ctl.advance(6)
+        ctl.fire("ZONE_CHANGED")
+        local windows = cap(env).windows
+        T.eq(#windows, 2)
+        T.eq(#windows[2].verdicts, 1, "the fish's confirmation, in the record whose read listed it")
+        local lines = Report.lines(env.AzerothAquariumDB)
+        T.truthy(hasLine(lines, "score: ok (listed 990001x1; received none; confirmed 990001x1)"), showLines(lines))
+        T.falsy(hasLine(lines, "UNBACKED"), showLines(lines))
+        noErrors(env, ctl)
+      end)
+    end
 
     -- Codex review of the whole branch, pass 3, finding 3: an inferred catch (IsFishingLoot false, the cast vouches)
     -- closes, an empty READY follows, then a READY that IsFishingLoot vouches for repeats the fish, all within 2 s. Catch
