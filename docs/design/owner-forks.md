@@ -187,8 +187,8 @@ tank type mode (like the screensaver in insaniquarium). Ill let you work out the
 functionality. 5. A. 6. Go with recommendations lets try to build out full fiunctionality if possible. 7. A, making
 sure we adhere to blizzard style UI (like curator to some extend and peggul does) 8. A. 9 A".
 
-The owner did not veto any of the round's 57 "defaults you can veto". They stay DEFAULT, as the working plan, until
-the owner confirms them.
+The owner did not veto any of the round's 57 "defaults you can veto", and later confirmed them
+(`#decided-round3-defaults-2026-12-07`).
 
 <a id="decided-afk-choice-2026-12-07"></a>
 ## Decided: AFK pauses the tank or turns it into a virtual tank, as the player chooses (Q1; 2026-12-07)
@@ -218,6 +218,8 @@ Answer: "B". v1.0 stays R1-R7 (`brief.md#decided-gdd-plan-2026-12-01`), and all 
 
 <a id="decided-companion-order-2026-12-07"></a>
 ## Decided: addon work now, Windows work after v1.0, and a study of Curator's standalone client (Q4 B; 2026-12-07)
+
+**► Amended 2026-12-07 by `#decided-asap-companion-2026-12-07`: Keep watch and the standalone client now ship as soon as possible.**
 
 Answer: "B. Also research how curator has their standalone client -- we may want to borrow/build on that type of
 functionality".
@@ -260,4 +262,32 @@ Answer: "A".
 ## Decided: the top title is "%s the Reefwarden" (Q9 A; 2026-12-07)
 
 Answer: "A".
+
+<a id="decided-round3-defaults-2026-12-07"></a>
+## Decided: round 3's defaults are confirmed (2026-12-07)
+
+The owner, verbatim: "Defaults ok."
+- This confirms all 57 "defaults you can veto" in `forks-round-3.md` (V1-V57; Q4's three are among them).
+- It also confirms the AFK design's own defaults in `idle-progression.md` §2.1:
+  - Pause is the default;
+  - the Watch view has no rest-area gate;
+  - the 5-real-minute presence rule and the 15-minute fallback;
+  - one account-wide setting, not one per character;
+  - no Keep watch at all if P33 fails.
+- They are decided from today. Numbers stay tunable, as with every DEFAULT the owner confirms.
+
+<a id="decided-asap-companion-2026-12-07"></a>
+## Decided: Keep watch and the standalone client ship as soon as possible (2026-12-07)
+
+The owner, verbatim: "I would prefer keep watch and the standalone client to be available ASAP".
+- It amends `#decided-companion-order-2026-12-07`, which put the Windows work after v1.0. It also amends the idle
+  design, which put Keep watch at R10.
+- Both now come as early as possible, ahead of v1.0:
+  - **Keep watch** (`#decided-afk-choice-2026-12-07`) may ship display-only first. Its bounded idle rewards follow
+    when the idle sim exists.
+  - **The standalone client** is the Windows companion: a viewer and a real screensaver, borrowing Curator-style
+    ideas within its licence (`docs/research/curator-standalone-client.md`).
+- The rest of the companion-order decision stands: the span probe, the in-game second screen, and Q4's three
+  attached defaults. Art from the WoW install stays off until the owner opts in.
+- Claude sequences these work items against R1 and the fishing capture, and cuts them into slices.
 
