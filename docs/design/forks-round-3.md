@@ -1,7 +1,7 @@
 # Owner forks: round 3 (after the consolidation)
 
-Date: 2026-12-01 · Status: **open**. These are questions, not decisions. Nothing here is decided until you answer,
-and no `Decided:` trailer may point at this file.
+Date: 2026-12-01 · Status: **answered 2026-12-07**. The answers are recorded in `owner-forks.md`, round 3 (one `decided-`
+anchor per question). The questions below stay as asked, and no `Decided:` trailer may point at this file.
 
 Drawn from `consolidation.md` §7. Nine questions, then the defaults you can veto.
 

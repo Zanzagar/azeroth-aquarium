@@ -152,6 +152,8 @@ Answer: "As designed".
 
 ## Still DEFAULT (Claude's recommendation; the owner may override)
 
+**► Confirmed 2026-12-07 by `#decided-round2-confirmed-2026-12-07`** (round 3, Q6), aiming for full function.
+
 These follow the GDD's recommended options until the owner says otherwise:
 - Postcards only for zones with water (fork 3 E).
 - Ship without innkeeper rumours, labelled, if P11 fails (fork 3 G).
@@ -176,3 +178,86 @@ contribute to progression, under these constraints:
 - **Still true:** owned fish never die, nothing decays, fishing stays central, no gambling, and seasonal content
   has no power.
 The design is `docs/design/idle-progression.md`.
+
+# Owner forks: round 3 (after the consolidation)
+
+The owner answered `forks-round-3.md` on 2026-12-07. Verbatim: "1. Allow the option to pause or switch to a virtual
+tank type mode (like the screensaver in insaniquarium). Ill let you work out the functionality/toggle kinks. 2. C. 3. B.
+4 B. Also research how curator has their standalone client -- we may want to borrow/build on that type of
+functionality. 5. A. 6. Go with recommendations lets try to build out full fiunctionality if possible. 7. A, making
+sure we adhere to blizzard style UI (like curator to some extend and peggul does) 8. A. 9 A".
+
+The owner did not veto any of the round's 57 "defaults you can veto". They stay DEFAULT, as the working plan, until
+the owner confirms them.
+
+<a id="decided-afk-choice-2026-12-07"></a>
+## Decided: AFK pauses the tank or turns it into a virtual tank, as the player chooses (Q1; 2026-12-07)
+
+Answer: "Allow the option to pause or switch to a virtual tank type mode (like the screensaver in insaniquarium). Ill
+let you work out the functionality/toggle kinks."
+- AFK never runs the tank on the ordinary played clock, so AFK production is never uncapped (the problem Q1 named).
+- The player chooses what AFK does:
+  - pause the tank, as a logout does;
+  - or switch to a virtual-tank mode, the in-game counterpart of the screensaver, which runs under the bounded idle
+    rules (`#decided-screensaver-idle-2026-12-01`).
+- Claude designs the toggle and its details: the default, how AFK is detected and left, what production, hunger,
+  breeding and companions do in each mode, and the boards.
+- Mechanics only from Insaniquarium, never its names or look (AGENTS.md).
+
+<a id="decided-power-from-levels-2026-12-07"></a>
+## Decided: Keeper levels hold all power; Feats hold looks (Q2 C; 2026-12-07)
+
+Answer: "C".
+- The croaker joins free at Keeper level 14. Talent points come only from levels (46 at the cap).
+- The Heritage Reef, "Aquarist" and the top title stay on Feat points. The 19 point milestones are looks and titles.
+
+<a id="decided-depths-after-v1-2026-12-07"></a>
+## Decided: v1.0 as approved; the Depths come right after, as R9 (Q3 B; 2026-12-07)
+
+Answer: "B". v1.0 stays R1-R7 (`brief.md#decided-gdd-plan-2026-12-01`), and all Depths work is R9.
+
+<a id="decided-companion-order-2026-12-07"></a>
+## Decided: addon work now, Windows work after v1.0, and a study of Curator's standalone client (Q4 B; 2026-12-07)
+
+Answer: "B. Also research how curator has their standalone client -- we may want to borrow/build on that type of
+functionality".
+- The span probe runs on a free evening, and the in-game second screen comes right after R1. The Windows viewer, the
+  screensaver and desktop 3D come after v1.0.
+- Q4's three attached defaults stand as stated:
+  - art from the WoW install stays off until the owner opts in;
+  - prereleases ship unsigned, with a SignPath Foundation application;
+  - the watch log comes with R10.
+- Research Curator's standalone client, to borrow ideas from or build on, as its licence allows (AGENTS.md IP rule).
+
+<a id="decided-played-hour-breeding-2026-12-07"></a>
+## Decided: breeding counts played hours (Q5 A; 2026-12-07)
+
+Answer: "A". Care, growth, parents' rest and the ray seer count played hours, at the GDD's planning rate of 2 played
+hours per server day. The details are in `forks-round-3.md` Q5 A. Time in the virtual-tank mode counts only as
+`#decided-afk-choice-2026-12-07` designs it.
+
+<a id="decided-round2-confirmed-2026-12-07"></a>
+## Decided: the five round-2 defaults are confirmed, aiming for full function (Q6; 2026-12-07)
+
+Answer: "Go with recommendations lets try to build out full fiunctionality if possible".
+- This confirms forks 3 E, 3 G, 8 A, 9 D and 11 A as "Still DEFAULT" above lists them.
+- Full function means building each feature in full and making its probe pass: inn recognition (P11), the holiday
+  read (P12) and the reputation read (P13). The labelled fallbacks ship only where a probe truly fails.
+
+<a id="decided-ui-style-amendments-2026-12-07"></a>
+## Decided: ui-style.md takes round 3's amendments, Blizzlike like Curator and Peg'gul (Q7 A; 2026-12-07)
+
+Answer: "A, making sure we adhere to blizzard style UI (like curator to some extend and peggul does)".
+- Amendments (a)-(e) of `forks-round-3.md` Q7 go into `ui-style.md`, the pinned tank's Escape exception included.
+- It restates `brief.md#decided-blizzlike-ui-2026-12-01`: Peg'gul and, to an extent, Curator are the exemplars.
+
+<a id="decided-glimmer-icon-2026-12-07"></a>
+## Decided: Glimmer's icon is 132877, INV_Enchant_ShardGlimmeringSmall (Q8 A; 2026-12-07)
+
+Answer: "A".
+
+<a id="decided-top-title-2026-12-07"></a>
+## Decided: the top title is "%s the Reefwarden" (Q9 A; 2026-12-07)
+
+Answer: "A".
+
