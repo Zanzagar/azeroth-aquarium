@@ -21,12 +21,12 @@ of the game.
 
 ## Progress
 
-Updated 2026-12-01. There is no release date yet. The game arrives in milestones, and v1.0 is
+Updated 2026-12-07. There is no release date yet. The game arrives in milestones, and v1.0 is
 milestones 1 to 7. The design is still being tightened, so what lands in each milestone may shift.
 
 | # | Milestone | What it adds | Status |
 |---|---|---|---|
-| 0 | Evidence | A test build that records how the game reports fishing and loot and how well it draws 3D fish, plus a basic tank window that shows your recent catches as icons | **Built**, not yet confirmed in the game: its first fishing session on the developer's client is next |
+| 0 | Evidence | A test build that records how the game reports fishing and loot and how well it draws 3D fish, plus a basic tank window that shows your recent catches as icons | **Built, partly confirmed:** today's build runs cleanly in the game; its first fishing session is next |
 | 1 | Living Barrel | **First playable.** Your catches live in a small tank that grows from a rain barrel to a cask. Every fish rolls its own grade, weight and rarity. Feeding and care, with happy fish making the currency you spend on the tank. Keeper levels 1 to 10 and a starter fish journal. | **Next**, once the developer's first fishing session has been checked. Some of its parts are built (below); none is confirmed in the game yet |
 | 2 | Keeper's Ledger | A fish journal for every zone, junk as decor, a coin hoard and a trophy wall, a rested bonus, weekly orders, achievements and talents | Planned |
 | 3 | Guild Waters | See which guildmates keep a tank and how far they've got, weekly guild leaderboards, guild fishing derbies, an opt-in feed of rare catches, and fish you can share in chat | Planned |
@@ -38,18 +38,19 @@ milestones 1 to 7. The design is still being tightened, so what lands in each mi
 
 ### What's built so far
 
-**Confirmed in the game** (one real Forever 1.60.1 session with an earlier test build; it was a
-crafting session, so no fishing yet):
-- That earlier build loaded and ran. Today's build, with everything listed below, has not been
-  confirmed in the game yet.
-- The 85 game functions, 22 events and 3D model widgets that build checked for all exist.
-- It recognised your own loot messages (95 of 95 crafted items) and read your Fishing skill.
+**Confirmed in the game** (logs from real Forever 1.60.1 play: a crafting session with an earlier
+test build, then 15 sessions of fighting mobs with today's build; no fishing yet):
+- Today's build loads and runs: 15 play sessions with no addon errors, and its built-in self-check
+  passes in the game.
+- It never mistook mob loot for a catch: 343 loot windows from mobs and objects, none counted as a fish.
+- The 85 game functions, 22 events and 3D model widgets the earlier build checked for all exist.
+- It recognises your own loot messages and reads your Fishing skill.
 
 **Built and tested, but not yet confirmed in the game.** These pass hundreds of automated tests run
 outside the game. Those tests only check the code against how we expect the game to behave, so each
 item counts as working only once it is seen working in the real game.
-- Catch detection: working out which loot came from your own fishing (not from mobs or chests), and
-  sorting it into fish, junk, coins, treasure and the rest.
+- Catch detection for fishing itself: spotting your own catches and sorting them into fish, junk,
+  coins, treasure and the rest. (Ignoring mob loot is already confirmed, above.)
 - A fair rarity-roll engine whose results other players' addons can re-check. Grades, weights and
   rare finds will be built on it.
 - A two-parent genetics engine for breeding.

@@ -37,7 +37,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
   readiness gates are in `docs/release.md`. A real GitHub run has not happened yet; make the first tag a beta.
 - **README Progress section:** for the owner's guildmates (`brief.md#decided-readme-status-2026-12-01`). Update it with
   every milestone, client-verified item or release. It says "not ready to download" until the owner gives the word.
-- **Target client:** WoW Forever 1.60.1 (build 71139), `## Interface: 16001`, one unsuffixed TOC.
+- **Target client:** WoW Forever 1.60.1, build 71309 since 2026-12-06 (the research read 71139; the API dump is 70862),
+  `## Interface: 16001`, one unsuffixed TOC.
 - **Research:** `docs/research/`: 8 studies (plus Curator and The Fishing Log) and the critic's README index.
 - **Tooling:**
   - `make setup` builds Lua 5.1.5 and luacheck, and generates the lint globals from ForeverAPI (not distributed).
@@ -48,7 +49,11 @@ One page, current truth. Correct a line where it stands; history lives in git.
   - Client-verified (crafting capture `fixtures/captures/capture-20261201-043743-1.lua`): every probed API and event
     exists; the model widgets exist; Fishing reads 1/75; own cast spellIDs are plain; skill-up text is readable;
     own-loot detection works; links use `|cnIQ`.
-  - NOT client-verified: any fishing window, the bench, the comm test, ReloadUI, and all integrated modules.
+  - Client-verified (mob-loot capture `fixtures/captures/capture-20261207-161832-1.lua`, build 08a1a0c, client 71309):
+    15 sessions with no addon Lua error; every module boots; the login self-test passes; 343 mob loot windows and
+    not one counted as a catch; money slots name their loot source (564/564), which settles fix-a's client
+    question; LOOT_READY usually fires twice, and one window in 343 never saw LOOT_CLOSED.
+  - NOT client-verified: any fishing window, the bench, the comm test, ReloadUI, the 3D models, and anything social.
 - **Deploys:** every build merged to `main` that passes `make check` is deployed at once, even mid-session; the owner
   always tests the newest (`brief.md#decided-test-latest-build-2026-12-01`).
   `make deploy` runs `make check` in the tree it is run from. Uncommitted `gdd.md` edits break `test_constants`, which
