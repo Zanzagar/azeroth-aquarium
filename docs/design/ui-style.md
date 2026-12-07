@@ -1,6 +1,6 @@
 # UI style guide: Blizzlike everywhere
 
-Date: 2026-12-01 · Status: binding design rule, under docs/design/brief.md#decided-blizzlike-ui-2026-12-01
+Date: 2026-12-01, amended 2026-12-07 (round 3: docs/design/owner-forks.md#decided-ui-style-amendments-2026-12-07) · Status: binding design rule, under docs/design/brief.md#decided-blizzlike-ui-2026-12-01
 
 The owner: "ALL design elements should look blizzlike and fit in with the aesthetics of the game" (`docs/design/brief.md:90-99`). This guide makes that rule checkable. Every **MUST** binds every frame we ship, and a review that finds a breach blocks the slice. Mechanics stay in `docs/design/gdd.md`. This guide rules only on look, sound, motion, layout and frame behaviour.
 
@@ -46,7 +46,7 @@ The owner: "ALL design elements should look blizzlike and fit in with the aesthe
    - a Legend-trail pity bar in the Codex (gdd.md:700).
 
    Lean-up 3 says pity shows in tooltips only (brief.md:124-125). Rule: pity lives in tooltips (§2 row 13). VERIFIED (both texts).
-2. **Tidemarks.** The GDD's Keeper screen shows a Tidemarks track (gdd.md:702). Lean-up 1 folds Tidemarks into Feats (brief.md:121). Rule: the Feats tab carries them (§3). VERIFIED (both texts).
+2. **Feats.** Lean-up 1 folds the GDD's Tidemarks into Feats (brief.md:121), which `feats.md` owns (GDD §6.6). Rule: the Feats tab carries them (§3). VERIFIED (both texts).
 3. **Options.** The GDD names a canvas page (gdd.md:693). Rule: the vertical layout, which Blizzard calls "the technique used to display most of the WoW game settings" (`UI/Blizzard_Settings_Shared/Blizzard_ImplementationReadme.lua:46-48`). A canvas is allowed only for a control the list cannot hold. VERIFIED (source); the choice is INFERRED.
 4. **Chamber frames.** Two sources put a theme frame on the window:
    - the GDD's chamber "Frame" layer: WoodenNeutral, then DiamondMetal, then Marine, then the gold dialog border (gdd.md:511);
@@ -54,7 +54,7 @@ The owner: "ALL design elements should look blizzlike and fit in with the aesthe
 
    Both become a trim around the water well. The window's own chrome is always the template's metal layout (§4). INFERRED.
 5. **Compartment pulse.** The GDD pulses the compartment button at login (gdd.md:631). Rule: no pulse. Our minimap button may show a static count badge, plus a tooltip line (§5). INFERRED from the lean rule (brief.md:108-110).
-6. **Keeper's Path.** `docs/design/keepers-path.md`, named in brief.md:88, is not written yet. §3's Keeper's Path anatomy follows brief.md:78-88 and brief.md:116-128, plus GDD §6.6 (gdd.md:402-458). It is INFERRED and adds no mechanics.
+6. **Keeper's Path.** `docs/design/keepers-path.md`, named in brief.md:88, holds its mechanics. §3's Keeper's Path anatomy follows brief.md:78-88 and brief.md:116-128, plus GDD §6.6, `keepers-path.md` §5.4 and `feats.md` §8. It is INFERRED and adds no mechanics.
 7. **Level-up.** A short banner that a click dismisses, never a full-screen sequence: brief.md:110 bans long unskippable reveals. INFERRED.
 8. **Research errata.**
    - BUI:173 says talent text is yellow for "normal/maxed".
@@ -63,7 +63,7 @@ The owner: "ALL design elements should look blizzlike and fit in with the aesthe
 
 ## 1. Principles
 
-**P1. Blizzard templates first (MUST).** Inherit a template only when all three tests pass:
+**Rule 1. Blizzard templates first (MUST).** Inherit a template only when all three tests pass:
 - its file loads for camelot (cite the TOC line);
 - it is not inside an LOD addon;
 - its mixin neither reads game data nor routes through the UI-panel manager.
@@ -80,7 +80,7 @@ Templates that fail the third test:
 
 VERIFIED
 
-**P2. Blizzard atlases and fileIDs second (MUST).**
+**Rule 2. Blizzard atlases and fileIDs second (MUST).**
 - When a template is out of reach, rebuild it from the atlases and files its own XML names, at its sizes, with its font objects.
 - Prefer art that Forever's own Camelot code calls: the Legacy system, the stable, the talent frame and the "c60" atlases.
 - Every atlas needs DB2 element and member rows; 253 "c60" names lack a member row and are banned (BUI:318).
@@ -88,33 +88,33 @@ VERIFIED
 
 VERIFIED
 
-**P3. Our own art only where the client has nothing (MUST).**
+**Rule 3. Our own art only where the client has nothing (MUST).**
 - Today exactly one layer qualifies: the water tint (§4).
 - Own art takes its colours from the palette below, never from hand-typed RGB; quality colours are read at run time.
 
 The palette is VERIFIED; the scope is INFERRED.
 
-**P4. Font objects only (MUST).** Use `GameFontNormal` and its relatives, never a font file. Each font family picks a different file per alphabet (`UI/Blizzard_Fonts_Shared/Shared/Fonts.xml:275-290`). VERIFIED
+**Rule 4. Font objects only (MUST).** Use `GameFontNormal` and its relatives, never a font file. Each font family picks a different file per alphabet (`UI/Blizzard_Fonts_Shared/Shared/Fonts.xml:275-290`). VERIFIED
 
-**P5. The client's sounds only (MUST).**
+**Rule 5. The client's sounds only (MUST).**
 - Use `SOUNDKIT` names from `SKC`, or numeric kits that have a DB2 SoundKit row.
 - Put every sound behind one mute option, and pair every sound with a visual.
 - Absent in Forever: kit 12891 and `SOUNDKIT.LEVELUP` (BUI:241).
 
 VERIFIED
 
-**P6. Behave like a Blizzard panel, without the panel manager (MUST).**
-- Plain `Show` and `Hide`. Escape works through `UISpecialFrames`: append to the table, never replace it (`UIParentPanelManager.lua:21-27`).
+**Rule 6. Behave like a Blizzard panel, without the panel manager (MUST).**
+- Plain `Show` and `Hide`. Escape works through `UISpecialFrames`: append to the table, never replace it (`UIParentPanelManager.lua:21-27`). The one exception is the pinned second-screen tank (row 37): Escape leaves it open, and only its own button closes it (`owner-forks.md#decided-ui-style-amendments-2026-12-07`).
 - Drag by the title band, clamp to the screen, save the position on drop, and play open and close sounds.
-- Never call `ShowUIPanel`, `HideUIPanel` or `RegisterUIPanel` (see the P1 references).
+- Never call `ShowUIPanel`, `HideUIPanel` or `RegisterUIPanel` (see Rule 1's references).
 
 VERIFIED
 
-**P7. Probe, then fall back to older Blizzard art, never to custom art (MUST).** Check `C_XMLUtil.GetTemplateInfo` and `C_Texture.GetAtlasInfo` once per name and cache the answer, as both exemplars do (`FMG/UI/Media.lua:66-76`; `CUR/UI/Skin.lua:22-47`). VERIFIED
+**Rule 7. Probe, then fall back to older Blizzard art, never to custom art (MUST).** Check `C_XMLUtil.GetTemplateInfo` and `C_Texture.GetAtlasInfo` once per name and cache the answer, as both exemplars do (`FMG/UI/Media.lua:66-76`; `CUR/UI/Skin.lua:22-47`). VERIFIED
 
-**P8. One meaning per channel, and never colour alone** (§6).
+**Rule 8. One meaning per channel, and never colour alone** (§6).
 
-**P9. Lean feedback** (§5), INFERRED from brief.md:102-112: commit first, animate second; spectacle grows with rarity; everything can be skipped; nothing covers a game dialog.
+**Rule 9. Lean feedback** (§5), INFERRED from brief.md:102-112: commit first, animate second; spectacle grows with rarity; everything can be skipped; nothing covers a game dialog.
 
 **Palette.** Global colour objects from DB2 GlobalColor (BUI:163-173). VERIFIED
 
@@ -140,7 +140,7 @@ VERIFIED
 
 | # | Element | Inherit or rebuild | Art (atlas or MAN fileID, size) | Font | Sound | Evidence | Tag |
 |---|---|---|---|---|---|---|---|
-| 1 | Main window | Inherit `PortraitFrameTemplate` (`SUPT.xml:658`; base `:566-622` gives the 62 px masked portrait and the centred title). Use `ButtonFrameTemplate` (`:711-719`, Inset at (4,-60)/(-6,26)) when a bottom bar is needed. Re-script `.CloseButton` (P1). | The template's metal layout. Forever's offsets: `UI/Blizzard_SharedXML/Camelot/NineSliceLayoutOverrides.lua:1-53`. Close button 28×28: `UI/Blizzard_SharedXML/Camelot/SharedUIPanelTemplates.lua:1-5` | `GameFontNormal` title | open 839, close 840 (`SKC:36-37`) | Legacy window `LEG/Blizzard_LegacySystem.xml:4-5`; its sounds `LEG/Blizzard_LegacySystem.lua:23,54` | VERIFIED |
+| 1 | Main window | Inherit `PortraitFrameTemplate` (`SUPT.xml:658`; base `:566-622` gives the 62 px masked portrait and the centred title). Use `ButtonFrameTemplate` (`:711-719`, Inset at (4,-60)/(-6,26)) when a bottom bar is needed. Re-script `.CloseButton` (Rule 1). | The template's metal layout. Forever's offsets: `UI/Blizzard_SharedXML/Camelot/NineSliceLayoutOverrides.lua:1-53`. Close button 28×28: `UI/Blizzard_SharedXML/Camelot/SharedUIPanelTemplates.lua:1-5` | `GameFontNormal` title | open 839, close 840 (`SKC:36-37`) | Legacy window `LEG/Blizzard_LegacySystem.xml:4-5`; its sounds `LEG/Blizzard_LegacySystem.lua:23,54` | VERIFIED |
 | 2 | Flat panel (trip summary, docked panels) | Inherit `DefaultPanelFlatTemplate` (`SUPT.xml:549-558`) with `UIPanelCloseButtonNoScripts` (`:134-140`) | template | `GameFontNormal` | 850 / 851 (`SKC:42-43`) | Forever's friends window plays 850/851 (`UI/Blizzard_FriendsFrame/Camelot/FriendsFrame.lua:2450,2456`) | VERIFIED |
 | 3 | Confirmation (release, respec, reset) | Inherit Blizzard's popup: `StaticPopupDialogs` plus `StaticPopup_Show` (`UI/Blizzard_StaticPopup/StaticPopup.lua:21,309`; `Blizzard_StaticPopup.toc:4`) | template | template | template | owner-forks.md:149-151 (release needs a confirmation) | VERIFIED; taint: probe 7 |
 | 4 | Close, collapse, compact | Inherit `UIPanelCloseButtonNoScripts`; `MaximizeMinimizeButtonFrameTemplate` for compact mode (`SUPT.xml:1070`; callbacks `SUPT.lua:703-741`) | `RedButton-Exit`, `RedButton-MiniCondense`, `RedButton-Highlight` (18×19) | — | 856 on min/max (the template plays it) | `SUPT.xml:134-141,1070-1080` | VERIFIED |
@@ -156,12 +156,12 @@ VERIFIED
 | 14 | Keeper XP and level bar in a window | Inherit `ColoredProgressBarTemplate` (`UI/Blizzard_SharedXML/Camelot/ProgressBars/ColoredProgressBar.xml:3-48`; `Blizzard_SharedXML.toc:204-205`) in Green, text "Keeper 12 · 340 / 900" | `common-stat-bar-BG`, `-green`, `-Mask` (Forever-only) | `GameFontHighlight` (template) | — | Forever's own pet XP bar is this template, in Green, with "XP cur/next" (`UI/Blizzard_UIPanels_Game/Camelot/PaperDollFrame.xml:10-15`; `UI/Blizzard_UIPanels_Game/Camelot/PaperDollFrame.lua:3697-3718`) | VERIFIED |
 | 15 | Keeper level-track bar (Path tab) | Rebuild `LegacyProgressBarTemplate` (LOD: `LEG/Blizzard_LegacySystemTemplates.xml:88-100`) | `Legacy-Progressbar-BG` and `-Fill` (117×12), `-Frame` (131×26) | `NumberFontNormal` | — | Legacy track `LEG/Blizzard_LegacyRewardTrack.xml:105-118` | VERIFIED |
 | 16 | Growth, rested and Comfort bars | Inherit `ColoredProgressBarTemplate`. Green = progress (XP, fry growth). Blue = rested hours. White = a budget (Comfort, capacity). Red = over budget | `common-stat-bar-{green,blue,white}`; red via the template | `GameFontHighlight` | — | colour types `ColoredProgressBar.lua:38-47`; Forever's reputation bars inherit it (`UI/Blizzard_UIPanels_Game/Camelot/ReputationFrame.xml:56`) | VERIFIED; colour map INFERRED |
-| 17 | Currency (Glimmer) | Rebuild: one 16×16 icon plus a right-aligned count in the bag's coin box. Not a money frame (those mean real coin) and not `CurrencyDisplayTemplate` (P1) | `common-coinbox-left`, `-right`, `_common-coinbox-center` (16×34). Icon: the owner picks; candidate MAN 132877 `INV_Enchant_ShardGlimmeringSmall`, which is also a real reagent's icon | count in `GameFontHighlight`, as Blizzard's currency layout sets it (`UI/Blizzard_UIPanelTemplates/Mainline/UIPanelTemplates.xml:1441-1452`) | 120 once per claim, never per mote (`SKC:3`) | bag coin box `UI/Blizzard_UIPanels_Game/Mainline/ContainerFrame.xml:171-210` | VERIFIED; the icon needs the owner's pick |
+| 17 | Currency (Glimmer) | Rebuild: one 16×16 icon plus a right-aligned count in the bag's coin box. Not a money frame (those mean real coin) and not `CurrencyDisplayTemplate` (Rule 1) | `common-coinbox-left`, `-right`, `_common-coinbox-center` (16×34). Icon: MAN 132877 `INV_Enchant_ShardGlimmeringSmall` (the owner's pick: `owner-forks.md#decided-glimmer-icon-2026-12-07`), also a real reagent's icon | count in `GameFontHighlight`, as Blizzard's currency layout sets it (`UI/Blizzard_UIPanelTemplates/Mainline/UIPanelTemplates.xml:1441-1452`) | 120 once per claim, never per mote (`SKC:3`) | bag coin box `UI/Blizzard_UIPanels_Game/Mainline/ContainerFrame.xml:171-210` | VERIFIED |
 | 18 | Catch toast | Rebuild the loot toast (LootWon: `UI/Blizzard_FrameXML/Mainline/AlertFrameSystems.xml:953`). New species: `LootToast-LessAwesome` (276×80). Rare and Epic: `LootToast-MoreAwesome` (276×96). Legend: `LegendaryToast-background` (302×119) | Border `loottoast-itemborder-{gold,green,blue,purple,orange}` (58×58); `loottoast-glow`, `loottoast-sheen` | label `GameFontNormal`; name `GameFontNormalMed3` in the quality colour (BUI:155) | new species 51402 (`SKC:209`); Rare and Epic 31578 (`:120`); Legend 63971 (`:235`) | variants `AlertFrameSystems.lua:455-456` (BUI:196); FMG maps rarity to border (`FMG/Games/PegCraft/Trinkets.lua:278-285`) | VERIFIED; the tier map is INFERRED |
 | 19 | Feat toast | Rebuild the achievement alert, 300×101 (`AlertFrameSystems.xml:173-200`) | `UI-Achievement-Alert-Background` (310×101), `UI-Achievement-IconFrame` (74×74), `UI-Achievement-Shield-1` (63×56), `UI-Achievement-Alert-Glow-glow` / `-shine` | "unlocked" in `GameFontBlackTiny` (`:195-200`) | 878 (`SKC:63`); 12891 is absent | timing for rows 18-20 is in §5 | VERIFIED |
 | 20 | Level-up banner | Rebuild the event-toast level-up art (`UI/Blizzard_FrameXML/EventToastManager.xml:572-720`): anchored TOP (0,-190), strata HIGH, 418 wide (`:536-543`) | `LevelUp-Shadow-Upper` (alpha .6), `LevelUp-Bar-Gold` twice, `LevelUp-Glow-Gold`, `LevelUp-Dot-Gold` | subtitle `SystemFont_Shadow_Large`, title `GameFont_Gigantic` (`:434-447`) | kit 888 (DB2 row; no SOUNDKIT name: BUI:231) | `LevelUpDisplay` no longer exists (BUI:47) | VERIFIED; the rebuild is INFERRED |
 | 21 | Reward choice (pick 1 of 3) | Inherit `LargeItemButtonTemplate` three times (147×41; `UI/Blizzard_ItemButton/Mainline/ItemButtonTemplate.xml:165-225`; `Blizzard_ItemButton.toc:8`) under a "choose one" line. The quest-bound templates and the LOD `PlayerChoice*` ones are out | Selected: `Interface\QuestFrame\UI-QuestItemHighlight` (MAN 136795, ADD blend). Quality via the button's `IconBorder` (`auctionhouse-itemicon-border-*`) | name `GameFontHighlight` (template); header `GameFontNormal` on dark ground, `QuestFont` on parchment | 1115 on select; 878 on claim | Blizzard's quest reward choice `UI/Blizzard_UIPanels_Game/Mainline/QuestInfo.xml:436,579-586`; `UI/Blizzard_UIPanels_Game/Mainline/QuestInfo.lua:15-16,756-767` | VERIFIED; the use is INFERRED |
-| 22 | Talent tree | Rebuild: the nodes are data-bound and the frame is LOD (P1) | Page: `Talents-Background-c60`, `Talents-inner-frame-c60`; columns split by `Talents-divider-vertical-c60` under `Talents-divider-left-c60` / `-right-c60`. Header: `Talents-Main-Ring-c60` plus `Talents-Main-Ring-Box-c60`. Unspent: `Talents-Square-Box-c60`. Nodes: `talents-node-square-{yellow,green,gray,locked,red}` (80×80 art on a 40×40 button), `-greenglow`, `-shadow`. Edges: `talents-arrow-head-gray` | unspent `Game32Font_Shadow2`; header `GameFontNormal`; rank `SystemFont16_Shadow_ThickOutline` | spend 207765, refund 207762, apply 207763 (`SKC:590-592`) | `CTF:4-30,39-80,177,314-337`; art set `UI/Blizzard_SharedTalentUI/Blizzard_TalentButtonArt.lua:6-34`; Legacy tree sounds `LEG/Blizzard_LegacyTree.xml:100-102` | VERIFIED |
+| 22 | Talent tree | Rebuild: the nodes are data-bound and the frame is LOD (Rule 1) | Page: `Talents-Background-c60`, `Talents-inner-frame-c60`; columns split by `Talents-divider-vertical-c60` under `Talents-divider-left-c60` / `-right-c60`. Header: `Talents-Main-Ring-c60` plus `Talents-Main-Ring-Box-c60`. Unspent: `Talents-Square-Box-c60`. Nodes: `talents-node-square-{yellow,green,gray,locked,red}` (80×80 art on a 40×40 button), `-greenglow`, `-shadow`. Edges: `talents-arrow-head-gray` | unspent `Game32Font_Shadow2`; header `GameFontNormal`; rank `SystemFont16_Shadow_ThickOutline` | spend 207765, refund 207762, apply 207763 (`SKC:590-592`) | `CTF:4-30,39-80,177,314-337`; art set `UI/Blizzard_SharedTalentUI/Blizzard_TalentButtonArt.lua:6-34`; Legacy tree sounds `LEG/Blizzard_LegacyTree.xml:100-102` | VERIFIED |
 | 23 | Codex and journal pages | Inherit `CollectionsBackgroundTemplate` (`UI/Blizzard_SharedXML/Mainline/SharedCollectionTemplates.xml:56`; toc `:196`). Stars: inherit `TalentFrameStarGridTemplate` (`UI/Blizzard_SharedTalentUI/Blizzard_SharedTalentFrameTemplates.xml:231`), call `:SetStars(filled, total)` (`.lua:277-298`) and set its stride to 3 for a row (the stride is INFERRED) | `collections-background-*` tiles. Page header card `Profession-overview-card-generic-Fishing` (225×275). Stars `auctionhouse-icon-favorite` and `-off` (40×36, drawn at 20×18). Lore on `QuestBG-Parchment` (299×407) | heads `GameFontNormalLarge`; Fancy fonts only in Latin locales; lore in `QuestFont`, parchment colour | open 839, close 840, tab 43938 (`SKC:153`), page 836 | Collections sounds `UI/Blizzard_Collections/Shared/Blizzard_Collections.lua:5,164,173`; the card `UI/Blizzard_ProfessionsBook/Camelot/Blizzard_ProfessionsBookTemplates.xml:262` | VERIFIED |
 | 24 | Trophy wall | Rows 23 and 10: a mounted trophy uses the collected frame, an empty spot the uncollected one; a "rolled" text badge, never a colour | as rows 10 and 23 | weight in `GameFontHighlightSmall` | 836 page | gdd.md:479 | INFERRED |
 | 25 | Decor editor | Rebuild: the tank scene, a decor grid (row 10) and the Comfort bar (row 16). For rotate and zoom, inherit `ModelSceneControlFrameTemplate` only over a `ModelSceneMixinTemplate` scene (`UI/Blizzard_SharedXML/ModelSceneMixin.xml:9`; toc `:157`); otherwise build our own buttons on its art | `common-button-square-gray-up` / `-down` (`UI/Blizzard_SharedXML/ModelSceneControlFrame.xml:24-31`) | labels `GameFontNormalSmall` | place 856, remove 857 (`SKC:48-49`) | Forever's stable puts the control frame on its pet scene (`STABLE:154-158`) | VERIFIED; the editor is INFERRED |
@@ -174,6 +174,9 @@ VERIFIED
 | 32 | Quality on icons | Rebuild | `auctionhouse-itemicon-border-{gray,white,green,blue,purple,orange}` and `bags-glow-*`. Round masks: `UI-Frame-IconMask`, `CircleMask`, `TempPortraitAlphaMask` (MAN 130924). Tintable ring: `Interface\Common\WhiteIconFrame` (MAN 651080) | — | — | `UI/Blizzard_Colors/Mainline/ColorConstants.lua:32-60`; the GDD's 2D badge gdd.md:680 | VERIFIED |
 | 33 | Glow, shine, hint | Claim or apply ready: `newplayertutorial-yellowglow-redbutton-{left,middle,right}` around the button. New resident: `AnimatedShineTemplate` (`UI/Blizzard_AnimatedShine/Shared/AnimatedShine.xml:3`; `:Start`, `AnimatedShine.lua:17`). One-time tip: `HelpTip:Show` (`UI/Blizzard_SharedXML/HelpTip.lua:174`) without its `cvarBitfield` | as named | — | — | Legacy apply glow `LEG/Blizzard_LegacyTree.xml:143-175`; Forever's talent apply glow `Blizzard_SharedTalentOverrides.lua:42-51` | VERIFIED; HelpTip is INFERRED (probe 7) |
 | 34 | 3D view in a panel | A pattern, not a template: a ModelScene over `ui-stables-pet-model-bg` (428×306), a ground shadow `perks-char-shadow` (alpha .6), then `InsetFrameTemplate` and `ShadowOverlayTemplate` (`SUPT.xml:163`) | as named; `Interface\Common\ShadowOverlay-*` (MAN 423809-423813) | — | — | Forever's stable `STABLE:130-175`; the LOD mount journal uses the same order (BUI:207) | VERIFIED |
+| 35 | Goal tracker | Rebuild Blizzard's objective tracker in our own frame, anchored below Blizzard's tracker and never a module in it or in `AlertFrame` (the taint rule: BUI:328). Inherit only the collapse button, `ObjectiveTrackerModuleMinimizeButtonTemplate` (`UI/Blizzard_ObjectiveTracker/Blizzard_ObjectiveTrackerModule.xml:4-12`: three atlases, no script; loaded by `Blizzard_ObjectiveTracker.toc:15`). At most 5 lines, never a pity counter; shown while fishing or when pinned, hidden in combat, instances and restrictions (`keepers-path.md` §5.1, K110) | Header `UI-QuestTracker-Secondary-Objective-Header` (300×30), as the module header draws it (`Blizzard_ObjectiveTrackerModule.xml:22`). Progress: a thin bar on `bonusobjectives-bar-glow` (205×31), gold while filling, green when full. A done line shows `worldquest-tracker-checkmark` for 5 s | `ObjectiveTrackerHeaderFont`, `ObjectiveTrackerLineFont` (`UI/Blizzard_ObjectiveTracker/Blizzard_ObjectiveTrackerFonts.xml:202,210`) | none of its own; a finished order's 878 (`SKC:63`) plays once, as §5 lists | Forever loads the tracker: no game-type gate, plus a camelot override (`Blizzard_ObjectiveTracker.toc:36`). Peg'gul's quest bar (`FMG/Games/PegCraft/Quests.lua:304-312`); The Fishing Log's tracker sits under Blizzard's and holds "Done" for 5 s (fishing-log-addon.md:276) | VERIFIED; the layout and placement are INFERRED |
+| 36 | Watch view and its lantern | Rebuild: the tank window (§4) in a night mode, grown to fill the screen inside its own frame, at strata HIGH or lower, so Blizzard's popups draw over it. It is a view the player chose, not feedback, so §5's ban on full-screen effects does not apply. Out of combat and outside instances only. It opens from the lantern, `/aquarium watch`, or the AFK flag when "When AFK" is Keep watch; otherwise never by itself, and never at login or after `/reload`. It closes on Escape (`UISpecialFrames`), the lantern, movement, a cast or catch, combat, an instance, or the AFK flag clearing, and the tank window goes back where it was (a pinned tank, row 37, returns to its pinned mode). It never takes the keyboard (`idle-progression.md` §2.1, K301-K302; GDD probe P35) | §4's layers, at night. Lantern: an icon button wearing `INV_Misc_Lantern_01` (MAN 134249: wow-assets.md:340); its tooltip (row 13) carries the week's bells, the pity and the AFK choice | as §4 | as row 1 (839 on open, 840 on close, behind the mute), however it opens or closes (Rule 6) | Blizzard's popups take the `DIALOG` strata (`UI/Blizzard_StaticPopup/StaticPopup.lua:908-910`); the keyboard rule (§5, Never) | INFERRED; the strata line and the icon are VERIFIED |
+| 37 | Pinned second-screen tank | The tank window (§4) in a pinned mode, for a WoW window spread over two monitors (`desktop-companion.md` §2.1): one anchor, to `UIParent`, at MEDIUM strata, drawn and clickable in combat. Escape leaves it open, because it stays out of `UISpecialFrames`; only its own button closes it (Rule 6's one exception) | as §4, up to the pinned size cap (`desktop-companion.md` K403) | as §4 | as row 1 | Offhand's window rules: one `UIParent` anchor, strata LOW to FULLSCREEN_DIALOG, at most 256 frames (`in-game-second-screen.md:148-152`); "A pinned display must ignore Escape" (`:157`); MEDIUM stays above the world in combat (`:167`) | INFERRED; the rules it follows are VERIFIED |
 
 ## 3. Screen-by-screen frame anatomy
 
@@ -184,12 +187,12 @@ VERIFIED
 | Tank | `ButtonFrameTemplate` (§4) | chambers, along the bottom | `Trade_Fishing` 136245 |
 | Codex journal | `PortraitFrameTemplate` | Codex · Finds · Trophy Wall · Visitors · Postcards · Bloodlines (R5), along the bottom | `INV_Misc_Book_09` 133741 |
 | Keeper's Path | `PortraitFrameTemplate` | Path · Orders · Feats · Talents, down the right edge | `INV_Fishingpole_02` 132932 |
-| Guild Waters | `ButtonFrameTemplate` | Aquarists · Derby · Boards, along the bottom | candidate 236573 `Achievement_Profession_Fishing_JourneymanFisher` |
+| Guild Waters | `ButtonFrameTemplate` | Guildmates · Derby · Boards, along the bottom | candidate 236573 `Achievement_Profession_Fishing_JourneymanFisher` |
 | Supply and stall | `ButtonFrameTemplate` | Supply · Stall, along the bottom | candidate 133784 `INV_Misc_Coin_01` |
 
 - **Docked panels:** the resident card, the spawning grounds and the Arrange drawer.
 - **Transient frames:** toasts, the level-up banner, the trip summary and confirmations.
-- **Every window** follows rows 1, 4 and 5 or 6, P6, and the sounds in row 1.
+- **Every window** follows rows 1, 4 and 5 or 6, Rule 6, and the sounds in row 1.
 
 **Tank window** (gdd.md:697): see §4.
 
@@ -203,7 +206,7 @@ VERIFIED
   - Its rows rebuild Forever's loot-window rows: `Looting_ItemCard_BG` and `Looting_ItemCard_Stroke_Normal` (298×76), with a `Looting_RarityTag_Frame` (208×15) quality stripe (`UI/Blizzard_UIPanels_Game/Mainline/LootFrame.xml:7-80`).
   - In each row: the item icon with its quality border (row 32); the name in its quality colour (`GameFontNormal`); "×4" in `NumberFontNormal`.
   - In the footer: the Glimmer coin box (row 17) and the XP gained.
-  - The ScrollBox and MinimalScrollBar sit as in the loot window (`UI/Blizzard_UIPanels_Game/Mainline/ScrollingFlatPanel.xml:15-25`), without inheriting it (P1).
+  - The ScrollBox and MinimalScrollBar sit as in the loot window (`UI/Blizzard_UIPanels_Game/Mainline/ScrollingFlatPanel.xml:15-25`), without inheriting it (Rule 1).
   - It refreshes in place every 10 catches (K48: gdd.md:636) and never opens itself. It opens from the tank's button bar or from a toast.
   - VERIFIED art; the layout is INFERRED.
 
@@ -240,7 +243,7 @@ VERIFIED anatomy; the mapping is INFERRED.
 - **Postcards:** zone cards on `Legacy-Tree-Frame-Card` (127×93), named in `GameFontNormal`. A locked card is desaturated and carries `AdventureMapIcon-Lock`.
 - **Seasons** are a Codex special page (gdd.md:472), labelled "Returns every year".
 - **Bloodlines** (gdd.md:704, R5): a pedigree of `Legacy-Tree-Frame-Card` cards (icon, name, generation).
-  - The links between cards are lines in `NORMAL_FONT_COLOR` at alpha .6 (own art in the palette, P3), with `talents-arrow-head-gray` heads.
+  - The links between cards are lines in `NORMAL_FONT_COLOR` at alpha .6 (own art in the palette, Rule 3), with `talents-arrow-head-gray` heads.
   - Paragons get `Legacy-Tree-Frame-Card-Glow` (95×76).
 - All of this tab's layout is INFERRED.
 
@@ -269,12 +272,12 @@ VERIFIED anatomy; the mapping is INFERRED.
   - The banked daily reads "Banked: 2 of 3" and never shows a streak (brief.md:127-128; owner-forks.md:136-138).
   - Reset time in `GameFontDisableSmall`.
   - VERIFIED art; the use is INFERRED.
-- **Feats tab:** the same page art, one card per feat, grouped by the GDD's deed categories (gdd.md:429-441).
+- **Feats tab:** the same page art, laid out as `feats.md` §8: a category tree on the left (row 9), one card per feat, a Summary page as the default view, a Point milestones view on the Path tab's card art, and a comparison mode (`feats.md` §9).
   - Points sit on `UI-Achievement-Shield-1`, not on Blizzard's Legacy-points emblem, which already means Forever's own Legacy points.
-  - A bottom summary follows the Legacy point summary (520×36: `LEG/Blizzard_LegacyChallenges.xml:4-36`). The bar is row 15, aimed at the next reward (Heritage Reef stages, titles: gdd.md:443-450).
-  - An earned feat: full card, checkmark and date. An unearned one: `GameFontDisable` text and a desaturated icon.
+  - A bottom summary follows the Legacy point summary (520×36: `LEG/Blizzard_LegacyChallenges.xml:4-36`). The bar is row 15, aimed at the next point milestone, then at the nearest unearned meta (`feats.md` §8).
+  - An earned feat: full card, checkmark, date and "earned by". An unearned one: `GameFontDisable` text and a desaturated icon. A count criterion shows the tracker's thin bar (row 35), and no bar is ever a pity meter.
   - INFERRED.
-- **Talents tab:** three columns, Husbandry, Trade and Lore (gdd.md:421-425), on the row 22 art.
+- **Talents tab:** three columns, Husbandry, Angling and Aquascaping (`keepers-path.md` §4.2), on the row 22 art.
   - Column head: a ring with the points spent; the tree name in `GameFontWhiteLarge` (`CTF:60`).
   - Unspent points at top right: `Talents-Square-Box-c60` with a `Game32Font_Shadow2` number and the label in `SystemFont_Shadow_Med1` (`CTF:4-30`).
   - Each tier of 5 points gates the next. A gated node shows locked art and the tooltip "Requires 5 points in Husbandry".
@@ -293,10 +296,10 @@ INFERRED.
 
 **Supply and stall** (gdd.md:705): Forever's merchant layout (`UI/Blizzard_UIPanels_Game/Mainline/MerchantFrame.xml:94-121`).
 - **Frame:** `ButtonFrameTemplate`, 336×444.
-- **Slots:** 2 × 5 slots at 153×44, rebuilt (P1) on `Interface\MerchantFrame\UI-Merchant-LabelSlots` (MAN 136423).
+- **Slots:** 2 × 5 slots at 153×44, rebuilt (Rule 1) on `Interface\MerchantFrame\UI-Merchant-LabelSlots` (MAN 136423).
   - Name in `GameFontNormalSmall`; price in a Glimmer coin box.
   - Cannot afford: the price in `RED_FONT_COLOR`, the button disabled, and a tooltip reason.
-- **Bottom:** `UI-Merchant-BotFrame` (332×61), a pager (row 11), and the stall's rotation date in `GameFontHighlightSmall`.
+- **Bottom:** `UI-Merchant-BotFrame` (332×61) and a pager (row 11). The stall's list is fixed, so it shows no rotation date (consolidation.md D23, V12).
 - **Sounds:** 852 on click, 120 on a purchase.
 - **Never sells fish** (gdd.md:705).
 
@@ -311,7 +314,7 @@ VERIFIED art; the use is INFERRED.
 INFERRED.
 
 **Guild Waters** (gdd.md:707): the layout of Forever's friends window (row 26).
-- **Aquarists tab:** list rows of 298×34.
+- **Guildmates tab:** list rows of 298×34.
   - Each row: presence icon, name in `FriendsFont_Normal`, and "Keeper 23 · 31 species" in `FriendsFont_Small`.
   - Bottom buttons: Visit and Send gift (`FRIENDS:682-691` pattern). Right-click opens the menu (row 12).
 - **Derby tab:** the live board, with `ColumnDisplayTemplate` headers (#, Angler, Fish, Weight) and a timer line.
@@ -365,7 +368,7 @@ Tags: the diagram and the layout of items 2 and 6-11 are INFERRED; the templates
    - Portrait: `SetPortraitToAsset(136245)` (`Trade_Fishing`). Fall back to our TOC icon, 133888 (`AA/AzerothAquarium.toc:6`).
    - Title: `SetTitle(L.TITLE)`, centred `GameFontNormal` (`SUPT.xml:600-617`).
    - VERIFIED templates; the choices are INFERRED.
-2. **Close and sounds.** Re-script `f.CloseButton` to our `Hide` (P1). Play 839 on show and 840 on hide, behind the mute. Keep the model release on hide (`TankWindow.lua:195-197`).
+2. **Close and sounds.** Re-script `f.CloseButton` to our `Hide` (Rule 1). Play 839 on show and 840 on hide, behind the mute. Keep the model release on hide (`TankWindow.lua:195-197`).
 3. **Drag.**
    - Only the title band drags: `PanelDragBarTemplate` (`SUPT.xml:1628`), `:Init(f)` (`SUPT.lua:1550`).
    - Save the layout from the target's drag-stop callback (`SUPT.lua:1583-1601`) through the existing `saveLayout` (`TankWindow.lua:36-43`).
@@ -376,15 +379,15 @@ Tags: the diagram and the layout of items 2 and 6-11 are INFERRED; the templates
    - Init chains an existing `OnSizeChanged`, so set ours first (`SUPT.lua:1644-1646`).
    - VERIFIED
 5. **The water well is `f.Inset`.** Layers from bottom to top follow Forever's stable (`STABLE:130-175`):
-   1. **Backdrop art.** The chamber theme's loading screen where probe P7 passes: 131823 Blackfathom or 7963741 Drowned City (wow-assets.md:351-352). Next candidate: `ui-stables-pet-model-bg`, Forever's creature backdrop (needs client probe).
-   2. **Water tint.** Today's vertical gradient (`TankWindow.lua:147-153`), the only own-drawn layer (P3).
+   1. **Backdrop art.** The chamber theme's loading screen where GDD probe P7 passes: 131823 Blackfathom or 7963741 Drowned City (wow-assets.md:351-352). Next candidate: `ui-stables-pet-model-bg`, Forever's creature backdrop (needs client probe).
+   2. **Water tint.** Today's vertical gradient (`TankWindow.lua:147-153`), the only own-drawn layer (Rule 3).
       - Over art it becomes a translucent tint for biome and day or night. Under about .5 alpha it stops reading as a custom panel (INFERRED; Peg'gul also tints with gradients: `FMG/UI/Media.lua:91-102`).
       - It never leaves the Inset and never colours chrome.
-   3. **Animated water:** the `ocean_h` frames (wow-assets.md:263), behind probe P7.
+   3. **Animated water:** the `ocean_h` frames (wow-assets.md:263), behind GDD probe P7.
    4. **Fish layer:** sprites or the ModelScene, which clips its children (`TankWindow.lua:180-184`).
    5. **Decor, motes and 2D badges** (row 32 ring).
    6. **`ShadowOverlayTemplate`** (`SUPT.xml:163`) over the whole well, then the Inset border, at a higher frame level than the scene.
-   7. **Chamber trim** (amend 4): an optional nine-slice on the well's edge only. Candidates: the `WoodenNeutralFrameTemplate` layout or `Dialog` (`UI/Blizzard_SharedXML/Mainline/NineSliceLayouts.lua:157,169`), or `Marine` (P7).
+   7. **Chamber trim** (amend 4): an optional nine-slice on the well's edge only. Candidates: the `WoodenNeutralFrameTemplate` layout or `Dialog` (`UI/Blizzard_SharedXML/Mainline/NineSliceLayouts.lua:157,169`), or `Marine` (GDD probe P7).
 6. **Subheader.** The `ui-stables-subheader-bg` band between the title and the well, laid out as the stable's level band (`STABLE:72-118`):
    - left: the chamber name in `GameFontNormalLarge`, its tier in `GameFontHighlight`;
    - right: Keeper XP (row 14) and the Blue rested bar (row 16).
@@ -484,7 +487,7 @@ Tags: the Blizzard cues are VERIFIED at their lines; mapping them onto our state
 VERIFIED
 
 **Fonts.**
-- Font objects only (P4).
+- Font objects only (Rule 4).
 - Body text never smaller than `GameFontHighlightSmall` (`SystemFont_Shadow_Small`: `UI/Blizzard_Fonts_Shared/Shared/FontStyles.xml:56,92`). `GameFontBlackTiny` appears only on the achievement toast, where Blizzard uses it.
 - MORPHEUS "Fancy" fonts only for decorative heads, and only in Latin locales; Curator gates its MORPHEUS font that way (`CUR/UI/Card.lua:3830,3850-3858`).
 - Text over the moving water uses shadowed objects or the outlined `NumberFontNormal` (`UI/Blizzard_Fonts_Shared/Shared/FontStyles.xml:389`).
@@ -495,7 +498,7 @@ VERIFIED/INFERRED
 - Every string goes through `AA/Locales/` (BUI §7 row 15), and no text is baked into art.
 - No information by sound alone.
 - Buttons keep Blizzard's 22 px height. Icon buttons are at least 24×24, the close button's base size (`SUPT.xml:135`).
-- Every animation lasts at most 1.5 s; the toast hold is the one exception.
+- Every animation lasts at most 1.5 s; the toast hold is the one exception. Ambient scene states, such as tides (`depths-and-shores.md` §3.2, K89) and day and night, are not UI animations, so the 1.5 s rule does not cover them.
 - Toasts and banners can be switched off.
 - Windows built from templates bring Forever's gamepad focus with them (BUI:101, INFERRED).
 
@@ -536,21 +539,21 @@ Three slices, in this order:
 - **Behaviour:** M4-M7.
 - **Polish:** M8-M11.
 
-Each slice is test-first where the stubs can see it. Each is stub-verified until §9's probes pass, per the evidence tiers in `AGENTS.md`. Priority: P1 = before R1 ships, P2 = with the Keeper's Path UI, P3 = polish (BUI:270). Tags: the line references to today's code are VERIFIED; every step, including the four `Renderer3D.lua` items, is an INFERRED plan.
+Each slice is test-first where the stubs can see it. Each is stub-verified until §9's probes pass, per the evidence tiers in `AGENTS.md`. When: now = before R1 ships; with Keeper's Path = with the Keeper's Path UI; polish = last (BUI:270 calls these P1, P2 and P3). Tags: the line references to today's code are VERIFIED; every step, including the four `Renderer3D.lua` items, is an INFERRED plan.
 
-| Step | From (ours) | To | P |
+| Step | From (ours) | To | When |
 |---|---|---|---|
-| M1 | `UIPanelCloseButton` (`TankWindow.lua:176-177`), which fails in combat | the template's `CloseButton`, re-scripted to `TankWindow:Hide()` with 840. Test: a click hides the frame and never calls `HideUIPanel` | P1 (bug) |
-| M2 | `BackdropTemplate` with the dialog-box edge (`:22,128,143`); the flat title strip (`:155-158`); a left-aligned title (`:160-162`) | `ButtonFrameTemplate`; the strip deleted; `SetTitle(L.TITLE)`; `SetPortraitToAsset(136245)`. The stubs gain these templates and methods from ForeverAPI | P1 |
-| M3 | water and layer on the frame (`:147-153,180-184`) | both anchored to `f.Inset`; `ShadowOverlayTemplate` above the layer; the gradient demoted to a tint (§4.5). Test: the layer's rect equals the Inset's | P1 |
-| M4 | whole-frame drag (`:139-142`) | `PanelDragBarTemplate` on the title band; `saveLayout` (`:36-43`) on drag stop | P2 |
-| M5 | the mode button in the title strip (`:164-170`), `MODE_LABEL` (`:18`), the label line (`:119`) | deleted. Render mode becomes a Settings dropdown (row 27); `/aquarium render` stays (`AA/Main.lua:164-179`) | P2 |
-| M6 | `countText` (`:172-174,242`) | the count well in the button bar, localized | P2 |
-| M7 | no sounds on show or hide (`:195-197`) | 839 / 840 behind the mute; the model release on hide stays | P2 |
-| M8 | hand-made grip (`:186-193`) | `PanelResizeButtonTemplate` with `:Init(f, MIN_W, MIN_H, MAX_W, MAX_H)` (`:21`) | P3 |
+| M1 | `UIPanelCloseButton` (`TankWindow.lua:176-177`), which fails in combat | the template's `CloseButton`, re-scripted to `TankWindow:Hide()` with 840. Test: a click hides the frame and never calls `HideUIPanel` | now (bug) |
+| M2 | `BackdropTemplate` with the dialog-box edge (`:22,128,143`); the flat title strip (`:155-158`); a left-aligned title (`:160-162`) | `ButtonFrameTemplate`; the strip deleted; `SetTitle(L.TITLE)`; `SetPortraitToAsset(136245)`. The stubs gain these templates and methods from ForeverAPI | now |
+| M3 | water and layer on the frame (`:147-153,180-184`) | both anchored to `f.Inset`; `ShadowOverlayTemplate` above the layer; the gradient demoted to a tint (§4.5). Test: the layer's rect equals the Inset's | now |
+| M4 | whole-frame drag (`:139-142`) | `PanelDragBarTemplate` on the title band; `saveLayout` (`:36-43`) on drag stop | with Keeper's Path |
+| M5 | the mode button in the title strip (`:164-170`), `MODE_LABEL` (`:18`), the label line (`:119`) | deleted. Render mode becomes a Settings dropdown (row 27); `/aquarium render` stays (`AA/Main.lua:164-179`) | with Keeper's Path |
+| M6 | `countText` (`:172-174,242`) | the count well in the button bar, localized | with Keeper's Path |
+| M7 | no sounds on show or hide (`:195-197`) | 839 / 840 behind the mute; the model release on hide stays | with Keeper's Path |
+| M8 | hand-made grip (`:186-193`) | `PanelResizeButtonTemplate` with `:Init(f, MIN_W, MIN_H, MAX_W, MAX_H)` (`:21`) | polish |
 | M9 | — | chamber tabs, the subheader, the button-bar actions and compact mode, each landing with its GDD rung | R1/R2 |
-| M10 | raw icon sprites (`:202-231`) | masked with `UI-Frame-IconMask`, plus the `WhiteIconFrame` quality ring (gdd.md:680); mirroring by tex coords stays | P3 |
-| M11 | English literals (`:18,162,242`) | `AA/Locales/` | P3 |
+| M10 | raw icon sprites (`:202-231`) | masked with `UI-Frame-IconMask`, plus the `WhiteIconFrame` quality ring (gdd.md:680); mirroring by tex coords stays | polish |
+| M11 | English literals (`:18,162,242`) | `AA/Locales/` | polish |
 
 **`Renderer3D.lua`**
 1. **No code change for the frame.** The scene fills its parent (`Renderer3D.lua:211-212`). After M3 that parent sits inside the Inset, so the scene moves with it.
@@ -564,24 +567,24 @@ Each slice is test-first where the stubs can see it. Each is stub-verified until
 
 ## 9. Client probes
 
-These confirm the unverified rows. Run them in a `/aquarium uiprobe`-style capture, out of combat unless a probe says otherwise, and save the results to SavedVariables.
+These confirm the unverified rows. Run them in a `/aquarium uiprobe`-style capture, out of combat unless a probe says otherwise, and save the results to SavedVariables. Claude may view only the bench's two screenshots (`brief.md#decided-bench-screenshots-2026-12-01`), so where a probe needs eyes, the owner views it and reports.
 
 1. **Templates.** Run `C_XMLUtil.GetTemplateInfo` over every template in §2. Must-pass:
    - `PortraitFrameTemplate`, `ButtonFrameTemplate`, `DefaultPanelFlatTemplate`;
    - `ColoredProgressBarTemplate`, `LargeItemButtonTemplate`, `TalentFrameStarGridTemplate`, `PagingControlsHorizontalTemplate`;
    - `PanelDragBarTemplate`, `PanelResizeButtonTemplate`, `MaximizeMinimizeButtonFrameTemplate`;
    - `MiniMapButtonTemplate`, `ModelSceneMixinTemplate`, `GameTooltipTemplate`.
-2. **Atlases.** Run `C_Texture.GetAtlasInfo` over `~/.cache/azeroth-aquarium-scratch/ui-style/atlas_check_ui_style.tsv`. Screenshot the Forever-only art once: `UI-Pet*`, `ui-stables-*`, `Legacy-*`, `Talents-*-c60`, `common-stat-bar-*`.
-3. **Files.** Run `C_Texture.GetFilenameFromFileDataID` on 136245, 133888, 132932, 133741, 136467, 136430, 136477, 136795, 136423, 374223-374226, 423809-423813, 651080, 130924 and 131010. Run the backdrops through WA §11 (P7).
+2. **Atlases.** Run `C_Texture.GetAtlasInfo` over `~/.cache/azeroth-aquarium-scratch/ui-style/atlas_check_ui_style.tsv`. For the Forever-only art (`UI-Pet*`, `ui-stables-*`, `Legacy-*`, `Talents-*-c60`, `common-stat-bar-*`), the owner views it once and reports.
+3. **Files.** Run `C_Texture.GetFilenameFromFileDataID` on 136245, 133888, 132932, 133741, 136467, 136430, 136477, 136795, 136423, 374223-374226, 423809-423813, 651080, 130924, 131010, 132877 and 134249. Run the backdrops through WA §11 (GDD probe P7).
 4. **Sounds.** `PlaySound(kit, "SFX")` must return `willPlay` for 120, 836, 839, 840, 841, 850, 851, 852, 856, 857, 878, 888, 1115, 31578, 43938, 51402, 63971, 207762, 207763 and 207765.
 5. **Combat.** In combat, click the re-scripted close button, press Escape, and switch a tab. Each must work and raise no `ADDON_ACTION_BLOCKED`.
 6. **Tooltip bar.** `GameTooltip_ShowProgressBar` on our own `GameTooltipTemplate` instance must render, and must leave no taint report after a later world-quest tooltip.
 7. **Blizzard helpers.** `StaticPopup_Show` and `HelpTip:Show` (without `cvarBitfield`), from addon code, in and out of combat: no taint, and Blizzard's own popups still work afterwards.
 8. **Settings.** The vertical-layout category shows; `Settings.OpenToCategory` from a click works in and out of combat (BUI §10, probe 4).
 9. **Minimap and compartment.** The `MiniMapButtonTemplate` press nudge works; the compartment entry shows our `IconTexture`.
-10. **Scene layering.** The ShadowOverlay and the Inset border draw above the ModelScene and the PlayerModels (screenshot).
-11. **Scale and colour-blind mode.** At UI scale 0.64 and 1.15, hairlines stay visible and text stays legible. With `colorblindMode` on, the §6 glyphs appear (screenshots).
-12. **Bronze.** One screenshot each of `PortraitFrameTemplate`, `ColoredProgressBarTemplate` and a test catch toast, to confirm Forever's bronze look (BUI §10, probe 6).
+10. **Scene layering.** The ShadowOverlay and the Inset border draw above the ModelScene and the PlayerModels: the owner views it and reports.
+11. **Scale and colour-blind mode.** At UI scale 0.64 and 1.15, hairlines stay visible and text stays legible. With `colorblindMode` on, the §6 glyphs appear. The owner views it and reports.
+12. **Bronze.** `PortraitFrameTemplate`, `ColoredProgressBarTemplate` and a test catch toast show Forever's bronze look: the owner views it and reports (BUI §10, probe 6).
 
 ## Sources
 
@@ -591,6 +594,6 @@ These confirm the unverified rows. Run them in a `/aquarium uiprobe`-style captu
 - [S4] Our code: `AA/UI/TankWindow.lua`, `AA/UI/Renderer3D.lua`, `AA/Main.lua`, `AA/AzerothAquarium.toc`.
 - [S5] Project documents:
   - `docs/research/blizzlike-ui.md` and `docs/research/wow-assets.md`;
-  - `docs/research/curator-addon.md` and `docs/research/fishing-log-addon.md`;
-  - `docs/design/brief.md`, `docs/design/owner-forks.md` and `docs/design/gdd.md`;
+  - `docs/research/curator-addon.md`, `docs/research/fishing-log-addon.md` and `docs/research/in-game-second-screen.md`;
+  - `docs/design/brief.md`, `docs/design/owner-forks.md` and `docs/design/gdd.md`, plus the docs rows 35-37 and the round-3 lines follow: `keepers-path.md`, `feats.md`, `idle-progression.md`, `desktop-companion.md`, `depths-and-shores.md` and `consolidation.md`;
   - `AGENTS.md`, for the Blizzlike, IP and evidence-tier rules.

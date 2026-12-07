@@ -1,6 +1,6 @@
 # Desktop companion: second-screen tank and screensaver
 
-Date: 2026-12-01 · Status: design draft for owner review
+Date: 2026-12-01, amended 2026-12-07 · Status: design draft under `owner-forks.md#decided-companion-order-2026-12-07`
 
 The owner, verbatim: "will we be able to design a virtual tank mod so that 1) the tank can run on a second screen while
 playing wow and 2) as a screensaver .exe or actual screensaver like there was for insaniquarium?" Then: "for option 1) it
@@ -8,7 +8,8 @@ would be a second screen actually affiliated with the game too. Please look into
 
 **Short answer: yes to both, by two different routes.** Option 1, live, is the tank *inside* WoW on the second monitor.
 Option 2 is a small Windows companion that is also a real `.scr` screensaver. Every mechanism, number and order below is
-**DEFAULT (unconfirmed)**. This file adds no decision anchors (`docs/design/README.md:7-9`).
+**DEFAULT (unconfirmed)** unless it cites an owner decision, as the build order does (§5, Order). This file adds no
+decision anchors (`docs/design/README.md:7-9`).
 
 ## How to read this
 
@@ -29,7 +30,7 @@ Option 2 is a small Windows companion that is also a real `.scr` screensaver. Ev
 | GDD | `docs/design/gdd.md` (line numbers at commit f53d9cc) |
 | IJ, NW, TS | `docs/design/idle/judge.md`, `docs/design/idle/night-watch.md`, `docs/design/idle/tank-sitting.md` |
 | IDLE | `docs/design/idle-progression.md` (DEFAULT; line numbers at commit f53d9cc) |
-| TW | `AzerothAquarium/UI/TankWindow.lua` |
+| TW | `AzerothAquarium/UI/TankWindow.lua` (line numbers at commit f53d9cc) |
 | OH/ | `/mnt/c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/Offhand/` (All Rights Reserved: ideas only, SS:33) |
 | PROBE | `/home/corey/.cache/azeroth-aquarium-scratch/screensaver-tech/probe-host-2.txt` |
 
@@ -86,10 +87,11 @@ Option 2 is a small Windows companion that is also a real `.scr` screensaver. Ev
   - **Not live.** The client writes the addon's SavedVariables only at logout, `/reload`, quit or disconnect, never on a
     timer. A fish you catch now reaches the companion after the next save (CDC:7-8,304-313). **V/L/I**
   - **Windows only:** WebView2 and the `.scr` contract (ST:7,195). **V/I**
-  - **Our own art by default**, WoW-like in palette and style. Real WoW models need it to read your install, and only
-    you can choose that (CA:7-8,21; Fork 3). **V/I**
+  - **Our own art by default**, WoW-like in palette and style. Real WoW models need it to read your install, which
+    stays off until you opt in (CA:7-8,21; `owner-forks.md#decided-companion-order-2026-12-07`). **V/I**
   - Unsigned builds show "Windows protected your PC" (ST:17,204). **V**
-  - It changes nothing in your game until R10's time-only watch log, a default you can veto (Fork 4). **I**
+  - It changes nothing in your game until the time-only watch log, which comes with R10
+    (`owner-forks.md#decided-companion-order-2026-12-07`; Fork 4). **V/I**
 
 ## 2. Architecture
 
@@ -120,8 +122,9 @@ Option 2 is a small Windows companion that is also a real `.scr` screensaver. Ev
   the tank to UIParent only (SS:102). Keep Offhand's "Remember a Window" rules: one UIParent anchor, strata LOW to
   FULLSCREEN_DIALOG, and at most 256 frames (SS:148-154). **V/I**
 - **TankWindow changes** (SS:156-160; TW re-read). **V/I**
-  - A pinned mode that still closes on Escape through `UISpecialFrames`, as today (ui-style.md:107; TW:145; GDD:697).
-    Staying open on Escape is an exception, built only if you approve it (proposed ui-style row, round 3, Q7).
+  - A pinned mode that stays open on Escape and closes from its own button: the exception to the Escape rule that you
+    approved (ui-style.md §2, row 37; `owner-forks.md#decided-ui-style-amendments-2026-12-07`). Unpinned, the window
+    still closes on Escape through `UISpecialFrames`, as today (ui-style.md §1, Rule 6; TW:145; GDD:697).
   - A size cap above 1600×1000 (TW:21,138; K403).
   - A second layout keyed to the canvas and anchored to the tank side's edge. Today's layout is an offset from
     UIParent's centre (TW:36-43,132), which is the seam when spanned.
@@ -240,8 +243,8 @@ Option 2 is a small Windows companion that is also a real `.scr` screensaver. Ev
     unpublished (CA:8,52,59).
 - **Recommended path** (CA:220-228). **I**
   - Every release ships complete with Art-1. Art-2 stays out of v1.
-  - Art-3 runs only as a local module outside the public repo and releases, on your own PC, and only if you accept the
-    risk (Fork 3).
+  - Art-3 runs only as a local module outside the public repo and releases, on your own PC, and stays off until you opt
+    in and accept the risk (`owner-forks.md#decided-companion-order-2026-12-07`).
   - It reads only an allow-list of fileIDs that our data carries, so it needs no listfile, DB2 parser or CDN. It caches
     per client build and falls back per file to our art when a file is absent or encrypted (CA:88-90,126-128).
   - It starts in 2D: Forever's 2992×1684 loading screens as backdrops, and icons on labels only, because "icons do not
@@ -270,8 +273,9 @@ Uncited phase items are my design, **I**.
   viewport addon (SS:142-146,156-160).
 - The combat rules, plus a re-bench at second-monitor size (SS:184). 3D arrives with R4 (GDD:903-908).
 - *Exit (client-verified):* while spanned, a fish you catch appears in the pinned tank with no reload. Clicks and drags
-  work mid-combat with no `ADDON_ACTION_BLOCKED`. Escape closes the tank, or leaves it open if you have approved the
-  exception (ui-style.md:107; round 3, Q7). The capture records the K34 mode. WorldFrame is restored after logout.
+  work mid-combat with no `ADDON_ACTION_BLOCKED`. Escape leaves the pinned tank open, and its own button closes it
+  (`owner-forks.md#decided-ui-style-amendments-2026-12-07`). The capture records the K34 mode. WorldFrame is restored
+  after logout.
 
 **The viewer.**
 - The addon side comes first: the export line, the TOC change (`AzerothAquariumExport` declared last) and the export
@@ -295,13 +299,13 @@ Uncited phase items are my design, **I**.
 
 **Desktop 3D.**
 - Either Art-3's local module (backdrops and icons first, then M2 fish through wow.export's MIT loader, or baked glTF
-  in three.js), or, if Fork 3 says no, original 3D: restyled CC0 rigged fish, one mesh per body (CA:204,216,226).
+  in three.js), if you opt in (Fork 3), or original 3D: restyled CC0 rigged fish, one mesh per body (CA:204,216,226).
 - *Exit (client-verified by the owner's report):*
   - A full chamber swims in 3D at the fps cap, with CPU and GPU measured beside a running client.
   - Under Art-3, a missing or encrypted file falls back to our art, file by file (CA:225).
   - Neither the release zip nor the repo contains a Blizzard file.
 
-**The watch log (P37; a default you can veto: round 3, Q4).**
+**The watch log (P37; with R10: `owner-forks.md#decided-companion-order-2026-12-07`).**
 - It ships with the idle design's screensaver door, with R10, never before that design's in-game Watch view
   (IDLE:56,392; R10: consolidation.md §4.4).
 - It counts minutes only while the tank shows full-screen and `Wow.exe` is absent from the process list, and it records
@@ -325,19 +329,23 @@ Uncited phase items are my design, **I**.
   - A `/reload` adds nothing, a re-copied watch log claims nothing twice, and a row outside (last logout, login] is
     dropped.
 
-**Order (DEFAULT).** The span probe on your next free evening; the second screen right after R1, if the probe passes.
-The viewer, the screensaver and desktop 3D after v1.0 (round 3, Q4; interim option B). The watch log with R10, with the
-idle design's in-game door. **I**
+**Order (`owner-forks.md#decided-companion-order-2026-12-07`).** The span probe on your next free evening; the second
+screen right after R1, if the probe passes. The viewer, the screensaver and desktop 3D after v1.0. The watch log with
+R10, with the idle design's in-game door. Q4's three attached defaults stand as stated (forks 3-5, below). **V/I**
+- *Input for the Windows phase:* the study of Curator's app (`docs/research/curator-standalone-client.md`). The app is a
+  sync and install tool, not a viewer, and its licences allow ideas only. Its §8.1 options include a status panel, a
+  polling reader, the watch log as a stub inside our own addon, a local backup, and the Microsoft Store as a signed
+  channel. **V/I**
 
 ## 6. How this fits your decisions
 
 | Decision | What it means here |
 |---|---|
 | `owner-forks.md#decided-screensaver-idle-2026-12-01`, which amends `owner-forks.md#decided-away-2026-12-01` | The screensaver may feed bounded progress, under rules owned by the idle design. That design is DEFAULT: it pays 0 Glimmer, its watch log carries time only, and nothing is screensaver-only (IDLE:41,52,215; IJ:92-94). The companion carries the channel (the watch log), never the rules. **V** |
-| The same decision | A second-screen tank while you play counts as played time, not a sitting (IDLE:151,360; IJ:60; TS:79). The second screen adds no idle reward. **V** |
+| The same decision | A second-screen tank while you play counts as played time, not a sitting (IDLE:151,360; IJ:60; TS:79). The second screen adds no idle reward. When you go AFK it pauses, or, if you chose Keep watch, it becomes the Watch view like any tank window: the view fills the whole WoW window, over both monitors, and Escape closes it (ui-style.md §2, row 36). When the watch ends, the tank goes back to its pinned place, where Escape leaves it open again (row 37; `owner-forks.md#decided-afk-choice-2026-12-07`; idle-progression.md §2.1, K301). **V/I** |
 | The rest of `owner-forks.md#decided-away-2026-12-01` | Nothing starves or decays while you are logged out. The companion may estimate the rested pool but never credit it, and never shows production the addon has not saved (CDC:269,308; GDD:619). **V/I** |
 | `owner-forks.md#decided-fish-look-2026-12-01`, `owner-forks.md#decided-look-fallback-2026-12-01` | In game: models plus icons, with the decided ladder under K34. In the companion icons do not swim, so it uses one original sprite or mesh per body (CA:17,216). **V/I** |
-| `brief.md#decided-blizzlike-ui-2026-12-01` | The pinned tank uses Blizzard's templates (SS:192). The pixel strip would break this rule (CDC:144). The companion's own art follows ui-style.md's own-art rule: Blizzard's palette where the client has nothing (ui-style.md:91-93). **V/I** |
+| `brief.md#decided-blizzlike-ui-2026-12-01`, `owner-forks.md#decided-ui-style-amendments-2026-12-07` | The pinned tank uses Blizzard's templates (SS:192), and ui-style.md §2, row 37 keeps it open on Escape (§2.1). The pixel strip would break this rule (CDC:144). The companion's own art follows ui-style.md's own-art rule: Blizzard's palette where the client has nothing (ui-style.md §1, Rule 3). **V/I** |
 | `brief.md#decided-lean-progression-2026-12-01` | No desktop notifications, tray balloons, reminders or sync nags. Sync is a click, never a timer pop-up (CDC:263; TS:298; IDLE:264). **V/I** |
 | `brief.md#decided-public-repo-2026-12-01`, `brief.md#decided-release-pipeline-2026-12-01` | The companion's source is MIT and lives in the public repo. Its zip ships on GitHub Releases only. The Art-3 module never enters the repo. **I** |
 | `owner-forks.md#decided-tank-scope-2026-12-01` | One account-wide tank: the companion reads the account file, and asks which account if there are several (CDC:270). **V/I** |
@@ -359,10 +367,10 @@ idle design's in-game door. **I**
 
 | Risk | Detail | Mitigation |
 |---|---|---|
-| **ToS: reading files** | The EULA bars software that "reads ... information generated or stored by the Platform" (CDC:170). **V** | Read only our own export line, the pattern long tolerated for WeakAuras Companion, Raider.IO, TSM and Curator's app. Stay free and open source (CDC:19,180-184,189). **I** |
+| **ToS: reading files** | The EULA bars software that "reads ... information generated or stored by the Platform" (CDC:170). **V** | Read only our own export line, the pattern long tolerated for WeakAuras Companion, Raider.IO and TSM. Curator's app has used it only since October 2026 (curator-standalone-client.md §5, §6). Stay free and open source (CDC:19,180-184,189). **V/I** |
 | ToS: memory, input, automation | The EULA's "Cheating" and "Consent to Monitor" clauses (CDC:171-172). **V** | Never read memory or send keys, `/reload` included. Detect WoW by image name in the process list only (CDC:114,296-302; ST:97). **I** |
 | ToS: pixel strip, Art-3 | The strip is the bots' technique (CDC:138,145). **L** Read literally, the EULA bars Art-3 (CA:8,59). **V** quotes / **I** reading | The strip is not built (§3.1, route E). Art-3 is opt-in, on your PC only (Fork 3). **I** |
-| **ToS: the watch log** | The companion writes a data file the client loads (`AzerothAquarium_Watch`); the EULA bars software that "changes and/or facilitates … functionality" (CDC:171) **V** | The WeakAuras Companion pattern (CDC:152-154,281); time rows only; a default you can veto (round 3, Q4) **V/I** |
+| **ToS: the watch log** | The companion writes a data file the client loads (`AzerothAquarium_Watch`); the EULA bars software that "changes and/or facilitates … functionality" (CDC:171) **V** | The WeakAuras Companion pattern (CDC:152-154,281); time rows only; you accepted it, with R10 (`owner-forks.md#decided-companion-order-2026-12-07`) **V/I** |
 | **IP** | `AGENTS.md:39-41`. **V** | No Blizzard files, original art, the disclaimer, and no GPL or unlicensed code (CA:220,228-229). **I** |
 | **Platform** | The companion is Windows-only (ST:7,195). **V** A macOS screensaver was not researched. | The in-game second screen and the Watch view work wherever the addon runs, and nothing is screensaver-only (NW:31; IDLE:47,215). The page also runs in a browser (ST:233). **I** |
 | Your save data | A reader that holds the file open could make WoW's save fail (CDC:225). **I** | Read and close with share-delete, which is Node's default (CDC:221-222,232). **V** |
@@ -376,10 +384,11 @@ idle design's in-game door. **I**
    `/etrace` opens a window (consolidation.md §7.2).
 2. **The pinned tank in combat and instances:** A: the tank stays drawn and steps down Focus 3D, then icons; clicks wait
    for the sim (consolidation.md §7.2).
-3. **Art from your WoW install (Art-3, §4):** attached to round 3's Q4: Art-3 stays off unless you accept the risk on
-   your PC, and never enters public builds.
-4. **The screensaver and progression:** A, the screensaver is view-only first, then the time-only watch log comes with
-   R10, a default you can veto (round 3, Q4; consolidation.md §7.2, V49); C is removed
+3. **Art from your WoW install (Art-3, §4):** Art-3 stays off until you opt in and accept the risk on your PC, and it
+   never enters public builds or the repo (kept with Q4's answer: `owner-forks.md#decided-companion-order-2026-12-07`).
+4. **The screensaver and progression:** A, the screensaver is view-only first (a default: consolidation.md §7.2, V49),
+   then the time-only watch log comes with R10 (`owner-forks.md#decided-companion-order-2026-12-07`); C is removed
    (`owner-forks.md#decided-screensaver-idle-2026-12-01`); what the watch pays is idle fork 1 (IDLE:403).
-5. **Signing:** attached to round 3's Q4: unsigned prereleases, then SignPath Foundation.
-6. **When the companion is built:** round 3's Q4 (interim B: after v1.0).
+5. **Signing:** prereleases ship unsigned, and we apply to SignPath Foundation (kept with Q4's answer:
+   `owner-forks.md#decided-companion-order-2026-12-07`).
+6. **When the companion is built:** B, decided (`owner-forks.md#decided-companion-order-2026-12-07`; §5, Order).

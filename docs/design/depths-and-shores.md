@@ -1,6 +1,6 @@
 # Depths and Shores: dungeons, raids, bosses and tank expansions
 
-Date: 2026-12-01 · Status: draft addendum to gdd.md for owner review
+Date: 2026-12-01; round 3 applied 2026-12-07 · Status: draft addendum to gdd.md for owner review
 
 ## How to read
 
@@ -41,7 +41,7 @@ Aliases are local to this doc.
 - **Lean.** No currency, meter, window, timer, daily or cooldown. New here: likenesses, Reliquaries and the Shore. The rest are data rows on surfaces the GDD has (the visitor table, the Codex, Feats, the Trophy Wall).
 - **The Shore** opens with the Keeper's level-35 deed (KP:209), after v1.0 (R11-R12). The tide comes in while you fish, a Lunker sends a king tide up the beach, your catches call crabs, turtles and crocolisks to the places you build, fish with lungs walk the flats, and amphibious bosses come ashore (§3).
 - **After the Shore**, expansions follow one template (§4).
-- **Forks** are resolved in consolidation.md §7; round 3's Q3 asks when the Depths ship.
+- **Forks** were resolved as defaults in consolidation.md §7; the owner's round 3 put the Depths right after v1.0, as R9 (`owner-forks.md#decided-depths-after-v1-2026-12-07`).
 
 ## 1. Vision: the water remembers its masters
 
@@ -66,11 +66,11 @@ Aliases are local to this doc.
 
 | Decision (anchor) | How this addendum keeps it |
 |---|---|
-| `brief.md#decided-brief-2026-12-01`, `brief.md#decided-gdd-plan-2026-12-01` | Fishing-centred; mechanics only from the Virtual Tank; WoW assets by ID; the Living Tank spine is untouched; v1.0 keeps the GDD's plain K65 sets (round 3, Q3; interim B) |
+| `brief.md#decided-brief-2026-12-01`, `brief.md#decided-gdd-plan-2026-12-01`, `owner-forks.md#decided-depths-after-v1-2026-12-07` | Fishing-centred; mechanics only from the Virtual Tank; WoW assets by ID; the Living Tank spine is untouched; v1.0 stays R1-R7 with the GDD's plain K65 sets, and the Depths come right after, as R9 |
 | `owner-forks.md#decided-tank-scope-2026-12-01` | A kill, sighting or loot receipt on any character counts once, for the one account-wide tank; Legacy criteria are account-flagged (SIG:16) [V data] |
 | `owner-forks.md#decided-fish-care-2026-12-01` | Likenesses (placed or visiting) and settlers never harm, take or remove anything; nothing owned leaves |
 | `owner-forks.md#decided-fish-look-2026-12-01`, `owner-forks.md#decided-look-fallback-2026-12-01` | Every boss is one actor in K34's one budget; under Focus 3D, showcase fish stay 3D and bosses become round portraits; the icon tank shows portraits |
-| `owner-forks.md#decided-away-2026-12-01`, amended by `owner-forks.md#decided-screensaver-idle-2026-12-01` | Nothing else runs offline; only the bounded watch counts (idle-progression.md). Boss content adds no idle income. The in-game Watch view shows placed likenesses; the companion shows them only if its export carries them and our own art exists, which is not in its first version |
+| `owner-forks.md#decided-away-2026-12-01`, amended by `owner-forks.md#decided-screensaver-idle-2026-12-01`; `owner-forks.md#decided-afk-choice-2026-12-07` | Nothing else runs offline or while AFK; only the bounded watch counts (idle-progression.md §2.1). Boss content adds no idle income. The in-game Watch view shows placed likenesses; the companion shows them only if its export carries them and our own art exists, which is not in its first version |
 | `owner-forks.md#decided-social-2026-12-01`, `owner-forks.md#decided-social-fallback-2026-12-01` | The social side rides on HELLO, VISIT and FEED (§2.8), with the decided watch-only and token fallbacks |
 | `owner-forks.md#decided-catch-types-2026-12-01` | Fished trophies count on the Trophy Wall; loot and kill recognitions are Feats of Strength |
 | `owner-forks.md#decided-beyond-fishing-2026-12-01` | Every dungeon clear unlocks rare decor, a visitor and a theme (K65 kept for all 28 dungeon maps); never required |
@@ -80,7 +80,7 @@ Aliases are local to this doc.
 | `owner-forks.md#decided-session-length-2026-12-01` | The Shore's paid tiers are priced by `tools/pacing.lua` to fit 2 h a day (GDD:362) |
 | `owner-forks.md#decided-keep-rule-2026-12-01` | Unchanged: Tidal and mark carriers are kept by the Keep rule's "Ask me" or found by Study |
 | `brief.md#decided-level-progression-2026-12-01` | Kill XP, retro credit and the Shore's deed follow KP (K104, K105, K108) |
-| `brief.md#decided-blizzlike-ui-2026-12-01` | Toasts one at a time, no camera move, no music sting, no `PlaySoundFile` (UIS:442-449) |
+| `brief.md#decided-blizzlike-ui-2026-12-01`, `owner-forks.md#decided-ui-style-amendments-2026-12-07` | Toasts one at a time, no camera move, no music sting, no `PlaySoundFile` (UIS:442-449); the Shore's tides are ambient scene states, outside the 1.5 s rule (§3.2) |
 | `brief.md#decided-lean-progression-2026-12-01`, `brief.md#decided-lean-ups-2026-12-01` | One Codex world, data rows, no new currency; the Depths' feats join the one Feats list; floors and pity live in tooltips |
 
 ## 2. The systems
@@ -97,7 +97,7 @@ Aliases are local to this doc.
 | A loot receipt | `CHAT_MSG_LOOT`: no lockdown flag, plain 2,746 of 2,746; that it reads plainly inside an instance is unrecorded | SIG:79,162 [V flag; I inside] (JV:47) | P26 |
 | A catch in instance water | `LOOT_READY` + `IsFishingLoot()` + its receipt, tagged with instanceID; never captured at a fishing window | SIG:161-166 [V API; I inside] | P26, fork 2 |
 | An open-world rare | `UnitCreatureID("target")` is a number in the open world, nil inside instances | SIG:71 [V] | P28 (which event) |
-| Quests, reputation | `QUEST_TURNED_IN` plain 53/53; `C_Reputation.GetFactionDataByID` plain | SIG:172,176 [V] | — |
+| Quests, reputation | `QUEST_TURNED_IN` plain 53/53; `C_Reputation.GetFactionDataByID` plain | SIG:172,176 [V] | P13 at 71139 for reputation: built to pass, with the labelled wait only if it truly fails (`owner-forks.md#decided-round2-confirmed-2026-12-07`) |
 | Titles | `IsTitleKnown(37)` only, for feats FS1's credit; the pet journal is not read | C:64 [V code] | P29 |
 
 - **Never used:** enemy names or GUIDs inside instances, `PARTY_KILL` and `UNIT_DIED` GUIDs, boss yells, the combat log (SIG:11,222). This **replaces GDD §6.9's "loot-a-boss fallback"** (GDD:559), which cannot credit anything in Forever dungeons (SIG:156) [V data, I verdict].
@@ -124,7 +124,7 @@ Owned residents stay caught or bred fish (design rule 1, gdd.md §2). A boss joi
 - **Held until P32 settles them** (the owner compares 129945 and 143898 in `/aquarium models` and reports which the live boss uses): the Primeval Elemental (display 129945 per DBM against 143898 per Curator: BSA:137) and Min'loth's serpent form (display ID TBD from client probe P32: BSA:157,401). If the Primeval Elemental is 129945, the kelp tender keeps that display and the Elemental's likeness is cut or re-picked (consolidation.md D3).
 
 **Homecoming and awakening.**
-- **One arrival per run (K75).** The next time the tank window opens out of the instance and out of combat, the newest likeness arrives once: a water column (kit 270748: SVK:4469) rises in the chamber on view and the boss uncoils, while a row-18 toast names what the run recovered. The arrival's motion lasts at most 1.5 s (ui-style.md:498), and a click ends both. The run's other new likenesses join unplaced, are named in the toast, and visit later. Because it waits for an open window, the arrival never plays to an empty room, as visitor rolls can (JF:45).
+- **One arrival per run (K75).** The next time the tank window opens out of the instance and out of combat, the newest likeness arrives once: a water column (kit 270748: SVK:4469) rises in the chamber on view and the boss uncoils, while a row-18 toast names what the run recovered. The arrival's motion lasts at most 1.5 s (ui-style.md:498), and a click ends both. The run's other new likenesses join unplaced, are named in the toast, and visit later. It never plays in the Watch view, which going AFK can open (idle-progression.md §2.1). Because it waits for an open window, the arrival never plays to an empty room, as visitor rolls can (JF:45).
 - **Dormant until your rod finds its water (K76).** The likeness arrives desaturated and still, and its card says "dormant". The account's first confirmed catch on its home page (§2.2), or in its depth water, wakes it: colour, motion and, for naga and sirens, the water-cyclone kit 2896 (SVK:5839; Curator plays it around aquatic rares in Forever: BSA:364) [V]. A likeness credited from before install wakes at once if the Codex already holds a catch there (C:229-231).
 - **Channel note.** On a fish, desaturation means mood only (GDD:676). A likeness is not a fish and its card names its state, so a grey fish still means one thing [I].
 
@@ -318,7 +318,7 @@ About 3 KB at the cap [I]. Depths pages live in `codex.pages`, keyed `"i" .. ins
 
 - **High tide while you fish.** When "while fishing" is true (a Fishing cast on `UNIT_SPELLCAST_SENT`, or a catch in the last 5 played minutes: K46, GDD:185), the tide flows in over 60 s; it ebbs over 60 s after that lapses (K89). At high tide the pools join the sea, Tidal fish swim out and settlers wade.
 - **Low tide when you stop.** The flats lie bare; crocolisks and makrura bask with Sleep 100 (BSA:220-221), and Gill naps with Sleep 99-101 (BSA:225) [V present].
-- **King tide.** A Lunker (K41) or a Legend (K40) sends a surge up the whole beach for 60 s; settlers ride it, and one trip-summary line says why. It uses the wave kit 276992 and splash 248020 (SVK:4797,3229). It is cosmetic: a celebration of a catch that pity already guarantees in time (K15). If the owner approves the scope line in round 3, Q7 (c), these 60 s flows are ambient scene states outside the 1.5 s rule (ui-style.md:498). Until then, every tide change, the king tide's rise and fall included, animates for at most 1.5 s and then holds as a state.
+- **King tide.** A Lunker (K41) or a Legend (K40) sends a surge up the whole beach for 60 s; settlers ride it, and one trip-summary line says why. It uses the wave kit 276992 and splash 248020 (SVK:4797,3229). It is cosmetic: a celebration of a catch that pity already guarantees in time (K15). These 60 s flows, the tide's and the king tide's, are ambient scene states, outside the 1.5 s rule for UI animations (ui-style.md §6, Other rules: `owner-forks.md#decided-ui-style-amendments-2026-12-07`).
 - **Night.** `C_DateAndTime.IsDayTime` (GDD:504) turns on the lighthouse beam 190615 (GODI:1224) and brings the sirens (§3.6).
 - **No tide is a penalty, and there is no clock to wait for** (`brief.md#decided-lean-progression-2026-12-01`).
 
@@ -479,7 +479,7 @@ All values are provisional and DEFAULT (unconfirmed). They join the K-table in `
 | K72 | Likeness | longest side = 2 × the chamber's largest resident, at most 0.6 of the scene width, from `GetActiveBoundingBox`; one on view per chamber; 1 actor (K34); 8 Comfort as a centrepiece (K36); a round portrait under Focus 3D and in the icon tank |
 | K73 | Visiting likenesses | visiting likenesses together take at most 1 visitor roll in 5, each replacing a roll; bosses split that share evenly, ×4 in the chamber showing their Reliquary, ×3 after their line's first matched pair, ½ for a sighted open-water rare; a visit lasts 10 played min; one per chamber at a time |
 | K74 | Boss acts | one per visit, in place of the K30 gift: Sweep · Feed (basic food) · Reveal (one hidden trait on one resident). Turtles act by animation only. |
-| K75 | Homecoming | one arrival per run: the run's newest likeness plays at the next tank open out of the instance and out of combat; arrival motion at most 1.5 s, plus a row-18 toast; a click ends both; the run's other new likenesses join unplaced |
+| K75 | Homecoming | one arrival per run: the run's newest likeness plays at the next tank open out of the instance and out of combat, never in the Watch view; arrival motion at most 1.5 s, plus a row-18 toast; a click ends both; the run's other new likenesses join unplaced |
 | K76 | Awakening | a new likeness is dormant until the account's next confirmed catch on its home page or in its depth water; one credited from before install wakes at once if the Codex holds a catch there |
 | K77 | Depths stars | ★★ 25 live catches in its water (home page or depth water) plus every depth species shown · ★★★ its Depth Legend in depth water or a Lunker on its home page, either road on every page; a Lunker-made ★★★ is no Legend. ★★ and ★★★ pay no K12 and count only toward the Depths feats |
 | K78 | Hall of Depths | Retired: the Hall of Depths folds into the page; fished plaques are ordinary Trophy Wall plaques (gdd.md K61). |
@@ -493,7 +493,7 @@ All values are provisional and DEFAULT (unconfirmed). They join the K-table in `
 | K86 | Regalia ladder | Retired: reveals follow gdd.md §6.1. |
 | K87 | Social payloads | Superseded by gdd.md K67 (payloads) and feats.md K209 (the crest). |
 | K88 | The Shore | opens with the level-35 deed (K108) holding 2 free tide-pool slots; tide pools 2 → 4 → 6, priced by `tools/pacing.lua`; Comfort: K36 applied to the Shore as one more chamber, 10 / 16 / 22 per level; a complete Shore set +5 % for tide-pool residents |
-| K89 | Tides | high tide flows in over 60 s once K46 is true and ebbs over 60 s after it lapses; a king tide lasts 60 s on a Lunker or Legend; cosmetic. The 60 s flows are ambient scene states if the owner approves round 3, Q7 (c); until then every tide change animates for at most 1.5 s, then holds (ui-style.md:498) |
+| K89 | Tides | high tide flows in over 60 s once K46 is true and ebbs over 60 s after it lapses; a king tide lasts 60 s on a Lunker or Legend; cosmetic. The 60 s flows are ambient scene states, outside the 1.5 s rule (ui-style.md §6, Other rules: `owner-forks.md#decided-ui-style-amendments-2026-12-07`) |
 | K90 | Settler call | 50 catches on a page call one pair of each family it lists, if that family's place stands; otherwise the pair visits once (K30). Settlers never eat, sulk, shed Glimmer or breed. Settlers are Shore-tagged rows of gdd.md K30. |
 | K91 | Tidal and Seafoam | Tidal wild copy frequency 0.005 on curated marsh and coast pages, 0 elsewhere; Seafoam as K80 on coast pages carrying no boss mark, mutating only in tide pools |
 | K92 | Murloc village | Retired: the village is one decor set (§3.7). |
@@ -503,7 +503,7 @@ All values are provisional and DEFAULT (unconfirmed). They join the K-table in `
 
 ### 7.1 What moves where
 
-The GDD's rule holds: every rung is client-loadable, stub-verified at merge and client-verified only at its exit, and each exit uses only what its rung builds (GDD:872). Below, only the additions are listed; the rest of each rung stands. Round 3's Q3 asks when the Depths ship. The interim is option B: v1.0 keeps the GDD's plain K65 relic sets, and every Depths rung below comes after v1.0, as R9 (the Depths) and R11-R12 (the Shore). Under option A the core would move into R7.
+The GDD's rule holds: every rung is client-loadable, stub-verified at merge and client-verified only at its exit, and each exit uses only what its rung builds (GDD:872). Below, only the additions are listed; the rest of each rung stands. The owner decided when the Depths ship (`owner-forks.md#decided-depths-after-v1-2026-12-07`): v1.0 stays R1-R7 and keeps the GDD's plain K65 relic sets, and all Depths work comes right after, as R9. The Shore follows, as R11-R12. Only the rank rings, which need no dungeon (§2.4), ride v1.0's rungs.
 
 **R2 Keeper's Path** (GDD:889). *In, added:* rank rings for the wild on Lunker cards in 2D (ATL:20331). No exit change; the rings ride UIS's atlas probe (UIS:574).
 
@@ -515,7 +515,7 @@ The GDD's rule holds: every rung is client-loadable, stub-verified at merge and 
 - *In:* the detection stack, Reliquaries, the Depths world with ★★ and ★★★, likenesses with homecoming and awakening, visiting likenesses with their acts, liveries, boss marks and mutation sites, depth water, Depths pages from instance catches and Depth Legends (fork 2 A), Gill, the Angler's Camp with its 10-kill floor (K82), relic backdrops, credit from before install's boss grants, the Depths feats, crest emblems, raid-boss Keeper XP (keepers-path.md §3.2; P30) and VISIT's likeness fields (P8, P20).
 - *Gate:* P23, P24, P25, P26, P27, P28, P30, P32; P5 for glints; P7 for vistas, emblems and portraits.
 - *Done when (client-verified):* one Blackfathom run captures `ENCOUNTER_END` with success for each page boss and records which ID set fired, and keying by whole set credits it either way. On leaving, one summary line appears and the Depths page shows those bosses defeated; at the next tank open Aku'mai's likeness arrives once, dormant, and the run's relic pieces sit in the decor inventory. The owner's next Ashenvale catch wakes it. `/reload` keeps it all, and the capture holds the `depths` table with its schema bump and migration. If P27 passed, a second character's first login credits its earlier clears once, in one login-ledger line. Gill casts on the owner's next cast; under fork 2 A, a catch inside Blackfathom lands on its Depths page tagged instanceID 48.
-- *Anchors:* `owner-forks.md#decided-beyond-fishing-2026-12-01`, `owner-forks.md#decided-tank-scope-2026-12-01`, `owner-forks.md#decided-ground-rules-2026-12-01`, `owner-forks.md#decided-look-fallback-2026-12-01`. DEFAULT: every Depths mechanic and K71-K87.
+- *Anchors:* `owner-forks.md#decided-depths-after-v1-2026-12-07` (the rung's place), `owner-forks.md#decided-beyond-fishing-2026-12-01`, `owner-forks.md#decided-tank-scope-2026-12-01`, `owner-forks.md#decided-ground-rules-2026-12-01`, `owner-forks.md#decided-look-fallback-2026-12-01`. DEFAULT: every Depths mechanic and K71-K87.
 
 **R11 The Shore I, "The Waterline"** (after R9).
 - *In:* the Shore tab and scene; tides and the king tide; tide pools with Darkclaw; the Tidal value and Seafoam; settlers (Shore visitor rows); the six Shore sets; the Focus 3D order; the K108 deed.
@@ -572,12 +572,12 @@ These numbers supersede the Shore pitch's own P23-P33 (X:477-487).
 
 ## Forks: where each went
 
-consolidation.md resolved these forks. Each outcome is DEFAULT (unconfirmed) and can be vetoed in its §7.2, except where an anchor is cited; fork 4 is round 3's Q3.
+consolidation.md resolved these forks. Each outcome is DEFAULT (unconfirmed) except where an anchor is cited. Round 3 listed them as defaults to veto (consolidation.md §7.2), and the owner vetoed none (owner-forks.md, round 3), so they stand as the working plan. Fork 4 went to him as Q3, and he decided it.
 
 1. **Bosses as tank members.** A, folded: one form in two states; relic visitors and sighted rares are visitor rows, except rares that lend a livery; guests cut (consolidation.md §7.2).
 2. **Catches made inside an instance.** A: that catches inside count is decided (`owner-forks.md#decided-tank-scope-2026-12-01`); the Depths pages and Depth Legends are defaults (§7.2).
 3. **Every clear's relic set, and its power.** A (§7.2); C is removed, because it narrowed `owner-forks.md#decided-beyond-fishing-2026-12-01`.
-4. **When the Depths ship.** Round 3's Q3 (interim B).
+4. **When the Depths ship.** B, decided: right after v1.0, as R9 (`owner-forks.md#decided-depths-after-v1-2026-12-07`).
 5. **Real drops as a cosmetic chase.** A (§7.2).
 6. **Boss marks and the Wake.** B: the Wake is cut (§7.2).
 7. **Shore settlers.** A, as visitor rows (§7.2).

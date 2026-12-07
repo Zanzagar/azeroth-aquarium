@@ -1,5 +1,7 @@
 Azeroth Aquarium pacing: tools/pacing.lua over AzerothAquarium/Data/Constants.lua (every value provisional).
 Model k: each rule on its K-row. 2 h a day (K35; owner-forks.md#decided-session-length-2026-12-01).
+Levels follow K27 as published and visitors pay section 6.4's hourly rates until K101 and K30's rates land.
+K69's sink check leaves out K106 and K107's purses and K108's deed slots; D55's release default and F-21 are not modelled yet.
 C is catches per fishing hour. Times are played time; one day is one session.
 
 Goal                                C = 40      C = 80     C = 120
@@ -10,52 +12,49 @@ Journeyman Keeper (level 10)         4.0 h       2.6 h       2.0 h
 Keeper 15 (Legend trails)           11.5 h       7.3 h       5.7 h
 Saltreach (second chamber)          21.5 h      16.4 h      13.9 h
 Expert Keeper (level 20)            23.9 h      16.0 h      11.9 h
-Artisan Keeper (level 30)           67.6 h      44.5 h      32.9 h
+Artisan Keeper (level 30)           67.8 h      44.6 h      32.9 h
 Tidal Court (fifth chamber)         83.3 h      71.4 h      62.7 h
 Every one-time sink                122.0 h     102.0 h      92.0 h
-Master Keeper (level 40)           140.8 h      91.0 h      68.2 h
-Level cap (50)                     250.0 h     162.0 h     119.9 h
+Master Keeper (level 40)           140.9 h      91.1 h      68.3 h
+Level cap (50)                     250.1 h     162.0 h     119.9 h
 Every one-time sink takes 61.0 / 51.0 / 46.0 days of 2 h, or 2.03 / 1.70 / 1.53 months of 30 days.
 
 Against the GDD: delta from its section 6.4 figure (gdd.md line); HIT or MISS against K69 where it sets a
 bound for the goal, else against the GDD's figure at its printed precision.
 Goal                         C    model     GDD (line)     delta             target                                     verdict
-First upgrade (Banded Cask)  40   19 min    20 min (338)   -1 min (-5.0%)    K69: at most 25 min                        HIT
-First upgrade (Banded Cask)  80   14 min    14 min (338)   +0 min (+0.0%)    GDD's figure: 14 min                       HIT
-First upgrade (Banded Cask)  120  11 min    11 min (338)   +0 min (+0.0%)    GDD's figure: 11 min                       HIT
-Keeper 5 (talents, orders)   40   32 min    34 min (339)   -2 min (-5.9%)    GDD's figure: 34 min                       MISS
-Keeper 5 (talents, orders)   80   19 min    21 min (339)   -2 min (-9.5%)    GDD's figure: 21 min                       MISS
-Keeper 5 (talents, orders)   120  13 min    15 min (339)   -2 min (-13.3%)   GDD's figure: 15 min                       MISS
-Turtle steward (companion)   40   59 min    51 min (340)   +8 min (+15.7%)   K69: at most 60 min                        HIT
-Turtle steward (companion)   80   42 min    38 min (340)   +4 min (+10.5%)   K69: at most 60 min                        HIT
-Turtle steward (companion)   120  32 min    31 min (340)   +1 min (+3.2%)    K69: at most 60 min                        HIT
-Journeyman Keeper (level 10) 40   4.0 h     4.2 h (341)    -0.20 h (-4.8%)   K69: at most 6 h (3 days)                  HIT
-Journeyman Keeper (level 10) 80   2.6 h     2.8 h (341)    -0.22 h (-7.7%)   K69: at most 6 h (3 days)                  HIT
-Journeyman Keeper (level 10) 120  2.0 h     2.1 h (341)    -0.10 h (-4.8%)   K69: at most 6 h (3 days)                  HIT
-Keeper 15 (Legend trails)    40   11.5 h    11.7 h (343)   -0.22 h (-1.9%)   GDD's figure: 11.7 h                       MISS
-Keeper 15 (Legend trails)    80   7.3 h     7.8 h (343)    -0.45 h (-5.8%)   GDD's figure: 7.8 h                        MISS
-Keeper 15 (Legend trails)    120  5.7 h     5.8 h (343)    -0.15 h (-2.6%)   GDD's figure: 5.8 h                        MISS
-Saltreach (second chamber)   40   21.5 h    21.7 h (346)   -0.22 h (-1.0%)   GDD's figure: 21.7 h                       MISS
-Saltreach (second chamber)   80   16.4 h    16.5 h (346)   -0.08 h (-0.5%)   GDD's figure: 16.5 h                       MISS
-Saltreach (second chamber)   120  13.9 h    13.9 h (346)   -0.03 h (-0.2%)   GDD's figure: 13.9 h                       HIT
-Expert Keeper (level 20)     40   23.9 h    24.2 h (347)   -0.25 h (-1.0%)   GDD's figure: 24.2 h                       MISS
-Expert Keeper (level 20)     80   16.0 h    15.9 h (347)   +0.10 h (+0.6%)   GDD's figure: 15.9 h                       MISS
-Expert Keeper (level 20)     120  11.9 h    11.9 h (347)   +0.05 h (+0.4%)   GDD's figure: 11.9 h                       HIT
-Artisan Keeper (level 30)    40   67.6 h    67.7 h (348)   -0.12 h (-0.2%)   GDD's figure: 67.7 h                       MISS
-Artisan Keeper (level 30)    80   44.5 h    44.6 h (348)   -0.05 h (-0.1%)   GDD's figure: 44.6 h                       MISS
-Artisan Keeper (level 30)    120  32.9 h    33.2 h (348)   -0.27 h (-0.8%)   GDD's figure: 33.2 h                       MISS
-Tidal Court (fifth chamber)  40   83.3 h    83.3 h (349)   -0.03 h (-0.0%)   GDD's figure: 83.3 h                       HIT
-Tidal Court (fifth chamber)  80   71.4 h    71.4 h (349)   +0.02 h (+0.0%)   GDD's figure: 71.4 h                       HIT
-Tidal Court (fifth chamber)  120  62.7 h    62.8 h (349)   -0.07 h (-0.1%)   GDD's figure: 62.8 h                       MISS
-Every one-time sink          40   122.0 h   122 h (350)    -0.05 h (-0.0%)   K69: 120-180 h (2-3 months)                HIT
-                                                                             owner (governs): 90-180 h (1.5-3 months)   HIT
-Every one-time sink          80   102.0 h   102 h (350)    -0.05 h (-0.0%)   K69: 120-180 h (2-3 months)                MISS
-                                                                             owner (governs): 90-180 h (1.5-3 months)   HIT
-Every one-time sink          120  92.0 h    92 h (350)     -0.03 h (-0.0%)   K69: 120-180 h (2-3 months)                MISS
-                                                                             owner (governs): 90-180 h (1.5-3 months)   HIT
-Master Keeper (level 40)     40   140.8 h   141 h (351)    -0.17 h (-0.1%)   GDD's figure: 141 h                        HIT
-Master Keeper (level 40)     80   91.0 h    91 h (351)     -0.05 h (-0.1%)   GDD's figure: 91 h                         HIT
-Master Keeper (level 40)     120  68.2 h    68 h (351)     +0.22 h (+0.3%)   GDD's figure: 68 h                         HIT
-Level cap (50)               40   250.0 h   250 h (352)    +0.00 h (+0.0%)   GDD's figure: 250 h                        HIT
-Level cap (50)               80   162.0 h   162 h (352)    +0.00 h (+0.0%)   GDD's figure: 162 h                        HIT
-Level cap (50)               120  119.9 h   120 h (352)    -0.10 h (-0.1%)   GDD's figure: 120 h                        HIT
+First upgrade (Banded Cask)  40   19 min    20 min (379)   -1 min (-5.0%)    K69: at most 25 min                        HIT
+First upgrade (Banded Cask)  80   14 min    14 min (379)   +0 min (+0.0%)    GDD's figure: 14 min                       HIT
+First upgrade (Banded Cask)  120  11 min    11 min (379)   +0 min (+0.0%)    GDD's figure: 11 min                       HIT
+Keeper 5 (talents, orders)   40   32 min    34 min (380)   -2 min (-5.9%)    GDD's figure: 34 min                       MISS
+Keeper 5 (talents, orders)   80   19 min    21 min (380)   -2 min (-9.5%)    GDD's figure: 21 min                       MISS
+Keeper 5 (talents, orders)   120  13 min    15 min (380)   -2 min (-13.3%)   GDD's figure: 15 min                       MISS
+Turtle steward (companion)   40   59 min    51 min (381)   +8 min (+15.7%)   K69: at most 60 min                        HIT
+Turtle steward (companion)   80   42 min    38 min (381)   +4 min (+10.5%)   K69: at most 60 min                        HIT
+Turtle steward (companion)   120  32 min    31 min (381)   +1 min (+3.2%)    K69: at most 60 min                        HIT
+Journeyman Keeper (level 10) 40   4.0 h     4.2 h (382)    -0.20 h (-4.8%)   K69: at most 6 h (3 days)                  HIT
+Journeyman Keeper (level 10) 80   2.6 h     2.8 h (382)    -0.22 h (-7.7%)   K69: at most 6 h (3 days)                  HIT
+Journeyman Keeper (level 10) 120  2.0 h     2.1 h (382)    -0.10 h (-4.8%)   K69: at most 6 h (3 days)                  HIT
+Keeper 15 (Legend trails)    40   11.5 h    11.7 h (384)   -0.22 h (-1.9%)   GDD's figure: 11.7 h                       MISS
+Keeper 15 (Legend trails)    80   7.3 h     7.8 h (384)    -0.45 h (-5.8%)   GDD's figure: 7.8 h                        MISS
+Keeper 15 (Legend trails)    120  5.7 h     5.8 h (384)    -0.15 h (-2.6%)   GDD's figure: 5.8 h                        MISS
+Saltreach (second chamber)   40   21.5 h    21.7 h (387)   -0.22 h (-1.0%)   GDD's figure: 21.7 h                       MISS
+Saltreach (second chamber)   80   16.4 h    16.5 h (387)   -0.08 h (-0.5%)   GDD's figure: 16.5 h                       MISS
+Saltreach (second chamber)   120  13.9 h    13.9 h (387)   -0.03 h (-0.2%)   GDD's figure: 13.9 h                       HIT
+Expert Keeper (level 20)     40   23.9 h    24.2 h (388)   -0.25 h (-1.0%)   GDD's figure: 24.2 h                       MISS
+Expert Keeper (level 20)     80   16.0 h    15.9 h (388)   +0.10 h (+0.6%)   GDD's figure: 15.9 h                       MISS
+Expert Keeper (level 20)     120  11.9 h    11.9 h (388)   +0.05 h (+0.4%)   GDD's figure: 11.9 h                       HIT
+Artisan Keeper (level 30)    40   67.8 h    67.7 h (389)   +0.15 h (+0.2%)   GDD's figure: 67.7 h                       MISS
+Artisan Keeper (level 30)    80   44.6 h    44.6 h (389)   +0.00 h (+0.0%)   GDD's figure: 44.6 h                       HIT
+Artisan Keeper (level 30)    120  32.9 h    33.2 h (389)   -0.27 h (-0.8%)   GDD's figure: 33.2 h                       MISS
+Tidal Court (fifth chamber)  40   83.3 h    83.3 h (390)   -0.03 h (-0.0%)   GDD's figure: 83.3 h                       HIT
+Tidal Court (fifth chamber)  80   71.4 h    71.4 h (390)   +0.02 h (+0.0%)   GDD's figure: 71.4 h                       HIT
+Tidal Court (fifth chamber)  120  62.7 h    62.8 h (390)   -0.07 h (-0.1%)   GDD's figure: 62.8 h                       MISS
+Every one-time sink          40   122.0 h   122 h (391)    -0.05 h (-0.0%)   K69: 90-180 h (1.5-3 months)               HIT
+Every one-time sink          80   102.0 h   102 h (391)    -0.05 h (-0.0%)   K69: 90-180 h (1.5-3 months)               HIT
+Every one-time sink          120  92.0 h    92 h (391)     -0.03 h (-0.0%)   K69: 90-180 h (1.5-3 months)               HIT
+Master Keeper (level 40)     40   140.9 h   141 h (392)    -0.10 h (-0.1%)   GDD's figure: 141 h                        HIT
+Master Keeper (level 40)     80   91.1 h    91 h (392)     +0.12 h (+0.1%)   GDD's figure: 91 h                         HIT
+Master Keeper (level 40)     120  68.3 h    68 h (392)     +0.32 h (+0.5%)   GDD's figure: 68 h                         HIT
+Level cap (50)               40   250.1 h   250 h (393)    +0.07 h (+0.0%)   GDD's figure: 250 h                        HIT
+Level cap (50)               80   162.0 h   162 h (393)    +0.00 h (+0.0%)   GDD's figure: 162 h                        HIT
+Level cap (50)               120  119.9 h   120 h (393)    -0.10 h (-0.1%)   GDD's figure: 120 h                        HIT

@@ -7,7 +7,7 @@ Date: 2026-12-01 · Status: design addendum replacing GDD Tidemarks (§6.6, K39,
 - **The ask.** The owner, verbatim: "Can we design more point milestones? You can design as many as are meaningful and if the amount of feats needs to be adjusted sticking to tehe same design tenets so be it use your best judgment to make this the most fun". Earlier: "I dont want anything to be bloated or feel mobile game-y but I want progression to feel robust and exciting". The ask is a quote, not a decision.
 - **Status of every line.** Owner decisions are cited by anchor. Everything else is **DEFAULT (unconfirmed)**, so no `Decided:` trailer may point at it (`docs/design/README.md`). This file adds no anchors. Every number is provisional, and every pacing figure is inferred from a throwaway model (§4).
 - **Inputs.** The purist pitch (PUR), the collector pitch (C) and the judge's verdict (J): `docs/design/feats/purist.md`, `collector.md` and `judge.md`. This file builds the judge's merge: the purist's rules with the collector's rhythm and rewards (J §3-§6).
-- **Citations.** `name.md:N` is `docs/research/name.md` line N. GDD, KP, DS and UIS are `docs/design/gdd.md`, `keepers-path.md`, `depths-and-shores.md` and `ui-style.md`. Lines of GDD and KP are as of commit `f53d9cc`; the consolidation pass moves them. K1-K70 are the GDD's, K71-K93 DS's and K101-K115 KP's. K201-K299 is this file's block, K201-K213 in use (§11). Probes are P1-P51 (consolidation.md §4.2). Aliases are local to this doc.
+- **Citations.** `name.md:N` is `docs/research/name.md` line N. GDD, KP, DS and UIS are `docs/design/gdd.md`, `keepers-path.md`, `depths-and-shores.md` and `ui-style.md`. Lines of GDD, KP and UIS are as of commit `f53d9cc`, because later passes move them; a cite by section, such as "ui-style.md §3, Feats tab", reads the current file. K1-K70 are the GDD's, K71-K93 DS's and K101-K115 KP's. K201-K299 is this file's block, K201-K213 in use (§11). Probes are P1-P51 (consolidation.md §4.2). Aliases are local to this doc.
 - **IDs.** Every ID appears at a cited research line. Anything else says "ID TBD from <source>" or "needs client probe".
 - **Marks.** ↺ means retroactive (credited by K204's login scan). ◇ means outside the reachable base: the feat scores, but no point milestone's pacing assumes it.
 
@@ -15,22 +15,22 @@ Date: 2026-12-01 · Status: design addendum replacing GDD Tidemarks (§6.6, K39,
 
 - **One list, one number.** The Tidemark deeds fold into one WoW-style Feats list. It pays unspendable points in WoW's denominations: 5, 10, 25 and 50, with 0 for Feats of Strength and the zero-point chapters. **19 point milestones** read that one total, the way Forever's Legacy track reads its challenges. They are the list's own bar, not a second track.
 - **155 entries**: 123 scoring feats in 8 categories (9 of them metas), 21 chapter feats in Seasons, Guild Waters and the Night Watch, and 11 Feats of Strength. They total 1,730 points, 1,560 of them in the reachable base [I]. All 59 K58 deeds survive.
-- **Every point milestone changes something you see or use:** the Heritage Reef's 6 stages, 3 titles, a toy, two lighting moods, two chamber trims, a Codex cover, the Standard, a vista, a bubble column, a waterfall, the Restock School and a rare visitor. None carries power (round 3, Q2; interim option C).
-- **Power lives on Keeper levels** (round 3, Q2): the croaker joins at level 14, and talent points come only from levels (keepers-path.md K106, K109). Feat points pay Feat XP (K203) and looks. Chapters carry zero points of their own (consolidation.md F-51).
+- **Every point milestone changes something you see or use:** the Heritage Reef's 6 stages, 3 titles, a toy, two lighting moods, two chamber trims, a Codex cover, the Standard, a vista, a bubble column, a waterfall, the Restock School and a rare visitor. None carries power.
+- **Power lives on Keeper levels** (`owner-forks.md#decided-power-from-levels-2026-12-07`): the croaker joins at level 14, and talent points come only from levels (keepers-path.md K106, K109). Feat points pay Feat XP (K203) and looks. Chapters carry zero points of their own (consolidation.md F-51).
 - **Metas pay prestige.** Each pays a title, a crest emblem and a keepsake. The grand meta puts a sea serpent behind the Tidal Court's glass.
 - **Paced for 2 h a day** (`owner-forks.md#decided-session-length-2026-12-01`) at C = 40 on the owner's path [I]:
   - two point milestones in session 1;
   - then about one per session;
   - then one every 2-5 days to the finished Reef near day 65.
   - The top lands after every one-time sink is bought and before Master Keeper.
-- **Lean and WoW-like.** No daily login reward, streak or appointment. The banked daily order is decided (`owner-forks.md#decided-orders-cadence-2026-12-01`). Breeding's clocks and the ray seer count played hours (K5, K18, K19, K59; round 3, Q5; interim A). The server-day clocks left are the respec fee's fall over 30 days (K55) and the Wildborn echo's 30 days (K45). There are no offers or gambling. Feats of 10 points or more get a toast; 5-point feats get a trip-summary line. Toasts batch in combat. Guildmates can compare feats and see your featured feats, labelled self-reported.
+- **Lean and WoW-like.** No daily login reward, streak or appointment. The banked daily order is decided (`owner-forks.md#decided-orders-cadence-2026-12-01`). Breeding's clocks and the ray seer count played hours, and AFK or watch time is never played (K5, K18, K19, K59; `owner-forks.md#decided-played-hour-breeding-2026-12-07`). The server-day clocks left are the respec fee's fall over 30 days (K55) and the Wildborn echo's 30 days (K45). There are no offers or gambling. Feats of 10 points or more get a toast; 5-point feats get a trip-summary line. Toasts batch in combat. Guildmates can compare feats and see your featured feats, labelled self-reported.
 
 ## 1. Principles
 
 1. **One list, one number** (`brief.md#decided-lean-ups-2026-12-01`: "Tidemarks fold into Feats").
    - The point milestones are how the list pays out, as Forever's Legacy Challenges fill one reward track (`wow-progression-systems.md:7,83`).
    - There is no claim button and no second point pool.
-   - Feat points carry no power (round 3, Q2).
+   - Feat points carry no power (`owner-forks.md#decided-power-from-levels-2026-12-07`).
 2. **Every point milestone and meta changes something you see or use.**
    - Each is listed in advance and granted at once.
    - None is a choice: pick-1-of-3 stays at milestone levels (`brief.md#decided-lean-ups-2026-12-01`).
@@ -38,7 +38,7 @@ Date: 2026-12-01 · Status: design addendum replacing GDD Tidemarks (§6.6, K39,
    - No login, streak, timer, energy, offer or countdown feat.
    - No feat counts played hours, idle or watched hours, logins or consecutive days. That keeps idle time from farming points (`owner-forks.md#decided-screensaver-idle-2026-12-01`).
 4. **Fishing stays central** (`owner-forks.md#decided-beyond-fishing-2026-12-01`). 1,270 of the 1,560 reachable points (81 %) come from fishing and tending the tank. Cooking, inns, travel, quests, standing and dungeons widen the road.
-5. **Feats carry no power** (round 3, Q2; interim option C). Feat XP (K203) is their one effect on progress, and seasonal content never scores (§3).
+5. **Feats carry no power** (`owner-forks.md#decided-power-from-levels-2026-12-07`). Feat XP (K203) is their one effect on progress, and seasonal content never scores (§3).
 6. **Nothing missable.** Seasonal feats return yearly (`owner-forks.md#decided-ground-rules-2026-12-01`), and weekly content returns weekly. Feats of Strength stay earnable forever. Content that ships later adds point milestones above the top and moves none.
 7. **No pure grind walls.**
    - Catch counts stop at 5,000, which is K15's Legendary backstop.
@@ -83,10 +83,10 @@ Date: 2026-12-01 · Status: design addendum replacing GDD Tidemarks (§6.6, K39,
 | SK | `GetProfessions` → `GetProfessionInfo` (Fishing 4th, Cooking 5th), refreshed on `SKILL_LINES_CHANGED`; any character | `forever-api.md:179-189` |
 | Z | `ZONE_CHANGED_NEW_AREA` → `C_Map.GetBestMapForUnit`, re-read after a delay | `forever-api.md:269-270` |
 | Q | `QUEST_TURNED_IN`, plain 53 of 53; before install via `C_QuestLog.IsQuestFlaggedCompleted` (P22) | `instance-signals.md:172`; GDD:813 |
-| R | `UPDATE_FACTION` → `C_Reputation.GetFactionDataByID` | `instance-signals.md:174,176` |
+| R | `UPDATE_FACTION` → `C_Reputation.GetFactionDataByID`, which P13 confirms. The aim is the full read with P13 passing; only if P13 truly fails do R feats wait, labelled "coming soon" (fork 11 A) | `instance-signals.md:174,176`; `owner-forks.md#decided-round2-confirmed-2026-12-07` |
 | K | `LOOT_ITEM_CREATED_SELF` through `CHAT_MSG_LOOT`; Forever's wording is P10 | `curator-addon.md:267`; GDD:801 |
 | IN | `IsResting` at logout, `PLAYER_UPDATE_RESTING` (P9) | `curator-addon.md:269`; GDD:800 |
-| H | `C_Calendar.OpenCalendar` → `GetHolidayInfo`; dates P12 | `forever-api.md:268`; GDD:803 |
+| H | `C_Calendar.OpenCalendar` → `GetHolidayInfo`; dates P12. The aim is the full read with P12 passing; only if P12 truly fails do the dates come from the client's Holidays DB2, labelled (fork 11 A) | `forever-api.md:268`; GDD:803; `owner-forks.md#decided-round2-confirmed-2026-12-07` |
 | E | `ENCOUNTER_END` with `success == 1` behind `issecretvalue`, keyed on each boss's whole encounter set (DS K71; P26); before install via Legacy Spelunker and Conqueror criteria (P27) | `instance-signals.md:9-17,206` |
 | S | a sighting: `ENCOUNTER_START` for page bosses (P26), `UnitCreatureID` for open-world rares (P28) | DS §2.0 |
 | L | `CHAT_MSG_LOOT` itemID, plain 2,746 of 2,746 | `instance-signals.md:79` |
@@ -190,7 +190,7 @@ A tier series such as "75 / 150 / 225 / 300" is several feats sharing one card w
 | AZ6 | Picky Eater | 5 | Serve a picky eater its favourite premium food (K52) | T |
 | AZ7 | Both Keys | 10 | Every food tier open: Cooking 300 and Master Keeper (K53; `owner-forks.md#decided-food-pantry-2026-12-01`) | SK, T |
 | AZ8 | Hearthside | 10 | Log out resting in 10 different zones (an inn or a city) | IN, Z (P9) |
-| AZ9-11 | Wish You Were Here / Well-Stamped / Every Shore a Postcard | 5 / 10 / 25 | 10 / 25 / 40 postcards: first visits to zones with water. Each brings that zone's theme (K65) | Z |
+| AZ9-11 | Wish You Were Here / Well-Stamped / Every Shore a Postcard | 5 / 10 / 25 | 10 / 25 / 40 postcards: first visits to zones with water (`owner-forks.md#decided-round2-confirmed-2026-12-07`, fork 3 E). Each brings that zone's theme (K65) | Z |
 | AZ12 | ◇ The Tram's Aquarium | 5 | Visit the Deeprun Tram, map 369 (`wow-assets.md:354`). It pays its own reward (§5) | MAP: whether 369 reads on the tram needs client probe P18 |
 | AZ13 | Pagle's Pupil | 10 | Quest 6607 turned in (`forever-fishing.md:59`) | Q ↺ |
 | AZ14-16 | Honored at Home / Three Banners / Exalted at Home | 5 / 10 / 10 | Honored with a home city; Honored with 3; Exalted with one. K65's decor sets and trim stay the reputations' own | R ↺ |
@@ -198,7 +198,7 @@ A tier series such as "75 / 150 / 225 / 300" is several feats sharing one card w
 
 ### 3.8 Depths · 18 feats · 250 points (DS §2.6, rescaled 1 → 5, 2 → 10, 3 → 25)
 
-DP20 Relic Hunter opens at R7 with K65's plain relic sets; every other row opens with the Depths (R9: round 3, Q3) and is ◇ until then.
+DP20 Relic Hunter opens at R7 with K65's plain relic sets; every other row opens with the Depths in R9, right after v1.0 (`owner-forks.md#decided-depths-after-v1-2026-12-07`), and is ◇ until then.
 
 The Depths feats are earned four ways:
 - **Fishing and breeding:** Fished the Depths, Ten Deep Waters and A Line of Masters (85 points). They pay XP at once, and a pure angler can earn them on the home pages (DS K77, K80).
@@ -226,7 +226,7 @@ The Depths feats are earned four ways:
 
 ### 3.9 Chapters: zero points, own titles
 
-**Seasons** (yearly; no power and no XP: `owner-forks.md#decided-ground-rules-2026-12-01`). Holiday names come from the HolidayNames table (`wow-progression-systems.md:68`). Which holidays run, and when, is P12.
+**Seasons** (yearly; no power and no XP: `owner-forks.md#decided-ground-rules-2026-12-01`). Holiday names come from the HolidayNames table (`wow-progression-systems.md:68`). Which holidays run, and when, is P12; signal H's labelled fallback ships only if P12 truly fails.
 
 | # | Feat | Criteria | Signal |
 |---|---|---|---|
@@ -271,7 +271,7 @@ The Depths feats are earned four ways:
   - Catch, Codex and tank feats count only what the addon saw. Seeded catches (K70) earn feats but no XP.
   - After the Depths ship, a credited end-boss kill also grants that boss's likeness and relic piece (depths-and-shores.md §2.9). One scan in `Adapters/Credit` serves every doc. E credit is dungeon clears only (`instance-signals.md:206`).
 - **The most credit from before install can bank** is 135 points [I], the sum of every ↺ row: 50 from Fishing, 25 from Cooking, 25 from standings, 10 from quest 6607, 10 from relic sets, 10 from Conqueror and 5 from First Sighting.
-- **Totals** (scripted from this file): 155 entries and 1,730 points [I]. The reachable base is 1,560: fishing and tank 1,270 (the six water categories and the Depths' fishing feats), the Azeroth feats 160 and the Depths' kills and sightings 130. ◇ feats hold 170. For v1.0 (R1-R7), with the Depths after v1.0 (round 3, Q3), the reachable base is 1,355: fishing and tank 1,185, Azeroth 160 and DP20's 10 [I]. K205's thresholds must be re-tuned to that: today's top, 1,100, is 93 % of v1.0's fishing-and-tank points, above K207's 90 % line [I].
+- **Totals** (scripted from this file): 155 entries and 1,730 points [I]. The reachable base is 1,560: fishing and tank 1,270 (the six water categories and the Depths' fishing feats), the Azeroth feats 160 and the Depths' kills and sightings 130. ◇ feats hold 170. For v1.0 (R1-R7), with the Depths right after it (`owner-forks.md#decided-depths-after-v1-2026-12-07`), the reachable base is 1,355: fishing and tank 1,185, Azeroth 160 and DP20's 10 [I]. K205's thresholds must be re-tuned to that: today's top, 1,100, is 93 % of v1.0's fishing-and-tank points, above K207's 90 % line [I].
 
 ## 4. Point milestones
 
@@ -307,9 +307,9 @@ The Depths feats are earned four ways:
 | 16 | 900 | **A rare visitor, the violet hammerhead:** display 12198 (`wow-assets.md:112`; P4) makes its first visit when the point milestone is crossed, the next time a chamber is on view, and its Visitors' Log entry appears at once; it then joins the pool at the rare weight (K30). Before R6 it reads "arrives with R6 Ecosystem" | visitor | 87 (44) · 94 · 49 | a sprite |
 | 17 | 1,000 | **Waterfall:** 200202 or 200203 pours down any chamber's back wall (`wow-assets.md:333`; P6) | effect | 106 (53) · 115 · 59 | decor icons |
 | 18 | 1,050 | **The Feat trim:** the achievement wood border 130672 around any chamber's water well (`wow-assets.md:205`; UIS:387; P7) | trim | 116 (59) · 126 · 64 | a light-and-tint mood of the same name |
-| 19 | 1,100 | **The finished Reef:** Abyssal Maw corals 129919 and 129920 crowned by the Great Pearl 112666 (`wow-assets.md:329-330`), and **K39's last title**, "%s the Reefwarden" until the owner names it (round 3, Q9) | cosmetic and title | 128 (65) · 140 · 71 | decor icons |
+| 19 | 1,100 | **The finished Reef:** Abyssal Maw corals 129919 and 129920 crowned by the Great Pearl 112666 (`wow-assets.md:329-330`), and **K39's last title**, "%s the Reefwarden" (`owner-forks.md#decided-top-title-2026-12-07`) | cosmetic and title | 128 (65) · 140 · 71 | decor icons |
 
-Interim: the cuts widen two gaps. 480 → 610 is 13 h at C = 40, more at C = 30 [I]. 900 → 1,000 is 19 h at C = 40 on the owner's path and 21 h for the pure angler, over K207 item 3's 14 h. `tools/pacing.lua` re-spaces the thresholds before R2's Feats slice.
+Two gaps are wide, because the talent-point milestones at 550 and 950 are gone: talent points come only from levels (`owner-forks.md#decided-power-from-levels-2026-12-07`). 480 → 610 is 13 h at C = 40, more at C = 30 [I]. 900 → 1,000 is 19 h at C = 40 on the owner's path and 21 h for the pure angler, over K207 item 3's 14 h. `tools/pacing.lua` re-spaces the thresholds before R2's Feats slice.
 
 **Fallbacks.**
 - **Focus 3D or the icon tank** (`owner-forks.md#decided-look-fallback-2026-12-01`):
@@ -404,12 +404,12 @@ They pay 0 points and stay hidden until earned (`wow-progression-systems.md:179`
 
 ## 7. What Feats change
 
-Feats carry no power (round 3, Q2; interim option C): Keeper levels hold it (keepers-path.md). Seasons, Guild Waters, the Night Watch and Feats of Strength pay 0 XP.
+Feats carry no power (`owner-forks.md#decided-power-from-levels-2026-12-07`): Keeper levels hold it (keepers-path.md). Seasons, Guild Waters, the Night Watch and Feats of Strength pay 0 XP.
 
 | Reward | Effect | Cap |
 |---|---|---|
 | Feat XP (K203) | 3 Keeper XP a point | At most 5,190 XP for the whole list (1,730 × 3 [I]), about 5 % of K101's 105,879. Water and Depths fishing feats pay at once; Azeroth and Depths kill feats bank (K104); credit from before install (K204) banks in every category; chapters and Feats of Strength pay 0 |
-| The ray seer (K59, unchanged) | Reveals one hidden trait per 2 played h slotted (round 3, Q5) | Its gate is the CX6 count, a water count; it takes a companion slot like any other |
+| The ray seer (K59, unchanged) | Reveals one hidden trait per 2 played h slotted (`owner-forks.md#decided-played-hour-breeding-2026-12-07`) | Its gate is the CX6 count, a water count; it takes a companion slot like any other |
 | Decor from point milestones and metas: the Reef, the bobber, both bubble columns, the waterfall, the Altar, the Titan chest and the sign | They are display decor: no Comfort, no mood floor (K36) | They belong to no set, so they add no set bonus |
 | The hammerhead (point milestone 16) | It replaces a visitor roll and never adds one, so visitor income (K35) is unchanged | It is logged, but it stays out of AQ20's pool |
 | Everything else | Titles, emblems, liveries, showpieces, vistas, lights, trims and covers | No effect on production, odds, pity, XP or Glimmer |
@@ -418,7 +418,7 @@ Feats carry no power (round 3, Q2; interim option C): Keeper levels hold it (kee
 
 ## 8. The UI: Blizzlike panel, toast and tracker
 
-**Where.** The Feats tab of the Keeper's Path window: a `PortraitFrameTemplate` at about 920×575, with side tabs Path · Orders · Feats · Talents (UIS:186,248,272-276). It is not a new window. Where this tab and its comparison mode (§9) differ from ui-style's Feats tab (UIS:272-276), they are a proposed ui-style row (round 3, Q7). The main differences are the category tree, the summary page, the point milestones view and the bar's target. The retail achievement frame is load-on-demand, so it is rebuilt, never inherited (`blizzlike-ui.md:316`).
+**Where.** The Feats tab of the Keeper's Path window: a `PortraitFrameTemplate` at about 920×575, with side tabs Path · Orders · Feats · Talents (UIS:186,248,272-276). It is not a new window. ui-style.md §3's Feats tab follows this section and §9's comparison mode: the category tree, the summary page, the point milestones view and the bar's target (`owner-forks.md#decided-ui-style-amendments-2026-12-07`, amendment (b)). The retail achievement frame is load-on-demand, so it is rebuilt, never inherited (`blizzlike-ui.md:316`).
 
 ```
 ┌[INV_Fishingpole_02]──────────────── Keeper's Path ─────────────────[X]┐
@@ -485,7 +485,7 @@ Social is decided from the start (`owner-forks.md#decided-social-2026-12-01`), w
 
 - **HELLO** carries the total and the worn title. The total fits 2 bytes and the title index 1 byte (gdd.md K67: one HELLO change). The Guild Waters card reads "Keeper 23 · 31 species · 512 Feat points · Aquarist" under your Standard and crest (UIS row 26).
 - **Guild comparison.**
-  - **Sorting.** The Guildmates tab gains a sortable Feat-points column, its header badged "self-reported". The tab's name is a proposed ui-style row (round 3, Q7); ui-style still calls it "Aquarists" (UIS:187).
+  - **Sorting.** The Guildmates tab (ui-style.md §3, Guild Waters: `owner-forks.md#decided-ui-style-amendments-2026-12-07`) gains a sortable Feat-points column, its header badged "self-reported".
   - **Compare Feats.** Its right-click menu (UIS row 12) offers "Compare Feats". That opens the Feats tab in comparison mode, as WoW's achievement comparison does: a second checkmark column on each card, and category bars side by side.
   - **Comparison rides VISIT.** A VISIT request can ask for Feats; the reply adds a bitfield over the stable feat IDs (155 bits, about 26 base64 characters), the total, the title, the crest and three featured feats, at VISIT's rate (gdd.md K67). There is no separate FEATS message.
 - **Featured feats.** You feature up to 3 feats. They show on your Guild Waters card, at the head of a comparison, and in VISIT.
@@ -530,16 +530,16 @@ AzerothAquariumDB.feats = {               -- account-wide (owner-forks.md#decide
 
 | Item | Status | Here |
 |---|---|---|
-| K39 Tidemark thresholds and rewards (GDD:178) | superseded | K205, K208; the croaker → keepers-path K109 (round 3, Q2) |
+| K39 Tidemark thresholds and rewards (GDD:178) | superseded | K205, K208; the croaker → keepers-path K109 (`owner-forks.md#decided-power-from-levels-2026-12-07`) |
 | K58 Tidemark deeds, 59 worth 109 (GDD:197) | superseded | §3. All 59 survive. Four change their measure: "each further chamber" becomes full size (K108 opens chambers by level); "5 zone themes" becomes postcards; "3 reputation themes" becomes 3 home cities at Honored; "10 nights in an inn" becomes 10 zones. "A tournament fish" stays where K103 moved it |
 | K103 Feat values and XP (KP:315) | superseded | K201, K203 |
-| K55; K106 talent points (KP:318) | amended | 46 from levels (round 3, Q2) |
-| K59 croaker gate | amended | The croaker at Keeper level 14 (keepers-path K109; round 3, Q2) |
-| K109 former Tidemark rewards (KP:321); KP fork 5 | amended | The Reef → point milestones; "Aquarist" → point milestone 3; the top title → point milestone 19; the croaker stays at level 14 (round 3, Q2) |
+| K55; K106 talent points (KP:318) | amended | 46, all from levels (`owner-forks.md#decided-power-from-levels-2026-12-07`) |
+| K59 croaker gate | amended | The croaker at Keeper level 14 (keepers-path K109; `owner-forks.md#decided-power-from-levels-2026-12-07`) |
+| K109 former Tidemark rewards (KP:321); KP fork 5 | amended | The Reef → point milestones; "Aquarist" → point milestone 3; the top title → point milestone 19; the croaker stays at level 14 (`owner-forks.md#decided-power-from-levels-2026-12-07`) |
 | DS K85, §2.6 Depths Feats | superseded | K201, K203: rescaled to 5 / 10 / 25; they score toward the point milestones (Feats fork 3 A: consolidation.md §7.2); depths-and-shores K85 points here |
 | DS K87 crest | superseded | The crest moves here (K209): one emblem from earned point-milestone, meta, Reliquary and raid emblems; point milestone 10 adds its banner and first emblem |
 | GDD §6.6 Tidemarks, §8 Keeper screen, §9 `tidemarks` | superseded | §3-§4, §8, §10 |
-| UIS Feats tab (UIS:272-276) | proposed ui-style row (round 3, Q7) | Tree, summary and point milestones views, and §9's comparison mode; the bar aims at the next point milestone |
+| UIS Feats tab (UIS:272-276) | amended | ui-style.md §3's Feats tab follows §8 (`owner-forks.md#decided-ui-style-amendments-2026-12-07`): tree, summary and point milestones views, and §9's comparison mode; the bar aims at the next point milestone |
 | HELLO (GDD:587, K67) | extended | gdd.md K67 |
 
 | K | Constant | Value (provisional) |
@@ -548,8 +548,8 @@ AzerothAquariumDB.feats = {               -- account-wide (owner-forks.md#decide
 | K202 | The list | 155 entries: 123 scoring feats in 8 categories (9 metas, 9 ◇), 21 chapter feats (3 metas), 11 Feats of Strength. 1,730 points; reachable 1,560; fishing and tank 1,270; v1.0's reachable base 1,355 [I] |
 | K203 | Feat XP | 3 Keeper XP a point. Paid at once for the six water categories and the Depths' fishing feats; banked (K104) for Azeroth and the Depths' kills and sightings; credit from before install (K204) banks (K104) in every category. Chapters, hooks and Feats of Strength pay 0. Seeded catches (K70) earn feats but no XP. `tools/pacing.lua` re-checks K113 targets 1-2 |
 | K204 | Credit from before install | At each character's first login, out of combat and outside instances, in three batches. Each batch joins with the rung that gates on its probes: SK and TI at R2 (P10, P29); Q, R, Legacy criteria and ST at R7 (P22, P13, P27); DP1, DP19 and the boss grants with the Depths (R9). A per-character marker lists the batches already run, so a character scanned earlier runs a new batch once, at its next login under the same conditions. It grants the ↺ feats and, after the Depths ship, a credited end-boss kill's likeness and relic piece; one scan in `Adapters/Credit`. One login-ledger line, no toasts. It may cross cosmetic point milestones silently |
-| K205 | Point milestones | 19 point milestones at 30 / 60 / 100 / 140 / 170 / 250 / 300 / 360 / 420 / 480 / 610 / 670 / 730 / 790 / 850 / 900 / 1,000 / 1,050 / 1,100, until `tools/pacing.lua` re-spaces them for v1.0 content (K207). Granted at once, stored, never revoked, never a choice. The top title is the owner's to name (round 3, Q9; interim "%s the Reefwarden") |
-| K206 | Power point milestones | Retired while round 3's Q2 interim stands (option C): no point milestone carries power |
+| K205 | Point milestones | 19 point milestones at 30 / 60 / 100 / 140 / 170 / 250 / 300 / 360 / 420 / 480 / 610 / 670 / 730 / 790 / 850 / 900 / 1,000 / 1,050 / 1,100, until `tools/pacing.lua` re-spaces them for v1.0 content (K207). Granted at once, stored, never revoked, never a choice. The top title is "%s the Reefwarden" (`owner-forks.md#decided-top-title-2026-12-07`) |
+| K206 | Power point milestones | Retired (`owner-forks.md#decided-power-from-levels-2026-12-07`): no point milestone carries power |
 | K207 | Point milestone targets | The five invariants in §4, checked by `tools/pacing.lua` at C = 30 / 40 / 80 / 120. Thresholds move; values never do |
 | K208 | Heritage Reef | 6 stages at point milestones 1, 5, 8, 12, 15 and 19. Display decor: no Comfort and no set (K36); at most 4 actors (K34); Brookwater first, and movable. In the watch, first-time night finds light it at night in four steps, at 1 / 8 / 20 / 35 finds, with sparkle motes 3184514 (`wow-assets.md:401`) at the last (absorbs idle K312) |
 | K209 | Metas | A curated 4-7 feats. Each pays a title, an emblem for the one crest (§5) and one keepsake. 100 % of a category adds only a gold check |
@@ -560,11 +560,11 @@ AzerothAquariumDB.feats = {               -- account-wide (owner-forks.md#decide
 
 ## Forks: where each went
 
-Until the owner answers, each line is DEFAULT (unconfirmed).
+Forks 2, 4 and 6 are decided. The rest is DEFAULT (unconfirmed): forks 1 and 3 are round 3's defaults V20 and V21, which the owner did not veto, and fork 5's thresholds are provisional.
 
-1. **The denomination (K201):** A is the default (consolidation.md §7.2).
-2. **Power (K206):** round 3's Q2 (interim option C).
-3. **What carries points (K201; DS K85):** A (consolidation.md §7.2).
-4. **The Heritage Reef (K208; K109):** round 3's Q2 (interim option C).
-5. **The top (K205):** under Q2's interim, 19 point milestones whose thresholds `tools/pacing.lua` re-spaces.
-6. **The top title:** round 3's Q9 (interim "%s the Reefwarden").
+1. **The denomination (K201):** A is the default (consolidation.md §7.2, V20).
+2. **Power (K206):** decided, C: Keeper levels hold all power, and no point milestone carries any (`owner-forks.md#decided-power-from-levels-2026-12-07`).
+3. **What carries points (K201; DS K85):** A (consolidation.md §7.2, V21).
+4. **The Heritage Reef (K208; K109):** decided with fork 2: its six stages stay on point milestones (`owner-forks.md#decided-power-from-levels-2026-12-07`).
+5. **The top (K205):** 19 point milestones, all looks and titles, as fork 2's answer sets (`owner-forks.md#decided-power-from-levels-2026-12-07`). `tools/pacing.lua` re-spaces their thresholds for v1.0's base (§3.11).
+6. **The top title:** decided: "%s the Reefwarden" (`owner-forks.md#decided-top-title-2026-12-07`).

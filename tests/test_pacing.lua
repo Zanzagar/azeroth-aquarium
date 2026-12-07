@@ -17,14 +17,14 @@ local function run(C, model, maxHours)
 end
 
 T.describe("the section 6.4 model (every term on the GDD's own reading)", function()
-  T.it("buys the first upgrade at the published minutes (gdd.md:338)", function()
+  T.it("buys the first upgrade at the published minutes (gdd.md:379)", function()
     T.eq(run(30, "gdd", 2).bought["Brookwater 2"], 22, "C = 30")
     T.eq(run(40, "gdd").bought["Brookwater 2"], 20, "C = 40")
     T.eq(run(80, "gdd").bought["Brookwater 2"], 14, "C = 80")
     T.eq(run(120, "gdd").bought["Brookwater 2"], 11, "C = 120")
   end)
 
-  T.it("reaches Journeyman at 4.2 / 2.8 / 2.1 h and buys every sink at 122 / 102 / 92 h (gdd.md:341, :350)", function()
+  T.it("reaches Journeyman at 4.2 / 2.8 / 2.1 h and buys every sink at 122 / 102 / 92 h (gdd.md:382, :391)", function()
     local function hours(t) return t / 60 end
     T.near(hours(run(40, "gdd").keeper[10]), 4.2, 0.05, "Journeyman, C = 40")
     T.near(hours(run(80, "gdd").keeper[10]), 2.8, 0.05, "Journeyman, C = 80")
@@ -35,7 +35,7 @@ T.describe("the section 6.4 model (every term on the GDD's own reading)", functi
   end)
 
   -- One cell is a rounding slip in the GDD: its own model gives 250.5 h for the level cap at C = 40 (the throwaway
-  -- calculation, quoted in the slice report), and gdd.md:352 prints 250. That cell is held to 250.5 at 0.1 h.
+  -- calculation, quoted in the slice report), and gdd.md:393 prints 250. That cell is held to 250.5 at 0.1 h.
   local ROUNDED_DOWN = { levelCap = { [40] = { value = 250.5, decimals = 1 } } }
 
   T.it("reproduces every figure the GDD publishes, at its printed precision", function()
@@ -53,11 +53,12 @@ T.describe("the section 6.4 model (every term on the GDD's own reading)", functi
         end
       end
     end
-    T.eq(checked, 38, "published cells")
+    -- 37: the consolidated GDD no longer prints the steward's 56 min at C = 30 (gdd.md:325 leaves it to this tool).
+    T.eq(checked, 37, "published cells")
   end)
 
-  -- "Where the Glimmer comes from" (gdd.md:316-323): Glimmer per played hour at six points. Six of its cells sit
-  -- exactly on a band edge and take the higher band (gdd.md:325), which this table alone makes visible.
+  -- "Where the Glimmer comes from" (gdd.md:353-362): Glimmer per played hour at six points. Six of its cells sit
+  -- exactly on a band edge and take the higher band (gdd.md:364), which this table alone makes visible.
   local WHERE = { -- hours; then for C = 40 / 80 / 120: residents, catches, tank, "Codex, orders, visitors", share %
     { 0.5, { 6, 6, 6 }, { 160, 320, 480 }, { 331, 331, 331 }, { 50, 124, 124 }, { 61, 43, 35 } },
     { 3, { 8, 8, 8 }, { 160, 320, 480 }, { 454, 681, 681 }, { 154, 154, 154 }, { 59, 59, 52 } },
@@ -67,7 +68,7 @@ T.describe("the section 6.4 model (every term on the GDD's own reading)", functi
     { 120, { 46, 48, 48 }, { 280, 560, 840 }, { 12967, 17590, 17590 }, { 119, 119, 119 }, { 97, 96, 95 } },
   }
 
-  T.it("reproduces where the Glimmer comes from, at whole Glimmer and whole percent (gdd.md:318-323)", function()
+  T.it("reproduces where the Glimmer comes from, at whole Glimmer and whole percent (gdd.md:357-362)", function()
     local hours = {}
     for i, row in ipairs(WHERE) do hours[i] = row[1] end
     for i, C in ipairs({ 40, 80, 120 }) do
@@ -96,6 +97,33 @@ end
 -- The measurement itself: model k (every term on its K-row), the default.
 local KRUNS = {}
 for _, C in ipairs({ 40, 80, 120 }) do KRUNS[C] = P.run(K, { C = C }) end
+
+-- P.INTERIM: readings both models share until the code track lands (docs/design/consolidation.md section 6.7).
+T.describe("readings both models share", function()
+  -- K27 now points to K101 (gdd.md:206), but section 6.4's levels are "on K27, as published" (gdd.md:373), and K101
+  -- comes with level purses the tool does not model yet. The published row's totals (gdd.md at 2568ef7, line 166)
+  -- are an independent check on the transcription of its formula (keepers-path.md:58).
+  T.it("levels on K27 as published: 25 + 12 L^1.5, giving its published cumulative XP", function()
+    local c, sum, got = P.INTERIM.levels, 0, {}
+    for level = 1, 49 do
+      sum = sum + c.base + c.coeff * level ^ c.power
+      got[level + 1] = math.floor(sum + 0.5)
+    end
+    T.eq(got[10] .. " " .. got[20] .. " " .. got[30] .. " " .. got[40] .. " " .. got[50],
+      "1558 8531 23409 48039 83967", "L10 L20 L30 L40 L50")
+  end)
+
+  -- K35 no longer states visitor gifts (gdd.md:214: "as tools/pacing.lua is to derive them from K30"). Section 6.4
+  -- still prints 30 for visitor gifts from Keeper 8 (gdd.md:364), so both models keep it, from K30's Keeper 8.
+  T.it("pays visitors section 6.4's 30 Glimmer and 10 XP a played hour from K30's Keeper 8", function()
+    T.eq(P.INTERIM.visitorGlimmerPerHour, 30, "Glimmer")
+    T.eq(P.INTERIM.visitorXPPerHour, 10, "XP")
+    local r = P.run(K, { C = 120, maxHours = 10 })
+    local from = r.keeper[K.K30.fromKeeper]
+    T.truthy(from, "Keeper 8 by 10:00")
+    T.near(r.income.visitors, 30 * (600 - from) / 60, 1e-6, "Glimmer from Keeper 8 on")
+  end)
+end)
 
 T.describe("invariants of the K-row model", function()
   T.it("Glimmer never goes negative, and every purchase was affordable", function()
@@ -201,8 +229,6 @@ T.describe("invariants of the K-row model", function()
 end)
 
 T.describe("the simulator's output", function()
-  local _, D = P.constants()
-
   T.it("is deterministic: the same inputs give the same run", function()
     T.deepEq(P.run(K, { C = 120 }), KRUNS[120])
   end)
@@ -210,8 +236,29 @@ T.describe("the simulator's output", function()
   -- Codex review, pass 1: K69's real-time targets assume K35's planning player, 2 h every server day; a run on
   -- another schedule was held to them in played hours and got a false HIT.
   T.it("reports only runs on K35's planning schedule, the one K69's targets assume", function()
-    T.raises(function() P.report(K, D, { P.run(K, { C = 40, playEvery = 4, maxHours = 4 }) }) end, "schedule")
-    T.raises(function() P.report(K, D, { P.run(K, { C = 40, hoursPerDay = 4, maxHours = 4 }) }) end, "schedule")
+    T.raises(function() P.report(K, { P.run(K, { C = 40, playEvery = 4, maxHours = 4 }) }) end, "schedule")
+    T.raises(function() P.report(K, { P.run(K, { C = 40, hoursPerDay = 4, maxHours = 4 }) }) end, "schedule")
+  end)
+
+  -- K69 (gdd.md:248) now reads the owner's "roughly 1.5-3 months at 2 h a day, about 90-180 played h"
+  -- (owner-forks.md#decided-session-length-2026-12-01), so every sink has one window; its floor is the guard against
+  -- a change that takes the C = 120 finish under 90 h (K115).
+  T.it("holds every one-time sink to K69's one window, 90-180 h, and flags a finish under 90 h", function()
+    local function verdicts(report)
+      local out = {}
+      for C, verdict in report:gmatch("Every one%-time sink%s+(%d+) [^\n]-K69: 90%-180 h %(1%.5%-3 months%)%s+(%u+)") do
+        out[#out + 1] = C .. " " .. verdict
+      end
+      return table.concat(out, ", ")
+    end
+    local report = P.report(K, { KRUNS[40], KRUNS[80], KRUNS[120] })
+    T.eq(verdicts(report), "40 HIT, 80 HIT, 120 HIT", "the K-table's finish")
+    T.falsy(report:find("owner (governs)", 1, true), "no second window")
+    local cheaper = copy(K)
+    for _, ch in ipairs(cheaper.K26.chambers) do
+      for i, cost in ipairs(ch.cost) do ch.cost[i] = cost / 2 end
+    end
+    T.eq(verdicts(P.report(cheaper, { P.run(cheaper, { C = 120 }) })), "120 MISS", "half-price chambers")
   end)
 
   -- Codex review, pass 1: the command line also fired under dofile when the caller's own name ended in pacing.lua.
@@ -241,7 +288,7 @@ T.describe("the simulator's output", function()
     local f = assert(io.open("fixtures/pacing/golden.txt", "r"))
     local golden = f:read("*a")
     f:close()
-    T.eq(P.report(K, D, { KRUNS[40], KRUNS[80], KRUNS[120] }), golden)
+    T.eq(P.report(K, { KRUNS[40], KRUNS[80], KRUNS[120] }), golden)
   end)
 end)
 
@@ -273,7 +320,7 @@ T.describe("the K-row mechanics", function()
   end)
 
   -- With the steward feeding every ~125 min, 21+ residents make 10+ feedings a played hour; at C = 120 the tank
-  -- holds 32+ from hour 60 (gdd.md:322), so from then on every hour pays exactly the cap.
+  -- holds 32+ from hour 60 (gdd.md:361), so from then on every hour pays exactly the cap.
   T.it("feeding XP: 1 a fish fed, and exactly K28's 10 a played hour once the tank is big", function()
     local early = withTerms({ "catches", "care", "feedXP" }, 120, 60)
     local late = withTerms({ "catches", "care", "feedXP" }, 120, 100)
@@ -332,7 +379,7 @@ T.describe("the K-row mechanics", function()
     T.eq(slotted.floor, 0, "slotted, it keeps the floor clear")
   end)
 
-  T.it("Codex: catch 1 brings Keeper 2 at 2 / 1 / 1 min (gdd.md:336), and catch 4 page ** at 0:06 (K12, K13)", function()
+  T.it("Codex: catch 1 brings Keeper 2 at 2 / 1 / 1 min (gdd.md:377), and catch 4 page ** at 0:06 (K12, K13)", function()
     T.eq(withTerms({ "catches", "codex" }, 40, 1).keeper[2], 2, "C = 40")
     T.eq(withTerms({ "catches", "codex" }, 80, 1).keeper[2], 1, "C = 80")
     T.eq(withTerms({ "catches", "codex" }, 120, 1).keeper[2], 1, "C = 120")
@@ -355,15 +402,16 @@ T.describe("the K-row mechanics", function()
     T.eq(r.orders.daily, 10, "dailies")
   end)
 
-  -- C = 120: the Banded Cask (and its Nursery slot) at 0:11 (gdd.md:338) starts a clutch at 0:12. It hatches 2
-  -- played hours later (K18), at 2:12, which is day 2; the fry's third day of care (K19) ends with day 4's session.
-  T.it("breeding: spawn, hatch 2 h later, grow up after 3 days of care, paying K28's 20 / 15 / 50 XP", function()
+  -- C = 120: the Banded Cask (and its Nursery slot) at 0:11 (gdd.md:379) starts a clutch at 0:12. It hatches 2
+  -- played hours later (K18), at 2:12; the fry grows up after K19's 2 + 4 hours of care (K5), at 8:12. Breeding counts
+  -- played hours (owner-forks.md#decided-played-hour-breeding-2026-12-07), so logouts do not count.
+  T.it("breeding: spawn, hatch 2 h later, grow up after 6 hours of care, paying K28's 20 / 15 / 50 XP", function()
     local r = withTerms({ "catches", "breedXP" }, 120, 10)
     T.eq(r.breeding.firstSpawn, 12, "spawn")
     T.eq(r.breeding.firstHatch, 132, "hatch")
-    T.eq(r.breeding.firstGrown, 4 * 120, "grown, at the end of day 4")
-    -- By 10:00, slot 1 has spawned twice (0:12, then 8:01 after its fry grew up), and the Nursery's second slot,
-    -- bought before 8:00, has spawned and hatched once: 3 spawns, 2 hatches, 1 grown.
+    T.eq(r.breeding.firstGrown, 132 + 6 * 60, "grown, 6 played hours of care after the hatch")
+    -- By 10:00, slot 1 has spawned twice (0:12, then 8:13 after its fry grew up and left), and the Nursery's second
+    -- slot, bought before 8:00, has spawned and hatched once: 3 spawns, 2 hatches, 1 grown.
     local b = r.breeding
     T.truthy(r.bought["Nursery 2"] < 600 - 2 * 60, "the second slot is bought in time to hatch by 10:00")
     T.eq(b.spawns .. " / " .. b.hatches .. " / " .. b.grown, "3 / 2 / 1", "spawns / hatches / grown")
@@ -371,9 +419,9 @@ T.describe("the K-row mechanics", function()
   end)
 
   -- A retune where K18's rest binds: the Rain Barrel's 4 fish are all the tank holds, and Nursery slots 2 and 3
-  -- cost 1 Glimmer. At C = 120 two clutches start at 0:12 with all four fish; they hatch at 2:12 (day 2) and the
-  -- parents rest 2 server days, so the third slot's clutch waits for day 4, minute 361.
-  T.it("breeding: parents rest K18's 2 server days after a clutch", function()
+  -- cost 1 Glimmer. At C = 120 two clutches start at 0:12 with all four fish; they hatch at 2:12 and the parents
+  -- rest 4 played hours, so the third slot's clutch waits for 6:12 (the two fry hold their slots until 8:12).
+  T.it("breeding: parents rest K18's 4 played hours after a clutch hatches", function()
     local retuned = copy(K)
     retuned.K26.chambers[1].capacity = { 4, 4, 4, 4, 4 }
     retuned.K23.costs = { 1, 1, 25200 }
@@ -381,7 +429,7 @@ T.describe("the K-row mechanics", function()
     local r = P.run(retuned, { C = 120, model = "gdd", terms = terms, maxHours = 7 })
     T.truthy(r.bought["Nursery 3"] and r.bought["Nursery 3"] < 12, "three Nursery slots from the start")
     T.eq(r.breeding.spawns, 3, "clutches by 7:00")
-    T.eq(r.breeding.lastSpawn, 3 * 120 + 1, "the third waits for day 4")
+    T.eq(r.breeding.lastSpawn, 132 + 4 * 60, "the third waits for the parents' rest")
   end)
 
   T.it("gates: Nursery and Reserve slots carry no Keeper gate (K23, K24; the section 6.4 model had 8 and 5)", function()
@@ -406,5 +454,13 @@ T.describe("the K-row mechanics", function()
     -- Codex review, pass 3: newer, fed fish used to stand in for the sulking pair. A clutch is its own pair's,
     -- and nobody feeds them, so it never hatches.
     T.eq(b.hatches, 0, "its sulking pair never finished it")
+  end)
+end)
+
+T.describe("what the report leaves out", function()
+  T.it("says the K69 sink check leaves out K106/K107's purses and K108's deed slots, and two unmodelled items", function()
+    local text = P.report(K, { run(40, "k") })
+    T.truthy(text:find("K69's sink check leaves out K106 and K107's purses and K108's deed slots", 1, true), text:sub(1, 600))
+    T.truthy(text:find("D55's release default and F-21 are not modelled yet", 1, true))
   end)
 end)

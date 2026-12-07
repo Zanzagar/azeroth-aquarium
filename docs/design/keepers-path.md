@@ -4,11 +4,11 @@ Date: 2026-12-01 · Status: design addendum amending GDD §6.6, under docs/desig
 
 ## How to read
 
-- **What this is.** The owner asked for "a level-up kind of progression system (for talent points, tank expansion, nice goals to meet with xp and currency to promote growth with gameplay -- i liked this part of what curator was doing so there is always something exciting to be progressing toward with in-game actions both directly related to and adjacent to fishing)" (`brief.md#decided-level-progression-2026-12-01`). This addendum designs it by extending GDD §6.6 (`D/gdd.md:402-458`). Every mechanic here is **DEFAULT (unconfirmed)** until the owner rules, so no `Decided:` trailer may point at it (`D/README.md:8-9`). It adds no decision anchors.
+- **What this is.** The owner asked for "a level-up kind of progression system (for talent points, tank expansion, nice goals to meet with xp and currency to promote growth with gameplay -- i liked this part of what curator was doing so there is always something exciting to be progressing toward with in-game actions both directly related to and adjacent to fishing)" (`brief.md#decided-level-progression-2026-12-01`). This addendum designs it by extending GDD §6.6 (`D/gdd.md:402-458`). Every mechanic here is **DEFAULT (unconfirmed)** except what a decided anchor cited beside it settles, and no `Decided:` trailer may point at a DEFAULT (`D/README.md:8-9`). The owner's round-3 answers settled where power comes from: Keeper levels hold all of it, so the croaker joins at level 14 and talent points come only from levels (`owner-forks.md#decided-power-from-levels-2026-12-07`). It adds no decision anchors.
 - **Tags.** **V** VERIFIED: read at the cited line in Blizzard's Forever UI source, a DB2 row for build 71139, the ForeverAPI dump, or working addon code. **L** LEAD: an author's comment, a wiki or a guide. **I** INFERRED: reasoning, including every number from the pacing model. A cited research line inherits that document's tag. Untagged sentences are this design's proposals.
 - **Numbers.** Every number is provisional. This doc's block is K101-K199; K101-K115 are in use (§6). Older K-codes are the GDD's (`D/gdd.md:128-209`). C is catches per fishing hour; times are played hours under the owner's 2 h a day (`owner-forks.md#decided-session-length-2026-12-01`).
 - **Blizzard art and sound.** Every atlas, fileID and sound kit named here appears in Blizzard's Forever UI source, in `R/wow-assets.md`, in `R/blizzlike-ui.md`, or in DB2 for 71139. Anything else says "needs client probe". Curator (All Rights Reserved) and Peg'gul (FlightMinigames, no licence file) are studied for patterns only; no code, text or media is copied.
-- **Sibling documents.** `D/ui-style.md`, the binding style guide (`brief.md#decided-blizzlike-ui-2026-12-01`), landed while this addendum was being written. §4-§5 follow it, and it defers mechanics to this file (`D/ui-style.md:57`). The Feats bar aims at the next point milestone (feats.md §8). `D/depths-and-shores.md` now exists, and `D/depths/bestiary.md` is a pitch in progress; both are referenced by name only. The ui-style amendments this doc flags go to the owner (round 3, Q7): the talent tree names (§4.2) and the tracker row (§5.1).
+- **Sibling documents.** `D/ui-style.md`, the binding style guide (`brief.md#decided-blizzlike-ui-2026-12-01`), landed while this addendum was being written. §4-§5 follow it, and it defers mechanics to this file (`D/ui-style.md`, "What this guide amends", item 6). The Feats bar aims at the next point milestone (feats.md §8). `D/depths-and-shores.md` now exists, and `D/depths/bestiary.md` is a pitch in progress; both are referenced by name only. The owner approved the ui-style amendments this doc flagged (`owner-forks.md#decided-ui-style-amendments-2026-12-07`): ui-style.md now names the talent trees as §4.2 does, and its row 35 is the goal tracker (§5.1).
 
 | Alias | Absolute path |
 |---|---|
@@ -18,7 +18,7 @@ Date: 2026-12-01 · Status: design addendum amending GDD §6.6, under docs/desig
 | `DB2` | `/home/corey/.cache/azeroth-aquarium-scratch/wow-assets/dl/UiTextureAtlasElement_71139.csv` and `UiTextureAtlasMember_71139.csv` (wago.tools, build 1.60.1.71139) |
 | `SC/` | `/home/corey/.cache/azeroth-aquarium-scratch/keepers-path/`: `pacing.py`, `final.py` and `cap60.py` (the throwaway pacing model behind §2, §6 and fork 2), `atlas_q.py` (the atlas check against `DB2`) |
 
-Aliases are local to this doc. Lines of `D/gdd.md` are as of commit `f53d9cc`; the consolidation pass moves them.
+Aliases are local to this doc. Lines of `D/gdd.md` and `D/ui-style.md` are as of commit `f53d9cc`, because later passes move them; a cite by section or row reads the current file.
 
 ## Summary
 
@@ -33,7 +33,7 @@ Aliases are local to this doc. Lines of `D/gdd.md` are as of commit `f53d9cc`; t
   - A short rebuild of Blizzard's own level-up banner celebrates each level.
   - The trip summary carries an XP line.
 - **Lean and Blizzlike.**
-  - No daily login reward, streak or appointment. The banked daily order is decided (`owner-forks.md#decided-orders-cadence-2026-12-01`). Breeding's clocks and the ray seer count played hours (K5, K18, K19, K59; round 3, Q5; interim A). The server-day clocks left are the respec fee's fall over 30 days (K55) and the Wildborn echo's 30 days (K45).
+  - No daily login reward, streak or appointment. The banked daily order is decided (`owner-forks.md#decided-orders-cadence-2026-12-01`). Breeding's clocks and the ray seer count played hours (K5, K18, K19, K59; `owner-forks.md#decided-played-hour-breeding-2026-12-07`). The server-day clocks left are the respec fee's fall over 30 days (K55) and the Wildborn echo's 30 days (K45).
   - No pop-up windows. Nothing earned is ever lost; weekly allowances reset with the week, as weekly orders do.
   - Pity shows on hover only (`brief.md#decided-lean-ups-2026-12-01`).
   - All art and sound are Blizzard's own Forever atlases and kits.
@@ -58,7 +58,7 @@ Aliases are local to this doc. Lines of `D/gdd.md` are as of commit `f53d9cc`; t
 | XP curve K27 `25 + 12·L^1.5` (`D/gdd.md:166`) | superseded by K101 | With the Path's new sources, K27 would bring level 10 at 2.2 h and level 30 at 50 h at C = 40, against the GDD's 4.2 h and 67.7 h (`D/gdd.md:341,348`). K101 keeps the first sessions lively and puts levels 20-30 back where the GDD had them (§2) [I] |
 | XP sources K28 (`D/gdd.md:167`) | kept, extended | K102 adds Lunkers and Fishing skill-ups, feats.md K201 and K203 add Feats, K104-K105 add adjacent play |
 | Activity XP cap K38: non-fishing XP ≤ 25 % of a server day (`D/gdd.md:177`) | superseded by K104 | Under K38, a boss killed before you fish pays nothing. The bank pays it later, through catches (fork 1) |
-| Tidemark thresholds K39 (`D/gdd.md:178`) | superseded | The croaker joins at level 14 (K109). The Heritage Reef, "Aquarist" and the top title are Feats point milestones (feats.md K205, K208). K55's +2 talent points retire (round 3, Q2; interim option C) |
+| Tidemark thresholds K39 (`D/gdd.md:178`) | superseded | Levels hold all power and Feats hold looks (`owner-forks.md#decided-power-from-levels-2026-12-07`). The croaker joins at level 14 (K109), and K55's +2 talent points retire. The Heritage Reef, "Aquarist" and the top title are Feats point milestones (feats.md K205, K208) |
 | Talent points and respec K55 (`D/gdd.md:194`) | amended | 1 point a level from 5, so 46 at the cap; the respec fee falls from 2,000 to 200 Glimmer over 30 days, as before |
 | Talent trees K56 Husbandry/Trade/Lore (`D/gdd.md:195`) | amended | The same effects regrouped as Husbandry / Angling / Aquascaping, in six tiers (§4.2) |
 | Tidemark deeds K58 (`D/gdd.md:197`) | folded into Feats (feats.md §3; K103 is superseded by feats K201, K203) | Each deed becomes a Feat on WoW's 5 / 10 / 25 / 50 (feats.md K201) |
@@ -69,7 +69,7 @@ Aliases are local to this doc. Lines of `D/gdd.md` are as of commit `f53d9cc`; t
 | Trip summary K48 (`D/gdd.md:187`) | extended by K112 | Adds the XP line |
 | Pantry rank key K53 (`D/gdd.md:192`; `owner-forks.md#decided-food-pantry-2026-12-01`) | kept | Ranks still open food tiers 2-5 |
 | Rested hours K31-K32 (`owner-forks.md#decided-rested-spend-2026-12-01`) | kept | Rested hours pay Glimmer and Wayfarer XP pays XP; both are spent only at the water |
-| Release ladder R1 "levels 1-10 without talents", R2 talents and Tidemark deeds (`D/gdd.md:883,890`) | kept | R1: K101, direct XP, the XP bar, the banner and the trip XP line. R2: talents, Feats, offers, tracker and bank. R6: chamber deeds. R7: adjacent sources, except raid bosses. R9: raid bosses, once P30 passes |
+| Release ladder R1 "levels 1-10 without talents", R2 talents and Tidemark deeds (`D/gdd.md:883,890`) | kept | R1: K101, direct XP, the XP bar, the banner and the trip XP line. R2: talents, Feats, offers, tracker and bank. R6: chamber deeds. R7: adjacent sources, except raid bosses. R9, the Depths right after v1.0 (`owner-forks.md#decided-depths-after-v1-2026-12-07`): raid bosses, once P30 passes, and the Depths' feats |
 
 ## 2. Levels, the curve and account-wide progress
 
@@ -136,9 +136,9 @@ Aliases are local to this doc. Lines of `D/gdd.md` are as of commit `f53d9cc`; t
 | Quests | `QUEST_TURNED_IN` (questID; plain 53/53: `R/instance-signals.md:172` V probe); repeatables skipped via `C_QuestLog.IsRepeatableQuest` (`R/curator-addon.md:258` V code) | 12 | First turn-in per character; 25 a week per account |
 | Dungeon bosses | `ENCOUNTER_END` with `success == 1` behind `issecretvalue` (plain 26/26: `R/instance-signals.md:9,108` V probe); IDs from DungeonEncounter DB2 (`R/instance-signals.md:132-140` V); never `BOSS_KILL`, names or GUIDs (`R/instance-signals.md:10,222` V) | 30; a dungeon's final encounter 60 | Each encounter once per account per week; 10 kills a week. The first kill's relic set stays an unlock (K65) |
 | Raid bosses | Same event. Raids are unprobed (`R/instance-signals.md:147` V absence) and open 9 Dec 2026 (`R/instances-and-bosses.md:7` V); needs client probe P30, so this row arrives with R9 (`D/depths-and-shores.md` §7.1 R9, §7.2 P30) | 60 | 6 a week |
-| Reputation | `UPDATE_FACTION` → `C_Reputation.GetFactionDataByID` (`R/instance-signals.md:174,176` V probe) | Friendly 40, Honored 60, Revered 90, Exalted 150 | The first time per faction per account. Standings held at install pay no per-standing XP; they count through retroactive Feats (feats.md K204) |
+| Reputation | `UPDATE_FACTION` → `C_Reputation.GetFactionDataByID` (`R/instance-signals.md:174,176` V probe), built in full to pass P13 at 71139; the row waits, labelled, only if P13 truly fails (`owner-forks.md#decided-round2-confirmed-2026-12-07`) | Friendly 40, Honored 60, Revered 90, Exalted 150 | The first time per faction per account. Standings held at install pay no per-standing XP; they count through retroactive Feats (feats.md K204) |
 | Other adjacent Feats | The rest of feats.md's Azeroth category (AZ5-AZ7, AZ9-AZ17), such as the postcards, quest 6607 and standings; and the Depths' kills and sightings, such as Relic Hunter (DP20) | 3 per point (K203) | Once per account |
-| Holidays | `C_Calendar.OpenCalendar` → `GetHolidayInfo` (`R/forever-api.md:268` V); dates P12 | **0**: decor, visitors and a cosmetic Feat only | Seasonal content carries no power (`owner-forks.md#decided-ground-rules-2026-12-01`) |
+| Holidays | `C_Calendar.OpenCalendar` → `GetHolidayInfo` (`R/forever-api.md:268` V), built in full to pass P12; the labelled fallback, dates decoded from the client's Holidays DB2, ships only if P12 truly fails (`owner-forks.md#decided-round2-confirmed-2026-12-07`) | **0**: decor, visitors and a cosmetic Feat only | Seasonal content carries no power (`owner-forks.md#decided-ground-rules-2026-12-01`) |
 | Guild social | our comms (P8, P20) | **0**: cosmetic Guild Waters Feats only | Power never rests on social Feats (gdd.md §6.10; feats.md §7); fork 6 |
 
 **The bank's cap** (K104) is max(300, 1.5 levels). Only the weekly-allowance rows above (quests, boss kills) stop at it, and their allowance is not spent while the bank is full. Every once-only row (zones, standings, Feats) and all retroactive credit bank past it, so nothing earnable only once in play is ever lost; progress from before install counts through Feats (feats.md K204).
@@ -170,7 +170,7 @@ Every level from 5 adds **1 talent point** (46 at the cap). Every level pays a *
 | 8 | Visitors begin (K30) |
 | 10 | **Journeyman Keeper**: title, pantry tier 2 (K53), **Saltreach deed** (K108), choice |
 | 12 | Companion slot 2; the Grand Basin goes on sale (K25, K26) |
-| 14 | **The croaker joins**, free (K109; formerly 25 Tidemarks; round 3, Q2) |
+| 14 | **The croaker joins**, free (K109; formerly 25 Tidemarks; `owner-forks.md#decided-power-from-levels-2026-12-07`) |
 | 15 | Legend trails (K40); the makrura valet goes on sale (K59); choice |
 | 18 | The kelp tender goes on sale (K59) |
 | 20 | **Expert Keeper**: title, pantry tier 3, **Twilight Grotto deed**, choice |
@@ -194,7 +194,7 @@ The other levels (9, 11, 13, 16-17, 19, 21-23, 26-29, 31-34, 37-39, 41-44, 46-49
 - **What talents can touch.** Every effect is tank-side, because the addon cannot change loot (`R/wow-progression-systems.md:231` I). Effects sit under the ×4 cap (K42).
 - **What they never do.** No talent changes XP, since XP potions are Curator's inflation (`R/curator-addon.md:427` V). No talent gambles, since the Gambler tree is an "Avoid" (`R/curator-addon.md:424` V).
 - **Later rungs.** A node whose system has not shipped yet reads "arrives with Rn" (§4.1), and its effect starts with that rung. It still takes points, and they count toward its tier. Otherwise a tree could stall: before R7 brings rumours for Tall Tales, Angling's tier 1 has only Kindred Waters' 3 working ranks, short of the 5 that open tier 2 [I].
-- **Names.** ui-style.md's Talents tab still names the GDD's trees; the rename goes to the owner as a binding-guide amendment (round 3, Q7).
+- **Names.** ui-style.md §3's Talents tab names the same three trees (`owner-forks.md#decided-ui-style-amendments-2026-12-07`).
 
 Each of tiers 1-5 holds exactly 6 ranks and the capstone 1, so every tree holds 31. The ranks through tier n always total 6n, at least the 5n that open tier n + 1. A capstone costs 26 points (25 to open it, plus itself), so 46 points buy one capstone plus 20 elsewhere, and two capstones (52) never fit. Rank counts are in brackets; per-rank values are provisional. [K56] marks an effect taken from K56, which reaches at least its K56 value at full rank.
 
@@ -202,8 +202,8 @@ Each of tiers 1-5 holds exactly 6 ranks and the capstone 1, so every tree holds 
 |---|---|---|---|
 | 1 (0) | Hearty Rations: meals +5 % a rank (3) [K56]; Patient Waters: sulking starts 5 min later a rank (3) [K56] | Kindred Waters: Kinship +1 point per catch a rank (3) (K10); Tall Tales: one more rumour may hold at once, a rank (3) (K64) | Deep Floor: floor cap +10 % a rank (3) [K56]; Quick Hands: click in flight +0.05 a rank (2) [K56]; Wide Sweep: Sweep also gathers chambers off view (1) (K9) |
 | 2 (5) | Brood Keeper: +1 roe (1) [K56]; Gentle Current: making up −3 min a rank (3) (K3); Careful Netting: a hatched fry arrives fed 10 min longer a rank (2) (K4) | Practised Eye: Prize-floor pity 30 → 25 (1) [K56]; Steady Line: catch Glimmer +1 a rank (2) (K11); Long Kinship: Kinship lasts 10 min longer a rank (3) (K10) | Shrewd Builder: chamber upgrades −2.5 % a rank (2) [K56]; Welcoming Waters: visitor rolls +10 % a rank (2) [K56]; Open House: visitors stay 10 min longer a rank (2) (K30) |
-| 3 (10) | Swift Fry: growth −2 hours of care once per fry (round 3, Q5) (1) [K56]; Hardy Stock: Frail's penalty −3 points a rank (5) (K20) | Field Notes: Codex star Glimmer +10 % a rank (3) (K12); Lunker Lore: Lunker pity −25 catches a rank (2) (K15); Seasoned Hand: a Classic-only row turns optional after 125 catches, not 150 (1) (K61) | Comfort Craft: +1 Comfort per chamber level a rank (3) (K36); Decorator's Eye: decor −5 % a rank (3) (K54) |
-| 4 (15) | Nursery Wing: +1 Nursery slot (1) (K23); Fond Parents: a parent rests 2 played h less (1) (K18; round 3, Q5); Bloodline Insight: roe previews show one more hidden trait a rank (2) (§6.5); Calm Waters: a Peckish fish produces +0.1 more a rank (2) (K2) | Legend's Pull: Legend roll ×1.05 a rank (2) [K56]; Sheen Seeker: sheen pity −25 catches a rank (2) (K15); Trophy Eye: Lunker weight +5 % a rank (2) (K41) | Tidy Shoals: Shoaling +1 % a rank (3) (K62); Habitat Lore: wrong salinity ×0.95, not ×0.9 (1) (K62); Lurker Warden: the Lurker's purse +25 % a rank (2) (K63) |
+| 3 (10) | Swift Fry: growth −2 played hours of care once per fry (`owner-forks.md#decided-played-hour-breeding-2026-12-07`) (1) [K56]; Hardy Stock: Frail's penalty −3 points a rank (5) (K20) | Field Notes: Codex star Glimmer +10 % a rank (3) (K12); Lunker Lore: Lunker pity −25 catches a rank (2) (K15); Seasoned Hand: a Classic-only row turns optional after 125 catches, not 150 (1) (K61) | Comfort Craft: +1 Comfort per chamber level a rank (3) (K36); Decorator's Eye: decor −5 % a rank (3) (K54) |
+| 4 (15) | Nursery Wing: +1 Nursery slot (1) (K23); Fond Parents: a parent rests 2 played h less (1) (K18; `owner-forks.md#decided-played-hour-breeding-2026-12-07`); Bloodline Insight: roe previews show one more hidden trait a rank (2) (§6.5); Calm Waters: a Peckish fish produces +0.1 more a rank (2) (K2) | Legend's Pull: Legend roll ×1.05 a rank (2) [K56]; Sheen Seeker: sheen pity −25 catches a rank (2) (K15); Trophy Eye: Lunker weight +5 % a rank (2) (K41) | Tidy Shoals: Shoaling +1 % a rank (3) (K62); Habitat Lore: wrong salinity ×0.95, not ×0.9 (1) (K62); Lurker Warden: the Lurker's purse +25 % a rank (2) (K63) |
 | 5 (20) | Lineage Lore: Study −10 % a rank (3) (K21); Mutation Watch: mythic-mark floor −25 roe a rank (3) (K17) | Home Waters: "while fishing" lasts 5 min longer a rank (2) (K46); Patient Angler: Legend guarantee −5 catches a rank (2) (K40); Second Chances: a get-away counts ⅝, then ¾, toward Tide's Favor (2) (K15) | Trophy Hall: Trophy Wall cap +2 % a rank (2) (K61); Grand Design: set bonus +1 % a rank (2) (K36); Reserve Keeper: +5 Reserve slots a rank (2) (K24) |
 | 6 (25): capstone | Kindred Spawn: breeding pity 2 → 1 clutch (1) [K56] | Angler's Instinct: Lunker odds +0.1 point (1) [K56] | Master Aquascaper: +3 % per complete set, to 15 % (1) [K56] |
 
@@ -228,10 +228,9 @@ Each of tiers 1-5 holds exactly 6 ranks and the capstone 1, so every tree holds 
 
 ### 4.5 Titles and the Heritage Reef (K109)
 
-- **Titles.** Apprentice, Journeyman, Expert, Artisan and Master Keeper at the ranks (K57), and **Grand Keeper** at 50, one step past Master in the profession-bracket style the ranks already mirror (`D/gdd.md:406`). It clashes with neither The Fishing Log's twenty ranks (`R/fishing-log-addon.md:157-160` V) nor Forever's real title "Master Angler" (`R/boss-and-shore-assets.md:43` V/L). Every other title is a Feat reward listed in feats.md §5. You wear one title, chosen in the Path window header (`keeper.title`), and guildmates see it through HELLO (gdd.md K67).
+- **Titles.** Apprentice, Journeyman, Expert, Artisan and Master Keeper at the ranks (K57), and **Grand Keeper** at 50, one step past Master in the profession-bracket style the ranks already mirror (`D/gdd.md:406`). It clashes with neither The Fishing Log's twenty ranks (`R/fishing-log-addon.md:157-160` V) nor Forever's real title "Master Angler" (`R/boss-and-shore-assets.md:43` V/L). Every other title is a Feat reward listed in feats.md §5; the top one, on the last point milestone, is "%s the Reefwarden" (`owner-forks.md#decided-top-title-2026-12-07`). You wear one title, chosen in the Path window header (`keeper.title`), and guildmates see it through HELLO (gdd.md K67).
 - **Colours.** Rank titles show in one Blizzard title colour; quality colours mean item quality only (ui-style.md:115). The Path tab's level number follows `D/ui-style.md:253`.
-- **The Heritage Reef** grows on Feats point milestones (feats.md K208).
-- **K55's +2 talent points** retire (round 3, Q2).
+- **The Heritage Reef** grows on Feats point milestones (feats.md K208), and **K55's +2 talent points** retire: levels hold all power and Feats hold looks (`owner-forks.md#decided-power-from-levels-2026-12-07`).
 
 ## 5. Always a next goal
 
@@ -242,7 +241,7 @@ Each of tiers 1-5 holds exactly 6 ranks and the capstone 1, so every tree holds 
 - **Art and fonts.** The header uses the module-header atlas `UI-QuestTracker-Secondary-Objective-Header` (`UI/Blizzard_ObjectiveTracker/Blizzard_ObjectiveTrackerModule.xml:22` V; DB2 rows include a c60 member: `SC/atlas_q.py` V). Text uses `ObjectiveTrackerHeaderFont` and `ObjectiveTrackerLineFont` (`UI/Blizzard_ObjectiveTracker/Blizzard_ObjectiveTrackerFonts.xml:202,210` V). The collapse button follows `ObjectiveTrackerModuleMinimizeButtonTemplate` (`…/Blizzard_ObjectiveTrackerModule.xml:4` V).
 - **Bars and checkmarks.** One thin bar shows progress, gold while filling and green when full, on `bonusobjectives-bar-glow`, as Peg'gul's quest bar does (`FMG/Games/PegCraft/Quests.lua:304-312` V). `worldquest-tracker-checkmark` marks a finished line (DB2 V).
 - **Placement.** We never register a module in Blizzard's tracker or `AlertFrame`, to avoid taint (`R/blizzlike-ui.md:328` V/I). The frame anchors below Blizzard's tracker, as The Fishing Log's does (`R/fishing-log-addon.md:276` V).
-- **Style guide.** `D/ui-style.md` has no tracker row yet. The tracker keeps its rules: font objects only (`D/ui-style.md:84,404`), no pulsing and one frame at a time (`D/ui-style.md:442-449`). The proposed tracker row goes to the owner (round 3, Q7).
+- **Style guide.** `D/ui-style.md` row 35, the goal tracker, binds this look (`owner-forks.md#decided-ui-style-amendments-2026-12-07`). The tracker also keeps the guide's general rules: font objects only (`D/ui-style.md:84,404`), no pulsing and one frame at a time (`D/ui-style.md:442-449`).
 
 **Content: five lines at most, and never a pity counter** (`brief.md#decided-lean-ups-2026-12-01`).
 1. **Next level.** "Keeper 14 → 15 · 640 / 921" on the bar, with "brings: Legend trails, a choice".
@@ -317,11 +316,11 @@ The binding anatomy is `D/ui-style.md` §3 (`D/ui-style.md:186,247-283`). In out
 | K103 | Feats (K58's deeds, folded) | Superseded by feats.md K201 (points) and K203 (3 XP a point). |
 | K104 | Wayfarer bank (supersedes K38) | Holds adjacent XP and all retroactive credit. Each catch's XP (catch, grade, restock) draws the same amount from it. Cap = max(300, 1.5 × XP to the next level), after WoW's 150 % rested cap (`R/wow-progression-systems.md:385` L). Only the weekly-allowance sources (quests, boss kills) stop at the cap, and XP that does not bank leaves their allowance unspent. One-time sources (zones, standings, adjacent Feats) and retroactive credit bank past the cap, so nothing earnable only once in play is lost; progress from before install counts through Feats (feats.md K204). Shown in the XP bar's tooltip and the trip line only. Its tooltip line, trip clause and login clause also show idle reflection (K305); each pool keeps its own draw (consolidation D8). |
 | K105 | Adjacent amounts and allowances | As in §3.2. Recurring ceiling 900 a week, and 1,260 once R9 adds raid bosses (P30). Orders ask only for fishing and tank acts. Reset with the week, as weekly orders do. |
-| K106 | Every level | 1 talent point from level 5 (46 at the cap; K55's +2 retired; round 3, Q2); Glimmer 10 × L (12,740 in all) |
+| K106 | Every level | 1 talent point from level 5, the only source of talent points (46 at the cap; K55's +2 retired: `owner-forks.md#decided-power-from-levels-2026-12-07`); Glimmer 10 × L (12,740 in all) |
 | K107 | Milestone choices | Levels 5, 10 … 50. Keepsake / Purse (100 × L) / Provision, each from a shipped system; drawn once at the level-up, or by R2's migration for a milestone reached before R2; never rerolled; claimed any time; a passed keepsake returns |
 | K108 | Chamber deeds (amends K26's "opens at") | Saltreach 2 slots at level 10; Twilight Grotto 2 at 20; Wildwater Basin 2 at 25 with its key; Tidal Court 2 at 30 (or 20 with its key); the Shore at 35 when it ships. Paid tiers unchanged |
-| K109 | Former Tidemark rewards (supersedes K39) | The croaker joins at level 14 (round 3, Q2; interim option C). The Reef and the old titles are Feats point milestones (feats.md K205, K208). The +2 talent points retire. |
-| K110 | Goal tracker | At most 5 lines: next level, next unlock, 3 suggestions here. Shown while fishing (K46) or when pinned; hidden in combat, instances and restrictions; a done line holds 5 s |
+| K109 | Former Tidemark rewards (supersedes K39) | The croaker joins at level 14, and the +2 talent points retire (`owner-forks.md#decided-power-from-levels-2026-12-07`). The Reef and the old titles are Feats point milestones (feats.md K205, K208). |
+| K110 | Goal tracker | ui-style row 35. At most 5 lines: next level, next unlock, 3 suggestions here. Shown while fishing (K46) or when pinned; hidden in combat, instances and restrictions; a done line holds 5 s |
 | K111 | Level-up banner | ui-style row 20. Fades in over 0.5 s, holds about 4 s, fades out over 1.0 s; a click dismisses. One at a time; merges bursts; kit 888 behind the mute option |
 | K112 | Trip summary XP line (extends K48) | In the trip-summary panel's footer. Every 10 catches: XP with the banked share and the distance to the next level. When fishing stops: the trip's XP, the levels gained and the next level's reward |
 | K113 | Path pacing targets | See the list below |
@@ -359,7 +358,7 @@ The binding anatomy is `D/ui-style.md` §3 (`D/ui-style.md:186,247-283`). In out
 2. Curve: A, from R1 (consolidation §7.2).
 3. Chamber deeds: A; C is struck because it takes the C = 120 finish under the 90 h guard (consolidation §7.2).
 4. Milestone choices: A (consolidation §7.2).
-5. K39's rewards: merged with feats.md forks 2 and 4 into round 3's Q2 (interim option C); option B's "against `D/brief.md:121`" is withdrawn, because the decision rules out a separate deed track, not thresholds on the one list.
+5. K39's rewards: merged with feats.md forks 2 and 4 into round 3's Q2, which the owner answered C: levels hold all power, Feats hold looks (`owner-forks.md#decided-power-from-levels-2026-12-07`).
 6. Holiday and guild XP: the holiday half is settled by `owner-forks.md#decided-ground-rules-2026-12-01` (no XP); the guild half stays A (consolidation §7.2).
 7. After the cap: A, the Keeper's Bounty, is struck by `brief.md#decided-lean-ups-2026-12-01` (pick-1-of-3 only at milestone levels). B is the default: level 50 is the end, and lifetime XP past it shows on hover (consolidation §7.2, V25). C (raise the cap with the Shore) is parked until the Shore.
 8. Goal tracker: A (consolidation §7.2).

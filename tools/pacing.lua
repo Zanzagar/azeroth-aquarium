@@ -1,6 +1,6 @@
 -- tools/pacing.lua: a deterministic pacing simulator for the GDD's economy (docs/design/gdd.md sections 6.3-6.6
 -- and 6.11-6.12) over the K-table in AzerothAquarium/Data/Constants.lua. Implements
--- docs/design/brief.md#decided-gdd-plan-2026-12-01 ("a committed pacing simulator in R1": gdd.md:52, :362).
+-- docs/design/brief.md#decided-gdd-plan-2026-12-01 ("a committed pacing simulator in R1": gdd.md:53, :403).
 --
 -- Usage, from the repository root:  tools/lua51/bin/lua tools/pacing.lua
 -- Under dofile (tests/test_pacing.lua) it returns the module and prints nothing.
@@ -10,7 +10,8 @@
 --
 -- Terms. Each rule runs on one of two readings: "gdd", the section 6.4 tables' own model, or "k", the K-row
 -- mechanic. model = "gdd" reproduces the published tables, and the test suite holds it to them. model = "k" is
--- the measurement. Switching one term at a time attributes each difference to a named term.
+-- the measurement. Switching one term at a time attributes each difference to a named term. Both models share
+-- P.INTERIM's readings where a K-row no longer states a value the tool can use yet.
 local P = {}
 
 local min, floor = math.min, math.floor
@@ -26,41 +27,49 @@ local GDD = {
   breedXPPerSlotHour = 12, breedFromHour = 1, -- K28's spawn 20, hatch 15 and grow-up 50, flattened per slot
   twoStarTick = 8, twoStarMinC = 30, -- page ** (the first Hefty or better) at minute 8
 }
--- Both models. K28 pays 25 XP for a visitor's first visit, but section 5 gives no count of visitors, so no rate
--- follows from it (Known issue 19, gdd.md:962). 10 XP a played hour from Keeper 8 is the section 6.4 tables' reading.
-local VISITOR_XP_PER_HOUR = 10
+-- Both models, until the code track lands (docs/design/consolidation.md section 6.7). Section 5 no longer states a
+-- value the tool can use for these, so both keep the section 6.4 tables' readings.
+-- * levels: K27 as published, 25 + 12 L^1.5 (keepers-path.md:58), as section 6.4 levels (gdd.md:373). K27 now
+--   points to K101, which comes with level purses this tool does not model yet (consolidation D7, D56).
+-- * visitors: 30 Glimmer a played hour from K30's Keeper 8 (gdd.md:364, "as published") and 10 XP, the throwaway
+--   calculation's. The tool is to derive both from K30 (consolidation D16), but K30 gives no share of gifts that
+--   are decor, and K28's first-visit XP is a pot sized by the base rows of Data/Visitors, which does not exist yet.
+P.INTERIM = {
+  levels = { base = 25, coeff = 12, power = 1.5 },
+  visitorGlimmerPerHour = 30, visitorXPPerHour = 10,
+}
 
 local STEWARD, GLEANER = "Turtle steward", "Murloc gleaner"
 
--- The section 6.4 goals, with the figures the GDD publishes for each C (gdd.md:336-352; the steward at C = 30 is
--- gdd.md:285). These are the GDD's pacing results, not K-table constants (gdd.md:7), so they live here.
+-- The section 6.4 goals, with the figures the GDD publishes for each C (gdd.md:377-393). These are the GDD's pacing
+-- results, not K-table constants (gdd.md:7), so they live here.
 -- unit "min" prints whole minutes; unit "h" prints `decimals` places, as the GDD does.
 local function keeperAt(level) return function(r) return r.keeper[level] end end
 local function boughtAt(key) return function(r) return r.bought[key] end end
 P.GOALS = {
-  { id = "firstUpgrade", label = "First upgrade (Banded Cask)", unit = "min", decimals = 0, line = 338,
+  { id = "firstUpgrade", label = "First upgrade (Banded Cask)", unit = "min", decimals = 0, line = 379,
     gdd = { [30] = 22, [40] = 20, [80] = 14, [120] = 11 }, at = boughtAt("Brookwater 2") },
-  { id = "keeper5", label = "Keeper 5 (talents, orders)", unit = "min", decimals = 0, line = 339,
+  { id = "keeper5", label = "Keeper 5 (talents, orders)", unit = "min", decimals = 0, line = 380,
     gdd = { [40] = 34, [80] = 21, [120] = 15 }, at = keeperAt(5) },
-  { id = "steward", label = "Turtle steward (companion)", unit = "min", decimals = 0, line = 340, lines = { [30] = 285 },
-    gdd = { [30] = 56, [40] = 51, [80] = 38, [120] = 31 }, at = boughtAt(STEWARD) },
-  { id = "journeyman", label = "Journeyman Keeper (level 10)", unit = "h", decimals = 1, line = 341,
+  { id = "steward", label = "Turtle steward (companion)", unit = "min", decimals = 0, line = 381,
+    gdd = { [40] = 51, [80] = 38, [120] = 31 }, at = boughtAt(STEWARD) },
+  { id = "journeyman", label = "Journeyman Keeper (level 10)", unit = "h", decimals = 1, line = 382,
     gdd = { [40] = 4.2, [80] = 2.8, [120] = 2.1 }, at = keeperAt(10) },
-  { id = "keeper15", label = "Keeper 15 (Legend trails)", unit = "h", decimals = 1, line = 343,
+  { id = "keeper15", label = "Keeper 15 (Legend trails)", unit = "h", decimals = 1, line = 384,
     gdd = { [40] = 11.7, [80] = 7.8, [120] = 5.8 }, at = keeperAt(15) },
-  { id = "saltreach", label = "Saltreach (second chamber)", unit = "h", decimals = 1, line = 346,
+  { id = "saltreach", label = "Saltreach (second chamber)", unit = "h", decimals = 1, line = 387,
     gdd = { [40] = 21.7, [80] = 16.5, [120] = 13.9 }, at = boughtAt("Saltreach 1") },
-  { id = "expert", label = "Expert Keeper (level 20)", unit = "h", decimals = 1, line = 347,
+  { id = "expert", label = "Expert Keeper (level 20)", unit = "h", decimals = 1, line = 388,
     gdd = { [40] = 24.2, [80] = 15.9, [120] = 11.9 }, at = keeperAt(20) },
-  { id = "artisan", label = "Artisan Keeper (level 30)", unit = "h", decimals = 1, line = 348,
+  { id = "artisan", label = "Artisan Keeper (level 30)", unit = "h", decimals = 1, line = 389,
     gdd = { [40] = 67.7, [80] = 44.6, [120] = 33.2 }, at = keeperAt(30) },
-  { id = "tidalCourt", label = "Tidal Court (fifth chamber)", unit = "h", decimals = 1, line = 349,
+  { id = "tidalCourt", label = "Tidal Court (fifth chamber)", unit = "h", decimals = 1, line = 390,
     gdd = { [40] = 83.3, [80] = 71.4, [120] = 62.8 }, at = boughtAt("Tidal Court 1") },
-  { id = "allSinks", label = "Every one-time sink", unit = "h", decimals = 0, line = 350,
+  { id = "allSinks", label = "Every one-time sink", unit = "h", decimals = 0, line = 391,
     gdd = { [40] = 122, [80] = 102, [120] = 92 }, at = function(r) return r.allSinks end },
-  { id = "master", label = "Master Keeper (level 40)", unit = "h", decimals = 0, line = 351,
+  { id = "master", label = "Master Keeper (level 40)", unit = "h", decimals = 0, line = 392,
     gdd = { [40] = 141, [80] = 91, [120] = 68 }, at = keeperAt(40) },
-  { id = "levelCap", label = "Level cap (50)", unit = "h", decimals = 0, line = 352,
+  { id = "levelCap", label = "Level cap (50)", unit = "h", decimals = 0, line = 393,
     gdd = { [40] = 250, [80] = 162, [120] = 120 }, at = keeperAt(50) },
 }
 
@@ -109,6 +118,7 @@ end
 
 -- The one-time sinks (chambers K26, Nursery K23, Reserve K24, companions K59) in their canonical order, which
 -- breaks ties between equal prices. `gates` is the gates term: "gdd" adds the section 6.4 model's Keeper gates.
+-- Not modelled yet: K108's deeds, which open each later chamber with 2 free slots at its Keeper level.
 function P.sinks(K, gates)
   local list = {}
   local function add(sink)
@@ -165,7 +175,8 @@ function P.run(K, opts)
   local dayTicks = hoursPerDay * 60
   local maxTicks = (opts.maxHours or 600) * 60
   local sinks, firstUpgrade = P.sinks(K, terms.gates)
-  local K11, K12, K27, K28, K29, K35 = K.K11, K.K12, K.K27, K.K28, K.K29, K.K35
+  local K11, K12, K28, K29, K35 = K.K11, K.K12, K.K28, K.K29, K.K35
+  local curve = P.INTERIM.levels
   local levelCap = K.K57.levelCap
 
   local bandValues = { 0 }
@@ -214,7 +225,7 @@ function P.run(K, opts)
     breeding = { spawns = 0, hatches = 0, grown = 0 } }
   local s = { g = 0, xp = 0, level = 1, cap = startCap, catches = 0, pageCatches = 0, left = #sinks, nursery = 0,
     steward = false, gleaner = false, residents = {}, nest = {}, recent = {}, floor = 0,
-    restedMin = K.K31.newInstall * 60, feedHour = -1, feedXPInHour = 0, reserveBought = 0, day = 1 }
+    restedMin = K.K31.newInstall * 60, feedHour = -1, feedXPInHour = 0, reserveBought = 0 }
   local K10 = K.K10
   for i = 0, K10.minutes - 1 do s.recent[i] = 0 end
   local snapshotAt = {}
@@ -252,7 +263,7 @@ function P.run(K, opts)
 
   local function levelUp(t)
     while s.level < levelCap do
-      local need = K27.base + K27.coeff * s.level ^ K27.power
+      local need = curve.base + curve.coeff * s.level ^ curve.power
       if s.xp < need then return end
       s.xp = s.xp - need
       s.level = s.level + 1
@@ -302,13 +313,13 @@ function P.run(K, opts)
     end
   end
 
-  -- A breeding pair (section 6.5, K18): two Content adults, in no clutch already, and rested K18's 2 server days
-  -- since their last clutch. Section 5 has no species model, so any two residents may pair (the average resident
-  -- stands for the tank's species); gdd care has no moods, so there every resident is Content.
-  local function pickPair()
+  -- A breeding pair (section 6.5, K18): two Content adults, in no clutch already, and rested K18's 4 played hours
+  -- since their last clutch hatched. Section 5 has no species model, so any two residents may pair (the average
+  -- resident stands for the tank's species); gdd care has no moods, so there every resident is Content.
+  local function pickPair(t)
     local first
     for _, fish in ipairs(s.residents) do
-      if fish.mood == "content" and not fish.busy and fish.restUntil <= s.day then
+      if fish.mood == "content" and not fish.busy and fish.restUntil <= t then
         if first then return first, fish end
         first = fish
       end
@@ -492,8 +503,8 @@ function P.run(K, opts)
     if terms.orders == "gdd" and s.level >= K29.fromKeeper then
       earn("orders", weekGlimmer / weekHours / 60, weekXP / weekHours / 60)
     end
-    if s.level >= K35.visitorsFromKeeper then
-      earn("visitors", K35.visitorGlimmerPerHour / 60, VISITOR_XP_PER_HOUR / 60)
+    if s.level >= K.K30.fromKeeper then
+      earn("visitors", P.INTERIM.visitorGlimmerPerHour / 60, P.INTERIM.visitorXPPerHour / 60)
     end
     if terms.feedXP == "gdd" then
       earn("feeding", 0, (s.steward and GDD.feedXPPerHourWithSteward or GDD.feedXPPerHour) / 60)
@@ -508,13 +519,15 @@ function P.run(K, opts)
       -- the Keep rule fills a free slot with the next catch). After K18's 2 played hours, which count only while
       -- neither parent sulks (K3), the clutch hatches one fry into the slot (15 XP) and the other roe of an average
       -- clutch, (2 + 6) / 2 = 4, are restocked (+1 Glimmer, +1 XP each); the parents then rest. The fry grows up
-      -- after K19's 3 days of care (50 XP) and waits in its slot for Reserve room (leaveNursery).
+      -- after K19's 2 + 4 hours of care (50 XP) and waits in its slot for Reserve room (leaveNursery). An hour of
+      -- care is one the fry spends fed or Peckish (K5). The feeder (policy above) keeps every fish from sulking, so
+      -- each played minute counts; with nobody feeding (opts.feed = false), none does.
       for i = #s.nest + 1, K.K23.withBandedCask + s.nursery do s.nest[i] = { phase = "idle" } end
       leaveNursery(t)
       local room = release or r.reserveHeld < K.K24.free + K.K24.step * s.reserveBought
       for _, nest in ipairs(s.nest) do
         if nest.phase == "idle" and room then
-          local a, b = pickPair()
+          local a, b = pickPair(t)
           if a then
             a.busy, b.busy = true, true
             nest.phase, nest.left, nest.parents = "spawning", K.K18.hours * 60, { a, b }
@@ -527,14 +540,22 @@ function P.run(K, opts)
           nest.left = nest.left - 1
           if nest.left == 0 then
             for _, parent in ipairs(nest.parents) do
-              parent.busy, parent.restUntil = false, s.day + K.K18.parentRestDays
+              parent.busy, parent.restUntil = false, t + K.K18.parentRestHours * 60
             end
-            nest.phase, nest.days, nest.parents = "fry", 0, nil
+            nest.phase, nest.care, nest.parents = "fry", 0, nil
             r.breeding.hatches = r.breeding.hatches + 1
             r.breeding.firstHatch = r.breeding.firstHatch or t
             earn("breeding", 0, K28.hatch)
             local roe = (K.K18.clutchMin + K.K18.clutchMax) / 2 - 1
             earn("restock", roe * K11.restockGlimmer, roe * K28.restock)
+          end
+        elseif nest.phase == "fry" and opts.feed ~= false then
+          nest.care = nest.care + 1
+          if nest.care >= (K.K19.juvenileAfterHours + K.K19.adultAfterMoreHours) * 60 then
+            nest.phase = "grown"
+            r.breeding.grown = r.breeding.grown + 1
+            r.breeding.firstGrown = r.breeding.firstGrown or t
+            earn("breeding", 0, K28.fryGrowsUp)
           end
         end
       end
@@ -567,19 +588,6 @@ function P.run(K, opts)
       earn("orders", dailies * K29.daily.glimmer + weeklies * K29.weekly.glimmer,
         dailies * K29.daily.xp + weeklies * K29.weekly.xp)
     end
-    -- A day of care (K5) for each fry, fed that day by the player or the steward; K19's third grows it up, and it
-    -- then waits in its Nursery slot for Reserve room (section 6.5).
-    for _, nest in ipairs(s.nest) do
-      if nest.phase == "fry" and opts.feed ~= false then
-        nest.days = nest.days + 1
-        if nest.days >= K.K19.juvenileAfterDays + K.K19.adultAfterMoreDays then
-          nest.phase = "grown"
-          r.breeding.grown = r.breeding.grown + 1
-          r.breeding.firstGrown = r.breeding.firstGrown or t
-          earn("breeding", 0, K28.fryGrowsUp)
-        end
-      end
-    end
     leaveNursery(t)
     if terms.rested == "k" then
       local away = 24 * playEvery - hoursPerDay
@@ -593,7 +601,6 @@ function P.run(K, opts)
   local t, day, stop = 0, 1, false
   local function finished() return t >= maxTicks or (r.allSinks and s.level >= levelCap) end
   while not stop do
-    s.day = day
     for i = 1, dayTicks do
       t = t + 1
       tick(t)
@@ -614,9 +621,9 @@ local function show(goal, value, asPrinted)
   return asPrinted and ("%." .. goal.decimals .. "f h"):format(value) or ("%.1f h"):format(value)
 end
 
--- The targets a goal's value is held to at C. K69 where it sets a bound for the goal (and, for every sink, the
--- owner's round-2 window as well); otherwise the GDD's own figure at its printed precision.
-local function targets(K, D, goal, C)
+-- The targets a goal's value is held to at C: K69 where it sets a bound for the goal, otherwise the GDD's own figure
+-- at its printed precision.
+local function targets(K, goal, C)
   local K69, hours = K.K69, K.K35.hoursPerDay
   local list = {}
   local function add(label, ok) list[#list + 1] = { label = label, ok = ok } end
@@ -629,14 +636,12 @@ local function targets(K, D, goal, C)
     local cap = K69.journeymanMaxDays * hours
     add(("K69: at most %g h (%d days)"):format(cap, K69.journeymanMaxDays), function(v) return v <= cap end)
   elseif goal.id == "allSinks" then
-    -- A month is 30 days, as K69 reads "2-3 months at 2 h a day" as 120-180 played h.
-    local function window(label, months)
-      local lo, hi = months[1] * 30 * hours, months[2] * 30 * hours
-      add(("%s: %g-%g h (%g-%g months)"):format(label, lo, hi, months[1], months[2]),
-        function(v) return v >= lo and v <= hi end)
-    end
-    window("K69", K69.allSinksMonths)
-    window("owner (governs)", D.sessionLength.allSinksMonths)
+    -- The owner's roughly 1.5-3 months (owner-forks.md#decided-session-length-2026-12-01). A month is 30 days, as
+    -- K69 reads it as about 90-180 played h at 2 h a day; the floor flags a finish under 90 h (K69, K115).
+    local months = K69.allSinksMonths
+    local lo, hi = months[1] * 30 * hours, months[2] * 30 * hours
+    add(("K69: %g-%g h (%g-%g months)"):format(lo, hi, months[1], months[2]),
+      function(v) return v >= lo and v <= hi end)
   elseif goal.gdd[C] then
     local published = goal.gdd[C]
     add("GDD's figure: " .. show(goal, published, true), function(v) return P.agrees(v, published, goal.decimals) end)
@@ -646,7 +651,7 @@ end
 
 -- The section 6.4-style table for the given runs (each from P.run), then each figure against the GDD and its
 -- targets. Plain ASCII, one line per row, so a golden file diffs cleanly.
-function P.report(K, D, runs)
+function P.report(K, runs)
   -- K69's real-time targets, and the days and months below, assume K35's planning player: a session of K35's
   -- length every server day. A run on another schedule has no K69 target to be held to.
   for _, r in ipairs(runs) do
@@ -665,6 +670,8 @@ function P.report(K, D, runs)
   line("Azeroth Aquarium pacing: tools/pacing.lua over AzerothAquarium/Data/Constants.lua (every value provisional).")
   line("Model %s: %s. %g h a day (K35; owner-forks.md#decided-session-length-2026-12-01).", model, described[model],
     first.hoursPerDay)
+  line("Levels follow K27 as published and visitors pay section 6.4's hourly rates until K101 and K30's rates land.")
+  line("K69's sink check leaves out K106 and K107's purses and K108's deed slots; D55's release default and F-21 are not modelled yet.")
   line("C is catches per fishing hour. Times are played time; one day is one session.")
   line("")
   local header = ("%-30s"):format("Goal")
@@ -692,14 +699,14 @@ function P.report(K, D, runs)
       local value, published = P.measure(goal, r), goal.gdd[r.C]
       local gddText, delta = "-", "-"
       if published then
-        gddText = ("%s (%d)"):format(show(goal, published, true), goal.lines and goal.lines[r.C] or goal.line)
+        gddText = ("%s (%d)"):format(show(goal, published, true), goal.line)
         if value then
           local d = value - published
           delta = goal.unit == "min" and ("%+d min"):format(d) or ("%+.2f h"):format(d)
           delta = delta .. (" (%+.1f%%)"):format(100 * d / published)
         end
       end
-      local list = targets(K, D, goal, r.C)
+      local list = targets(K, goal, r.C)
       if #list == 0 then list = { { label = "-" } } end
       for i, target in ipairs(list) do
         local verdict = "-"
@@ -755,7 +762,7 @@ end
 
 -- The command line (only when run as a script: under dofile, arg[0] names the caller).
 local function main(args)
-  local K, D = P.constants()
+  local K = P.constants()
   local Cs, model, attribute = { 30, 40, 80, 120 }, "k", false
   for _, a in ipairs(args) do
     if a == "--golden" then Cs = { 40, 80, 120 }
@@ -769,7 +776,7 @@ local function main(args)
   end
   local runs = {}
   for i, C in ipairs(Cs) do runs[i] = P.run(K, { C = C, model = model }) end
-  io.write(P.report(K, D, runs))
+  io.write(P.report(K, runs))
 end
 
 local script = arg and type(arg[0]) == "string" and arg[0]

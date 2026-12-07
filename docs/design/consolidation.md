@@ -1,17 +1,18 @@
 # Consolidation: one decision ledger for the six design docs
 
-Date: 2026-12-01 · Status: every item is DEFAULT (unconfirmed) unless it cites an owner anchor
+Date: 2026-12-01; round 3 answered 2026-12-07 · Status: every item is DEFAULT (unconfirmed) unless it cites an owner anchor
 
 ## How to read
 
 - **What this is.** The plan for one consolidation pass over `gdd.md`, `keepers-path.md`, `feats.md`,
-  `depths-and-shores.md`, `desktop-companion.md` and `idle-progression.md`. Six editors apply §6, each alone on one doc.
-  The owner answers §7 in one round (`forks-round-3.md` is drawn from it).
+  `depths-and-shores.md`, `desktop-companion.md` and `idle-progression.md`. Six editors applied §6, each alone on one doc.
+  The owner answered §7 in one round on 2026-12-07 (`forks-round-3.md` was drawn from it); §1 lists his answers.
 - **Status line.** Every item here is **DEFAULT (unconfirmed)** unless it cites an owner anchor
   (`brief.md#decided-…` or `owner-forks.md#decided-…`). No `Decided:` trailer may point at a DEFAULT.
 - **Ids.**
   - `D1`…`D62`: decision records (§3). `gdd.1`, `kp.1`, `feats.1`, `ds.1`, `dc.1`, `idle.1`: edits (§6).
-    `Q1`…`Q9`: owner questions; `V1`…: vetoable defaults; `S1`…: items an anchor already settles (§7).
+    `Q1`…`Q9`: round 3's owner questions, all answered (§1); `V1`…: vetoable defaults; `S1`…: items an anchor already
+    settles (§7).
   - Audit ids (§5): `PIL-n` pillars audit item n, `CON-n` consistency audit, `F-n` findings audit, `DEC-n` decisions
     audit, `FRK-n` forks audit. The five audits are the inputs of consolidation run `wf_3ad8e029-6b5`; they live in the
     session's scratch, not in the repo. Their source findings keep the findings audit's names: `KI-n` (GDD known issue),
@@ -27,14 +28,19 @@ Date: 2026-12-01 · Status: every item is DEFAULT (unconfirmed) unless it cites 
 ## 1. Status
 
 - **Default.** Every item is DEFAULT (unconfirmed) unless it cites an owner anchor.
-- **Interim rule.** Until the owner answers round 3, every doc follows each question's interim text (§7). The interim is
-  the recommended option, with one exception: Q7's binding guide changes only on his yes. Q5's A rests on Q1's A, so it
-  holds while Q1's interim A stands and reverts if he answers Q1 B. The docs' "(round 3, Q5)" lines now carry A's played
-  hours, not the server days that §6 tagged. The vetoable defaults (§7.2) apply now, and a veto reverts one.
+- **Round 3 is answered.** The owner answered all nine questions on 2026-12-07 (`owner-forks.md`, round 3), and the
+  table at the end of this section gives each anchor. Every answer but Q1's took the recommended option, so most lines
+  change status only. Q1's answer keeps A's rule that AFK never runs the played clock, and adds a choice: the tank
+  pauses or keeps watch (D45). Q5's A rests on Q1's pause, and the owner chose both
+  (`owner-forks.md#decided-afk-choice-2026-12-07`; `owner-forks.md#decided-played-hour-breeding-2026-12-07`). He vetoed
+  none of the defaults (§7.2), so they stay DEFAULT: the working plan, unconfirmed. §6 keeps its edits as applied and §7
+  its questions as asked, both written before the answers; where §6 tagged Q5 with server days, the docs carry A's
+  played hours.
 - **Authority for the folds.** The lean decision asks a consolidation pass to apply the lean rule to `gdd.md`,
   `keepers-path.md` and `depths-and-shores.md` (`brief.md#decided-lean-progression-2026-12-01`; brief:114). Folds and cuts
   of approved GDD content (`brief.md#decided-gdd-plan-2026-12-01`) are made under that line, as vetoable defaults.
-  Larger changes go to the owner as questions: v1.0's scope (Q3), the played clock (Q1) and breeding's clock (Q5).
+  Larger changes went to the owner as questions, now answered: v1.0's scope (Q3), the played clock (Q1) and breeding's
+  clock (Q5).
 - **Tie-break order** where the audits disagree:
   1. an owner anchor;
   2. approved GDD content changes only through a §7 question or a vetoable default;
@@ -45,6 +51,20 @@ Date: 2026-12-01 · Status: every item is DEFAULT (unconfirmed) unless it cites 
 - **New fact.** Account schema 3 holds the capture probe's verdict and slot fields. It shipped in commit `f4f77b0`; the
   main session chose the number (`docs/handoffs/2026-12-01-recovery.md:32-34`), not an owner anchor. R1's persistent
   tank is therefore account schema 4 (§4.3).
+
+**Round 3's answers** (`owner-forks.md`, round 3; §7 keeps the questions as asked):
+
+| Q | The owner's answer | Anchor | Where it lands here |
+|---|---|---|---|
+| Q1 | AFK never runs the played clock: the tank pauses as at logout, or keeps watch (the Watch view, under the bounded idle rules), as the player chooses. The default, Pause, and the detection rules are DEFAULT | `owner-forks.md#decided-afk-choice-2026-12-07` | D45; rows 55-56; K301, K302, P33, P35, R1, R10, `settings.afk` |
+| Q2 | C: Keeper levels hold all power (the croaker free at level 14; talent points only from levels, 46 at the cap); Feats hold looks and titles | `owner-forks.md#decided-power-from-levels-2026-12-07` | D5, D30; rows 15, 38; K39, K59, K109, K205-K207 |
+| Q3 | B: v1.0 stays R1-R7, as approved; all Depths work comes right after, as R9 | `owner-forks.md#decided-depths-after-v1-2026-12-07` | D42; row 51; R7, R9 |
+| Q4 | B: the span probe and the in-game second screen after R1; the Windows viewer, screensaver and desktop 3D after v1.0; its three attached defaults as stated; and a study of Curator's standalone client | `owner-forks.md#decided-companion-order-2026-12-07` | D52; row 78; the side track |
+| Q5 | A: breeding's clocks and the ray seer count played hours, at 2 played hours per server day (the GDD's planning rate) | `owner-forks.md#decided-played-hour-breeding-2026-12-07` | D9; rows 35-36; K5, K18, K19, K52, K59 |
+| Q6 | Confirm 3 E, 3 G, 8 A, 9 D and 11 A, aiming for full function: inn recognition (P11), the holiday read (P12) and the reputation read (P13) are built in full and their probes made to pass; a labelled fallback ships only where a probe truly fails | `owner-forks.md#decided-round2-confirmed-2026-12-07` | D26, D59; row 48; P13 |
+| Q7 | A: ui-style.md takes amendments (a)-(e), the pinned tank's Escape exception included; Blizzlike, with Peg'gul and, to an extent, Curator as exemplars | `owner-forks.md#decided-ui-style-amendments-2026-12-07` | D40, D61; K89; P40-P51 |
+| Q8 | A: Glimmer's icon is 132877 `INV_Enchant_ShardGlimmeringSmall` | `owner-forks.md#decided-glimmer-icon-2026-12-07` | — |
+| Q9 | A: the top title is "%s the Reefwarden" | `owner-forks.md#decided-top-title-2026-12-07` | D62 |
 
 ## 2. The pillar map
 
@@ -69,7 +89,7 @@ this map that points here (gdd.6).
 | 12 | Rested hours | T | gdd §6.11 | keep (decided: away, rested-spend) | — |
 | 13 | Tidemarks | F | — | cut into Feats (decided: lean-ups item 1) | D4 |
 | 14 | The Feat list, points, categories | F | feats §2-§3 | keep | D30 |
-| 15 | Point milestones (the Feats ladder) | F | feats §4 | keep, cosmetic only (interim of Q2) | D5 |
+| 15 | Point milestones (the Feats ladder) | F | feats §4 | keep, cosmetic only (decided: `owner-forks.md#decided-power-from-levels-2026-12-07`) | D5 |
 | 16 | Metas and keepsakes | F | feats §5 | keep | — |
 | 17 | Feats of Strength | F | feats §6 | keep; cut FS8 | D33 |
 | 18 | Chapters: Seasons, Guild Waters, the Night Watch | F | feats §3.9 | keep; the Night Watch moves in | D31 |
@@ -89,10 +109,10 @@ this map that points here (gdd.6).
 | 32 | Reserve and Nursery | T | gdd §6.5 | keep; pacing never assumes a release | D55 |
 | 33 | Rolls, grades, sheens, quality score, Lunkers | T, C | gdd §6.2 | keep (`brief.md#decided-brief-2026-12-01`: rarity) | — |
 | 34 | Tide's Favor: every guarantee | T, C | gdd K15 | fold names; hover only (decided: lean-ups item 3) | D25 |
-| 35 | Genetics and breeding (marks, Tidal, Seafoam are trait values) | T | gdd §6.5 | keep (decided: breeding); its clock is Q5 | — |
-| 36 | Trait reveals: Study, breeding evidence and the ray seer (courtship reveals are row 56's; a likeness's Reveal act is row 50's) | T | gdd §6.5 | keep; the ray seer's clock is Q5 | — |
+| 35 | Genetics and breeding (marks, Tidal, Seafoam are trait values) | T | gdd §6.5 | keep (decided: breeding; its clocks count played hours: `owner-forks.md#decided-played-hour-breeding-2026-12-07`) | — |
+| 36 | Trait reveals: Study, breeding evidence and the ray seer (courtship reveals are row 56's; a likeness's Reveal act is row 50's) | T | gdd §6.5 | keep; the ray seer counts played hours (`owner-forks.md#decided-played-hour-breeding-2026-12-07`) | — |
 | 37 | Chambers | T | gdd §6.8 (K26) | keep | — |
-| 38 | Companions and slots | T | gdd §6.8 (K59) | keep; the croaker's gate is Q2 | D5 |
+| 38 | Companions and slots | T | gdd §6.8 (K59) | keep; the croaker joins free at Keeper level 14 (decided: `owner-forks.md#decided-power-from-levels-2026-12-07`) | D5 |
 | 39 | Liveries | T | gdd §6.8 (one definition) | fold | D17 |
 | 40 | Visitors: the one K30 table (its roll and source tags), the Visitors' Log and the GDD's own rows. The Lurker is row 41, and each addendum's class has its own row: the Feats hammerhead 15; likenesses, relic visitors and sighted rares 50; night visitors 57; Shore settlers 62 | T, C | gdd §6.8 (K30) | fold into one table | D16 |
 | 41 | The Lurker | T | gdd §6.8 (K63) | keep; wards and incursions cut | D18 |
@@ -102,15 +122,15 @@ this map that points here (gdd.6).
 | 45 | The stall (Supply) | T | gdd §8 | keep; nothing rotates | D23 |
 | 46 | Premium food, pantry, free servings | T | gdd §6.9 (K52-K53) | keep (decided: food-pantry); one weekly count, and the dish's banked XP goes | D9 |
 | 47 | Picky eaters | T | gdd §6.9 | keep | — |
-| 48 | World inputs: §6.9's activities and their client signals (cooking, inns, zones, holidays, the Extravaganza, quests, dungeon clears, reputation; the fishing camp after v1.0). Their rewards have their own rows | T, C | gdd §6.9 | keep (decided: `owner-forks.md#decided-beyond-fishing-2026-12-01`; the fishing camp is DEFAULT) | — |
+| 48 | World inputs: §6.9's activities and their client signals (cooking, inns, zones, holidays, the Extravaganza, quests, dungeon clears, reputation; the fishing camp after v1.0). Their rewards have their own rows | T, C | gdd §6.9 | keep (decided: `owner-forks.md#decided-beyond-fishing-2026-12-01`; each built in full, with P11 (inns), P12 (holidays) and P13 (reputation) made to pass and a labelled fallback only where a probe truly fails: `owner-forks.md#decided-round2-confirmed-2026-12-07`; the fishing camp is DEFAULT) | — |
 | 49 | Tonight's dish | T | — | cut | D46 |
 | 50 | Likenesses (placed, or visiting: K73), relic visitors, sighted rares (K84), boss acts (K74) and the awakening (K76) | T | depths-and-shores §2.1 | keep, folded | D36, D37 |
-| 51 | Relic sets (plain, in v1.0) | T | gdd K65 | keep (Q3 interim) | D42 |
+| 51 | Relic sets (plain, in v1.0) | T | gdd K65 | keep (decided: `owner-forks.md#decided-depths-after-v1-2026-12-07`) | D42 |
 | 52 | Reliquaries (after v1.0) | T | depths-and-shores §2.4 (K79) | keep | D36 |
 | 53 | The Angler's Camp | T | depths-and-shores §2.5 | keep; its plaque goes | D39 |
 | 54 | The Wake | T | — | cut | D37 |
-| 55 | The idle state (the AFK pause) | T | idle §2.1 (K301); gdd §5's played clock points there (gdd.11) | keep, pending Q1 | D45 |
-| 56 | Watch view, bells, the night table, courtship reveals (K309) | T | idle §2 | keep; bells and reveals carry over | D48 |
+| 55 | The idle state: AFK pauses the tank or keeps watch | T | idle §2.1 (K301); gdd §5's played clock points there (gdd.11) | keep (decided: `owner-forks.md#decided-afk-choice-2026-12-07`; the default, Pause, and the detection rules are DEFAULT) | D45 |
+| 56 | Watch view (also Keep watch's view on AFK), bells, the night table, courtship reveals (K309) | T | idle §2 | keep; bells and reveals carry over; no rest-area gate | D48, D45 |
 | 57 | Night visitors and mementos | T, C | idle §2.4 (K306: the night rows of K30) | keep; roster re-picked | D51 |
 | 58 | The Nursery's clocks | T | — | cut | D47 |
 | 59 | Night Notes and behaviours | C, T | idle §2.2 | keep | — |
@@ -132,7 +152,7 @@ this map that points here (gdd.6).
 | 75 | Guild Waters, visits, gene gifts, derbies, boards, feed, tokens | — (feeds F, T) | gdd §6.10 | keep (decided: social, social-fallback) | D35 |
 | 76 | HELLO and VISIT payloads; the FEATS message | — | gdd §6.10 (K67) | fold: one HELLO, one VISIT change | D35 |
 | 77 | Second screen (span probe, pinned tank) | T | desktop-companion §5 | keep | D52 |
-| 78 | Viewer, screensaver, desktop 3D | T | desktop-companion §5 | keep; after v1.0 (interim of Q4) | D52 |
+| 78 | Viewer, screensaver, desktop 3D | T | desktop-companion §5 | keep; after v1.0 (decided: `owner-forks.md#decided-companion-order-2026-12-07`) | D52 |
 | 79 | Watch log | KL, T | idle §4 (its format and claim); desktop-companion §5 writes it and points there | keep | D53 |
 | 80 | Export line | T | desktop-companion §2; its format is gdd §6.10's export string, from one adapter | keep | D53 |
 | 81 | Regalia ladder, relic banner | — | — | cut | D38 |
@@ -219,9 +239,10 @@ PIL-3, CON-42, DEC-3.
 
 ### 3.2 Keeper level
 
-**D5. Where power lives** → Q2, interim option C. Interim: the croaker joins at Keeper level 14 (K109); talent points
-come from levels only, 46 at the cap (K106); the Heritage Reef, "Aquarist" and the top title are Feats point milestones
-(K205, K208); no point milestone carries power, so the ladder has 19 (old rungs 6, 12 and 19 go). Why C is recommended:
+**D5. Where power lives** (settled: `owner-forks.md#decided-power-from-levels-2026-12-07`, Q2 C). The croaker joins free
+at Keeper level 14 (K109); talent points come from levels only, 46 at the cap (K106); the Heritage Reef, "Aquarist" and
+the top title are Feats point milestones (K205, K208); no point milestone carries power, so the ladder has 19 (old rungs
+6, 12 and 19 go). Why C, the recommendation the owner took:
 the owner names talent points among level grants (`brief.md#decided-level-progression-2026-12-01`, brief:86-87); WoW's
 achievements pay titles and looks, not power; and one power track removes five special cases that exist only because
 points carry power (feats K207 items 4-5, Feats fork 2 B, the clash between DS K85 and feats:536, and the power wording
@@ -257,8 +278,9 @@ recurring ceiling falls from 1,360 to 1,260 a week. Raid bosses' 360 of that com
 "≤ 1 per 2 min per partner" (K67 and gdd §6.10's table), a wire rate like VISIT's, so gifts keep no daily count.
 Every doc's "no dailies" line uses one sentence: "No daily login
 reward, streak or appointment. The banked daily order is decided (`owner-forks.md#decided-orders-cadence-2026-12-01`).
-Breeding's clocks and the ray seer count played hours (K5, K18, K19, K59; round 3, Q5; interim A). The
-server-day clocks left are the respec fee's fall over 30 days (K55) and
+Breeding's clocks and the ray seer count played hours, and AFK or watch time is never played (K5, K18, K19,
+K59; `owner-forks.md#decided-played-hour-breeding-2026-12-07`). The server-day clocks left are the respec fee's fall
+over 30 days (K55) and
 the Wildborn echo's 30 days (K45)." Audits: PIL-9, PIL-45, CON-54, F-10, DEC-18 (part), FRK-34 (part), KP-4, CR-13,
 CR-19.
 
@@ -388,7 +410,8 @@ new-species reward (K12). No expiry and no daily drip, which resolves FE-4. CX18
 resolves FE-3. A player with no species missing (a full Codex, or a veteran whose seeded catches fill it: K70) gets no
 species rumour, so CX18 could close for good, against feats:44's "Nothing missable". Counting Legend rumours would not
 save it: with P11, every Legend's sign is a rumour (gdd:470), so CX18 would mostly repeat CX11, Five Legends [I]. It is ◇,
-so the reachable base and the point milestones do not move. If P11 fails, fork 3 G's labelled fallback stands (Q6).
+so the reachable base and the point milestones do not move. The aim is inns recognised in full, with P11 passing; fork
+3 G's labelled fallback ships only if P11 truly fails (`owner-forks.md#decided-round2-confirmed-2026-12-07`).
 Audits: PIL-44, F-6, DEC-18 (part), FRK-36 (part), KI-24, FE-3, FE-4.
 
 **D27. The Depths world: fishing stars only** (fold; V39). The kill-star (★ Sounded) and Sounded I-III (DP2-4) go; boss
@@ -411,8 +434,8 @@ The Night Log is the Visitors' Log's Night section (idle:309), and K313 stays as
 **D30. feats.md owns Feat points and the Depths category** (fold; V20, V21). WoW's 5 / 10 / 25 / 50 (Feats fork 1 A) and 3
 Keeper XP a point (K203) are the one source. KP K103 and DS K85 become pointers, KP §3 and DS §2.6 drop their XP figures,
 and idle K305 cites K203. Seasons, Guild Waters and the Night Watch carry zero points, and the Depths score (Feats fork
-3 A). Under Q2's interim no Feat point carries power, so DS's "no Depths Feat counts toward any power threshold" holds
-trivially. Audits: PIL-5, CON-4, CON-9 (part), F-15, FRK-26, FRK-27.
+3 A). No Feat point carries power (`owner-forks.md#decided-power-from-levels-2026-12-07`), so DS's "no Depths Feat
+counts toward any power threshold" holds trivially. Audits: PIL-5, CON-4, CON-9 (part), F-15, FRK-26, FRK-27.
 
 **D31. The Night Watch chapter moves into feats.md** (fold). feats §3.9 lists it beside Seasons and Guild Waters: nine
 zero-point feats, with the title "%s the Lamplighter" on its chapter meta (feats.12). "By Moonlight" and "Tonight's
@@ -475,8 +498,9 @@ lads" (ds:7). It ships after v1.0, as R11-R12. Settlers are Shore-tagged rows of
 kept while their place stands, and never owned (DS fork 7 A). The village is one Shore decor set (D20). K88 is K36
 applied to one more chamber. Siren nights are a night weight on the siren likenesses' visits. The Seafoam crab, the frog
 family, the white turtle and the other displays D3 gives elsewhere leave the Shore. Tides and the king tide stay: they
-present K46 and a Lunker and add no rule, and their 60 s flows become ambient scene states if the owner approves Q7 (c);
-until then they animate for at most 1.5 s (K89). On the Shore, Focus 3D keeps the showcase fish in 3D
+present K46 and a Lunker and add no rule, and their 60 s flows are ambient scene states, outside the 1.5 s rule by
+ui-style's scope line (ui-style.md §6, Other rules; K89; Q7 (c):
+`owner-forks.md#decided-ui-style-amendments-2026-12-07`). On the Shore, Focus 3D keeps the showcase fish in 3D
 (`owner-forks.md#decided-look-fallback-2026-12-01`). Audits: PIL-34, F-58, DEC-8, DS-4.
 
 **D41. After the Shore, a template only** (cut; V38). depths-and-shores §4 keeps its template's first two sentences and a
@@ -485,8 +509,9 @@ ID, a trait value or a rung. The early returns go: the pirate cove repeats the W
 emissary would be one more reputation visitor. This takes DS fork 8 C over the forks audit's A, by the lean rule; a veto
 restores the parked table. Audits: PIL-35, FRK-25 (part).
 
-**D42. The Depths ship after v1.0** → Q3, interim option B. v1.0 keeps the GDD's plain K65 relic sets. The Depths, DS's
-core and its fishing half, become R9, and DS's R6 and R7 additions move there with them. Audits: DEC-11 (part), FRK-3.
+**D42. The Depths ship after v1.0** (settled: `owner-forks.md#decided-depths-after-v1-2026-12-07`, Q3 B). v1.0 stays
+R1-R7 with the GDD's plain K65 relic sets. The Depths, DS's core and its fishing half, become R9, and DS's R6 and R7
+additions move there with them. Audits: DEC-11 (part), FRK-3.
 
 **D43. Collections reads: titles yes, the pet journal no** (fold; V36). The addon reads `IsTitleKnown(37)` for FS1's
 credit and nothing else of titles. It does not read the pet journal, so guests go and P29 narrows. The Master Angler
@@ -498,8 +523,12 @@ confirmed trade-dress list keeps out (D62). Audits: FRK-23, FRK §5 note, CR-3.
 
 ### 3.7 Idle
 
-**D45. Going AFK pauses the tank** → Q1, interim option A. K301's idle state goes into R1's ticker behind P33, and comes
-out if the owner answers B. gdd:133 gains the clause. Audits: PIL-40, CON-21, F-74, DEC-14, FRK-1, ID-1.
+**D45. Going AFK pauses the tank or keeps watch** (settled: `owner-forks.md#decided-afk-choice-2026-12-07`, Q1).
+Decided: AFK never runs the played clock, and the player chooses what it does: pause the tank as a logout does, or keep
+watch (the in-game screensaver, under the bounded idle rules). The default (Pause), detection, fallback, setting and
+Watch view rules are DEFAULT and live only in idle §2.1 (K301-K302). K301's pause goes into R1's ticker behind P33, and
+the choice comes with R10's Watch view (§4.4). gdd:133 gains the clause. Audits: PIL-40, CON-21, F-74, DEC-14, FRK-1,
+ID-1.
 
 **D46. Tonight's dish is cut** (cut; V45). It only orders first visits and goes inert once the roster is met (idle:160,
 182). K307, the `dish` field and the "Tonight's Guest" feat go. Picky eaters stay. Audits: PIL-36, DEC-30.
@@ -538,9 +567,12 @@ CR-16.
 
 ### 3.8 The companion
 
-**D52. Build order** → Q4, interim option B. The span probe on the next free evening; the in-game second screen right after
-R1, if the probe passes; the Windows viewer, screensaver and desktop 3D after v1.0; the watch log with R10. Audits: FRK-4,
-FRK-29, FRK-30.
+**D52. Build order** (settled: `owner-forks.md#decided-companion-order-2026-12-07`, Q4 B). The span probe on the next
+free evening; the in-game second screen right after R1, if the probe passes; the Windows viewer, screensaver and desktop
+3D after v1.0; the watch log with R10. Q4's three attached defaults stand as stated (the anchor lists them). The owner
+also asked for a study of Curator's standalone client, to borrow from or build on as its licence allows:
+`docs/research/curator-standalone-client.md` finds a sync and install tool whose licences allow ideas only (its
+Summary, §7). Audits: FRK-4, FRK-29, FRK-30.
 
 **D53. One export format, one watch log** (fold). Export strings and the companion's export line share one format: CBOR,
 then Gzip (its CRC-32 is the checksum), then Base64, called from one adapter. `Core/Codec` keeps only pure code
@@ -585,7 +617,8 @@ text. Audits: PIL-62, F-2 (part), F-3, F-18, DEC-35, FRK-42.
 
 **D59. Answered labels become anchors** (fix). Every "Round 2 fork N" and "DEFAULT 1-4" that refers to an answered item
 cites its anchor. §3's table is rebuilt from all 29 anchors. Each rung's Anchors line is rebuilt, because commit
-trailers read them (gdd:872). "DEFAULT" stays only for 3 E, 3 G, 8 A, 9 D and 11 A. "Nothing runs offline" lines cite
+trailers read them (gdd:872). "DEFAULT" stayed only for 3 E, 3 G, 8 A, 9 D and 11 A, which round 3 confirmed
+(`owner-forks.md#decided-round2-confirmed-2026-12-07`). "Nothing runs offline" lines cite
 the screensaver-idle amendment. gdd.106 sweeps the body lines the other gdd edits leave. Audits: CON-56, CON-57,
 CON-61, F-2, DEC-5, DEC-33, KI-8, KI-11, CR-1.
 
@@ -596,12 +629,14 @@ Options use the vertical layout; the frame layer is a trim. Audits: CON-16, F-17
 **D61. Screenshots: the owner views them and reports** (V54). The bench-screenshots decision limits what Claude opens
 (`brief.md#decided-bench-screenshots-2026-12-01`). A probe that needs eyes says "the owner views it and reports", and his
 report is client-verified evidence (AGENTS.md). P32 compares 129945 and 143898 in `/aquarium models`. P19 retires (D60).
-ui-style's four screenshot probes take the same wording through Q7. Audits: CON-18, F-11, DEC-6, FRK-40, DS-3.
+ui-style's four screenshot probes (2, 10, 11 and 12) take the same wording (Q7 (d):
+`owner-forks.md#decided-ui-style-amendments-2026-12-07`). Audits: CON-18, F-11, DEC-6, FRK-40, DS-3.
 
 **D62. Trade dress** (settled: `owner-forks.md#decided-ground-rules-2026-12-01`. Its fork 2 A, as worded at gdd:989,
 confirmed "the §12 Q9 trade-dress list": none of The Fishing Log's grade words, crowns or "specimen": gdd:843;
 fishing-log-addon.md:470). So "Specimens" becomes "Rarities", "★★★ Crowned" becomes "★★★ Legend", "raid crowns" become
-"raid emblems", and Q9 does not offer the Feats draft's "Tide-Crowned %s". Audits: FRK §5 note, CR-15.
+"raid emblems", and Q9 did not offer the Feats draft's "Tide-Crowned %s": the top title is "%s the Reefwarden"
+(`owner-forks.md#decided-top-title-2026-12-07`). Audits: FRK §5 note, CR-15.
 
 ## 4. Numbering
 
@@ -627,7 +662,7 @@ TBD from the span probe (P38).
 
 | Code | Status | Now lives in |
 |---|---|---|
-| K5, K18, K19 breeding clocks | amended: hours of care and rest in played hours, at K35's rate (Q5, interim A) | gdd |
+| K5, K18, K19 breeding clocks | amended: hours of care and rest in played hours, at K35's rate (`owner-forks.md#decided-played-hour-breeding-2026-12-07`) | gdd |
 | K7 quality multiplier | amended: holds "a resident's aura" (Epic+ +5 % to chamber-mates; a Legend +10 % to its page-mates) | gdd (D24) |
 | K11 catch Glimmer | citation fixed (F-28) | gdd |
 | K12 Codex rewards | amended: ★★ pays the page's own decor piece, never a set piece (D23) | gdd |
@@ -640,17 +675,17 @@ TBD from the span probe (P38).
 | K35 pacing assumptions | amended: visitor gifts derived from K30 | gdd (D16) |
 | K36 Comfort | amended: display decor | gdd (D19) |
 | K38 activity XP cap | superseded by K104 | keepers-path |
-| K39 Tidemark rewards | superseded: the croaker → K109; the Reef, "Aquarist" and the top title → K205, K208; +2 talent points retired | keepers-path, feats (Q2 interim) |
+| K39 Tidemark rewards | superseded: the croaker → K109; the Reef, "Aquarist" and the top title → K205, K208; +2 talent points retired | keepers-path, feats (`owner-forks.md#decided-power-from-levels-2026-12-07`) |
 | K40 Legend | amended: its aura moves to K7 | gdd |
 | K42 multiplier cap | amended: one aura entry | gdd |
 | K44 ledger caps | renamed "Log caps"; "restock log" | gdd |
 | K45 R8 genetics | amended: holds "12 Paragon targets" | gdd (F-26) |
 | K48 trip summary | extended by K112 and the Feats line | gdd |
-| K52 premium food | amended: free servings at most 21 a server week; +2 hours of growth (Q5, interim A) | gdd (D9) |
+| K52 premium food | amended: free servings at most 21 a server week; +2 hours of growth (`owner-forks.md#decided-played-hour-breeding-2026-12-07`) | gdd (D9) |
 | K55 talent points | amended by K106: 46 at the cap | keepers-path |
 | K56 talent effects | amended: the table in keepers-path §4.2 | keepers-path (D12) |
 | K58 Tidemark deeds | superseded by feats §3 (K202) | feats |
-| K59 companions | amended: croaker at level 14; tide spirit loses the ward; ray seer's clock per Q5; the ray seer's look re-picks (D3) | gdd |
+| K59 companions | amended: croaker free at level 14 (`owner-forks.md#decided-power-from-levels-2026-12-07`); tide spirit loses the ward; the ray seer reveals a trait per 2 played hours slotted (`owner-forks.md#decided-played-hour-breeding-2026-12-07`); the ray seer's look re-picks (D3) | gdd |
 | K61 collections | amended: the Trophy Wall holds fished plaques; "all visitors" = the base rows | gdd (D39, D16) |
 | K63 the Lurker | amended: a K30 row; no boss looks | gdd (D18) |
 | K64 rumours | amended: hold until caught, at most 3 | gdd (D26) |
@@ -670,7 +705,7 @@ TBD from the span probe (P38).
 | K86 regalia ladder | retired | — |
 | K87 social payloads | superseded by K67 (payloads) and K209 (the crest) | gdd, feats |
 | K88 the Shore | amended: K36 applied to one more chamber | depths-and-shores |
-| K89 tides | amended: the 60 s flows are ambient scene states only once Q7 (c) is approved; until then a tide change animates at most 1.5 s, then holds (ui-style.md:498) | depths-and-shores (D40) |
+| K89 tides | amended: the 60 s flows are ambient scene states, outside the 1.5 s rule (ui-style.md §6, Other rules: `owner-forks.md#decided-ui-style-amendments-2026-12-07`) | depths-and-shores (D40) |
 | K90 settler call | amended: settlers are Shore rows of K30 | depths-and-shores |
 | K92 murloc village | retired: one decor set | — |
 | K93 later habitats | retired: a template only | — |
@@ -680,21 +715,22 @@ TBD from the span probe (P38).
 | K105 adjacent allowances | amended: the dish's XP row goes; recurring ceiling 900 a week, and 1,260 once R9 adds raid bosses (P30) | keepers-path (D9) |
 | K106 every level | amended: 10 × L at every level, 12,740 in all | keepers-path (D10) |
 | K107 milestone choices | amended: each offer comes from a shipped system; R2's migration draws the offers for milestones reached before R2 | keepers-path |
-| K109 former Tidemark rewards | amended: the croaker at level 14 only | keepers-path (Q2 interim) |
+| K109 former Tidemark rewards | amended: the croaker at level 14 only | keepers-path (`owner-forks.md#decided-power-from-levels-2026-12-07`) |
 | K112 trip summary XP line | renamed: "the banked share" | keepers-path (D8) |
 | K114 Keeper's Bounty | retired (`brief.md#decided-lean-ups-2026-12-01`) | — |
 | K115 Glimmer check | amended: the 90 h guard | keepers-path (D54) |
 | K202 the list | amended: 155 entries (123 scoring feats, 21 chapter feats, 11 Feats of Strength) and 1,730 points | feats (D26, D27, D31, D33) |
 | K203 Feat XP | amended: credit from before install banks in every category | feats (D11) |
 | K204 credit before install | amended: the one rule; absorbs KP's and DS's scans | feats (D11) |
-| K205 ladder | amended: 19 point milestones, retuned to v1.0 content | feats (Q2 interim) |
-| K206 power rungs | retired while Q2's interim stands | — |
-| K207 point milestone targets | amended: five invariants; the two power items go | feats (Q2 interim) |
+| K205 ladder | amended: 19 point milestones, retuned to v1.0 content | feats (`owner-forks.md#decided-power-from-levels-2026-12-07`) |
+| K206 power rungs | retired (`owner-forks.md#decided-power-from-levels-2026-12-07`) | — |
+| K207 point milestone targets | amended: five invariants; the two power items go | feats (`owner-forks.md#decided-power-from-levels-2026-12-07`) |
 | K208 Heritage Reef | amended: display decor; absorbs K312 as its night glow | feats (D19, D20) |
 | K209 metas | amended: emblems feed the one crest | feats (D22) |
 | K211 toasts | amended: 10+ points | feats (D32) |
 | K212 social payloads | superseded by K67 | gdd |
-| K301 idle state | amended: no exception for the Nursery, whose clocks retire (K310) | idle (D47) |
+| K301 idle state | amended: no exception for the Nursery, whose clocks retire (K310); the AFK choice, a presence rule and a fallback that only pauses (`owner-forks.md#decided-afk-choice-2026-12-07`) | idle (D47, D45) |
+| K302 the watch's two doors | amended: the Watch view needs no rest area, and opens on the AFK flag under Keep watch | idle (D45) |
 | K303 bell | amended: unrung bells carry over one week | idle (D48) |
 | K305 reflection | amended: cites K203 | idle |
 | K306 night visitors | amended: night rows of K30; the roster per D51 | idle |
@@ -704,7 +740,7 @@ TBD from the span probe (P38).
 | K311 shadow | amended: at most 3 a server week | idle (D49) |
 | K312 Moonlit Bloom | retired: folded into K208 | — |
 | K315 Night Watch Feats | retired: listed in feats §3.9 | — |
-| gdd:133 played clock | amended if Q1 is A: K301 | gdd |
+| gdd:133 played clock | amended: K301 (`owner-forks.md#decided-afk-choice-2026-12-07`) | gdd |
 
 ### 4.2 Probes
 
@@ -714,7 +750,7 @@ One numbering, P1-P51. P1-P32 keep their numbers; P19 is retired and never reuse
 | P | Change | Needed by |
 |---|---|---|
 | P5 | runs with P25 on the bench tint panel, from one list of every visual kit any doc names (247439, 6375, 276992, 248020, 4149 added). Sound kit 8437 goes to the P21 and P43 sound panel | R4 |
-| P13 | narrowed: confirm at build 71139 the reputation read, `UPDATE_FACTION` → `C_Reputation.GetFactionDataByID` (instance-signals.md:174,176). Its encounter half is P26 | R7 |
+| P13 | narrowed: confirm at build 71139 the reputation read, `UPDATE_FACTION` → `C_Reputation.GetFactionDataByID` (instance-signals.md:174,176). Its encounter half is P26. The aim is the full reputation feature with P13 passing; fork 11 A's labelled wait ships only if it truly fails (`owner-forks.md#decided-round2-confirmed-2026-12-07`) | R7 |
 | P18 | narrowed: recheck instance detection at 71139; research found it solved for 70862 (instance-signals.md:7). Also reads map 369 on the Deeprun Tram (feats AZ12) | R1 |
 | P19 | **retired**: ui-style bans the pulse (D60) | — |
 | P24 | adds every (display, animation) pair §2-§3 of depths-and-shores use: the murloc throws 107-112, the turtle liveries kept, Sleep 100 on 2835 and 13589, ShipMoving on 200045 (F-59) | R9, R11-R12 |
@@ -726,14 +762,14 @@ One numbering, P1-P51. P1-P32 keep their numbers; P19 is retired and never reuse
 | P30 | a raid's payload; also covers keepers-path's raid-boss row | R9 |
 | P31 | a Shore stage on the mixed-body bench | R11 |
 | P32 | the owner views displays 129945 and 143898 in `/aquarium models` and reports which is the live Primeval Elemental (no screenshot for Claude: D61); Min'loth's display by a target read | R9 |
-| P33 | AFK flag: do `UnitIsAFK("player")` and `PLAYER_FLAGS_CHANGED` fire on auto-AFK and `/afk`, and is the read secret? (idle §4.4) | R1, if Q1 is A |
+| P33 | AFK flag: do `UnitIsAFK("player")` and `PLAYER_FLAGS_CHANGED` fire on auto-AFK and `/afk`, and clear on movement, chat and a Fishing cast? Is the read secret, and does `IsChatAFK()` agree? (idle §4.4) | R1 |
 | P34 | AFK logout: does Forever log out an AFK character in an inn, a city and the open, and when? | R10 |
-| P35 | Watch view: can the tank fill the screen over the world while AFK, without the keyboard? | R10 |
+| P35 | Watch view: can the tank fill the screen over the world while AFK, without the keyboard, open from the AFK flag with no click, and stay below Blizzard's dialogs? | R10 |
 | P36 | export round trip: does `C_EncodingUtil`'s output (Gzip, CBOR, one long line) decode on the PC? | the viewer phase |
 | P37 | watch log: does `AzerothAquarium_Watch/WatchLog.lua` load after a restart, and after an edit and `/reload`? | R10 (the screensaver door) |
 | P38 | second-screen span: Windowed span, WorldFrame re-anchor in and out of combat, FPS A/B/C, combat clicks, relog (desktop-companion §5) | the span probe |
 | P39 | `CreateWindow`: does `/etrace` open its own OS window? (desktop-companion §2.1) | the span probe |
-| P40-P51 | ui-style.md §9's probes 1-12, in order: templates, atlases, files, sounds, combat, tooltip bar, Blizzard helpers, settings, minimap and compartment, scene layering, scale and colour-blind, bronze. ui-style's own text changes only through Q7 | per ui-style §8 |
+| P40-P51 | ui-style.md §9's probes 1-12, in order: templates, atlases, files, sounds, combat, tooltip bar, Blizzard helpers, settings, minimap and compartment, scene layering, scale and colour-blind, bronze. ui-style keeps its own numbers, and its text changed only by Q7's amendments (`owner-forks.md#decided-ui-style-amendments-2026-12-07`) | per ui-style §8 |
 
 Shared runs: P5 with P25; P21 with P43. desktop-companion's file-event trace is an exit check, not a probe. Its
 chat-log flush check (route F, "Probe only": desktop-companion.md:191) gets no number, because route F is rejected (dc.6).
@@ -748,8 +784,8 @@ and a test (AGENTS.md). A doc names only the next number; later docs say "this r
 | Account `AzerothAquariumDB` | 1 | capture | shipped |
 | | 2 | `capture.windows`, `capture.errors` | shipped (`AzerothAquarium/Core/SavedData.lua`) |
 | | 3 | the capture probe's verdict and slot fields | shipped (`f4f77b0`) |
-| | 4 | R1's persistent tank: the parts of gdd §9's sketch that R1 writes, among them `rested` and the Codex's species and pages, without `tidemarks`, talents or `settings.render`; every other part arrives with its rung's bump below. Migration 3 → 4 seeds K70 from `capture.catches` | next |
-| | 5 and on | in build order: R2 (keeper bank, offers, talents, title; `feats` in feats §10's shape; orders; companions; Finds, coins and trophies), R3 (social cache), R5 (Nursery and pedigree), R6 (chambers, decor, visitors), R7 (postcards and relics), R8 (Paragons), R9 (`depths`), R10 (`watch`), R11 (the Shore) | |
+| | 4 | R1's persistent tank: the parts of gdd §9's sketch that R1 writes, among them `rested` and the Codex's species and pages, without `tidemarks`, talents, `settings.render` or `settings.afk`; every other part arrives with its rung's bump below. Migration 3 → 4 seeds K70 from `capture.catches` | next |
+| | 5 and on | in build order: R2 (keeper bank, offers, talents, title; `feats` in feats §10's shape; orders; companions; Finds, coins and trophies), R3 (social cache), R5 (Nursery and pedigree), R6 (chambers, decor, visitors), R7 (postcards and relics), R8 (Paragons), R9 (`depths`), R10 (`watch`, `settings.afk`), R11 (the Shore) | |
 | Character `AzerothAquariumCharDB` | 2 | `ui.renderMode`, `ui.modelCap` | shipped |
 | | 3 | skills, `lastZone`, `loggedOutResting`, at the first rung that writes them (R2's resting, or R1 if it caches the Fishing skill) | |
 | Export line `AzerothAquariumExport` | AAQ 1 | desktop-companion's payload, the rested pool among it (dc.4) | the viewer phase |
@@ -765,19 +801,19 @@ A level-curve switch after R1 keeps every earned level and ships with a migratio
 | Rung | Name | Holds |
 |---|---|---|
 | R0 | Evidence | exists |
-| R1 | Living Barrel | GDD R1 as rewritten in gdd.94: K101 levels 1-10 with their 10 × L purses, Tide's Favor on hover, no pulse, a Buy button, account schema 4; K301 behind P33 if Q1 is A |
+| R1 | Living Barrel | GDD R1 as rewritten in gdd.94: K101 levels 1-10 with their 10 × L purses, Tide's Favor on hover, no pulse, a Buy button, account schema 4; K301's AFK pause behind P33 |
 | R2 | Keeper's Path (was "Keeper's Ledger") | GDD R2 with Feats in place of Tidemarks; keepers-path's talents, milestone choices, tracker and bank (retroactive credit only); the Feat list and point milestones; Lunker card rings in 2D |
 | R3 | Guild Waters | GDD R3, plus the P20 commtest extension |
 | R4 | Bodies | GDD R4, plus the mixed-body bench and the light-and-fog stage; 3D card rings |
 | R5 | Bloodlines | GDD R5 |
 | R6 | Ecosystem | GDD R6, plus chamber deeds (K108); P6's fileID test, P7's texture panel and P21's sound panel |
-| R7 | Azeroth Feeds, completing v1.0 | GDD R7, plus adjacent Keeper XP into the bank; VISIT with the Feats comparison; Legend card rings; dungeon relics as plain K65 sets (Q3 interim) |
+| R7 | Azeroth Feeds, completing v1.0 | GDD R7, plus adjacent Keeper XP into the bank; VISIT with the Feats comparison; Legend card rings; dungeon relics as plain K65 sets (`owner-forks.md#decided-depths-after-v1-2026-12-07`) |
 | v1.0 | R1-R7 | `brief.md#decided-gdd-plan-2026-12-01` |
 | R8 | Paragons and Seasons | GDD R8, without the Paragon centrepieces |
-| R9 | The Depths | depths-and-shores' core and fishing half (under Q3 option A, the core moves into R7) |
-| R10 | Night Watch | idle's in-game door, then the screensaver door with the watch log |
+| R9 | The Depths | depths-and-shores' core and fishing half, right after v1.0 (`owner-forks.md#decided-depths-after-v1-2026-12-07`) |
+| R10 | Night Watch | idle's in-game door with the AFK choice (Keep watch), then the screensaver door with the watch log |
 | R11-R12 | The Shore I and II | depths-and-shores' old R9 and R10 |
-| side track | the companion | the span probe after R1; the second screen after R1, if it passes; the viewer, screensaver and desktop 3D after v1.0 (Q4 interim) |
+| side track | the companion | the span probe after R1; the second screen after R1, if it passes; the viewer, screensaver and desktop 3D after v1.0 (`owner-forks.md#decided-companion-order-2026-12-07`) |
 
 **Renumbering, per doc.** gdd: R0-R8 stay. feats: "R8" (Paragons) stays; the Depths rows wait for R9. depths-and-shores:
 its R2 and R4 lines stay; its R6, R7 and R8 additions become R9; its R9 and R10 become R11 and R12; its R11-R15 go (D41).
@@ -827,96 +863,101 @@ line "Aliases are local to this doc." No alias is renamed.
 ## 5. The findings ledger
 
 Every audit finding, by id, with its resolution. **Dn** means a fix by that record (it names the docs; §6 holds the
-edits). **fix** names edits directly. **Qn** is a §7 question. **settled** means an owner anchor decides it, and a fix
-follows. **keep** means no change. **rejected** gives the evidence.
+edits). **fix** names edits directly. **Qn** is a §7 question; round 3 answered all nine (§1). **settled** means an
+owner anchor decides it, and a fix follows. **keep** means no change. **rejected** gives the evidence.
 
 ### 5.1 Pillars audit
 
-PIL-1 D1 · PIL-2 D2 · PIL-3 D4, settled · PIL-4 Q2 · PIL-5 D30 · PIL-6 D31 · PIL-7 D11 · PIL-8 D8 · PIL-9 D9: the
-allowances stay; the cut is rejected (an unused allowance takes nothing earned, and without them one recurring source could
-fill the bank alone) · PIL-10 D6, settled · PIL-11 D25, settled · PIL-12 D16 · PIL-13 D3 · PIL-14 D3 · PIL-15 D19 ·
-PIL-16 D28 and D15, settled · PIL-17 D34 · PIL-18 D20 · PIL-19 D21 · PIL-20 D22 · PIL-21 D35 · PIL-22 §4.5 · PIL-23 D12
-· PIL-24 D13 · PIL-25 §4.3 · PIL-26 D36 · PIL-27 D27 · PIL-28 D27 · PIL-29 D37 · PIL-30 D18 · PIL-31 D17 · PIL-32 D38 ·
-PIL-33 D39 · PIL-34 D40 · PIL-35 D41 · PIL-36 D46 · PIL-37 D47 · PIL-38 D48 · PIL-39 D49 · PIL-40 Q1 (D45) · PIL-41 D29
-· PIL-42 D50 · PIL-43 D23 · PIL-44 D26 · PIL-45 D9 · PIL-46 Q5 · PIL-47 D33 · PIL-48 D32 · PIL-49 D24: the aura fold is
-taken; the Shoaling cut is rejected (D24) · PIL-50 D10 · PIL-51 D33 · PIL-52 D23 · PIL-53 D55 · PIL-54 keep · PIL-55
-keep · PIL-56 keep · PIL-57 keep · PIL-58 keep · PIL-59 keep · PIL-60 keep · PIL-61 keep · PIL-62 D58.
+PIL-1 D1 · PIL-2 D2 · PIL-3 D4, settled · PIL-4 D5, settled · PIL-5 D30 · PIL-6 D31 · PIL-7 D11 · PIL-8 D8 · PIL-9 D9:
+the allowances stay; the cut is rejected (an unused allowance takes nothing earned, and without them one recurring
+source could fill the bank alone) · PIL-10 D6, settled · PIL-11 D25, settled · PIL-12 D16 · PIL-13 D3 · PIL-14 D3 ·
+PIL-15 D19 · PIL-16 D28 and D15, settled · PIL-17 D34 · PIL-18 D20 · PIL-19 D21 · PIL-20 D22 · PIL-21 D35 · PIL-22 §4.5
+· PIL-23 D12 · PIL-24 D13 · PIL-25 §4.3 · PIL-26 D36 · PIL-27 D27 · PIL-28 D27 · PIL-29 D37 · PIL-30 D18 · PIL-31 D17 ·
+PIL-32 D38 · PIL-33 D39 · PIL-34 D40 · PIL-35 D41 · PIL-36 D46 · PIL-37 D47 · PIL-38 D48 · PIL-39 D49 · PIL-40 D45,
+settled · PIL-41 D29 · PIL-42 D50 · PIL-43 D23 · PIL-44 D26 · PIL-45 D9 · PIL-46 Q5, settled · PIL-47 D33 · PIL-48 D32 ·
+PIL-49 D24: the aura fold is taken; the Shoaling cut is rejected (D24) · PIL-50 D10 · PIL-51 D33 · PIL-52 D23 · PIL-53
+D55 · PIL-54 keep · PIL-55 keep · PIL-56 keep · PIL-57 keep · PIL-58 keep · PIL-59 keep · PIL-60 keep · PIL-61 keep ·
+PIL-62 D58.
 
 ### 5.2 Consistency audit
 
 CON-1 fix gdd.10, gdd.84, gdd.87, ds.33 (§4.5) · CON-2 D2 and §4.1's register · CON-3 fix dc.4 (§4.1) · CON-4 D30 ·
-CON-5 Q2 · CON-6 Q2 · CON-7 Q2 · CON-8 Q2, Q9 · CON-9 Q2, D30 · CON-10 D56, D57 · CON-11 D54, D57 · CON-12 D54, settled
-· CON-13 D16, D18 · CON-14 fix gdd.86; release is D55 · CON-15 §4.2 · CON-16 D60, settled · CON-17 §4.2 (P13, P18); fix
-gdd.72, gdd.73, gdd.88 · CON-18 D61 · CON-19 §4.2 (P5 with P25) · CON-20 §4.5 (feats.1); ui-style's "P1-P9" is Q7 ·
-CON-21 Q1 · CON-22 D7 · CON-23 fix feats.5, feats.9, feats.14 · CON-24 D22 · CON-25 fix ds.34 (Legend ring at R7), kp.13
-(a deed waits for its rung); D35 (FEATS folds into VISIT) · CON-26 fix ds.3 · CON-27 §4.4 · CON-28 fix dc.3 · CON-29
-§7.4 · CON-30 §4.3 (gdd.43, gdd.84, gdd.85) · CON-31 §4.3 (gdd.84) · CON-32 §4.3, D53 · CON-33 §4.3; fix feats.22 ·
-CON-34 fix gdd.84 · CON-35 fix gdd.58, gdd.84, ds.23 · CON-36 fix gdd.84 (one `pity` table); D11 (one credit adapter) ·
-CON-37 D34 · CON-38 D53 · CON-39 D35; fix idle.17 · CON-40 D3 · CON-41 D25, settled · CON-42 D4, §4.5 · CON-43 §4.5 ·
-CON-44 §4.5 · CON-45 §4.5; fix gdd.82, ds.30 · CON-46 §4.5; D16, D38 · CON-47 D38, D14 · CON-48 D12 · CON-49 §4.5
-(local aliases; companion phase names; evidence words: dc.7) · CON-50 D8, D19, D20 · CON-51 D19 · CON-52 D28 · CON-53
-D50 · CON-54 D9 · CON-55 D11 · CON-56 D59 · CON-57 D59 · CON-58 Q2 · CON-59 settled (S4, S5); D50 · CON-60 fix kp.24,
-kp.25, feats.13, idle.1, idle.19, dc.1; the ui-style rows are Q7 · CON-61 D59.
+CON-5 D5, settled · CON-6 D5, settled · CON-7 D5, settled · CON-8 D5 and Q9, settled · CON-9 D5, settled; D30 · CON-10
+D56, D57 · CON-11 D54, D57 · CON-12 D54, settled · CON-13 D16, D18 · CON-14 fix gdd.86; release is D55 · CON-15 §4.2 ·
+CON-16 D60, settled · CON-17 §4.2 (P13, P18); fix gdd.72, gdd.73, gdd.88 · CON-18 D61 · CON-19 §4.2 (P5 with P25) ·
+CON-20 §4.5 (feats.1); ui-style's "P1-P9" is Q7, settled · CON-21 D45, settled · CON-22 D7 · CON-23 fix feats.5,
+feats.9, feats.14 · CON-24 D22 · CON-25 fix ds.34 (Legend ring at R7), kp.13 (a deed waits for its rung); D35 (FEATS
+folds into VISIT) · CON-26 fix ds.3 · CON-27 §4.4 · CON-28 fix dc.3 · CON-29 §7.4 · CON-30 §4.3 (gdd.43, gdd.84, gdd.85)
+· CON-31 §4.3 (gdd.84) · CON-32 §4.3, D53 · CON-33 §4.3; fix feats.22 · CON-34 fix gdd.84 · CON-35 fix gdd.58, gdd.84,
+ds.23 · CON-36 fix gdd.84 (one `pity` table); D11 (one credit adapter) · CON-37 D34 · CON-38 D53 · CON-39 D35; fix
+idle.17 · CON-40 D3 · CON-41 D25, settled · CON-42 D4, §4.5 · CON-43 §4.5 · CON-44 §4.5 · CON-45 §4.5; fix gdd.82, ds.30
+· CON-46 §4.5; D16, D38 · CON-47 D38, D14 · CON-48 D12 · CON-49 §4.5 (local aliases; companion phase names; evidence
+words: dc.7) · CON-50 D8, D19, D20 · CON-51 D19 · CON-52 D28 · CON-53 D50 · CON-54 D9 · CON-55 D11 · CON-56 D59 · CON-57
+D59 · CON-58 D5, settled · CON-59 settled (S4, S5); D50 · CON-60 fix kp.24, kp.25, feats.13, idle.1, idle.19, dc.1; the
+ui-style rows are Q7, settled · CON-61 D59.
 
 ### 5.3 Findings audit
 
-F-1 §4.3; fix gdd.43, gdd.84, gdd.85, gdd.87, gdd.94; the code's comment already reads schema 4 (`f4f77b0`) · F-2 D58, D59 · F-3 Q6; fix gdd.76 (9 D
-applied) · F-4 D54, settled · F-5 D16 · F-6 D26 · F-7 D6, settled · F-8 D3; Q2 · F-9 D28, settled · F-10 D9, D48, D49;
-the ray seer is Q5 · F-11 D61; ui-style's probes are Q7 · F-12 settled (S5, S6, S7); idle fork 2 B stays as Q1's labelled
-option · F-13 fix kp.25, feats.13, idle.1, idle.19, dc.1; its DS-12 half is rejected (idle-progression.md exists since
-`32f5aa7`) · F-14 §4.2; fix gdd.89, idle.15, dc.7 · F-15 D30; Q2 · F-16 D25, settled · F-17 D60, settled · F-18 D58
-(gdd.104) · F-19 fix gdd.44 · F-20 fix gdd.42, gdd.46, gdd.50 · F-21 D56 · F-22 fix gdd.80 · F-23 D23 (its ★★ set
-grant is not taken: CR-5) · F-24 fix gdd.97 · F-25 fix gdd.72, gdd.73, gdd.88, gdd.100 · F-26 fix gdd.28, gdd.58 · F-27 fix gdd.90; its FE-14 half is rejected (D28)
-· F-28 fix gdd.14 · F-29 fix gdd.90 · F-30 fix gdd.7 · F-31 fix gdd.81 · F-32 fix gdd.61, gdd.71, gdd.80; its Reef and
-trim halves leave with the Tidemarks text (D4) · F-33 fix gdd.2 · F-34 fix gdd.86 · F-35 fix gdd.83, gdd.94 · F-36 fix
-gdd.94 · F-37 fix gdd.96, gdd.99, ds.34 · F-38 D55: a default, not a fork, because three audits route it so and it
-settles no owner question · F-39 D11: rejected; progress from before install counts only through Feats (one retroactive
-path), though live play pays both; kp.6 makes kp:141 true · F-40 D12 (gdd.32) · F-41 fix kp.5, kp.20 · F-42 fix
-kp.24; ui-style's own lines are Q7 · F-43 D19 · F-44 D33 · F-45 D33 · F-46 fix feats.10, feats.14; its 205-point scenario is rejected (Legacy criteria credit only a dungeon's
-end-boss kill: instance-signals.md:206) · F-47 D5; fix feats.19 · F-48 fix feats.15; D3 (one hammerhead) · F-49 fix
-feats.15, gdd.99 · F-50 D22 (feats.15) · F-51 rejected: every Bloodlines feat is earnable solo, so power never depends on
-social play (gdd:610); feats.2 rewords feats:19 · F-52 Q5 · F-53 fix feats.13 · F-54 D33 · F-55 fix feats.18 · F-56 fix
-ds.12 · F-57 D18 · F-58 D40 (ds.30, gdd.82) · F-59 fix ds.30, ds.35; §4.2 · F-60 fix ds.1 · F-61 D36 · F-62 fix ds.17 ·
-F-63 D39 (ds.16, ds.32) · F-64 fix ds.19 · F-65 fix ds.19 · F-66 fix dc.2, dc.3 · F-67 fix dc.5 · F-68 fix dc.11 · F-69
-fix dc.7 · F-70 fix dc.11 · F-71 fix dc.6, dc.12 · F-72 fix dc.4 · F-73 fix dc.10 · F-74 Q1 · F-75 D50, D6 (idle.2,
-idle.5) · F-76 D47 · F-77 D50 · F-78 D51: rejected; visitors and their gifts sit outside pity (round-2 fork 1 A:
-gdd:984) · F-79 fix idle.17 ·
-F-80 fix idle.4.
+F-1 §4.3; fix gdd.43, gdd.84, gdd.85, gdd.87, gdd.94; the code's comment already reads schema 4 (`f4f77b0`) · F-2 D58,
+D59 · F-3 Q6, settled; fix gdd.76 (9 D applied) · F-4 D54, settled · F-5 D16 · F-6 D26 · F-7 D6, settled · F-8 D3; D5,
+settled · F-9 D28, settled · F-10 D9, D48, D49; the ray seer is Q5, settled · F-11 D61; ui-style's probes are Q7,
+settled · F-12 settled (S5, S6, S7); idle fork 2 B is closed by the owner's AFK choice (D45) · F-13 fix kp.25, feats.13,
+idle.1, idle.19, dc.1; its DS-12 half is rejected (idle-progression.md exists since `32f5aa7`) · F-14 §4.2; fix gdd.89,
+idle.15, dc.7 · F-15 D30; D5, settled · F-16 D25, settled · F-17 D60, settled · F-18 D58 (gdd.104) · F-19 fix gdd.44 ·
+F-20 fix gdd.42, gdd.46, gdd.50 · F-21 D56 · F-22 fix gdd.80 · F-23 D23 (its ★★ set grant is not taken: CR-5) · F-24 fix
+gdd.97 · F-25 fix gdd.72, gdd.73, gdd.88, gdd.100 · F-26 fix gdd.28, gdd.58 · F-27 fix gdd.90; its FE-14 half is
+rejected (D28) · F-28 fix gdd.14 · F-29 fix gdd.90 · F-30 fix gdd.7 · F-31 fix gdd.81 · F-32 fix gdd.61, gdd.71, gdd.80;
+its Reef and trim halves leave with the Tidemarks text (D4) · F-33 fix gdd.2 · F-34 fix gdd.86 · F-35 fix gdd.83, gdd.94
+· F-36 fix gdd.94 · F-37 fix gdd.96, gdd.99, ds.34 · F-38 D55: a default, not a fork, because three audits route it so
+and it settles no owner question · F-39 D11: rejected; progress from before install counts only through Feats (one
+retroactive path), though live play pays both; kp.6 makes kp:141 true · F-40 D12 (gdd.32) · F-41 fix kp.5, kp.20 · F-42
+fix kp.24; ui-style's own lines are Q7, settled · F-43 D19 · F-44 D33 · F-45 D33 · F-46 fix feats.10, feats.14; its
+205-point scenario is rejected (Legacy criteria credit only a dungeon's end-boss kill: instance-signals.md:206) · F-47
+D5; fix feats.19 · F-48 fix feats.15; D3 (one hammerhead) · F-49 fix feats.15, gdd.99 · F-50 D22 (feats.15) · F-51
+rejected: every Bloodlines feat is earnable solo, so power never depends on social play (gdd:610); feats.2 rewords
+feats:19 · F-52 Q5, settled · F-53 fix feats.13 · F-54 D33 · F-55 fix feats.18 · F-56 fix ds.12 · F-57 D18 · F-58 D40
+(ds.30, gdd.82) · F-59 fix ds.30, ds.35; §4.2 · F-60 fix ds.1 · F-61 D36 · F-62 fix ds.17 · F-63 D39 (ds.16, ds.32) ·
+F-64 fix ds.19 · F-65 fix ds.19 · F-66 fix dc.2, dc.3 · F-67 fix dc.5 · F-68 fix dc.11 · F-69 fix dc.7 · F-70 fix dc.11
+· F-71 fix dc.6, dc.12 · F-72 fix dc.4 · F-73 fix dc.10 · F-74 D45, settled · F-75 D50, D6 (idle.2, idle.5) · F-76 D47 ·
+F-77 D50 · F-78 D51: rejected; visitors and their gifts sit outside pity (round-2 fork 1 A: gdd:984) · F-79 fix idle.17
+· F-80 fix idle.4.
 
 ### 5.4 Decisions audit
 
-DEC-1 D54, settled · DEC-2 D6, settled · DEC-3 D4, settled · DEC-4 D25, settled · DEC-5 D59 (gdd.79, ds.3) · DEC-6 D61
-· DEC-7 D28, settled · DEC-8 D40 (ds.30) · DEC-9 fix gdd.76, feats.21; Q6 · DEC-10 D60 · DEC-11 Q1, Q3; D7 (K101 in R1
-is a tunable number) · DEC-12 settled (S5) · DEC-13 D54 · DEC-14 Q1 · DEC-15 settled (S6) · DEC-16 D50 · DEC-17 Q5 ·
-DEC-18 D9, D26, D33, D49 · DEC-19 D16, D18 · DEC-20 D3 · DEC-21 D20 · DEC-22 D8, D37 · DEC-23 D14, D36, D38 · DEC-24 Q7 ·
-DEC-25 D23: a vetoable default (V12), its counter-argument shown · DEC-26 D38; Q7 (the scope line) · DEC-27 D50 · DEC-28
-D48 · DEC-29 D19 · DEC-30 moot: the dish is cut (D46); keepers-path's Provision stands · DEC-31 Q7 · DEC-32 §4.3 · DEC-33
-D59 (gdd.106 sweeps the body lines); the code track (§6.7) · DEC-34 D55, D54 · DEC-35 D58 · DEC-36 fix kp.23 ·
-DEC-37 fix kp.2, kp.9 · DEC-38 fix kp.13 · DEC-39 Q2; fix kp.22 · DEC-40 fix kp.3, kp.8 · DEC-41 fix ds.3 · DEC-42 fix ds.3 · DEC-43 fix ds.2 · DEC-44 fix dc.9 ·
+DEC-1 D54, settled · DEC-2 D6, settled · DEC-3 D4, settled · DEC-4 D25, settled · DEC-5 D59 (gdd.79, ds.3) · DEC-6 D61 ·
+DEC-7 D28, settled · DEC-8 D40 (ds.30) · DEC-9 fix gdd.76, feats.21; Q6, settled · DEC-10 D60 · DEC-11 D45 and D42,
+settled; D7 (K101 in R1 is a tunable number) · DEC-12 settled (S5) · DEC-13 D54 · DEC-14 D45, settled · DEC-15 settled
+(S6) · DEC-16 D50 · DEC-17 Q5, settled · DEC-18 D9, D26, D33, D49 · DEC-19 D16, D18 · DEC-20 D3 · DEC-21 D20 · DEC-22
+D8, D37 · DEC-23 D14, D36, D38 · DEC-24 Q7, settled · DEC-25 D23: a vetoable default (V12), its counter-argument shown ·
+DEC-26 D38; Q7 (the scope line), settled · DEC-27 D50 · DEC-28 D48 · DEC-29 D19 · DEC-30 moot: the dish is cut (D46);
+keepers-path's Provision stands · DEC-31 Q7, settled · DEC-32 §4.3 · DEC-33 D59 (gdd.106 sweeps the body lines); the
+code track (§6.7) · DEC-34 D55, D54 · DEC-35 D58 · DEC-36 fix kp.23 · DEC-37 fix kp.2, kp.9 · DEC-38 fix kp.13 · DEC-39
+D5, settled; fix kp.22 · DEC-40 fix kp.3, kp.8 · DEC-41 fix ds.3 · DEC-42 fix ds.3 · DEC-43 fix ds.2 · DEC-44 fix dc.9 ·
 DEC-45 D1 · DEC-46 fix gdd.57.
 
 ### 5.5 Forks audit
 
-FRK-1 Q1 · FRK-2 Q2 · FRK-3 Q3 · FRK-4 Q4 · FRK-5 Q8 · FRK-6 Q9 · FRK-7 D54, settled · FRK-8 D16 · FRK-9 D56 · FRK-10 D55
-· FRK-11 D13 (V26) · FRK-12 V27 · FRK-13 D6, settled · FRK-14 D15 · FRK-15 D7 (V25) · FRK-16 D8, D50; V57 · FRK-17 V28 ·
-FRK-18 D36 · FRK-19 V31 · FRK-20 V32; S7 · FRK-21 V33 · FRK-22 D37: taken over the audit's A, by the lean rule · FRK-23
-D44 · FRK-24 D43 · FRK-25 D41, taken over the audit's A; V37; keepers-path fork 7 C parked (D6) · FRK-26 D30 · FRK-27 D30
-· FRK-28 Q2 (interim: 19 point milestones) · FRK-29 V47 · FRK-30 V48 · FRK-31 D50; V46, V49 · FRK-32 D47 · FRK-33 D51 ·
-FRK-34 D48, taken over the audit's A; D49; D9 · FRK-35 Q6 · FRK-36 Q6; D26 · FRK-37 Q6 · FRK-38 Q6 · FRK-39 Q6 · FRK-40
-D61 · FRK-41 D11 · FRK-42 D58. Its §5 notes: trade dress D62; the Shore's Focus 3D D40; the orca's memento D51 (the orca
+FRK-1 D45, settled · FRK-2 D5, settled · FRK-3 D42, settled · FRK-4 D52, settled · FRK-5 Q8, settled · FRK-6 Q9, settled
+· FRK-7 D54, settled · FRK-8 D16 · FRK-9 D56 · FRK-10 D55 · FRK-11 D13 (V26) · FRK-12 V27 · FRK-13 D6, settled · FRK-14
+D15 · FRK-15 D7 (V25) · FRK-16 D8, D50; V57 · FRK-17 V28 · FRK-18 D36 · FRK-19 V31 · FRK-20 V32; S7 · FRK-21 V33 ·
+FRK-22 D37: taken over the audit's A, by the lean rule · FRK-23 D44 · FRK-24 D43 · FRK-25 D41, taken over the audit's A;
+V37; keepers-path fork 7 C parked (D6) · FRK-26 D30 · FRK-27 D30 · FRK-28 D5, settled (19 point milestones) · FRK-29 V47
+· FRK-30 V48 · FRK-31 D50; V46, V49 · FRK-32 D47 · FRK-33 D51 · FRK-34 D48, taken over the audit's A; D49; D9 · FRK-35
+Q6, settled · FRK-36 Q6, settled; D26 · FRK-37 Q6, settled · FRK-38 Q6, settled · FRK-39 Q6, settled · FRK-40 D61 ·
+FRK-41 D11 · FRK-42 D58. Its §5 notes: trade dress D62; the Shore's Focus 3D D40; the orca's memento D51 (the orca
 leaves the roster; no memento pity); stale lines F-13's fixes.
 
 ### 5.6 Source findings, by their original names
 
 **GDD known issues** (gdd:944-969; the full text is in the findings audit). KI-1 fix gdd.44 · KI-2 fix gdd.42, gdd.46,
-gdd.50 · KI-3 D56 · KI-4 fix gdd.80 · KI-5 D23 · KI-6 fix gdd.97 · KI-7 fix gdd.72, gdd.73, gdd.100; Q6 (11 A) · KI-8 D59
-· KI-9 fix gdd.28, gdd.58 · KI-10 fix gdd.90; K58 is superseded (D4) · KI-11 rejected as moot:
-`owner-forks.md#decided-food-pantry-2026-12-01` keeps "The addon never consumes, moves or deletes real items" · KI-12 fix
-gdd.14 · KI-13 fix gdd.90 · KI-14 fix gdd.7 · KI-15 fix gdd.81 · KI-16 fix gdd.61, gdd.71, gdd.80 · KI-17 fix gdd.2 ·
-KI-18 fix gdd.86 · KI-19 D16 · KI-20 D23 · KI-21 fix gdd.83, gdd.94 · KI-22 fix gdd.94 · KI-23 fix gdd.96, gdd.99 ·
-KI-24 D26 · KI-25 already fixed in K12; D28 covers Feats · KI-26 fix gdd.76; Q6 (9 D).
+gdd.50 · KI-3 D56 · KI-4 fix gdd.80 · KI-5 D23 · KI-6 fix gdd.97 · KI-7 fix gdd.72, gdd.73, gdd.100; Q6 (11 A), settled
+· KI-8 D59 · KI-9 fix gdd.28, gdd.58 · KI-10 fix gdd.90; K58 is superseded (D4) · KI-11 rejected as moot:
+`owner-forks.md#decided-food-pantry-2026-12-01` keeps "The addon never consumes, moves or deletes real items" · KI-12
+fix gdd.14 · KI-13 fix gdd.90 · KI-14 fix gdd.7 · KI-15 fix gdd.81 · KI-16 fix gdd.61, gdd.71, gdd.80 · KI-17 fix gdd.2
+· KI-18 fix gdd.86 · KI-19 D16 · KI-20 D23 · KI-21 fix gdd.83, gdd.94 · KI-22 fix gdd.94 · KI-23 fix gdd.96, gdd.99 ·
+KI-24 D26 · KI-25 already fixed in K12; D28 covers Feats · KI-26 fix gdd.76; Q6 (9 D), settled.
 
-**GDD round-2 forks** (gdd:971-1043): answered in `owner-forks.md`; D58 and Q6.
+**GDD round-2 forks** (gdd:971-1043): answered in `owner-forks.md`; D58 and Q6, settled.
 
 **Keeper's Path checker** (commit `bc238f7`). KP-1 progress before install D11 · KP-2 the post-cap Bounty D6, settled ·
 KP-3 the talent table's K-code D12 (gdd.32) · KP-4 weekly allowances lapse D9 · KP-5 fork 6 B's seasonal power S5 · KP-6
@@ -931,14 +972,14 @@ DS-8 fix ds.17 · DS-9 D39 · DS-10 fix ds.19 · DS-11 fix ds.19 · DS-12 reject
 
 **Feats checker.** FE-1 D19 · FE-2 D33 · FE-3 D26 · FE-4 D26 · FE-5 D33 · FE-6 fix feats.10, feats.14 · FE-7 D5, D19 ·
 FE-8 fix feats.19 · FE-9 fix feats.15 · FE-10 fix feats.15, gdd.99 · FE-11 D22 · FE-12 D28 · FE-13 rejected (F-51) ·
-FE-14 rejected: tournament fish are not seasonal (gdd K6) · FE-15 Q5 · FE-16 fix feats.13 · FE-17 D33 · FE-18 fix
-feats.18.
+FE-14 rejected: tournament fish are not seasonal (gdd K6) · FE-15 Q5, settled · FE-16 fix feats.13 · FE-17 D33 · FE-18
+fix feats.18.
 
 **Desktop checker.** DC-1 fix dc.2, dc.3 · DC-2 fix dc.5 · DC-3 fix dc.5 · DC-4 fix dc.11 · DC-5 fix dc.7 · DC-6 fix
 dc.11 · DC-o1 fix dc.6, dc.12 · DC-o2 fix dc.12 · DC-o3 fix dc.4 · DC-n1 fix dc.10.
 
-**Idle checker.** ID-1 Q1 · ID-2 D50 · ID-3 D47 · ID-4 D48 · ID-5 D49 · ID-6 D50 · ID-7 D51 · ID-8 fix idle.17 · ID-9 fix
-idle.4 · ID-10 D3, D51 · ID-a1 fix idle.1.
+**Idle checker.** ID-1 D45, settled · ID-2 D50 · ID-3 D47 · ID-4 D48 · ID-5 D49 · ID-6 D50 · ID-7 D51 · ID-8 fix idle.17
+· ID-9 fix idle.4 · ID-10 D3, D51 · ID-a1 fix idle.1.
 
 ### 5.7 What this pass rejects or overrides
 
@@ -988,12 +1029,18 @@ gap · CR-18 D27, ds.16, ds.33 · CR-19 §4.2 and dc.6 (route F is rejected), V1
 
 ## 6. Per-doc edit lists
 
+**Applied before round 3; kept as history.** Six editors applied §6.1-§6.6 before the owner answered, so do not re-apply
+them: the docs now hold the current text. The owner's answers (§1) replace every interim and "(round 3, Qn)" tag below,
+and rule 4 no longer applies. §6.7's code track and data tasks are still open; the code track predates round 3, whose
+K-code changes are the §4.1 register's rows that cite a 2026-12-07 anchor. No `Decided:` trailer may point at §6.
+
 ### 6.0 Rules for every editor
 
 1. Work only in your doc. Never edit another design doc, `ui-style.md`, a pitch, the README or code; §6.7 lists those.
 2. Anchor each edit by its section and the quoted phrase. Line numbers are at `f53d9cc` and drift as you edit.
 3. Apply §4.5's renaming list everywhere in your doc: grep for each old term before you finish.
-4. Where a line hangs on a round-3 question, write the interim option's text (§7) and add "(round 3, Qn)".
+4. **Superseded 2026-12-07** (the owner's answers, §1, replace it). Where a line hung on a round-3 question, editors
+   wrote the interim option's text (§7) and added "(round 3, Qn)".
 5. Cite an owner decision by its full anchor (`owner-forks.md#decided-…-2026-12-01`), never by line. Everything else
    stays DEFAULT.
 6. Add no ID. A re-pick reads "ID TBD from <source>". Keep [V], [L] and [I] tags with the claims they mark.
@@ -2191,12 +2238,9 @@ gap · CR-18 D27, ds.16, ds.33 · CR-19 §4.2 and dc.6 (route F is rejected), V1
 
 ### 6.7 Outside the six docs (no editor in this pass)
 
-- **ui-style.md** is binding (`brief.md#decided-blizzlike-ui-2026-12-01`). Its amendments wait for the owner's yes on Q7:
-  three new component rows (the goal tracker; the Watch view and its lantern; the pinned second-screen tank, with its Escape
-  exception); refreshed lines (uis:49 Tidemarks, uis:57 "not written yet", uis:272 and 274 the Feats tab and its bar,
-  uis:277 the tree names, uis:187 the "Aquarists" tab, uis:299 the stall's rotation date, which goes under V12); a scope line under uis:498 for ambient scene states; "the owner
-  views it and reports" for probes 2, 10, 11 and 12; and the renames "P1-P9" → "Rule 1-9" and "P1 / P2 / P3" → "now / with
-  Keeper's Path / polish".
+- **ui-style.md** is binding (`brief.md#decided-blizzlike-ui-2026-12-01`). The owner approved its amendments,
+  `forks-round-3.md` Q7 (a)-(e), the pinned tank's Escape exception included
+  (`owner-forks.md#decided-ui-style-amendments-2026-12-07`), and round 3's apply run wrote them in.
 - **Code track** (the next code run, not a doc editor):
   - `AzerothAquarium/Data/Constants.lua`: K69 → {1.5, 3} (D54); K27 → K101 with kp.5's rounded totals (D7); K30's arrival
     rule and base roster (D16); K35's visitor gifts derived (D16); K52 weekly 21 (D9); K15 hover (D25); K36 display decor
@@ -2220,6 +2264,10 @@ gap · CR-18 D27, ds.16, ds.33 · CR-19 §4.2 and dc.6 (route F is rejected), V1
 - **`docs/design/README.md`**: its index lists this file and `forks-round-3.md` (done in this pass).
 
 ## 7. The draft fork list (round 3)
+
+**Answered 2026-12-07.** The owner's answers are in `owner-forks.md`, round 3, one `decided-` anchor per question, and
+§1's table lists them. He vetoed none of the defaults in §7.2, so they stay DEFAULT. The text below stays as asked,
+interims included, and no `Decided:` trailer may point at it.
 
 One combined round: nine questions, a list of defaults you can veto, and the items your own decisions already settle.
 Each question has a recommendation and an interim that the docs follow until you answer (§1).
