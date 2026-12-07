@@ -2,9 +2,9 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
-- **Phase (2026-12-07):** `main` 12e5348 (743 tests) is DEPLOYED: the hardened probe, verdicts filed by the read that
-  listed each unit, account schema 3, the replay (`make replay FILE=...`) and the capture-report fixes. Catch is
-  unchanged since 08a1a0c. The owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
+- **Phase (2026-12-07):** `main` 8b905a8 (755 tests) is DEPLOYED: the hardened probe, verdicts filed by the read that
+  listed each unit, account schema 3, the replay (`make replay FILE=...`), the capture-report fixes and the K1-K70
+  constants synced to the decided GDD. Catch is unchanged since 08a1a0c. The owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
   - First capture with today's build (`fixtures/captures/capture-20261207-161832-1.lua`): 15 mob-loot sessions, no
     fishing. See Evidence. Its facts are pinned in `tests/test_client_fixtures.lua`.
   - Open evidence work, all stub-verified:
@@ -16,12 +16,14 @@ One page, current truth. Correct a line where it stands; history lives in git.
     - Probe filing has two limits: a verdict whose record has left the 400-record buffer, and z1 (two reads at one
       GetTime go to the ring, where base filed them right).
     - Replay's INCONCLUSIVE windows: read every one by hand on the first fishing capture.
-  - Design: consolidated (f506d84). `docs/design/consolidation.md` is the ledger. ROUND 3 (`docs/design/forks-round-3.md`,
-    9 questions plus 57 vetoable defaults) awaits the owner. 24 K-values in `gdd.md` differ from `Data/Constants.lua`
-    until then. The checkers' last findings are in `docs/design/checks/consolidation.md`.
+  - Design: consolidated (f506d84). Round 3 is answered (4e36ab4, `owner-forks.md` round 3) and applied (4b90d01).
+    - AFK is a Settings choice: "Pause the tank" (the default) or "Keep watch" (R10), in idle-progression §2.1.
+    - The 57 vetoable defaults stay DEFAULT until the owner confirms them.
+    - The Curator standalone-client study is in `docs/research/curator-standalone-client.md` (8b905a8).
+    - Open owner question: should a display-only Keep watch ship right after R1, instead of waiting for R10?
   - Open before R3: Comm message ids reuse after 46 h 39 m uptime.
-  - Next build rung: R1 "Living Barrel" (GDD section 14) after the owner's round-3 answers and a fishing capture
-    replays clean. R1's schema is account 4.
+  - Next build rung: R1 "Living Barrel" (GDD section 14), via implement-slices, once a fishing capture replays clean.
+    R1's schema is account 4.
 - **Repository:** PUBLIC at github.com/Zanzagar/azeroth-aquarium (MIT), fresh history since 2026-12-01. The
   private `azeroth-aquarium-archive` holds the earlier history. Commit as the GitHub no-reply address.
 - **Design:** `docs/design/gdd.md`, spine Living Tank (Glimmer, 5 chambers, Keeper ranks, Tidemarks, Codex with
