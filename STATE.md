@@ -2,26 +2,26 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
-- **Phase (2026-12-01, night):** `main` 08a1a0c (717 tests) is DEPLOYED: the hardened probe, exact verdict filing and
-  account schema 3. The owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
-  - New since the afternoon: capture.windows and capture.errors, Catch verdicts, 2 bench screenshots,
-    `/aquarium selftest`, `Data/Constants.lua` (K1-K70), `tools/pacing.lua`, account schema 2.
-  - Merged (22 commits, stub-verified): the replay (`make replay FILE=...`); verdicts filed by the read that listed
-    each unit; account schema 3; capture-report fixes for Codex run-2 findings 2-4. Not yet fixed (a closeout run):
-    - the probe looks up a verdict's read in only its 8 newest records (base had the same limit, wider);
-    - Catch joins a fish read to a money-only mob window. The fix makes Catch read every slot's source, which works
-      only if the client names money-slot sources: the capture's `srcKind`/`nSources` on money slots settle it;
-    - capture-report regresses vs base in two contrived cases (T1b, a receipt from an unrelated record). Cite no
-      capture-report "ok" as evidence until the closeout lands;
-    - z1: two reads at one GetTime now go to the ring, where base filed them right;
-    - 4 commits after Codex pass 3 are unreviewed. Read every INCONCLUSIVE replay window by hand on the first
-      real capture.
-  - Design drafts committed (aea08ae..32f5aa7): Depths & Shores, Feats, the desktop companion, idle
-    progression. Each checker's verdict is in `docs/design/checks/`. The consolidation pass is running.
-  - Open before R3: Comm message ids reuse after 46 h 39 m uptime. Catch edge cases wait on a fishing
-    capture.
-  - Next build rung: R1 "Living Barrel" (GDD section 14) after the capture replay passes. R1's schema is account 4
-    (account 3 goes to the replay's verdict fields; the account-2 precedent bumps even additive changes).
+- **Phase (2026-12-07):** `main` 12e5348 (743 tests) is DEPLOYED: the hardened probe, verdicts filed by the read that
+  listed each unit, account schema 3, the replay (`make replay FILE=...`) and the capture-report fixes. Catch is
+  unchanged since 08a1a0c. The owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
+  - First capture with today's build (`fixtures/captures/capture-20261207-161832-1.lua`): 15 mob-loot sessions, no
+    fishing. See Evidence. Its facts are pinned in `tests/test_client_fixtures.lua`.
+  - Open evidence work, all stub-verified:
+    - Catch fix-a waits on branch `evidence/closeout` (replay worktree), not merged. The client names money-slot
+      sources, so fix-a's path is live, but with the Codex step's a5c5f0f it misses a fish that base confirms (an open
+      money-only mob window, then the bobber's empty first READY). The closeout verifier's fix (f) and Codex's F1 are
+      in `~/.cache/azeroth-aquarium-scratch/night-20261201e/`. Build it as its own reviewed slice after a fishing
+      capture.
+    - Probe filing has two limits: a verdict whose record has left the 400-record buffer, and z1 (two reads at one
+      GetTime go to the ring, where base filed them right).
+    - Replay's INCONCLUSIVE windows: read every one by hand on the first fishing capture.
+  - Design: consolidated (f506d84). `docs/design/consolidation.md` is the ledger. ROUND 3 (`docs/design/forks-round-3.md`,
+    9 questions plus 57 vetoable defaults) awaits the owner. 24 K-values in `gdd.md` differ from `Data/Constants.lua`
+    until then. The checkers' last findings are in `docs/design/checks/consolidation.md`.
+  - Open before R3: Comm message ids reuse after 46 h 39 m uptime.
+  - Next build rung: R1 "Living Barrel" (GDD section 14) after the owner's round-3 answers and a fishing capture
+    replays clean. R1's schema is account 4.
 - **Repository:** PUBLIC at github.com/Zanzagar/azeroth-aquarium (MIT), fresh history since 2026-12-01. The
   private `azeroth-aquarium-archive` holds the earlier history. Commit as the GitHub no-reply address.
 - **Design:** `docs/design/gdd.md`, spine Living Tank (Glimmer, 5 chambers, Keeper ranks, Tidemarks, Codex with

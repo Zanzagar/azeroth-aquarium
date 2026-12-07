@@ -61,8 +61,8 @@ item counts as working only once it is seen working in the real game.
 - A replay tool that turns the developer's fishing sessions into automatic tests (the first session
   is still to come).
 
-**In progress:** a last round of fixes to the test tools, and a pass that tightens the design before
-milestone 1 is built.
+**Next up:** the developer's first fishing session with the test build, and the last design questions
+before milestone 1 is built.
 
 ## What it will do
 
