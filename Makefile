@@ -5,7 +5,7 @@ WOW      ?= /mnt/c/Program Files (x86)/World of Warcraft/_forever_
 ADDONS   := $(WOW)/Interface/AddOns
 SV_DIR   := $(WOW)/WTF/Account
 
-.PHONY: all setup test lint check gen deploy captures replay package clean
+.PHONY: all setup test lint check gen deploy captures replay package companion-test clean
 
 all: check
 
@@ -55,6 +55,13 @@ replay: $(LUA) tools/forever_globals.lua
 # Build the release package exactly as the release workflow does (pinned BigWigs packager; no upload).
 package: check
 	./tools/package.sh
+
+# The Windows companion's Node tests (companion/README.md). Kept out of `check`, so the addon's deploy gate stays
+# Lua-only. LUA51 gives the cross-codec test a Lua 5.1 by absolute path, so it also runs from a worktree, where the
+# gitignored tools/lua51 is absent: make LUA=<absolute path to lua> companion-test. Like `test`, it builds the
+# default Lua when that is missing: once the addon's codec exists, the cross-codec test fails without one.
+companion-test: $(LUA)
+	cd companion && npm ci --ignore-scripts --no-audit --no-fund && LUA51=$(abspath $(LUA)) npm test
 
 clean:
 	rm -rf dist .release

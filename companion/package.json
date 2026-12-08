@@ -1,0 +1,26 @@
+{
+  "name": "azeroth-aquarium-companion",
+  "version": "0.1.0",
+  "description": "The Azeroth Aquarium desktop companion: shows your tank from the addon's export line, as a window and a screensaver.",
+  "private": true,
+  "license": "MIT",
+  "author": "Zanzagar",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "dependencies": {
+    "wasmoon-lua5.1": "1.18.13"
+  },
+  "devDependencies": {
+    "@electron/asar": "4.3.4",
+    "@electron/fuses": "2.1.3",
+    "@electron/get": "5.1.0",
+    "@electron/packager": "20.3.1",
+    "electron": "45.6.1",
+    "esbuild": "0.28.2"
+  }
+}

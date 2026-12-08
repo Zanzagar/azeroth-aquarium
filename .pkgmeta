@@ -1,11 +1,14 @@
 # BigWigs packager config (https://github.com/BigWigsMods/packager). Builds a zip whose only top-level
-# folder is the addon. Dev files (docs, tests, tools, fixtures, repo metadata) stay out of the package.
+# folder is the addon. Dev files (docs, tests, tools, fixtures, repo metadata) stay out of the package, and so
+# does the Windows companion (companion/), which ships as its own zip on GitHub (asap-plan.md section 3.6).
+# Keep comments on their own lines: the packager's YAML reader takes a trailing "# ..." as part of a list item.
 package-as: AzerothAquarium
 
 move-folders:
   AzerothAquarium/AzerothAquarium: AzerothAquarium
 
 ignore:
+  - companion
   - docs
   - tests
   - tools
