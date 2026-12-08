@@ -187,9 +187,9 @@ test('a full 123-resident tank with later rungs\' extra fields decodes whole (a 
 });
 
 // The v1 shape (Appendix B; the brief's list): v = 1; seq a whole number >= 1; savedAt and clockOffset whole numbers;
-// tank.capacity a whole number; residents an array of { item: whole, q: 0-5, style: string }; extra fields allowed.
-// "Whole" means a safe integer (|n| < 2^53), the range the reference encoder accepts. Each case plants one flaw in G2's
-// payload behind a correct checksum.
+// addon a string (W1's writer always writes the addon version); tank.capacity a whole number; residents an array of
+// { item: whole, q: 0-5, style: string }; extra fields allowed. "Whole" means a safe integer (|n| < 2^53), the range the
+// reference encoder accepts. Each case plants one flaw in G2's payload behind a correct checksum.
 function framedPayload(change) {
   const p = structuredClone(G2.payload);
   change(p);
@@ -209,6 +209,13 @@ const SHAPE_FLAWS = [
   ['savedAt is missing', (p) => { delete p.savedAt; }],
   ['clockOffset is -0.5', (p) => { p.clockOffset = -0.5; }],
   ['clockOffset is null', (p) => { p.clockOffset = null; }],
+  ['addon is missing', (p) => { delete p.addon; }],
+  ['addon is 7', (p) => { p.addon = 7; }],
+  ['addon is an object', (p) => { p.addon = {}; }],
+  ['addon is null', (p) => { p.addon = null; }],
+  ['addon is true', (p) => { p.addon = true; }],
+  ['addon is an array', (p) => { p.addon = []; }],
+  ['addon is 1.5', (p) => { p.addon = 1.5; }],
   ['tank is missing', (p) => { delete p.tank; }],
   ['tank is an array', (p) => { p.tank = [12]; }],
   ['tank.capacity is 12.5', (p) => { p.tank.capacity = 12.5; }],
@@ -254,8 +261,8 @@ test('extra fields, top-level and per resident, are allowed and returned as writ
   assert.deepEqual(decode(text), ok(expected));
 });
 
-test('the shape check asks only what Appendix B lists: no addon, item 0 and capacity 0 still read ok', () => {
-  const text = framedPayload((p) => { delete p.addon; p.residents[0].item = 0; p.tank.capacity = 0; });
+test('the shape check asks only what Appendix B lists: an empty addon, item 0 and capacity 0 still read ok', () => {
+  const text = framedPayload((p) => { p.addon = ''; p.residents[0].item = 0; p.tank.capacity = 0; });
   assert.equal(decode(text).status, 'ok');
 });
 

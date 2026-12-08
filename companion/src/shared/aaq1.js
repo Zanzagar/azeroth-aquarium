@@ -30,6 +30,7 @@ function v1ShapeProblem(p) {
   if (!isWhole(p.seq) || p.seq < 1) return 'seq is not a whole number of at least 1';
   if (!isWhole(p.savedAt)) return 'savedAt is not a whole number';
   if (!isWhole(p.clockOffset)) return 'clockOffset is not a whole number';
+  if (typeof p.addon !== 'string') return 'addon is not a string';
   if (!isObject(p.tank) || !isWhole(p.tank.capacity)) return 'tank.capacity is not a whole number';
   if (!Array.isArray(p.residents)) return 'residents is not an array';
   for (let i = 0; i < p.residents.length; i += 1) {
