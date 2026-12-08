@@ -174,9 +174,9 @@ function commands.capture(arg)
     ns.Probe:ClearEvidence()
   end
   local function count(t) return type(t) == "table" and #t or 0 end
-  Env.print(("capture %s: %d events, %d catches, %d windows, %d errors, %d sessions. /reload writes them to disk.")
+  Env.print(("capture %s: %d events, %d catches, %d windows, %d errors, %d AFK records, %d sessions. /reload writes them to disk.")
     :format(store.enabled == false and "OFF" or "ON", count(store.events), count(store.catches),
-      count(store.windows), count(store.errors), store.sessions or 0))
+      count(store.windows), count(store.errors), count(store.afk), store.sessions or 0))
 end
 
 function commands.models(arg)
@@ -247,7 +247,10 @@ local CHECKLIST = {
   "4) /aquarium models, then /aquarium bench (it takes its 2 screenshots; keep the window in view).",
   "5) /aquarium commtest in a guild or party. 6) /aquarium reloadtest, then /aquarium selftest.",
   "7) /aquarium render scene, then /aquarium render models (look at the tank), then /aquarium render 2d.",
-  "8) Then log out: that writes the capture to SavedVariables.",
+  "8) AFK flag (P33): type /afk, wait 6 min, then move. Later stand still until the client marks you AFK, then move.",
+  "   Then type /afk while fishing, and keep fishing a few minutes.",
+  "9) Optional, AFK logout (P34): stay AFK in an inn until the client logs you out (that writes the capture too).",
+  "10) Otherwise log out: that writes the capture to SavedVariables.",
 }
 
 function commands.checklist()

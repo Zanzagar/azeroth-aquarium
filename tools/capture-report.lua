@@ -4,7 +4,7 @@
 --
 -- It prints the self-test, modules, errors and bench results (with the screenshot times), every loot
 -- window's event sequence with the catch pipeline's verdicts scored against the raw events, a tally for
--- each open question, then the catch records and the last events of the general ring.
+-- each open question, the catch records and the last events of the general ring, then the AFK records.
 local Report = {}
 
 local function s(v) return tostring(v) end
@@ -661,6 +661,50 @@ local function catches(out, cap)
   out[#out + 1] = "last events: " .. table.concat(seq, " > ", math.max(1, #seq - 40))
 end
 
+-- AFK records (capture.afk, account schema 4: AzerothAquarium/Adapters/Away.lua) ------------------------------------
+
+-- A value on one line; a table as {k=v,...} with its keys sorted, one level deep.
+local function flat(v, depth)
+  if type(v) ~= "table" then return s(v) end
+  if (depth or 0) >= 1 then return "{...}" end
+  local parts = {}
+  for k, x in pairs(v) do parts[#parts + 1] = s(k) .. "=" .. flat(x, 1) end
+  table.sort(parts)
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
+-- Every record, oldest first, each kind printed alike: its GetTime, its kind, then its other fields sorted by name.
+-- P33 reads the flag and away records, P34 the camping and logout ones, P35 the Watch view's.
+local function afk(out, cap)
+  local recs = list(cap.afk)
+  if #recs == 0 then
+    out[#out + 1] = "AFK (P33-P35): none recorded"
+    return
+  end
+  local kinds = {}
+  for _, r in ipairs(recs) do
+    local k = type(r) == "table" and s(r.e) or "?"
+    kinds[k] = (kinds[k] or 0) + 1
+  end
+  local tally = {}
+  for k, n in pairs(kinds) do tally[#tally + 1] = k .. " x" .. n end
+  table.sort(tally)
+  out[#out + 1] = ("AFK (P33-P35): %d records: %s"):format(#recs, table.concat(tally, ", "))
+  for _, r in ipairs(recs) do
+    if type(r) ~= "table" then
+      out[#out + 1] = "  ? " .. s(r)
+    else
+      local fields = {}
+      for k, v in pairs(r) do
+        if k ~= "e" and k ~= "t" then fields[#fields + 1] = s(k) .. "=" .. flat(v) end
+      end
+      table.sort(fields)
+      local t = num(r.t) and ("%.3f"):format(r.t) or s(r.t)
+      out[#out + 1] = ("  %s %s %s"):format(t, s(r.e), table.concat(fields, " "))
+    end
+  end
+end
+
 function Report.lines(db)
   db = type(db) == "table" and db or {}
   local cap = type(db.capture) == "table" and db.capture or {}
@@ -675,6 +719,7 @@ function Report.lines(db)
   local ws, all = windows(out, cap, spells)
   questions(out, ws, all, spells)
   catches(out, cap)
+  afk(out, cap)
   return out
 end
 

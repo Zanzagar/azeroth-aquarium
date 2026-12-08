@@ -150,7 +150,8 @@ T.describe("Client checklist", function()
     T.truthy(text:find("docs/client-checklist.md", 1, true), text)
     local order = { "auto%-loot ON", "auto%-loot OFF", "pool", "mob", "/aquarium models", "/aquarium bench",
       "/aquarium commtest", "/aquarium reloadtest", "/aquarium selftest", "/aquarium render scene",
-      "/aquarium render models", "log out" }
+      "/aquarium render models", "P33", "/afk, wait 6 min", "marks you AFK", "/afk while fishing", "P34", "inn",
+      "log out" }
     local at = 0
     for _, step in ipairs(order) do
       local pos = text:find(step, at + 1)
@@ -173,6 +174,26 @@ T.describe("Client checklist", function()
       T.truthy(doc:find(cmd, 1, true), "the doc lacks " .. cmd)
     end
     T.truthy(n >= 8, "commands found: " .. n)
+  end)
+
+  -- asap-plan.md section 2.6: P33 and P34 join the checklist with the slice that records them (Adapters/Away.lua).
+  T.it("the doc has the AFK steps, P33 and P34, each saying what it proves and that it lands in capture.afk", function()
+    local f = assert(io.open("docs/client-checklist.md", "r"))
+    local doc = f:read("*a")
+    f:close()
+    for _, probe in ipairs({ "P33", "P34" }) do
+      local row
+      for line in doc:gmatch("[^\n]+") do
+        if line:find("^| %d+ |") and line:find(probe, 1, true) then row = line end
+      end
+      T.truthy(row, "a step row names " .. probe)
+      local cells = {}
+      for cell in row:gmatch("|([^|]*)") do cells[#cells + 1] = cell end
+      T.truthy(#cells >= 4, probe .. ": do, proves, lands")
+      T.truthy(cells[3]:find(probe, 1, true), probe .. ": what it proves names the probe")
+      T.truthy(cells[4]:find("capture.afk", 1, true), probe .. ": it lands in capture.afk")
+    end
+    T.truthy(doc:find("/afk", 1, true))
   end)
 end)
 
@@ -268,5 +289,47 @@ T.describe("Inferred fishing windows", function()
     loot(ctl, "GameObject-0-1-2-3-990900-00AB")
     ctl.fire("LOOT_READY", true)
     T.eq(#env.AzerothAquariumDB.capture.catches, 0)
+  end)
+end)
+
+-- tools/capture-report.lua's AFK section: every record of capture.afk (account schema 4: Adapters/Away.lua), each kind
+-- printed alike, so the kinds W1's later slices add (the Watch view's "watch" records, P35) need no change there.
+T.describe("Capture report: the AFK records (P33-P35)", function()
+  local Report = assert(loadfile("tools/capture-report.lua"))()
+  local function section(lines)
+    for i, l in ipairs(lines) do
+      if l:find("^AFK %(P33%-P35%)") then return i end
+    end
+  end
+
+  T.it("lists every record, oldest first, with a count per kind; a kind it has never seen prints the same way", function()
+    local db = { schema = 4, capture = { afk = {
+      { e = "cvar", t = 1000, ts = 1795000000, autoClearAFK = "1" },
+      { e = "flag", t = 1000, ts = 1795000000, v = false, chat = false, combat = false, since = 0, pk = "login", login = true },
+      { e = "flag", t = 1010.25, ts = 1795000010, v = "<secret>", chat = true, combat = false, since = 10.25, pk = "login" },
+      { e = "away", t = 1300, ts = 1795000300, on = true, why = "idle", spell = 1, mode = "trusted" },
+      { e = "watch", t = 1300.5, ts = 1795000300, open = true, how = "afk", size = { w = 1920, h = 1080 } },
+      { e = "logout", t = 1420, ts = 1795000420, away = true, spellAge = 120, resting = true, zone = "Inn", map = 990701 },
+    } } }
+    local lines = Report.lines(db)
+    local at = section(lines)
+    T.truthy(at, "the section is there")
+    T.eq(lines[at], "AFK (P33-P35): 6 records: away x1, cvar x1, flag x2, logout x1, watch x1")
+    T.eq(lines[at + 1], "  1000.000 cvar autoClearAFK=1 ts=1795000000")
+    T.eq(lines[at + 2], "  1000.000 flag chat=false combat=false login=true pk=login since=0 ts=1795000000 v=false")
+    T.eq(lines[at + 3], "  1010.250 flag chat=true combat=false pk=login since=10.25 ts=1795000010 v=<secret>")
+    T.eq(lines[at + 4], "  1300.000 away mode=trusted on=true spell=1 ts=1795000300 why=idle")
+    T.eq(lines[at + 5], "  1300.500 watch how=afk open=true size={h=1080,w=1920} ts=1795000300")
+    T.eq(lines[at + 6], "  1420.000 logout away=true map=990701 resting=true spellAge=120 ts=1795000420 zone=Inn")
+    T.eq(lines[at + 7], nil, "the section ends the report")
+  end)
+
+  T.it("says so when a capture holds none (a save from before account schema 4, or one with no AFK yet)", function()
+    T.eq(Report.lines({ schema = 3, capture = {} })[section(Report.lines({ schema = 3, capture = {} }))],
+      "AFK (P33-P35): none recorded")
+    local lines = Report.lines({ schema = 4, capture = { afk = {} } })
+    T.eq(lines[section(lines)], "AFK (P33-P35): none recorded")
+    local odd = Report.lines({ schema = 4, capture = { afk = { "not a record" } } })
+    T.eq(odd[section(odd) + 1], "  ? not a record")
   end)
 end)

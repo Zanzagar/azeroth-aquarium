@@ -19,6 +19,7 @@ Sim\Tank.lua
 Sim\Genetics.lua
 Sim\Rolls.lua
 Sim\Classify.lua
+Sim\Away.lua
 Data\ModelCandidates.lua
 Data\FishingSpells.lua
 Data\Constants.lua
@@ -27,6 +28,7 @@ Data\Visuals.lua
 Adapters\WoWEnv.lua
 Adapters\Catch.lua
 Adapters\Comm.lua
+Adapters\Away.lua
 Capture\Probe.lua
 Capture\Bench.lua
 Capture\CommTest.lua

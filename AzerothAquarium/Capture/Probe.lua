@@ -105,11 +105,12 @@ function Probe.RecordError(where, err)
   pcall(recordError, where, err)
 end
 
--- /aquarium capture clear: the windows and errors go too, and recording starts afresh.
+-- /aquarium capture clear: the windows, errors and AFK records (capture.afk: Adapters/Away.lua) go too, and recording
+-- starts afresh.
 function Probe:ClearEvidence()
   local store = self.capture and self.capture.store
   if not store then return end
-  store.windows, store.errors = {}, {}
+  store.windows, store.errors, store.afk = {}, {}, {}
   self.win, self.recent, self.loose, self.early = nil, {}, {}, {}
   self.readable = {}
 end

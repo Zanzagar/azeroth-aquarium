@@ -22,9 +22,11 @@ Before the session the main session deploys the build (`make deploy`). Check it 
 | 9 | `/aquarium reloadtest` (the UI reloads). | P15: whether an addon may call ReloadUI. | `capture.meta.reloadTest` |
 | 10 | `/aquarium selftest` | The full self-test, which adds SMHasher's MurmurHash3 verification, after the reload. | `capture.meta.selftest` (trigger `command`, mode `full`) |
 | 11 | `/aquarium render scene`, then `/aquarium render models`, and look at the tank; then `/aquarium render 2d`. | Whether the 3D looks show the caught fish. Only the owner's eyes can answer this; say what you saw. | the owner's report |
-| 12 | Log out. | Logging out writes the SavedVariables file. | `WTF/Account/*/SavedVariables/AzerothAquarium.lua` |
+| 12 | **AFK flag.** Type `/afk`, wait 6 minutes, then move. Later stand still until the client marks you AFK by itself, then move. Then type `/afk` while fishing, and keep fishing for a few minutes. | P33: whether `UnitIsAFK("player")` and `PLAYER_FLAGS_CHANGED` fire on `/afk` and on the client's own AFK, and clear when you move; whether a Fishing cast clears the flag; whether the read is ever secret, and whether `IsChatAFK()` agrees; the `autoClearAFK` CVar. It also shows the presence rule at work: away begins 300 s after the last presence (a cast, catch, movement or tank click), so `/afk` while fishing never counts as away. | `capture.afk`: a `flag` record for each read (the value or `<secret>`, `IsChatAFK()`, combat, the seconds since the last presence and its kind), an `away` record for each change (why, the AFK spell's number, trusted or fallback), and a `cvar` record at login |
+| 13 | Optional: **AFK logout.** Stay AFK in an inn until the client logs you out. | P34: whether Forever logs an AFK character out in an inn, and after how long. | `capture.afk`: a `camping` record if the logout countdown starts, and a `logout` record (away or not, the AFK spell's age, resting, zone and map) |
+| 14 | Log out, unless step 13 already did. | Logging out writes the SavedVariables file. | `WTF/Account/*/SavedVariables/AzerothAquarium.lua` |
 
-Do not run `/aquarium capture clear` during the session: it empties the windows and errors too.
+Do not run `/aquarium capture clear` during the session: it empties the windows, errors and AFK records too.
 `/aquarium capture` (no argument) prints the counts so far.
 
 ## After the session (main session)
@@ -32,7 +34,8 @@ Do not run `/aquarium capture clear` during the session: it empties the windows 
 1. `make captures` copies the SavedVariables file into `fixtures/captures/`, dated.
 2. `lua tools/capture-report.lua fixtures/captures/<file>.lua` prints the self-test, modules, errors and
    bench results, including the screenshot times. It then prints every window's event sequence, with the
-   pipeline's verdicts scored against the raw events, and a tally for each open question.
+   pipeline's verdicts scored against the raw events, a tally for each open question, and last the AFK
+   records (P33, P34).
 3. Open only the two screenshots whose times match `meta.bench.screens`, in `_forever_/Screenshots`.
    They show the whole screen, chat included, so open no other file, and never commit them.
 4. Record each answer in `fixtures/captures/README.md` with its evidence, and correct `STATE.md`.

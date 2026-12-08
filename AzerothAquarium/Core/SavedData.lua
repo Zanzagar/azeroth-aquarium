@@ -6,12 +6,19 @@ local Util = ns.Util
 local SavedData = {}
 ns.SavedData = SavedData
 
-SavedData.ACCOUNT_SCHEMA = 3
+SavedData.ACCOUNT_SCHEMA = 4
 SavedData.CHAR_SCHEMA = 2
 
 function SavedData.AccountDefaults()
   return {
     schema = SavedData.ACCOUNT_SCHEMA,
+    -- Account-wide settings (account schema 4). One value for every character
+    -- (docs/design/owner-forks.md#decided-round3-defaults-2026-12-07).
+    settings = {
+      afk = "pause",    -- "When AFK": "pause" (the default) or "watch" (Keep watch); idle-progression.md K301
+      sound = true,     -- "Sounds": every sound of ours behind one mute (docs/design/ui-style.md Rule 5)
+    },
+    export = { seq = 0 }, -- the AAQ 1 export line's sequence number (docs/design/asap-plan.md section 2.9)
     capture = {
       enabled = true,   -- client-evidence capture (see Capture/Probe.lua); /aquarium capture off
       meta = {},
@@ -20,6 +27,7 @@ function SavedData.AccountDefaults()
       catches = {},     -- capped list of structured fishing-catch records
       windows = {},     -- capped per-loot-window traces (Capture/Probe.lua, account schema 2)
       errors = {},      -- our own Lua errors, deduplicated (Capture/Probe.lua, account schema 2)
+      afk = {},         -- AFK evidence, P33 and P34: flag reads, away changes, logouts (Adapters/Away.lua, account schema 4)
       sessions = 0,
     },
   }
@@ -42,8 +50,8 @@ SavedData.charMigrations[2] = function() end
 -- Account schema 2 (2026-12-01): capture.windows (per-loot-window traces) and capture.errors (our own
 -- Lua errors), both added by the hardened probe. Purely additive: the defaults merge creates them; the
 -- migration makes sure a damaged value is a table. A schema-1 build now opens this data read-only.
--- (The GDD's own "schema 2" for R1's persistent tank therefore moved up; after account schema 3 below,
--- it is account schema 4.)
+-- (The GDD's own "schema 2" for R1's persistent tank therefore moved up; after account schemas 3 and 4
+-- below, it is account schema 5.)
 SavedData.accountMigrations[2] = function(db)
   db.capture = type(db.capture) == "table" and db.capture or {}
   if type(db.capture.windows) ~= "table" then db.capture.windows = {} end
@@ -61,8 +69,32 @@ end
 -- kinds, so Catch's window, the reads and the other sources' IDs were never recorded and cannot be
 -- derived; tools/replay.lua and tools/capture-report.lua read both forms. A schema-2 build now opens
 -- this data read-only instead of recording old-form verdicts beside the new ones.
--- (The GDD's R1 persistent tank therefore becomes account schema 4.)
+-- (The GDD's R1 persistent tank therefore moved to account schema 4, and after W1's account schema 4
+-- below, to account schema 5.)
 SavedData.accountMigrations[3] = function() end
+
+-- Account schema 4 (W1 "Lantern", docs/design/asap-plan.md section 2.8): settings = { afk, sound }, the
+-- account-wide "When AFK" and "Sounds" settings; export = { seq }, the AAQ 1 export line's sequence number;
+-- and capture.afk, the AFK evidence list (P33, P34). All of W1's saved-data change lands here, so W1's later
+-- slices only read it. As with account schemas 2 and 3, an additive change still bumps, so a schema-3 build
+-- opens this data read-only. (The GDD's R1 persistent tank therefore becomes account schema 5.)
+-- The migration makes each new key a table of the right shape and repairs a damaged value: an AFK choice other
+-- than "pause" or "watch", a sound that is not a boolean, a seq that is not a whole number >= 0. It keeps every
+-- valid value and touches nothing else in the capture; the defaults merge then fills whatever is missing.
+local function wholeCount(v)
+  return type(v) == "number" and v >= 0 and v < math.huge and v == math.floor(v)
+end
+
+SavedData.accountMigrations[4] = function(db)
+  if type(db.settings) ~= "table" then db.settings = {} end
+  local settings = db.settings
+  if settings.afk ~= "pause" and settings.afk ~= "watch" then settings.afk = "pause" end
+  if type(settings.sound) ~= "boolean" then settings.sound = true end
+  if type(db.export) ~= "table" then db.export = {} end
+  if not wholeCount(db.export.seq) then db.export.seq = 0 end
+  if type(db.capture) ~= "table" then db.capture = {} end
+  if type(db.capture.afk) ~= "table" then db.capture.afk = {} end
+end
 
 -- Load(raw, defaultsFn, currentSchema, migrations) -> db, report
 -- report = { created=bool, from=number|nil, to=number, applied={...}, future=bool }

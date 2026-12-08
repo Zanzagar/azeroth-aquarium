@@ -114,13 +114,14 @@ T.describe("SavedData account schema 2 (capture.windows and capture.errors)", fu
   local ns2 = W2.loadAddon(env2)
   local SD2 = ns2.SavedData
   -- The owner's only client capture is schema 1, so its path to the current schema runs every migration since.
-  T.it("migrates a schema-1 account through schemas 2 and 3: keeps its capture and adds the two evidence buffers", function()
+  T.it("migrates a schema-1 account through schemas 2, 3 and 4: keeps its capture and adds the evidence buffers", function()
     local raw = { schema = 1, capture = { enabled = true, meta = { x = 1 }, apiPresence = {}, events = { { e = "E" } }, catches = { { itemID = 1 } }, sessions = 3 } }
     local db, rep = SD2.Load(raw, SD2.AccountDefaults, SD2.ACCOUNT_SCHEMA, SD2.accountMigrations)
-    T.eq(db.schema, 3)
-    T.deepEq(rep.applied, { 2, 3 })
+    T.eq(db.schema, 4)
+    T.deepEq(rep.applied, { 2, 3, 4 })
     T.eq(type(db.capture.windows), "table")
     T.eq(type(db.capture.errors), "table")
+    T.deepEq(db.capture.afk, {}, "account schema 4's AFK list")
     T.eq(db.capture.sessions, 3, "existing capture data kept")
     T.eq(#db.capture.catches, 1)
   end)
@@ -174,15 +175,15 @@ T.describe("SavedData account schema 3 (the probe's verdict and slot fields)", f
     } }
   end
 
-  T.it("is the current account schema, with a migration to it, and a first run creates it", function()
-    T.eq(SD3.ACCOUNT_SCHEMA, 3)
+  -- Account schema 3 was the current schema until account schema 4 (below), so a first run now creates schema 4.
+  T.it("has a migration to it, and since account schema 4 a first run creates schema 4", function()
     T.eq(type(SD3.accountMigrations[3]), "function", "a migration to 3")
     local db, rep = SD3.Load(nil, SD3.AccountDefaults, SD3.ACCOUNT_SCHEMA, SD3.accountMigrations)
     T.truthy(rep.created)
-    T.eq(db.schema, 3)
+    T.eq(db.schema, 4)
     local env = W3.new()
     W3.boot(env)
-    T.eq(env.AzerothAquariumDB.schema, 3, "what a first login saves")
+    T.eq(env.AzerothAquariumDB.schema, 4, "what a first login saves")
   end)
 
   T.it("migrates a schema-2 save whose verdicts carry no Catch window: every capture record stays as it was", function()
@@ -190,22 +191,24 @@ T.describe("SavedData account schema 3 (the probe's verdict and slot fields)", f
     local before = copy(raw.capture)
     local db, rep = SD3.Load(raw, SD3.AccountDefaults, SD3.ACCOUNT_SCHEMA, SD3.accountMigrations)
     T.eq(rep.from, 2)
-    T.deepEq(rep.applied, { 3 })
+    T.deepEq(rep.applied, { 3, 4 })
     T.falsy(rep.future)
     T.eq(db, raw, "migrated in place")
-    T.eq(db.schema, 3)
-    T.deepEq(db.capture, before, "the capture after the migration")
+    T.eq(db.schema, 4)
+    local want = copy(before)
+    want.afk = {} -- account schema 4's AFK list is the only key added to the capture
+    T.deepEq(db.capture, want, "the capture after the migrations")
     T.eq(db.capture.windows[1].verdicts[1].catchWindow, nil, "no Catch window is made up for an inferred verdict")
   end)
 
-  T.it("the addon boots a schema-2 save: it saves schema 3, keeps the window records and goes on recording", function()
+  T.it("the addon boots a schema-2 save: it saves schema 4, keeps the window records and goes on recording", function()
     local raw = schema2Save()
     local before = copy(raw.capture)
     local env, ctl = W3.new()
     local ns = W3.boot(env, { AzerothAquariumDB = raw })
     T.falsy(ns.readOnly)
-    T.deepEq(ns.dbReport.applied, { 3 })
-    T.eq(env.AzerothAquariumDB.schema, 3)
+    T.deepEq(ns.dbReport.applied, { 3, 4 })
+    T.eq(env.AzerothAquariumDB.schema, 4)
     local cap = env.AzerothAquariumDB.capture
     T.deepEq(cap.windows, before.windows, "the window records")
     T.deepEq(cap.catches, before.catches, "the catch records")
@@ -214,7 +217,7 @@ T.describe("SavedData account schema 3 (the probe's verdict and slot fields)", f
     T.eq(#ctl.errors, 0)
   end)
 
-  T.it("loads a schema-3 save, new fields and all, as it is: no migration and not read-only", function()
+  T.it("loads a schema-3 save, new fields and all: only migration 4 runs, not read-only, every record as it was", function()
     local raw = schema2Save()
     raw.schema = 3
     local v = raw.capture.windows[1].verdicts[1]
@@ -224,9 +227,11 @@ T.describe("SavedData account schema 3 (the probe's verdict and slot fields)", f
     local before = copy(raw.capture)
     local db, rep = SD3.Load(raw, SD3.AccountDefaults, SD3.ACCOUNT_SCHEMA, SD3.accountMigrations)
     T.falsy(rep.future)
-    T.deepEq(rep.applied, {})
-    T.eq(db.schema, 3)
-    T.deepEq(db.capture, before)
+    T.deepEq(rep.applied, { 4 })
+    T.eq(db.schema, 4)
+    local want = copy(before)
+    want.afk = {}
+    T.deepEq(db.capture, want)
   end)
 
   -- The deployed build before schema 3 (account schema 2) must open a save this build wrote read-only, as a schema-1 build
@@ -238,26 +243,141 @@ T.describe("SavedData account schema 3 (the probe's verdict and slot fields)", f
     T.eq(db, raw)
     T.deepEq(raw, { schema = 3, capture = {} }, "nothing written into it")
   end)
+end)
 
-  -- The GDD's R1 persistent tank is account schema 4, so a schema-4 save is the first one this build cannot read.
-  T.it("returns a schema-4 save untouched and flags it, and the addon then runs read-only", function()
-    local function schema4Save()
-      return { schema = 4, capture = { enabled = true, sessions = 9, windows = { { id = "9.1", verdicts = {
-        { confirmed = true, itemID = 990001, qty = 1, how = "window", window = "9.1", catchWindow = 1, catchAt = 1000.5,
-          catchUnitAt = 1000.5 } } } } }, tank = { residents = { { itemID = 990001 } } } }
+-- Account schema 4 (W1 "Lantern": docs/design/asap-plan.md section 2.8): the account-wide settings ("When AFK" and
+-- "Sounds"), the export line's sequence number and capture.afk, W1's AFK evidence (P33, P34). The whole bump lands in
+-- one slice, so the later W1 slices only read it. AGENTS.md: every schema change ships a migration and a test.
+T.describe("SavedData account schema 4 (settings, export.seq and capture.afk)", function()
+  local W4 = dofile("tests/stubs/wow_env.lua")
+  local env4 = W4.new()
+  local ns4 = W4.loadAddon(env4)
+  local SD4 = ns4.SavedData
+
+  T.it("is the current account schema, with a migration to it; a first run creates the settings, export and AFK list", function()
+    T.eq(SD4.ACCOUNT_SCHEMA, 4)
+    T.eq(type(SD4.accountMigrations[4]), "function", "a migration to 4")
+    local db, rep = SD4.Load(nil, SD4.AccountDefaults, SD4.ACCOUNT_SCHEMA, SD4.accountMigrations)
+    T.truthy(rep.created)
+    T.eq(db.schema, 4)
+    T.deepEq(db.settings, { afk = "pause", sound = true }, "Pause is the default (owner-forks.md#decided-round3-defaults-2026-12-07)")
+    T.deepEq(db.export, { seq = 0 })
+    T.deepEq(db.capture.afk, {})
+    local env = W4.new()
+    W4.boot(env)
+    T.eq(env.AzerothAquariumDB.schema, 4, "what a first login saves")
+    T.deepEq(env.AzerothAquariumDB.settings, { afk = "pause", sound = true })
+  end)
+
+  -- The owner's real capture (CLIENT-VERIFIED, account schema 3: tests/test_client_fixtures.lua) is the save his next
+  -- login migrates. Loaded as data, as tools/capture-report.lua loads it.
+  local function loadCapture(name)
+    local chunk = assert(loadfile("fixtures/captures/" .. name))
+    local data = {}
+    setfenv(chunk, data)
+    chunk()
+    return data.AzerothAquariumDB
+  end
+
+  T.it("migrates the owner's schema-3 capture: every capture field unchanged, an empty AFK list, the new defaults", function()
+    local raw = loadCapture("capture-20261207-161832-1.lua")
+    T.eq(raw.schema, 3, "the capture as the client wrote it")
+    local before = ns4.Util.deepCopy(raw)
+    local db, rep = SD4.Load(raw, SD4.AccountDefaults, SD4.ACCOUNT_SCHEMA, SD4.accountMigrations)
+    T.eq(rep.from, 3)
+    T.deepEq(rep.applied, { 4 })
+    T.falsy(rep.future)
+    T.eq(db.schema, 4)
+    local want = ns4.Util.deepCopy(before.capture)
+    want.afk = {}
+    T.deepEq(db.capture, want, "the capture after the migration")
+    T.deepEq(db.settings, { afk = "pause", sound = true })
+    T.deepEq(db.export, { seq = 0 })
+    local keys = {}
+    for k in pairs(db) do keys[#keys + 1] = k end
+    table.sort(keys)
+    T.eq(table.concat(keys, " "), "capture export schema settings", "no other top-level key")
+  end)
+
+  local function migrated(raw)
+    local db, rep = SD4.Load(raw, SD4.AccountDefaults, SD4.ACCOUNT_SCHEMA, SD4.accountMigrations)
+    T.deepEq(rep.applied, { 4 })
+    return db
+  end
+
+  T.it("repairs a damaged settings, export or AFK list that is not a table, and touches nothing else in the capture", function()
+    local db = migrated({ schema = 3, settings = "loud", export = 7,
+      capture = { enabled = false, sessions = 2, afk = "x", windows = "damaged", errors = 5 } })
+    T.deepEq(db.settings, { afk = "pause", sound = true })
+    T.deepEq(db.export, { seq = 0 })
+    T.deepEq(db.capture.afk, {})
+    T.eq(db.capture.windows, "damaged", "migration 4 repairs only its own keys")
+    T.eq(db.capture.errors, 5)
+    T.eq(db.capture.enabled, false, "the capture stays off")
+    T.eq(db.capture.sessions, 2)
+    local gone = migrated({ schema = 3, capture = "gone" })
+    T.deepEq(gone.capture.afk, {}, "a capture that is not a table becomes one, as account schema 2's migration does")
+    T.eq(gone.capture.enabled, true)
+  end)
+
+  T.it("repairs an AFK choice other than pause or watch, a sound that is not a boolean, and a seq that is not a whole number >= 0", function()
+    for _, bad in ipairs({ "loud", "Watch", "PAUSE", 1, true }) do
+      local db = migrated({ schema = 3, settings = { afk = bad, sound = false } })
+      T.eq(db.settings.afk, "pause", "afk " .. tostring(bad))
+      T.eq(db.settings.sound, false, "a valid sound is kept beside a bad afk")
     end
-    local raw = schema4Save()
-    local db, rep = SD3.Load(raw, SD3.AccountDefaults, SD3.ACCOUNT_SCHEMA, SD3.accountMigrations)
+    for _, bad in ipairs({ "yes", 1, 0, "false" }) do
+      local db = migrated({ schema = 3, settings = { afk = "watch", sound = bad } })
+      T.eq(db.settings.sound, true, "sound " .. tostring(bad))
+      T.eq(db.settings.afk, "watch", "a valid afk is kept beside a bad sound")
+    end
+    for _, bad in ipairs({ -1, 2.5, -0.5, "3", 0 / 0, math.huge, true }) do
+      local db = migrated({ schema = 3, export = { seq = bad } })
+      T.eq(db.export.seq, 0, "seq " .. tostring(bad))
+    end
+  end)
+
+  T.it("keeps every valid value: the AFK choice, the sound, the seq and the AFK records already there", function()
+    local db = migrated({ schema = 3, settings = { afk = "watch", sound = false, later = 1 }, export = { seq = 41 },
+      capture = { afk = { { e = "flag", t = 1000, v = true } } } })
+    T.deepEq(db.settings, { afk = "watch", sound = false, later = 1 })
+    T.deepEq(db.export, { seq = 41 })
+    T.deepEq(db.capture.afk, { { e = "flag", t = 1000, v = true } })
+    T.eq(migrated({ schema = 3, settings = { afk = "pause", sound = true }, export = { seq = 0 } }).settings.afk, "pause")
+  end)
+
+  -- The build before W1 (account schema 3) must open a save this build wrote read-only: a downgrade never rewrites it.
+  T.it("a schema-3 build opens schema-4 data read-only rather than rewriting it", function()
+    local function save() return { schema = 4, settings = { afk = "watch", sound = true }, export = { seq = 2 }, capture = { afk = {} } } end
+    local raw = save()
+    local db, rep = SD4.Load(raw, SD4.AccountDefaults, 3, SD4.accountMigrations)
     T.truthy(rep.future)
     T.eq(db, raw)
-    T.deepEq(raw, schema4Save(), "nothing written into future data")
+    T.deepEq(raw, save(), "nothing written into it")
+  end)
+
+  -- The GDD's R1 persistent tank is account schema 5 (after W1's account schema 4), so a schema-5 save is the first one
+  -- this build cannot read. R1 keeps W1's keys, so the save holds them too: a read-only login must write none of them.
+  T.it("returns a schema-5 save untouched and flags it, and the addon then runs read-only", function()
+    local function schema5Save()
+      return { schema = 5, settings = { afk = "watch", sound = false }, export = { seq = 3 },
+        capture = { enabled = true, sessions = 9, afk = { { e = "flag", t = 1000, v = false } },
+          windows = { { id = "9.1", verdicts = {
+            { confirmed = true, itemID = 990001, qty = 1, how = "window", window = "9.1", catchWindow = 1, catchAt = 1000.5,
+              catchUnitAt = 1000.5 } } } } }, tank = { residents = { { itemID = 990001 } } } }
+    end
+    local raw = schema5Save()
+    local db, rep = SD4.Load(raw, SD4.AccountDefaults, SD4.ACCOUNT_SCHEMA, SD4.accountMigrations)
+    T.truthy(rep.future)
+    T.eq(db, raw)
+    T.deepEq(raw, schema5Save(), "nothing written into future data")
     T.eq(raw.capture.errors, nil, "no defaults merged into future data")
-    local env, ctl = W3.new()
-    local saved = schema4Save()
-    local ns = W3.boot(env, { AzerothAquariumDB = saved })
+    local env, ctl = W4.new()
+    local saved = schema5Save()
+    local ns = W4.boot(env, { AzerothAquariumDB = saved })
     T.truthy(ns.readOnly)
     T.eq(env.AzerothAquariumDB, saved)
-    T.deepEq(saved, schema4Save(), "a login records nothing into it")
+    T.deepEq(saved, schema5Save(), "a login records nothing into it")
     T.eq(#ctl.errors, 0)
   end)
 end)

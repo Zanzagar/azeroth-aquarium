@@ -1,0 +1,240 @@
+-- WoW glue for K301's idle state (docs/design/idle-progression.md section 2.1; docs/design/asap-plan.md section 2.3).
+-- It feeds Sim/Away (ns.AwaySim) the AFK flag, presence, combat and instances, keeps one timer for the machine's next
+-- deadline, and records the P33 and P34 evidence in AzerothAquariumDB.capture.afk (account schema 4).
+-- Evidence: stub-verified only (tests/test_away.lua). P33 and P34 are client-verified only from the owner's capture.
+--
+-- ns.Away, for W1's later slices (call with a dot):
+--   ns.Away.IsAway(), ns.Away.IsIdle()   the state now: away, or idle (away or the Watch view up)
+--   ns.Away.Choice()                     the "When AFK" choice: "pause" (the default) or "watch" (Keep watch)
+--   ns.Away.SetChoice(c)                 sets it and saves it in AzerothAquariumDB.settings.afk; false if c is neither
+--   ns.Away.Subscribe(fn)                fn(action) for each "away", "open" and "close" action, in order; returns a bus
+--                                        token (ns.bus:Off(token) unsubscribes)
+--   ns.Away.Presence(kind)               presence from outside this file: "click" for a tank click
+--   ns.Away.WatchOpened(how), ns.Away.WatchClosed(how)   the Watch view reports every open and close
+--   ns.Away.Record(rec)                  one evidence record into capture.afk, with this file's cap and guards (P35)
+local _, ns = ...
+local Env, Util = ns.Env, ns.Util
+
+local Away = {}
+ns.Away = Away
+ns.RegisterModule("Away", Away)
+
+Away.MAX_RECORDS = 200 -- capture.afk keeps the newest 200 records (asap-plan.md section 2.6)
+Away.ACTION_EVENT = "AWAY_ACTION" -- the bus event Subscribe listens to
+
+-- Events and their payloads, from the client's docs (ForeverAPI d7ba56e): PLAYER_FLAGS_CHANGED(unitTarget), which
+-- fires for other units too (docs/systems/Unit.md:2667-2672); PLAYER_STARTED_MOVING (Unit.md:2796-2801);
+-- PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi), PLAYER_CAMPING and PLAYER_LOGOUT
+-- (docs/systems/SystemInfo.md:105-138).
+Away.EVENTS = { "PLAYER_FLAGS_CHANGED", "PLAYER_STARTED_MOVING", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
+  "PLAYER_ENTERING_WORLD", "PLAYER_CAMPING", "PLAYER_LOGOUT" }
+Away.UNIT_EVENTS = { "UNIT_SPELLCAST_SENT" }
+
+local machine -- the Sim/Away machine, from PLAYER_LOGIN
+local handlers = {}
+
+-- A plain boolean, or nil for a secret, a missing API or anything else.
+local function plainBool(v)
+  if Env.isSecret(v) or type(v) ~= "boolean" then return nil end
+  return v
+end
+
+local function ms(t) return Util.round(t, 3) end
+
+-- The saved "When AFK" choice: "watch" only when it says so.
+local function savedChoice()
+  local settings = type(ns.db) == "table" and ns.db.settings
+  return type(settings) == "table" and settings.afk == "watch" and "watch" or "pause"
+end
+
+-- One evidence record into capture.afk, never while the save is read-only (a newer addon's) or the capture is off.
+-- Values go through the capture's sanitizer, so a secret is stored as "<secret>".
+local function record(rec)
+  local capture = ns.capture
+  if ns.readOnly or not capture or not capture:Enabled() then return end
+  local store = capture.store
+  if type(store.afk) ~= "table" then store.afk = {} end
+  local out = {}
+  for k, v in pairs(rec) do out[k] = capture:Sanitize(v) end
+  Util.pushCapped(store.afk, out, Away.MAX_RECORDS)
+end
+
+local feed
+
+-- One C_Timer.After at a time for the machine's next deadline (Adapters/Comm.lua's Schedule works the same way). A
+-- deadline can only move later, except when a plain flag read ends the fallback: then away can begin at the last
+-- presence + PRESENCE_WINDOW instead of + FALLBACK_IDLE. So in the fallback the timer wakes no later than that moment
+-- (while it is still ahead) and no later than PRESENCE_WINDOW from now: every deadline a later read or presence can
+-- bring is then at or after the pending timer. A timer that wakes early ticks, and the deadline it then gets schedules
+-- the next one.
+local function schedule(at)
+  if type(Env.resolve("C_Timer.After")) ~= "function" then return end
+  local now = Env.now()
+  if machine:Mode() == "fallback" then
+    local window = ns.AwaySim.PRESENCE_WINDOW
+    local early = machine:LastPresence() + window
+    if early > now and early < at then at = early end
+    if now + window < at then at = now + window end
+  end
+  if Away.timerDue and Away.timerDue <= at then return end
+  Away.timerDue = at
+  Env.call("C_Timer.After", math.max(at - now, 0), function()
+    if Away.timerDue ~= at then return end
+    Away.timerDue = nil
+    local ok, err = pcall(function()
+      local t = Env.now()
+      feed(machine:Tick(t), t)
+    end)
+    if not ok then
+      if ns.Probe then ns.Probe.RecordError("Away:tick", err) end
+      geterrorhandler()(err)
+    end
+  end)
+end
+
+-- Carries out the machine's actions: the deadline goes to the timer; every away, open and close goes to the
+-- subscribers, and each away change into the evidence.
+feed = function(actions, t)
+  for _, a in ipairs(actions) do
+    if a.kind == "deadline" then
+      schedule(a.at)
+    else
+      if a.kind == "away" then
+        record({ e = "away", t = ms(t), ts = Env.call("time"), on = a.on, why = a.why, spell = a.spell, mode = a.mode })
+      end
+      if ns.bus then ns.bus:Emit(Away.ACTION_EVENT, a) end
+    end
+  end
+end
+
+-- Reads the AFK flag (and IsChatAFK beside it), records the read, and feeds the plain answer to the machine.
+local function readFlag(t, login)
+  local raw = Env.call("UnitIsAFK", "player")
+  local last, kind = machine:LastPresence()
+  record({ e = "flag", t = ms(t), ts = Env.call("time"), v = raw, chat = Env.call("IsChatAFK"),
+    combat = Env.call("InCombatLockdown"), since = ms(t - last), pk = kind, login = login or nil })
+  feed(machine:Flag(plainBool(raw), t), t)
+end
+
+function handlers.PLAYER_FLAGS_CHANGED(unit)
+  if Env.isSecret(unit) or unit ~= "player" then return end
+  readFlag(Env.now())
+end
+
+local function presence(kind)
+  local now = Env.now()
+  feed(machine:Presence(kind, now), now)
+end
+
+function handlers.PLAYER_STARTED_MOVING() presence("move") end
+
+-- (unitTarget, target, castGUID, spellID): registered for player, but checked in case the unit filter is missing.
+function handlers.UNIT_SPELLCAST_SENT(unit)
+  if Env.isSecret(unit) or unit ~= "player" then return end
+  presence("cast")
+end
+
+local function combat(on)
+  local now = Env.now()
+  feed(machine:Combat(on, now), now)
+end
+
+function handlers.PLAYER_REGEN_DISABLED() combat(true) end
+function handlers.PLAYER_REGEN_ENABLED() combat(false) end
+
+-- In an instance now (IsInInstance's first value: docs/systems/Instance.md:135-142).
+local function inInstance()
+  return plainBool((Env.call("IsInInstance"))) == true
+end
+
+-- (isInitialLogin, isReloadingUi). Sim/Away needs neither: PLAYER_LOGIN fires at a login and at a /reload alike, and
+-- its read there is the baseline. Every loading screen fires this event, so the instance state is read again here.
+function handlers.PLAYER_ENTERING_WORLD()
+  local now = Env.now()
+  feed(machine:Instance(inInstance(), now), now)
+end
+
+-- P34: whether Forever logs out an AFK character, where, and after how long (idle-progression.md section 4.4). The
+-- machine catches up first, so a spell whose timer has not yet run is in the snapshot (begun at it, a frame late at
+-- most when the timer runs on time).
+local function logoutRecord(e)
+  local now = Env.now()
+  feed(machine:Tick(now), now)
+  local _, start = machine:Spell()
+  record({ e = e, t = ms(now), ts = Env.call("time"), away = machine:IsAway(now),
+    spellAge = start and ms(now - start) or nil, resting = Env.call("IsResting"),
+    zone = Env.call("GetRealZoneText"), map = Env.call("C_Map.GetBestMapForUnit", "player") })
+end
+
+function handlers.PLAYER_CAMPING() logoutRecord("camping") end
+function handlers.PLAYER_LOGOUT() logoutRecord("logout") end
+
+function Away:OnLogin()
+  if machine then return end
+  local now = Env.now()
+  machine = ns.AwaySim.new({ choice = savedChoice(), now = now })
+  self.machine = machine
+  local frame = CreateFrame("Frame")
+  self.frame = frame
+  for _, ev in ipairs(Away.EVENTS) do frame:RegisterEvent(ev) end
+  for _, ev in ipairs(Away.UNIT_EVENTS) do
+    if type(frame.RegisterUnitEvent) == "function" then frame:RegisterUnitEvent(ev, "player") else frame:RegisterEvent(ev) end
+  end
+  frame:SetScript("OnEvent", function(_, event, ...)
+    local h = handlers[event]
+    if h then h(...) end
+  end)
+  -- Adapters/Catch.lua's CATCH_CONFIRMED: the item reached the bags.
+  if ns.bus then ns.bus:On("CATCH_CONFIRMED", function() presence("catch") end) end
+  record({ e = "cvar", t = ms(now), ts = Env.call("time"), autoClearAFK = Env.call("C_CVar.GetCVar", "autoClearAFK") })
+  -- The flag first, so a plain read ends the fallback before any deadline is scheduled.
+  readFlag(now, true) -- the baseline: Sim/Away never opens the view for a flag already on now
+  feed(machine:Combat(plainBool(Env.call("InCombatLockdown")) == true, now), now)
+  feed(machine:Instance(inInstance(), now), now)
+end
+
+-- Public -----------------------------------------------------------------------------------------------------------
+
+function Away.IsAway() return machine ~= nil and machine:IsAway(Env.now()) end
+function Away.IsIdle() return machine ~= nil and machine:IsIdle(Env.now()) end
+function Away.Choice() return machine and machine:Choice() or savedChoice() end
+
+-- Called with a colon by mistake, the first argument is ns.Away itself: skip it.
+local function arg(a, b) if a == Away then return b end return a end
+
+function Away.SetChoice(a, b)
+  local c = arg(a, b)
+  if c ~= "pause" and c ~= "watch" then return false end
+  if machine then machine:SetChoice(c) end
+  if not ns.readOnly and type(ns.db) == "table" then
+    if type(ns.db.settings) ~= "table" then ns.db.settings = {} end
+    ns.db.settings.afk = c
+  end
+  return true
+end
+
+function Away.Subscribe(a, b)
+  local fn = arg(a, b)
+  return ns.bus:On(Away.ACTION_EVENT, fn)
+end
+
+function Away.Presence(a, b)
+  if machine then presence(arg(a, b)) end
+end
+
+function Away.WatchOpened(a, b)
+  if not machine then return end
+  local now = Env.now()
+  feed(machine:WatchOpened(arg(a, b), now), now)
+end
+
+function Away.WatchClosed(a, b)
+  if not machine then return end
+  local now = Env.now()
+  feed(machine:WatchClosed(arg(a, b), now), now)
+end
+
+function Away.Record(a, b)
+  local rec = arg(a, b)
+  if type(rec) == "table" then record(rec) end
+end
