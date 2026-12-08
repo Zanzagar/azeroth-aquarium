@@ -205,9 +205,12 @@ T.describe("Tank window chrome (M2): Blizzard's ButtonFrameTemplate", function()
       if r.kind == "Texture" then textures = textures + 1 else fonts[#fonts + 1] = r end
     end
     T.eq(textures, 0, "textures drawn on the window itself")
-    T.eq(#fonts, 1, "font strings on the window itself: only the fish count")
+    -- W1's watchview slice adds the second: "Paused while away" (tests/test_watch.lua).
+    T.eq(#fonts, 2, "font strings on the window itself: the fish count and the paused line, no title")
     T.eq(fonts[1].template, "GameFontHighlightSmall", "the count's font object (ui-style.md Rule 4)")
     T.eq(fonts[1].region, c.win.countText)
+    T.eq(fonts[2].template, "GameFontDisableSmall", "the paused line's")
+    T.eq(fonts[2].region, c.win.pausedText)
     T.eq(#madeWith(c, "UIPanelCloseButton"), 0, "a close button of our own")
   end)
 
@@ -392,7 +395,7 @@ T.describe("Tank window chrome (Rule 7): probe each template, then fall back to 
 
   T.it("still opens, wearing no art of its own, on a client that lacks every template it uses", function()
     local c = client({ stubs = lacking("ButtonFrameTemplate", "BackdropTemplate", "UIPanelCloseButtonNoScripts",
-      "ShadowOverlayTemplate", "UIPanelButtonTemplate") })
+      "ShadowOverlayTemplate", "UIPanelButtonTemplate", "SquareIconButtonTemplate") })
     T.eq(bootStep(c, "tank"), "ok")
     T.eq(#c.ctl.errors, 0)
     T.eq(madeNamed(c, FRAME).template, nil, "a plain frame")

@@ -35,4 +35,5 @@ Capture\CommTest.lua
 Capture\SelfTest.lua
 UI\Renderer3D.lua
 UI\TankWindow.lua
+UI\Options.lua
 Main.lua

@@ -30,10 +30,25 @@ local PORTRAIT, PORTRAIT_FALLBACK = 136245, 133888
 -- (UI/Blizzard_SharedXML/Mainline/SoundKitConstants.lua:36-37), as Forever's Legacy window plays them
 -- (UI/Blizzard_LegacySystem/Blizzard_LegacySystem.lua:23,54).
 local SOUND_OPEN, SOUND_CLOSE = 839, 840
+-- The lantern, the Watch view's toggle (ui-style.md row 36): INV_Misc_Lantern_01, fileID 134249
+-- (docs/research/wow-assets.md:340).
+local LANTERN_ICON = 134249
 local GRABBER = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up"
 local GRABBER_DOWN = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down"
 local GRABBER_HL = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight"
 local FALLBACK_ICON = "Interface\\Icons\\INV_Misc_Fish_02"
+
+-- The water tint, our one own-drawn layer (ui-style.md section 4, item 5.2; Rule 3): a vertical gradient, deep at the
+-- bottom to shallow at the top. The Watch view shows it at night (idle-progression.md section 2.1: night is a state, not
+-- a clock): the same gradient darkened by NIGHT_SHADE, so night adds no colour of its own.
+local WATER_DEEP, WATER_SHALLOW = { 0.02, 0.10, 0.20 }, { 0.10, 0.38, 0.55 }
+local DAY_SHADE, NIGHT_SHADE = 1, 0.4
+
+local function tintWater(water, shade)
+  local d, s = WATER_DEEP, WATER_SHALLOW
+  water:SetGradient("VERTICAL", CreateColor(d[1] * shade, d[2] * shade, d[3] * shade, 1),
+    CreateColor(s[1] * shade, s[2] * shade, s[3] * shade, 1))
+end
 
 -- Older Blizzard art for a client without ButtonFrameTemplate: the classic dialog box's edge and dark fill
 -- (docs/research/wow-assets.md:198-199, and its fallback backdrop at :483).
@@ -101,6 +116,48 @@ local function makeWindow()
   return f, well, close, nil
 end
 
+-- The lantern's tooltip, in Blizzard's tooltip helpers (ui-style.md row 13: UI/Blizzard_SharedXML/
+-- SharedTooltipTemplates.lua:128-166): the view's name, the "When AFK" choice (UI/Options.lua) and where to change it,
+-- and in grey that Night Watch finds come later (idle-progression.md section 2.1, The setting). Anchored as
+-- UIButtonMixin anchors its own tooltips (UI/Blizzard_SharedXML/Shared/Button/UIButtonTemplate.lua:27).
+local function showLanternTooltip(button)
+  local tooltip = ns.Env.resolve("GameTooltip")
+  if not tooltip then return end
+  tooltip:SetOwner(button, "ANCHOR_RIGHT")
+  ns.Env.call("GameTooltip_SetTitle", tooltip, "Watch view")
+  ns.Env.call("GameTooltip_AddNormalLine", tooltip, "When AFK: " .. ns.Options.AfkLabel(ns.Away.Choice()))
+  ns.Env.call("GameTooltip_AddInstructionLine", tooltip, "Change it in Options > AddOns > Azeroth Aquarium")
+  ns.Env.call("GameTooltip_AddDisabledLine", tooltip, "Night Watch finds arrive in a later update")
+  tooltip:Show()
+end
+
+-- The lantern's button: Blizzard's SquareIconButtonTemplate (UI/Blizzard_SharedXML/Shared/Button/
+-- IconButtonTemplate.xml:40-57, loaded for every game type: Blizzard_SharedXML.toc:75-76) wearing the lantern. A client
+-- without it (Rule 7) gets the template rebuilt from the files its own XML names, at its sizes (Rule 2: :24-29, 42, 44,
+-- 53-54 and 56; their rows in the client's file manifest, build 1.60.1.71139, are 796424, 796423 and 130757: ui-style.md
+-- Sources [S3]).
+local SQUARE_UP, SQUARE_DOWN = "Interface\\Buttons\\UI-SquareButton-Up", "Interface\\Buttons\\UI-SquareButton-Down"
+local SQUARE_HIGHLIGHT = "Interface\\Buttons\\UI-Common-MouseHilight"
+
+local function makeLantern(parent)
+  if hasTemplate("SquareIconButtonTemplate") then
+    local button = CreateFrame("Button", nil, parent, "SquareIconButtonTemplate")
+    button:SetIcon(LANTERN_ICON) -- IconButtonMixin:SetIcon (IconButtonTemplate.lua:40-42)
+    return button
+  end
+  local button = CreateFrame("Button", nil, parent)
+  button:SetSize(32, 32)
+  button:SetNormalTexture(SQUARE_UP)
+  button:SetPushedTexture(SQUARE_DOWN)
+  button:SetHighlightTexture(SQUARE_HIGHLIGHT, "ADD")
+  local icon = button:CreateTexture(nil, "OVERLAY")
+  icon:SetSize(16, 16)
+  icon:SetPoint("CENTER")
+  icon:SetTexture(LANTERN_ICON)
+  button.Icon = icon
+  return button
+end
+
 -- A sound of ours plays only while the account's Sounds setting is on (ui-style.md Rule 5; settings.sound arrived
 -- with account schema 4, Core/SavedData.lua). Read at each sound, so a change applies at once.
 local function playSound(kit)
@@ -119,7 +176,9 @@ local function savedLayout()
   return db.ui.tank
 end
 
+-- Never while the Watch view fills the screen: that is not the window's layout.
 local function saveLayout(frame)
+  if TankWindow.watching then return end
   local layout = savedLayout()
   if not layout or ns.readOnly then return end
   layout.w, layout.h = frame:GetWidth(), frame:GetHeight()
@@ -215,6 +274,8 @@ function TankWindow:Create(tank)
   self.frame = f
   local layout = savedLayout() or {}
   f:SetSize(layout.w or DEFAULT_W, layout.h or DEFAULT_H)
+  -- Any place the client's layout cache gave the window when it was made is cleared first (see SetUserPlaced below).
+  f:ClearAllPoints()
   f:SetPoint("CENTER", UIParent, "CENTER", layout.x or 0, layout.y or 0)
   f:SetFrameStrata("MEDIUM")
   f:SetToplevel(true)
@@ -222,10 +283,20 @@ function TankWindow:Create(tank)
   f:SetMovable(true)
   f:SetResizable(true)
   f:SetResizeBounds(MIN_W, MIN_H, MAX_W, MAX_H)
+  -- The window keeps its own layout (savedLayout), so it stays out of the client's layout cache, where a frame moved or
+  -- sized by the mouse goes, as Blizzard's frames that keep their own position do
+  -- (UI/Blizzard_DamageMeter/DamageMeterSourceWindow.lua:142-146; UI/Blizzard_TimeManager/Mainline/
+  -- Blizzard_TimeManager.lua:613-620). Then a logout with the Watch view open stores nothing there. Said once the
+  -- window is movable and resizable, as every one of those frames already is.
+  f:SetUserPlaced(false)
   f:EnableMouse(true)
   f:RegisterForDrag("LeftButton")
-  f:SetScript("OnDragStart", function(frame) frame:StartMoving() end)
-  f:SetScript("OnDragStop", function(frame) frame:StopMovingOrSizing(); saveLayout(frame) end)
+  f:SetScript("OnDragStart", function(frame) if not self.watching then frame:StartMoving() end end)
+  f:SetScript("OnDragStop", function(frame)
+    frame:StopMovingOrSizing()
+    frame:SetUserPlaced(false)
+    saveLayout(frame)
+  end)
   f:Hide()
   table.insert(UISpecialFrames, FRAME_NAME) -- Escape closes it
 
@@ -235,7 +306,7 @@ function TankWindow:Create(tank)
   local water = well:CreateTexture(nil, "BACKGROUND")
   water:SetAllPoints(well)
   water:SetColorTexture(1, 1, 1, 1)
-  water:SetGradient("VERTICAL", CreateColor(0.02, 0.10, 0.20, 1), CreateColor(0.10, 0.38, 0.55, 1))
+  tintWater(water, DAY_SHADE)
   self.water = water
 
   -- The render-mode toggle cycles 2D, scene, models (UIPanelButtonTemplate, 22 px: ui-style.md row 8; it ships in
@@ -283,16 +354,52 @@ function TankWindow:Create(tank)
   grip:SetNormalTexture(GRABBER)
   grip:SetPushedTexture(GRABBER_DOWN)
   grip:SetHighlightTexture(GRABBER_HL)
-  grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
-  grip:SetScript("OnMouseUp", function() f:StopMovingOrSizing(); saveLayout(f) end)
+  grip:SetScript("OnMouseDown", function() if not self.watching then f:StartSizing("BOTTOMRIGHT") end end)
+  grip:SetScript("OnMouseUp", function()
+    f:StopMovingOrSizing()
+    f:SetUserPlaced(false)
+    saveLayout(f)
+  end)
+  self.grip = grip
+
+  -- The lantern (ui-style.md row 36), in the band's left part, clear of the portrait (62 px wide from x -5:
+  -- SharedUIPanelTemplates.xml:581-584) and level with the mode button. A click is a tank click, presence, and toggles
+  -- the view. The template's own OnClick, UIButtonMixin's, would play 856 with no mute (UIButtonTemplate.lua:12-18;
+  -- ui-style.md Rule 5), so ours replaces it: the view's 839 and 840 are the lantern's sounds.
+  local lantern = makeLantern(f)
+  lantern:SetPoint("TOPLEFT", f, "TOPLEFT", 62, -24)
+  lantern:SetScript("OnClick", function()
+    ns.Away.Presence("click")
+    self:ToggleWatch("lantern")
+  end)
+  lantern:SetScript("OnEnter", showLanternTooltip)
+  lantern:SetScript("OnLeave", function() ns.Env.call("GameTooltip_Hide") end) -- GameTooltip.lua:618-622
+  self.lantern = lantern
+
+  -- "Paused while away" (asap-plan.md section 2.5; idle-progression.md section 2.1, Pause the tank) in the band, from the
+  -- lantern to the fish count, in Blizzard's disabled font object, on one line. OnUpdate shows it while the player is
+  -- away and the Watch view is not open. Nothing else changes: the fish keep swimming, and nothing produces before R1.
+  local paused = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  paused:SetPoint("LEFT", lantern, "RIGHT", 6, 0)
+  paused:SetPoint("RIGHT", count, "LEFT", -6, 0)
+  paused:SetJustifyH("LEFT")
+  paused:SetWordWrap(false)
+  paused:SetText("Paused while away")
+  paused:Hide()
+  self.pausedText = paused
 
   f:SetScript("OnUpdate", function(_, elapsed) self:OnUpdate(elapsed) end)
-  -- Set after the Hide above, so logging in plays nothing. Show and Hide play the sounds however the window opens or
-  -- closes (/aquarium, Escape, the close button), as Blizzard's panels do in their OnShow and OnHide.
-  f:SetScript("OnShow", function() playSound(SOUND_OPEN) end)
+  -- The close sound plays however the window closes (/aquarium, Escape, the close button), as Blizzard's panels play it
+  -- in their OnHide; the open sound plays where the window opens (TankWindow:Show, EnterWatch). Set after the Hide above,
+  -- so logging in plays nothing.
   f:SetScript("OnHide", function()
-    -- Closed windows hold no models (docs/design/gdd.md §7: "models clear on hide").
+    -- Hidden windows hold no models (docs/design/gdd.md §7: "models clear on hide").
     if self.renderer then self.renderer:ReleaseAll() end
+    -- OnHide also runs when only UIParent hides (Alt-Z), with the window itself still shown: nothing closed.
+    if f:IsShown() then return end
+    -- Escape hides every shown frame in UISpecialFrames (UIParentPanelManager.lua:1106-1116): while watching, that
+    -- closes the view.
+    if self.watching then self:ExitWatch("escape") end
     playSound(SOUND_CLOSE)
   end)
   self:ApplyRenderMode()
@@ -309,6 +416,7 @@ function TankWindow:SpriteFor(swimmer)
 end
 
 function TankWindow:OnUpdate(elapsed)
+  self.pausedText:SetShown(not self.watching and ns.Away.IsAway())
   local tank = self.tank
   if not tank then return end
   tank:Step(elapsed)
@@ -342,12 +450,122 @@ function TankWindow:OnUpdate(elapsed)
   self.countText:SetText(("%d / %d fish"):format(tank:Count(), tank.capacity))
 end
 
--- A plain Hide, never HideUIPanel (ui-style.md section 1, Rules 1 and 6): the close button's action.
-function TankWindow:Hide()
-  if self.frame then self.frame:Hide() end
+-- The Watch view (docs/design/ui-style.md row 36; docs/design/asap-plan.md section 2.4; docs/design/idle-progression.md
+-- section 2.1): the tank window grown to fill the screen inside its own chrome, at strata HIGH, below the DIALOG strata
+-- where Blizzard's popups and the logout countdown draw (UI/Blizzard_StaticPopup/StaticPopup.lua:908-910). It never
+-- takes the keyboard: Escape reaches it through UISpecialFrames, as it does the window.
+function TankWindow:IsWatching() return self.watching == true end
+
+-- Every value of a call, nils included.
+local function pack(...) return { n = select("#", ...), ... } end
+
+-- Hides the window. Its OnHide plays the close sound, but the client runs no OnHide for a window that is already
+-- invisible: while only UIParent is hidden (Alt-Z), the sound is played here.
+local function hideWindow(f)
+  if f:IsShown() and not UIParent:IsShown() then playSound(SOUND_CLOSE) end
+  f:Hide()
 end
 
+-- The player's own opens of the view: only a refused one prints why (asap-plan.md section 2.4: "a refused manual open
+-- prints one line saying why").
+local MANUAL = { lantern = true, slash = true }
+
+-- A plain true answer from the client; a secret never counts, as in Adapters/Away.lua.
+local function plainTrue(v) return not ns.Env.isSecret(v) and v == true end
+
+-- Why the view cannot open now, or nil: it opens only out of combat and outside instances (ui-style.md row 36).
+-- InCombatLockdown is undocumented (ForeverAPI docs/globals-undocumented.md:962); IsInInstance's first value says
+-- whether the player is in an instance (docs/systems/Instance.md:135-142).
+local function blocked()
+  if plainTrue(ns.Env.call("InCombatLockdown")) then return "the Watch view opens only out of combat." end
+  if plainTrue((ns.Env.call("IsInInstance"))) then return "the Watch view opens only outside instances." end
+end
+
+-- how: "lantern" or "slash" for the player's own opens. Returns true when the view opened. The window's anchors, size,
+-- strata and shown state are kept, so leaving gives back exactly the window as it was. Every open and close is told to
+-- ns.Away (WatchOpened, WatchClosed: Adapters/Away.lua), as Sim/Away expects (Sim/Away.lua:182-185): a close by
+-- "escape", the "lantern" or the "close" button keeps the view shut for the rest of an AFK spell; one by "slash" does
+-- not (Sim/Away.lua:19-20).
+function TankWindow:EnterWatch(how)
+  local f = self.frame
+  if not f or self.watching then return false end
+  local why = blocked()
+  if why then
+    if MANUAL[how] then ns.Env.print(why) end
+    return false
+  end
+  -- A move or resize still under way (a key-bound /aquarium watch, mid-drag) ends here, or the mouse would carry the view
+  -- off; then, as at any drag's end, the window leaves the client's layout cache and saves its own layout.
+  f:StopMovingOrSizing()
+  f:SetUserPlaced(false)
+  saveLayout(f)
+  local points = {}
+  for i = 1, f:GetNumPoints() do points[i] = pack(f:GetPoint(i)) end
+  local w, h = f:GetSize()
+  self.stash = { points = points, w = w, h = h, strata = f:GetFrameStrata(), shown = f:IsShown() }
+  self.watching = true
+  -- The window's own resize cap reaches at least the screen while the view fills it: whether the client applies resize
+  -- bounds to the size anchors give a frame is not known here, and a screen can be larger than the cap in UI units.
+  local uw, uh = UIParent:GetSize()
+  f:SetResizeBounds(MIN_W, MIN_H, math.max(MAX_W, uw), math.max(MAX_H, uh))
+  f:ClearAllPoints()
+  f:SetAllPoints(UIParent)
+  f:SetFrameStrata("HIGH")
+  self.grip:Hide() -- no resizing, dragging or layout saving while it fills the screen
+  tintWater(self.water, NIGHT_SHADE)
+  f:Show()
+  playSound(SOUND_OPEN) -- 839 as the view opens (ui-style.md row 36), over a hidden window or an open one
+  ns.Away.WatchOpened(how)
+  return true
+end
+
+-- how: "lantern", "slash", "escape" or "close" for the player's own closes. Returns true when the view closed.
+function TankWindow:ExitWatch(how)
+  local f = self.frame
+  if not f or not self.watching then return false end
+  local stash = self.stash
+  self.watching, self.stash = false, nil
+  f:ClearAllPoints()
+  for _, p in ipairs(stash.points) do f:SetPoint(unpack(p, 1, p.n)) end
+  f:SetSize(stash.w, stash.h)
+  f:SetResizeBounds(MIN_W, MIN_H, MAX_W, MAX_H)
+  f:SetFrameStrata(stash.strata)
+  self.grip:Show()
+  tintWater(self.water, DAY_SHADE)
+  -- 840 as the view closes: OnHide plays it when the window hides; one that stays open gets no OnHide.
+  if not stash.shown then
+    hideWindow(f)
+  elseif f:IsShown() then
+    playSound(SOUND_CLOSE)
+  else
+    f:Show() -- Escape hid it, and its OnHide, which called us, plays 840: the window comes back as it was
+  end
+  ns.Away.WatchClosed(how)
+  return true
+end
+
+function TankWindow:ToggleWatch(how)
+  if self.watching then return self:ExitWatch(how) end
+  return self:EnterWatch(how)
+end
+
+-- A plain Hide, never HideUIPanel (ui-style.md section 1, Rules 1 and 6): the close button's action. While watching it
+-- closes the view, and the window goes back to how it was.
+function TankWindow:Hide()
+  if self.watching then return self:ExitWatch("close") end
+  if self.frame then hideWindow(self.frame) end
+end
+
+-- A plain Show with the open sound (ui-style.md row 1: 839, behind the Sounds setting).
+function TankWindow:Show()
+  if not self.frame then return end
+  self.frame:Show()
+  playSound(SOUND_OPEN)
+end
+
+-- /aquarium. While watching it closes the view as /aquarium watch does.
 function TankWindow:Toggle()
   if not self.frame then return end
-  if self.frame:IsShown() then self:Hide() else self.frame:Show() end
+  if self.watching then return self:ExitWatch("slash") end
+  if self.frame:IsShown() then self:Hide() else self:Show() end
 end

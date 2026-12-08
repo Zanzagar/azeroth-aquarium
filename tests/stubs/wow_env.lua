@@ -33,6 +33,12 @@ local TEMPLATE_METHODS = {
     GetPortrait = function(self) return self.PortraitContainer.portrait end, -- :34-36
     SetPortraitToAsset = function(self, texture) self:GetPortrait():SetTexture(texture) end, -- :47-49
   },
+  -- SquareIconButtonTemplate (UI/Blizzard_SharedXML/Shared/Button/IconButtonTemplate.xml:40-57, loaded for every game
+  -- type: Blizzard_SharedXML.toc:75-76) inherits IconButtonTemplate (:4-38), whose mixin is IconButtonMixin
+  -- (IconButtonTemplate.lua:2). Dump: IconButtonMixin and SquareIconButtonMixin are table globals.
+  SquareIconButtonTemplate = {
+    SetIcon = function(self, icon) self.Icon:SetTexture(icon) end, -- IconButtonMixin:SetIcon (IconButtonTemplate.lua:40-42)
+  },
 }
 
 -- Child keys (parentKey) that FrameXML templates create, built as the template's XML builds them, each frame at the
@@ -66,6 +72,18 @@ local TEMPLATE_CHILDREN = {
     inset.Bg = make("Texture", nil, inset)
     inset.NineSlice = make("Frame", nil, inset, inset.__level)
     frame.Inset = inset
+  end,
+  SquareIconButtonTemplate = function(frame, _, make, env)
+    -- IconButtonTemplate's Icon: an OVERLAY texture at the button's centre (IconButtonTemplate.xml:24-29).
+    frame.Icon = make("Texture", nil, frame)
+    frame.Icon:SetPoint("CENTER")
+    -- Its OnClick is UIButtonMixin:OnClick (IconButtonTemplate.xml:51; UI/Blizzard_SharedXML/Shared/Button/
+    -- UIButtonTemplate.lua:12-18): it plays onClickSoundKit, else SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON (856:
+    -- UI/Blizzard_SharedXML/Mainline/SoundKitConstants.lua:48), with no mute, then calls onClickHandler.
+    frame:SetScript("OnClick", function(self, ...)
+      if env.PlaySound then env.PlaySound(self.onClickSoundKit or 856) end
+      if self.onClickHandler then self.onClickHandler(self, ...) end
+    end)
   end,
 }
 

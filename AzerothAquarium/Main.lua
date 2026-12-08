@@ -272,11 +272,13 @@ function commands.render(arg)
 end
 
 function commands.help()
-  Env.print("/aquarium (toggle the tank) | version | capture [on|off|clear] | render [2d|scene|models] |"
+  Env.print("/aquarium (toggle the tank) | watch (the Watch view) | version | capture [on|off|clear] | render [2d|scene|models] |"
     .. " models [displayID ...] | bench | commtest | reloadtest | selftest | checklist")
 end
 
 function commands.tank() ns.TankWindow:Toggle() end
+-- The Watch view (docs/design/ui-style.md row 36), as the lantern opens and closes it.
+function commands.watch() ns.TankWindow:ToggleWatch("slash") end
 commands[""] = commands.tank
 
 SLASH_AZEROTHAQUARIUM1 = "/aquarium"
