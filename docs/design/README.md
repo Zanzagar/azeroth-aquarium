@@ -18,3 +18,5 @@ A design default Claude proposed but the owner has not confirmed is labelled
 - `consolidation.md`: the decision ledger for those six (pillar map, numbering, findings, edit lists).
 - `forks-round-3.md`: the owner's third round of questions, drawn from `consolidation.md` §7.
 - `checks/`, `pitches/`, `depths/`, `feats/`, `idle/`: checker verdicts, and the pitches and judges behind the docs.
+- `asap-plan.md`: the build plan for Keep watch (W1) and the standalone client (DC1) ahead of v1.0, under
+  `owner-forks.md#decided-asap-companion-2026-12-07`.

@@ -1,6 +1,8 @@
 # Desktop companion: second-screen tank and screensaver
 
-Date: 2026-12-01, amended 2026-12-07 · Status: design draft under `owner-forks.md#decided-companion-order-2026-12-07`
+Date: 2026-12-01, amended 2026-12-07 · Status: design draft under `owner-forks.md#decided-companion-order-2026-12-07`.
+Amended 2026-12-07 by `owner-forks.md#decided-asap-companion-2026-12-07`: the build plan is asap-plan.md, and DC1 ships
+now on Electron, chosen by spike.
 
 The owner, verbatim: "will we be able to design a virtual tank mod so that 1) the tank can run on a second screen while
 playing wow and 2) as a screensaver .exe or actual screensaver like there was for insaniquarium?" Then: "for option 1) it
@@ -86,7 +88,8 @@ decision anchors (`docs/design/README.md:7-9`).
 - **Honest limits.**
   - **Not live.** The client writes the addon's SavedVariables only at logout, `/reload`, quit or disconnect, never on a
     timer. A fish you catch now reaches the companion after the next save (CDC:7-8,304-313). **V/L/I**
-  - **Windows only:** WebView2 and the `.scr` contract (ST:7,195). **V/I**
+  - **Windows only** for the screensaver (the `.scr` contract: ST:7,195); the Electron viewer could also run on Linux
+    later (DC2). **V/I**
   - **Our own art by default**, WoW-like in palette and style. Real WoW models need it to read your install, which
     stays off until you opt in (CA:7-8,21; `owner-forks.md#decided-companion-order-2026-12-07`). **V/I**
   - Unsigned builds show "Windows protected your PC" (ST:17,204). **V**
@@ -142,23 +145,24 @@ decision anchors (`docs/design/README.md:7-9`).
 
 ```
  addon ──PLAYER_LOGOUT──► WTF/.../SavedVariables/AzerothAquarium.lua  (last line: AzerothAquariumExport)
-                                │ watched; read whole; never executed
- AzerothAquarium.exe = "Azeroth Aquarium.scr"   thin C++ host: args, windows, DPI, input, power, watch
-   └─ WebView2 page: Canvas 2D renderer + PUC Lua 5.1.5 (WASM) running Core/Sim/Data unchanged
- watch log only: host ──► Interface/AddOns/AzerothAquarium_Watch/WatchLog.lua (time only) ──► addon, next login
+                                │ polled every 2 s; read whole after 1.5 s of quiet; never executed
+ AzerothAquarium.exe (Electron; "Azeroth Aquarium.scr" is a hard link to it): modes, windows, tray, poller
+   └─ sandboxed page: Canvas 2D renderer + PUC Lua 5.1.5 (wasmoon-lua5.1, WASM) running Core/Sim/Data unchanged
+ watch log only (with R10): companion ──► Interface/AddOns/AzerothAquarium_Watch/WatchLog.lua (time only) ──► addon, next login
 ```
 
-- **Data out of WoW.** One versioned line, `AzerothAquariumExport = "!AAQ:1!<base64>"`, built inside `pcall` at
-  `PLAYER_LOGOUT` by `Adapters/Export`, in gdd.md §6.10's export-string format: CBOR, then Gzip for its CRC-32, then
-  Base64, via `C_EncodingUtil`. It is declared last in the TOC (CDC:27,245-246,255-257). **V** (APIs present) / **I**
-  - Payload: `v`, `seq`, `savedAt` and `clockOffset`; chambers, decor and the night preset; residents' IDs, grade,
-    traits and names; Codex and Keeper headlines (CDC:247-252); the rested pool, with `IsResting` at logout (CDC:251).
+- **Data out of WoW.** One versioned line, `AzerothAquariumExport = "!AAQ:1!<base64>!<adler32>"`, built inside `pcall`
+  at `PLAYER_LOGOUT` by `Adapters/Export` with the pure `Core/Codec` (asap-plan.md §2.9, Appendix B), declared last in
+  the TOC (CDC:245-246). It needs no `C_EncodingUtil`. **V** (asap-plan.md S2) / **I**
+  - Payload (AAQ 1 as W1 writes it): `v`, `seq`, `savedAt`, `clockOffset`, `addon`, `tank.capacity`, and each resident's
+    item, quality and swim style. Later rungs add fields without a bump: grade, weight and names (R1), the rested pool
+    (R2), chambers and decor (R6).
   - No capture data, character names or chat. IDs only, never art (CDC:254).
   - The line has its own schema, separate from DB migrations (CDC:258).
-- **Reading** (CDC:229-239). Watch `SavedVariables/`, wait for 1.5 s of quiet (K402), read the whole file once with
-  full sharing and close it, match the line, check the prefix, CRC and `seq`, and keep the last good snapshot. Never
-  hold a handle, which could make WoW's own save fail. Never execute the file, and never write `WTF/`
-  (CDC:209,225,300). **V** docs / **I**
+- **Reading** (CDC:229-239). Poll the file's size and time every 2 s (K404), as Curator's app does every 4 s
+  (curator-standalone-client.md §2), wait for 1.5 s of quiet (K402), read the whole file once with full sharing and
+  close it, match the line, check the prefix, CRC and `seq`, and keep the last good snapshot. Never hold a handle, which
+  could make WoW's own save fail. Never execute the file, and never write `WTF/` (CDC:209,225,300). **V** docs / **I**
 - **Freshness.** With WoW closed it is exact. With WoW running it is labelled "as of 14:05" and refreshed about 2 s after
   each save. Between saves it only animates, and never shows a catch or total the addon has not saved
   (CDC:265-270,309). An in-game "Sync to desktop" button is optional: a secure `/reload` on your click, out of combat
@@ -172,17 +176,19 @@ decision anchors (`docs/design/README.md:7-9`).
 - **Rendering.** Canvas 2D first, WebGL later (ST:225). It is art-agnostic: one lookup maps the addon's IDs to the
   installed art set (CA:220). It caps at 20-30 fps (K401) and throttles when hidden (ST:113-119). **I**
 - **Window mode (`.exe`)** (ST:16,102-112). A borderless `WS_POPUP` on the chosen monitor, optionally topmost.
-  `WS_EX_TOOLWINDOW` and a tray icon keep it out of Alt+Tab. `WS_EX_NOACTIVATE` stops a click from dropping WoW to 30
-  fps. Click-through is optional. Per-monitor-v2 DPI handles your 100/150 % mix. **V** docs / **I**
+  `WS_EX_TOOLWINDOW` and a tray icon keep it out of Alt+Tab. Electron's `focusable: false` (WS_EX_NOACTIVATE) stops a
+  click from dropping WoW to 30 fps [L]. Click-through is optional. Per-monitor-v2 DPI handles your 100/150 % mix.
+  **V** docs / **I**
 - **Screensaver mode (`.scr`)**: the same binary, which picks its mode from its own extension (ST:64). **V** docs / **I**
-  - No argument or `/c` opens settings. `/p <HWND>` draws a cheap preview as a child window at the parent's DPI. `/s`
-    runs it (ST:55-60,76-78).
+  - No argument or `/c` opens settings. `/p` exits at once in DC1, so the preview is blank; DC2 may add a small native
+    launcher that draws a static preview (asap-plan.md S6). `/s` runs it (ST:55-60,76-78).
   - It opens one window per monitor and puts the tank on the chosen one (ST:72).
-  - It exits on input through page events plus `GetLastInputInfo`, because WebView2 swallows input (ST:69).
+  - It exits on input through page events plus Electron's `powerMonitor.getSystemIdleTime()` (GetLastInputInfo) [L]
+    (ST:69).
   - It installs per user to `%LOCALAPPDATA%\Programs\AzerothAquarium\` and registers through the shell's Install verb
     (ST:82-83).
   - With "On resume, display logon screen" on, Windows runs it on the ScreenSaver desktop in a job that is killed at
-    unlock, so it gets its own WebView2 data folder (ST:10,92-96).
+    unlock, so it gets its own Electron userData folder (ST:10,92-96).
   - DEFAULT: respect the power plan, with "keep display on" as an opt-in. Cap the fps, dim periodically and pause on
     battery (ST:89-90).
 
@@ -193,6 +199,7 @@ decision anchors (`docs/design/README.md:7-9`).
 | K401 | Companion frame cap | 20-30 fps (ST:113-119) **V/I** |
 | K402 | Export quiet wait | 1.5 s (CDC:229-239) **I** |
 | K403 | Pinned-window size cap | above today's 1600×1000 (TW:21,138); the value is TBD from the span probe (P38) **V/I** |
+| K404 | Companion poll interval | 2 s, size and modified time (Curator's app: 4 s, curator-standalone-client.md §2) **I** |
 
 ## 3. Options compared
 
@@ -212,18 +219,19 @@ decision anchors (`docs/design/README.md:7-9`).
 
 | Stack | Fit | Verdict |
 |---|---|---|
-| **C++ host on `webview/webview` (MIT) + WebView2 page + PUC 5.1 WASM** | One exe that embeds into the `/p` window; the MinGW cross-build is documented; llvm-mingw is 84 MB (ST:185) | **Recommended** (ST:18,234) |
+| **C++ host on `webview/webview` (MIT) + WebView2 page + PUC 5.1 WASM** | One exe that embeds into the `/p` window; the MinGW cross-build is documented; llvm-mingw is 84 MB (ST:185) | Not chosen for DC1 (asap-plan.md §4); a small native launcher may serve DC2's `/p` preview |
 | Rust (`windows` + `wry`) | `build_as_child`; unproven on gnullvm, so CI-built at first (ST:186,235) | Alternative |
 | C# 5 on the in-box .NET Framework 4.8 | No toolchain download, but ships several DLLs (ST:187) | Prototype fallback |
 | .NET 10 | SDK 243 MB, over the cap; you have no 10 runtime (ST:188) | No |
-| Electron / Tauri v2 / Godot | 158.5 MB and no foreign-window embed / a sudo cross-build / 1.28 GB templates (ST:189-191) | No |
+| **Electron + page + PUC 5.1 WASM** | Packages here with no wine, as a 158.6 MB zip; no foreign-window embed, so no `/p` preview in DC1; its page ran headless here (asap-plan.md S3, S9) | **Chosen** (asap-plan.md §4) |
+| Tauri v2 / Godot | A sudo cross-build / 1.28 GB templates (ST:190-191) | No |
 | Native Direct2D + C Lua | Smallest, but loses the only MIT M2 renderer, which is WebGL (ST:192; CA:16) | No, if 3D is likely |
 
-- **Build and ship.** The Lua core runs and tests in WSL under Node (ST:7,145) **V**. The page is not built yet
-  (ST:218,239). The host should cross-build with three user-local downloads, llvm-mingw, the WebView2 headers and the
-  webview source, and no cmake (ST:18,240) **I**. Releases build on GitHub's `windows-2025` runner and upload a zip to
-  the addon's GitHub Release (ST:199,240). `.pkgmeta` keeps the companion out of the addon zip, and CurseForge cannot
-  carry it, because it rejects executables (ST:200-202). **V/I**
+- **Build and ship.** The Lua core runs and tests in WSL under Node (ST:7,145) **V**. The page's parts ran here in real
+  Electron (asap-plan.md S9). The app packages on Linux with `@electron/packager` 20.3.1, which edits the exe in pure
+  JS, so there is no wine and no Windows runner (asap-plan.md S3). Releases build in a companion job on ubuntu-latest
+  and upload a zip to the addon's GitHub Release (ST:199,240). `.pkgmeta` keeps the companion out of the addon zip, and
+  CurseForge cannot carry it, because it rejects executables (ST:200-202). **V/I**
 
 ## 4. Art and the rules
 
@@ -277,21 +285,24 @@ Uncited phase items are my design, **I**.
   (`owner-forks.md#decided-ui-style-amendments-2026-12-07`). The capture records the K34 mode. WorldFrame is restored
   after logout.
 
-**The viewer.**
+**The viewer (DC1 Spyglass: asap-plan.md §3).**
 - The addon side comes first: the export line, the TOC change (`AzerothAquariumExport` declared last) and the export
   round-trip probe, P36 (CDC:245,318).
-- The desktop side: the host, the page, PUC 5.1 in WASM, the reader, and Canvas 2D with original art. Window mode only.
+- The desktop side: the Electron shell, the page, PUC 5.1 in WASM, the reader, Canvas 2D with original art, the tray and
+  the status panel.
 - *Exit (stub-verified headless in WSL, then client-verified by the owner's report: ST:243):*
   - The WASM page reproduces the 900-step tank run (ST:143).
   - A torn or flipped-byte file is rejected, and the last snapshot is kept (CDC:214).
   - After a real logout, the window shows the in-game tank's residents within about 2 s (CDC:309).
   - A file-event trace of one `/reload` shows that the companion never blocked the save (CDC:320).
   - With WoW focused, a click on the window leaves WoW at foreground fps (ST:249).
+  - The headless Electron smoke passes (asap-plan.md §3.8).
 
-**The screensaver.**
-- The `.scr` modes, the per-user install, several monitors, the secure desktop, power, and backdrop rotation. View-only.
+**The screensaver (DC1 Spyglass).**
+- The `.scr` modes, the per-user install, several monitors and power (the preview, the secure desktop and backdrop
+  rotation move to DC2). View-only.
 - *Exit (client-verified by the owner's report; ST:245-252, steps 1-4 and 6-8):*
-  - The preview works on both monitors, at 100 % and at 150 %.
+  - The preview is blank in DC1 (DC2 draws it).
   - `/s` covers negative x and exits on input.
   - It renders on the ScreenSaver desktop with lock-on-resume on.
   - Whether WoW stops it from starting is known.
@@ -305,9 +316,10 @@ Uncited phase items are my design, **I**.
   - Under Art-3, a missing or encrypted file falls back to our art, file by file (CA:225).
   - Neither the release zip nor the repo contains a Blizzard file.
 
-**The watch log (P37; with R10: `owner-forks.md#decided-companion-order-2026-12-07`).**
-- It ships with the idle design's screensaver door, with R10, never before that design's in-game Watch view
-  (IDLE:56,392; R10: consolidation.md §4.4).
+**The watch log (P37; with R10, a Q4 default that `owner-forks.md#decided-asap-companion-2026-12-07` keeps; R10 now
+lands once R6 has: asap-plan.md §1).**
+- It ships with the idle design's screensaver door, with R10, never before that design's in-game door, which W1 (the
+  Watch view) and W2 (its rewards) ship first (IDLE:56,392; R10: consolidation.md §4.4).
 - It counts minutes only while the tank shows full-screen and `Wow.exe` is absent from the process list, and it records
   the chamber on view as `ch` (IDLE:250-253,277).
 - The companion owns `Interface/AddOns/AzerothAquarium_Watch/` and writes `WatchLog.lua` rows
@@ -329,13 +341,12 @@ Uncited phase items are my design, **I**.
   - A `/reload` adds nothing, a re-copied watch log claims nothing twice, and a row outside (last logout, login] is
     dropped.
 
-**Order (`owner-forks.md#decided-companion-order-2026-12-07`).** The span probe on your next free evening; the second
-screen right after R1, if the probe passes. The viewer, the screensaver and desktop 3D after v1.0. The watch log with
-R10, with the idle design's in-game door. Q4's three attached defaults stand as stated (forks 3-5, below). **V/I**
-- *Input for the Windows phase:* the study of Curator's app (`docs/research/curator-standalone-client.md`). The app is a
-  sync and install tool, not a viewer, and its licences allow ideas only. Its §8.1 options include a status panel, a
-  polling reader, the watch log as a stub inside our own addon, a local backup, and the Microsoft Store as a signed
-  channel. **V/I**
+**Order (`owner-forks.md#decided-asap-companion-2026-12-07`, amending `#decided-companion-order-2026-12-07`).** W1 (Keep
+watch, display-only) and DC1 (the viewer and the screensaver) now, before R1. The span probe on your next free evening;
+the second screen right after R1, if the probe passes. W2 after R2. The watch log with R10, as Q4's default says; R10
+now lands once R6 has (asap-plan.md §1). Desktop 3D after you opt in to Art-3, or with original 3D, in DC2 or later.
+Q4's three attached defaults stand. The study of Curator's app feeds DC1's status panel and polling reader
+(asap-plan.md §3).
 
 ## 6. How this fits your decisions
 
@@ -387,8 +398,10 @@ R10, with the idle design's in-game door. Q4's three attached defaults stand as 
 3. **Art from your WoW install (Art-3, §4):** Art-3 stays off until you opt in and accept the risk on your PC, and it
    never enters public builds or the repo (kept with Q4's answer: `owner-forks.md#decided-companion-order-2026-12-07`).
 4. **The screensaver and progression:** A, the screensaver is view-only first (a default: consolidation.md §7.2, V49),
-   then the time-only watch log comes with R10 (`owner-forks.md#decided-companion-order-2026-12-07`); C is removed
+   then the time-only watch log comes with R10 (`owner-forks.md#decided-companion-order-2026-12-07`, kept by
+   `#decided-asap-companion-2026-12-07`; R10 now lands once R6 has: asap-plan.md §1); C is removed
    (`owner-forks.md#decided-screensaver-idle-2026-12-01`); what the watch pays is idle fork 1 (IDLE:403).
 5. **Signing:** prereleases ship unsigned, and we apply to SignPath Foundation (kept with Q4's answer:
    `owner-forks.md#decided-companion-order-2026-12-07`).
-6. **When the companion is built:** B, decided (`owner-forks.md#decided-companion-order-2026-12-07`; §5, Order).
+6. **When the companion is built:** as soon as possible (`owner-forks.md#decided-asap-companion-2026-12-07`, amending
+   B): DC1 now (§5, Order).

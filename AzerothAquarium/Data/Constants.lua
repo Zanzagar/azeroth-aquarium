@@ -318,7 +318,7 @@ ns.K = {
     -- "roughly 1.5-3 months at 2 h a day, about 90-180 played h"; tools/pacing.lua flags a finish under 90 h
     allSinksMonths = { 1.5, 3 }, allSinksHours = { 90, 180 },
     decided = { SESSION }, provisional = true },
-  K70 = { -- docs/design/gdd.md:249 Seeded catches (migration 3 -> 4): history only
+  K70 = { -- docs/design/gdd.md:249 Seeded catches (migration 4 -> 5): history only
     paysGlimmer = false, paysXP = false, earnsCodexOneOffs = false, countsTowardFirstTen = false,
     countsTowardNewAccountSheen = false, fillsCodexCounts = true, residents = 4, provisional = true },
 }

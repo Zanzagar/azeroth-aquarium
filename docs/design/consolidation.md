@@ -50,7 +50,7 @@ Date: 2026-12-01; round 3 answered 2026-12-07 · Status: every item is DEFAULT (
   for this pass (`docs/handoffs/2026-12-01-kickoff.md:70`), not from an owner anchor. It is DEFAULT (V1).
 - **New fact.** Account schema 3 holds the capture probe's verdict and slot fields. It shipped in commit `f4f77b0`; the
   main session chose the number (`docs/handoffs/2026-12-01-recovery.md:32-34`), not an owner anchor. R1's persistent
-  tank is therefore account schema 4 (§4.3).
+  tank is therefore account schema 5 (§4.3; W1 takes 4, asap-plan.md §2).
 
 **Round 3's answers** (`owner-forks.md`, round 3; §7 keeps the questions as asked):
 
@@ -572,7 +572,9 @@ free evening; the in-game second screen right after R1, if the probe passes; the
 3D after v1.0; the watch log with R10. Q4's three attached defaults stand as stated (the anchor lists them). The owner
 also asked for a study of Curator's standalone client, to borrow from or build on as its licence allows:
 `docs/research/curator-standalone-client.md` finds a sync and install tool whose licences allow ideas only (its
-Summary, §7). Audits: FRK-4, FRK-29, FRK-30.
+Summary, §7). Audits: FRK-4, FRK-29, FRK-30. **Amended 2026-12-07** by
+`owner-forks.md#decided-asap-companion-2026-12-07`: W1 (Keep watch, display-only) and DC1 (the viewer and screensaver)
+ship before R1; asap-plan.md sequences the rest.
 
 **D53. One export format, one watch log** (fold). Export strings and the companion's export line share one format: CBOR,
 then Gzip (its CRC-32 is the checksum), then Base64, called from one adapter. `Core/Codec` keeps only pure code
@@ -655,8 +657,8 @@ block, and one file holds them all: `AzerothAquarium/Data/Constants.lua`. A reti
 | K401-K499 | desktop-companion (new constants table) | K401-K403 | K404-K499 |
 
 **New codes.** K401 companion frame cap: 20-30 fps (desktop-companion.md:164). K402 export quiet wait: 1.5 s
-(desktop-companion.md:150). K403 pinned-window size cap: above today's 1600×1000 (desktop-companion.md:120); the value is
-TBD from the span probe (P38).
+(desktop-companion.md:150). K403 pinned-window size cap: above today's 1600×1000 (desktop-companion.md:120); the value
+is TBD from the span probe (P38). K404 companion poll interval: 2 s (asap-plan.md §3.2).
 
 **Supersession register.** Status after this pass. Codes not listed are kept as written.
 
@@ -762,10 +764,10 @@ One numbering, P1-P51. P1-P32 keep their numbers; P19 is retired and never reuse
 | P30 | a raid's payload; also covers keepers-path's raid-boss row | R9 |
 | P31 | a Shore stage on the mixed-body bench | R11 |
 | P32 | the owner views displays 129945 and 143898 in `/aquarium models` and reports which is the live Primeval Elemental (no screenshot for Claude: D61); Min'loth's display by a target read | R9 |
-| P33 | AFK flag: do `UnitIsAFK("player")` and `PLAYER_FLAGS_CHANGED` fire on auto-AFK and `/afk`, and clear on movement, chat and a Fishing cast? Is the read secret, and does `IsChatAFK()` agree? (idle §4.4) | R1 |
-| P34 | AFK logout: does Forever log out an AFK character in an inn, a city and the open, and when? | R10 |
-| P35 | Watch view: can the tank fill the screen over the world while AFK, without the keyboard, open from the AFK flag with no click, and stay below Blizzard's dialogs? | R10 |
-| P36 | export round trip: does `C_EncodingUtil`'s output (Gzip, CBOR, one long line) decode on the PC? | the viewer phase |
+| P33 | AFK flag: do `UnitIsAFK("player")` and `PLAYER_FLAGS_CHANGED` fire on auto-AFK and `/afk`, and clear on movement, chat and a Fishing cast? Is the read secret, and does `IsChatAFK()` agree? (idle §4.4) | W1 (R1 reuses it) |
+| P34 | AFK logout: does Forever log out an AFK character in an inn, a city and the open, and when? | W1 (records); W2 (bell size) |
+| P35 | Watch view: can the tank fill the screen over the world while AFK, without the keyboard, open from the AFK flag with no click, and stay below Blizzard's dialogs? | W1 |
+| P36 | export round trip: does the AAQ 1 line written at logout decode on the PC? | DC1 |
 | P37 | watch log: does `AzerothAquarium_Watch/WatchLog.lua` load after a restart, and after an edit and `/reload`? | R10 (the screensaver door) |
 | P38 | second-screen span: Windowed span, WorldFrame re-anchor in and out of combat, FPS A/B/C, combat clicks, relog (desktop-companion §5) | the span probe |
 | P39 | `CreateWindow`: does `/etrace` open its own OS window? (desktop-companion §2.1) | the span probe |
@@ -784,11 +786,12 @@ and a test (AGENTS.md). A doc names only the next number; later docs say "this r
 | Account `AzerothAquariumDB` | 1 | capture | shipped |
 | | 2 | `capture.windows`, `capture.errors` | shipped (`AzerothAquarium/Core/SavedData.lua`) |
 | | 3 | the capture probe's verdict and slot fields | shipped (`f4f77b0`) |
-| | 4 | R1's persistent tank: the parts of gdd §9's sketch that R1 writes, among them `rested` and the Codex's species and pages, without `tidemarks`, talents, `settings.render` or `settings.afk`; every other part arrives with its rung's bump below. Migration 3 → 4 seeds K70 from `capture.catches` | next |
-| | 5 and on | in build order: R2 (keeper bank, offers, talents, title; `feats` in feats §10's shape; orders; companions; Finds, coins and trophies), R3 (social cache), R5 (Nursery and pedigree), R6 (chambers, decor, visitors), R7 (postcards and relics), R8 (Paragons), R9 (`depths`), R10 (`watch`, `settings.afk`), R11 (the Shore) | |
+| | 4 | W1: `settings.afk`, `settings.sound`, `export.seq`, `capture.afk` (asap-plan.md §2.8) | next |
+| | 5 | R1's persistent tank: the parts of gdd §9's sketch that R1 writes, among them `rested` and the Codex's species and pages, without `tidemarks`, talents or `settings.render`; every other part arrives with its rung's bump below. Migration 4 → 5 seeds K70 from `capture.catches` | |
+| | 6 and on | in build order: R2 (keeper bank, offers, talents, title; `feats` in feats §10's shape; orders; companions; Finds, coins and trophies), W2 (`watch`), R3 (social cache), R5 (Nursery and pedigree), R6 (chambers, decor, visitors), R10 (the night roster's fields and the watch log's claim), R7 (postcards and relics), R8 (Paragons), R9 (`depths`), R11 (the Shore) | |
 | Character `AzerothAquariumCharDB` | 2 | `ui.renderMode`, `ui.modelCap` | shipped |
 | | 3 | skills, `lastZone`, `loggedOutResting`, at the first rung that writes them (R2's resting, or R1 if it caches the Fishing skill) | |
-| Export line `AzerothAquariumExport` | AAQ 1 | desktop-companion's payload, the rested pool among it (dc.4) | the viewer phase |
+| Export line `AzerothAquariumExport` | AAQ 1 | asap-plan.md Appendix B | W1 writes it, DC1 reads it |
 | | AAQ 2 | idle's watch block | R10's screensaver door |
 | Watch log (companion-owned) | v 1 | rows `{seq, from, to, ch}` | R10 |
 | `Data/Feats.lua` list | `feats.v` 1 | re-derives points when the list changes | R2 |
@@ -801,8 +804,11 @@ A level-curve switch after R1 keeps every earned level and ships with a migratio
 | Rung | Name | Holds |
 |---|---|---|
 | R0 | Evidence | exists |
-| R1 | Living Barrel | GDD R1 as rewritten in gdd.94: K101 levels 1-10 with their 10 × L purses, Tide's Favor on hover, no pulse, a Buy button, account schema 4; K301's AFK pause behind P33 |
+| W1 | Lantern (side rung) | display-only Keep watch, the AAQ 1 export line, the tank window's chrome (ui-style M1-M3, M7); account schema 4 (asap-plan.md §2) |
+| DC1 | Spyglass (side rung) | the Windows companion: viewer, tray, status panel, `.scr` screensaver; an unsigned beta prerelease (asap-plan.md §3) |
+| R1 | Living Barrel | GDD R1 as rewritten in gdd.94: K101 levels 1-10 with their 10 × L purses, Tide's Favor on hover, no pulse, a Buy button; K301's AFK pause behind P33; account schema 5; reuses W1's `Sim/Away` and export line |
 | R2 | Keeper's Path (was "Keeper's Ledger") | GDD R2 with Feats in place of Tidemarks; keepers-path's talents, milestone choices, tracker and bank (retroactive credit only); the Feat list and point milestones; Lunker card rings in 2D |
+| W2 | Night Watch (side rung) | `Sim/Idle`: bells, reflection, dreams, shadows, the Night Log and login line |
 | R3 | Guild Waters | GDD R3, plus the P20 commtest extension |
 | R4 | Bodies | GDD R4, plus the mixed-body bench and the light-and-fog stage; 3D card rings |
 | R5 | Bloodlines | GDD R5 |
@@ -811,13 +817,15 @@ A level-curve switch after R1 keeps every earned level and ships with a migratio
 | v1.0 | R1-R7 | `brief.md#decided-gdd-plan-2026-12-01` |
 | R8 | Paragons and Seasons | GDD R8, without the Paragon centrepieces |
 | R9 | The Depths | depths-and-shores' core and fishing half, right after v1.0 (`owner-forks.md#decided-depths-after-v1-2026-12-07`) |
-| R10 | Night Watch | idle's in-game door with the AFK choice (Keep watch), then the screensaver door with the watch log |
+| R10 | Night Watch II | the night roster and mementos, Night Notes and behaviours, courtship reveals, the sky; then the screensaver door with the watch log (AAQ 2's watch block, `WatchLog.lua`, the claim and clamps: P37), which comes with R10 by Q4's default; once R6 has landed |
 | R11-R12 | The Shore I and II | depths-and-shores' old R9 and R10 |
-| side track | the companion | the span probe after R1; the second screen after R1, if it passes; the viewer, screensaver and desktop 3D after v1.0 (`owner-forks.md#decided-companion-order-2026-12-07`) |
+| side track | the companion | DC1 now; the span probe on a free evening; the second screen after R1, if it passes; DC2 after DC1; the watch log with R10; desktop 3D after the owner opts in to Art-3, or with original 3D (`owner-forks.md#decided-asap-companion-2026-12-07`) |
 
 **Renumbering, per doc.** gdd: R0-R8 stay. feats: "R8" (Paragons) stays; the Depths rows wait for R9. depths-and-shores:
 its R2 and R4 lines stay; its R6, R7 and R8 additions become R9; its R9 and R10 become R11 and R12; its R11-R15 go (D41).
-idle-progression: its R8 becomes R10. desktop-companion: "R8 or later" becomes R10.
+idle-progression: its R8 becomes R10. desktop-companion: "R8 or later" becomes R10. asap-plan: W1, W2, DC1 and DC2 are
+side rungs, not R numbers (not D numbers either, which name this file's decisions); R10 keeps its number for Night Watch
+II and the watch log.
 
 ### 4.5 Renaming list
 
@@ -854,7 +862,7 @@ idle-progression: its R8 becomes R10. desktop-companion: "R8 or later" becomes R
 | desktop-companion §4's art routes A, B, C | Art-1 (our own art), Art-2 (Blizzard's API media), Art-3 (reading your install) | desktop-companion §4, §5, §6, §7 and its forks; `forks-round-3.md` | route letters mean only §3.1's live routes, which keep A-G (dc.6) |
 | "desktop-verified", "headless in WSL" | "client-verified (the owner's report)", "stub-verified" | desktop-companion §5 | AGENTS.md's two tiers |
 | Feats' purist alias "P" | "PUR" | feats, and every "P:n" cite | "P" is a probe |
-| account schema "2" for R1; character "2" in gdd §9 | account schema 4 (migration 3 → 4); character schema 3 | gdd | §4.3 |
+| account schema "2" for R1; character "2" in gdd §9 | account schema 5 (migration 4 → 5; W1 takes 4); character schema 3 | gdd | §4.3 |
 | idle's named probes | P33-P37 | idle §4.4 | §4.2 |
 
 **Aliases.** "CA", "C", "J", "ST" and "SK" each mean different files in different docs. Every doc's alias table gains the
@@ -1381,7 +1389,7 @@ K-code changes are the §4.1 register's rows that cite a 2026-12-07 anchor. No `
 
 **§9-§13**
 - **gdd.84** §9: "`Data/Costs.lua` (the K-table)" → "`Data/Constants.lua` (the K-table)". "**SavedVariables, schema 2**" →
-  "**SavedVariables: the full shape. R1 writes account schema 4, and each other part arrives with its rung's bump
+  "**SavedVariables: the full shape. R1 writes account schema 5, and each other part arrives with its rung's bump
   (consolidation.md §4.3)**". Sketch: `schema = 2` → `schema = 4`; delete the `tidemarks = …` line;
   `keeper = { xp = 0, level = 1, talents = …, respecFeeAt = 0 }` gains `bank, offers, title` with the comment "R2:
   keepers-path.md §5.4"; `pity = { [counterId] = n }, -- Tide's Favor, all visible` → `pity = { [counterId] = n },  --

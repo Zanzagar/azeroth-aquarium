@@ -1,6 +1,6 @@
 # Idle progression: the screensaver and the idle tank
 
-Date: 2026-12-01; the AFK choice 2026-12-07 · Status: design addendum under owner-forks.md#decided-screensaver-idle-2026-12-01 and owner-forks.md#decided-afk-choice-2026-12-07
+Date: 2026-12-01; the AFK choice 2026-12-07 · Status: design addendum under owner-forks.md#decided-screensaver-idle-2026-12-01 and owner-forks.md#decided-afk-choice-2026-12-07; placement amended by owner-forks.md#decided-asap-companion-2026-12-07 (asap-plan.md)
 
 ## How to read
 
@@ -59,10 +59,7 @@ Aliases are local to this doc. Lines of gdd.md (GDD), keepers-path.md (KP) and u
   - No streaks, daily caps, countdowns or desktop notifications.
 - **One line at login (§5),** folded into the login ledger. No toast, banner or window.
 - **The watch log carries time, not loot (§4, §6).** The companion writes watched intervals into an addon folder it owns (`CDC` option B). The addon recomputes everything and claims each interval once.
-- **Placement (§8).**
-  - The AFK pause rides on R1's ticker. The choice comes with the Watch view in R10 (`owner-forks.md#decided-afk-choice-2026-12-07`).
-  - The Night Watch joins R10, after v1.0, with its in-game door.
-  - The screensaver door follows with the companion's watch log, never before the in-game door.
+- **Placement (§8).** The AFK pause and the AFK choice come first, display-only, in W1: Keep watch opens the Watch view, which rings nothing yet, and R1's ticker reads W1's `Sim/Away`. The Night Watch's rewards come in W2, right after R2, with its in-game door. The night roster, notes and courtship join in R10 (Night Watch II) once R6 has landed, and the screensaver door comes with R10 too: the companion's watch log, never before the in-game door (Q4's default: the watch log comes with R10).
 
 ## 1. Principles and the hard ceiling
 
@@ -175,9 +172,9 @@ Normal-week XP, steady reflection and its share are given for week 1, week 5 and
     - One dropdown, "When AFK", in our Settings category (`UIS` row 27: `Settings.CreateDropdown`), offering "Pause the tank" and "Keep watch". One account-wide value, `settings.afk` (§4.3).
     - **Default: Pause the tank.** Keep watch opens a full-screen view unasked, and no window of ours opens by itself (`KP` §5.2). A player who comes back finds the game as he left it [I].
     - The lantern's tooltip names the choice, and the empty Night section says where to change it (§5). Nothing pops up to offer it (`brief.md#decided-lean-progression-2026-12-01`: no pop-up offers).
-    - It comes with the Watch view (R10). Until then AFK always pauses, and Settings shows no choice that does nothing. If P33 failed, Keep watch is not offered; the lantern still opens the view by hand.
+    - It comes with the Watch view in W1. Until W2 the view rings no bells, and the lantern's tooltip says Night Watch finds arrive later. If P33 failed, Keep watch is not offered (a follow-up build removes it); the lantern still opens the view by hand.
   - **Boards.** Neither choice sends anything or reaches a board. A jiggler that defeats the flag falls under the boards' honour system (§6).
-  - **Probes.** P33, the flag (R1); P35, the view opening on the flag (R10); P34, the AFK logout, which sizes the bell (K303).
+  - **Probes.** P33, the flag, and P35, the view opening on the flag (W1); P34, the AFK logout, recorded from W1, which sizes the bell (K303) for W2.
 - **Night is a state, not a clock.** The watch always shows the tank at night, in its night light preset (`GDD:514`; P3). There is no real-night window and no moon phase.
 - **A second-screen tank during play is played time.** This answers `SS:194`. It is the live tank on the ordinary sim, with no bells. When you go AFK it pauses. Under Keep watch it becomes the Watch view, as any tank window does: full screen, closed by Escape (`UIS` row 36). Whenever the Watch view closes, the tank goes back to its pinned place, where Escape leaves it open (row 37).
 
@@ -301,14 +298,14 @@ Each bell runs these steps in order:
 -- Interface/AddOns/AzerothAquarium_Watch/WatchLog.lua: written only by the companion, never by WoW (CDC option B)
 AzerothAquariumWatchLog = { v = 1, offset = 0,                       -- server minus PC seconds, from the last export
   rows = { { seq = 1, from = 0, to = 0, ch = 1 } } }                 -- <= 64 rows: time and chamber only
-AzerothAquariumDB.watch = {                                          -- R10's account schema bump, with migration and test
+AzerothAquariumDB.watch = {                                          -- W2's account schema bump, with migration and test; claimedThrough arrives with R10's watch log
   week = 0, bells = 0, reveals = 0, carry = { b = 0, r = 0 },        -- this server week; bells and reveals carried in from last week (K303, K309)
   newFinds = 0, poolTenths = 0, reflectionTenths = 0,                -- lifetime first-time finds (a new visitor, memento, note or tale); unwritten pool; written reflection (K305)
   claimedThrough = 0, watches = { { s = 0, e = 0 } },                -- watch log seq; this and last week's watches
   notes = { [itemID] = 0 }, tales = { [pageId] = 0 },                -- server day of each note or tale
   visitors = { [visitorId] = { n = 0, first = 0, memento = false } },
   log = {} }                                                         -- 14 nights (K313)
-AzerothAquariumDB.settings.afk = "pause"                             -- the AFK choice, "pause" or "watch" (K301); the same bump
+AzerothAquariumDB.settings.afk = "pause"                             -- the AFK choice, "pause" or "watch" (K301); W1's bump (account 4), beside settings.sound
 -- The visitor and note pity counters live in the one `pity` table, watch namespace (gdd.md §9). The export's watch block carries:
 -- seed, week, bells, pity, visitors met, notes, open leads {item, page},
 -- Legends held and charted regions (the sky), claimedThrough.
@@ -318,11 +315,11 @@ AzerothAquariumDB.settings.afk = "pause"                             -- the AFK 
 
 | Probe | Question | How | Needed by |
 |---|---|---|---|
-| P33 AFK flag | Do `UnitIsAFK("player")` and `PLAYER_FLAGS_CHANGED` fire on auto-AFK and on `/afk`, and clear on movement, on chat and on a Fishing cast? Is the read secret outside chat lockdown, and does `IsChatAFK()` agree? | a capture-probe hook (`TS:367`) | R1 (K301) |
-| P34 AFK logout | Does Forever log out an AFK character in an inn, in a city and in the open, and after how long? | stand AFK and time it (`TS:366`) | R10 (K303) |
-| P35 Watch view | Can the tank window fill the screen over the world while AFK and out of combat, without the keyboard, and stay up as the AFK flag sets? Does it open from `PLAYER_FLAGS_CHANGED` with no click, and stay below Blizzard's dialogs (the logout countdown shows over it)? | the R10 build | R10 |
+| P33 AFK flag | Do `UnitIsAFK("player")` and `PLAYER_FLAGS_CHANGED` fire on auto-AFK and on `/afk`, and clear on movement, on chat and on a Fishing cast? Is the read secret outside chat lockdown, and does `IsChatAFK()` agree? | a capture-probe hook (`TS:367`) | W1 (R1 reuses it; K301) |
+| P34 AFK logout | Does Forever log out an AFK character in an inn, in a city and in the open, and after how long? | stand AFK and time it (`TS:366`) | W1 records it; W2 (K303) |
+| P35 Watch view | Can the tank window fill the screen over the world while AFK and out of combat, without the keyboard, and stay up as the AFK flag sets? Does it open from `PLAYER_FLAGS_CHANGED` with no click, and stay below Blizzard's dialogs (the logout countdown shows over it)? | the W1 build | W1 |
 | P37 Watch log | Does `AzerothAquarium_Watch/WatchLog.lua` load after one client restart, and again after an edit and `/reload`? | `CDC` §9, question 5 | R10, the screensaver door |
-| P36 Export round trip | Does `C_EncodingUtil`'s output decode on the PC: Gzip, CBOR, and one long line? | `CDC` §9, question 2 | the viewer |
+| P36 Export round trip | Does the AAQ 1 line written at logout decode on the PC? | `CDC` §9, question 2 | DC1 |
 | Displays | P3 for the night light; P4 and P6 for the night roster's displays and fileIDs | as in the GDD | R10 |
 
 ## 5. The login summary
@@ -380,7 +377,7 @@ All values are DEFAULT (unconfirmed) and provisional. Only K301's rule is decide
 
 | K | Constant | Value |
 |---|---|---|
-| K301 | Idle state and the AFK choice (amends the played clock, gdd.md §5; `owner-forks.md#decided-afk-choice-2026-12-07`) | WoW closed, the Watch view up, or AFK: the AFK flag on (`UnitIsAFK("player")` on `PLAYER_FLAGS_CHANGED` for `player`, read through `issecretvalue`; `IsChatAFK()` as a second read) with no presence (a cast, catch, movement or tank click) in the last 5 real minutes. If the AFK probe fails: no presence for 15 real minutes, and that guess only pauses. While idle, the played clock pauses (production, hunger, making up, companion actions, breeding's played hours, timers). Rested hours accrue (K31). The AFK choice, one account-wide setting from R10: Pause the tank (default) or Keep watch, which opens the Watch view when AFK begins |
+| K301 | Idle state and the AFK choice (amends the played clock, gdd.md §5; `owner-forks.md#decided-afk-choice-2026-12-07`) | WoW closed, the Watch view up, or AFK: the AFK flag on (`UnitIsAFK("player")` on `PLAYER_FLAGS_CHANGED` for `player`, read through `issecretvalue`; `IsChatAFK()` as a second read) with no presence (a cast, catch, movement or tank click) in the last 5 real minutes. If the AFK probe fails: no presence for 15 real minutes, and that guess only pauses. While idle, the played clock pauses (production, hunger, making up, companion actions, breeding's played hours, timers). Rested hours accrue (K31). The AFK choice, one account-wide setting from W1: Pause the tank (default) or Keep watch, which opens the Watch view when AFK begins |
 | K302 | The watch: two doors | Screensaver minutes count while the companion shows the tank and WoW is not running. Watch view minutes count while it is shown, out of combat and outside instances: opened from the lantern, `/aquarium watch`, or AFK under Keep watch (K301). Both merge as a union of intervals per server week, account-wide. A second-screen tank during play is played time; on AFK it pauses or, under Keep watch, becomes the Watch view |
 | K303 | Bell | 5 watched minutes, the same for both doors. If the AFK-logout probe finds a logout, the bell shortens so that 12 fit inside one in-game sitting. 12 a server week, on the weekly orders' reset (K29). No daily cap. After the week's last bell the tank sleeps. Unrung bells carry over one week, so at most 24 ring in a week that follows a skipped one |
 | K304 | Night table | Pity: a new visitor by the 4th bell without one, otherwise a new note by the 3rd. Weights: new visitor 3, note 3, repeat visit 2, courtship 2, shadow 1; otherwise a dream. Hash h(account seed, server day, bell index) over the tank as last saved |
@@ -398,31 +395,58 @@ All values are DEFAULT (unconfirmed) and provisional. Only K301's rule is decide
 
 ## 8. Release placement
 
+- **W1 "Lantern" (before R1; asap-plan.md §2; `owner-forks.md#decided-asap-companion-2026-12-07`).**
+  - *In:* `Sim/Away` (K301's idle state, pure, with the clock injected) and its adapter; the AFK choice in Settings
+    (Pause the tank, the default, or Keep watch); the Watch view and its lantern, display-only, so no bells yet;
+    "Paused while away"; the P33-P35 evidence in `capture.afk`. Account schema 4.
+  - *Gate:* none to build. P33 decides whether Keep watch stays offered: if it fails, a follow-up removes it, and the
+    lantern still opens the view by hand (`owner-forks.md#decided-round3-defaults-2026-12-07`).
+  - *Done when (client-verified):* the owner's capture answers P33 and shows, with Keep watch chosen, the Watch view
+    opening on the AFK flag with no click and closing on movement; he reports that Blizzard's popups and the logout
+    countdown draw over it.
 - **R1, amended (`owner-forks.md#decided-afk-choice-2026-12-07`).**
-  - K301's AFK pause goes into `Adapters/Ticker` with the 1 Hz ticker (`GDD:882`), because uncapped AFK production exists from R1 onward. R1 offers no choice: AFK pauses until the Watch view comes (R10).
-  - *Gate:* P33; if it fails, the 15-minute fallback.
-  - *Done when (client-verified):* a capture shows the played clock and production paused across an `/afk` span, then resuming, and running while the owner fishes under `/afk`.
-- **R10: the Night Watch with its in-game door (after v1.0).**
-  - *In:* `Sim/Idle` (pure, with clock and RNG injected), the Watch view and the AFK choice with Keep watch (§2.1); bells, the night table and reflection; night visitors and mementos; Night Notes and behaviours (about 30 lines plus Legend tales, shipped in batches); courtship reveals; the shadow, the sky and the Reef's night glow; the Night Log, the chapter and the login lines.
-  - A schema bump ships with its migration and test, and `tools/pacing.lua` regenerates §1.4.
-  - *Depends on:* R4 (behaviours), R5 (courtship) and R6 (visitors and night light). It is its own rung, R10 (consolidation.md §4.4).
-  - *Gate:* P34, P35, and the night roster's five re-picked visitors and mementos in `Data/`, each citing its wow-assets.md row; P3, P4, P6.
-  - *Done when (client-verified):* the owner opens the Watch view in an inn and rings bells (debug time allowed). The capture shows the finds, reflection written and then paid by his next catches, the week's 13th bell finding nothing (none carried over), and a `/reload` adding nothing. With Keep watch chosen, going AFK opens the Watch view with no click, and moving closes it with its one line.
-- **The screensaver door, with the companion's watch log.**
-  - desktop-companion.md's phases are the viewer, the screensaver and the watch log, all after v1.0, and the watch log comes with R10 (`owner-forks.md#decided-companion-order-2026-12-07`).
-  - Only the watch log touches progression, and it never ships before the in-game door.
-  - *In:* the claim, the clamps and the export's watch block.
-  - *Gate:* P37, P36.
+  - R1's 1 Hz ticker (`GDD:882`) reads W1's `Sim/Away` and pauses production, hunger and timers while it reports idle,
+    because uncapped AFK production exists from R1 onward.
+  - *Gate:* P33, answered by W1's capture; if it failed, the 15-minute fallback.
+  - *Done when (client-verified):* a capture shows the played clock and production paused across an `/afk` span, then
+    resuming, and running while the owner fishes under `/afk`.
+- **W2: the Night Watch with its in-game door (right after R2).**
+  - *In:* `Sim/Idle` (pure, with clock and RNG injected); bells (K303); the night table (K304) with the entries R1 and
+    R2 can fill (dreams, and shadows on K110 pages), the rest joining as their rungs land; reflection (K305); the Night
+    Log in the Codex journal; the chapter's signals; the login line, folded into R2's ledger. The Watch view starts
+    ringing. A schema bump ships with its migration and test, and `tools/pacing.lua` regenerates §1.4.
+  - *Depends on:* R1 (Keeper XP) and R2 (the login ledger and the Codex journal).
+  - *Gate:* P34, recorded from W1, which sizes the bell (K303).
+  - *Done when (client-verified):* the owner opens the Watch view in an inn and rings bells (debug time allowed). The
+    capture shows the finds, reflection written and then paid by his next catches, the week's 13th bell finding
+    nothing (none carried over), and a `/reload` adding nothing.
+- **R10 Night Watch II, with the screensaver door (once R6 has landed, beside R7).**
+  - *In:* night visitors and mementos (the night roster, §2.4); Night Notes and the six behaviours (about 30 lines plus
+    Legend tales, shipped in batches); courtship reveals (K309); the Keeper's sky and the Reef's night glow.
+  - *In, the screensaver door:* the companion's watch log, which comes with R10 (Q4's default, kept by
+    `owner-forks.md#decided-asap-companion-2026-12-07`); the claim, the clamps and the export's watch block (AAQ 2).
+    Only the watch log touches progression, and it never ships before the in-game door (W1, W2).
+  - A schema bump ships with its migration and test (the night roster's fields and `watch.claimedThrough`).
+  - *Depends on:* R4 (behaviours), R5 (courtship) and R6 (visitors and night light).
+  - *Gate:* the night roster's five re-picked visitors and mementos in `Data/`, each citing its wow-assets.md row; P3,
+    P4, P6; P37 and P36 for the screensaver door.
   - *Done when (client-verified):*
-    - with WoW closed, a screensaver session followed by a login shows its bells in the login line;
-    - a re-copied watch log claims nothing;
-    - a row outside (`lastLogout`, login] is dropped.
-- **Anchors.** Commits may cite `owner-forks.md#decided-screensaver-idle-2026-12-01` and `owner-forks.md#decided-away-2026-12-01`; `owner-forks.md#decided-afk-choice-2026-12-07` for the AFK pause and the choice itself; and `owner-forks.md#decided-companion-order-2026-12-07` for the screensaver door's place after v1.0, with the watch log in R10. Every other mechanic in this file is DEFAULT until the owner rules, the choice's default and detection rules among them.
+    - a watch brings a night visitor and its memento, a Night Note whose behaviour the live tank then plays at server
+      night, and a courtship reveal;
+    - with WoW closed, a screensaver session followed by a login shows its bells in the login line; a re-copied watch
+      log claims nothing; a row outside (`lastLogout`, login] is dropped.
+- **Anchors.** Commits may cite `owner-forks.md#decided-screensaver-idle-2026-12-01` and
+  `owner-forks.md#decided-away-2026-12-01`; `owner-forks.md#decided-afk-choice-2026-12-07` for the AFK pause and the
+  choice itself; `owner-forks.md#decided-round3-defaults-2026-12-07` for the choice's default and the detection rules
+  (the 5-minute presence rule, the 15-minute fallback, one account-wide setting, no rest-area gate, no Keep watch if
+  P33 fails); `owner-forks.md#decided-asap-companion-2026-12-07` for the placement of W1, W2 and R10; and
+  `owner-forks.md#decided-companion-order-2026-12-07` for Q4's default that the watch log comes with R10. Every other
+  mechanic in this file is DEFAULT until the owner rules.
 
 ## Forks: where each went
 
 1. **What the watch pays (K305).** A, reflection only and 0 Glimmer, is the default (consolidation.md §7.2, V41). C is struck: it pays raw currency, and it lands the C = 120 finish on the 90 h guard (consolidation D50).
-2. **AFK and the played clock (K301).** Decided (`owner-forks.md#decided-afk-choice-2026-12-07`): AFK never runs the played clock, and the player chooses Pause the tank or Keep watch, the in-game screensaver. Pause is the default (§2.1). B, AFK as played time, is closed.
+2. **AFK and the played clock (K301).** Decided (`owner-forks.md#decided-afk-choice-2026-12-07`): AFK never runs the played clock, and the player chooses Pause the tank or Keep watch, the in-game screensaver. Pause is the default (§2.1). (decided: `owner-forks.md#decided-round3-defaults-2026-12-07`) B, AFK as played time, is closed.
 3. **The watch and the Nursery (K310).** B: K310 is cut, so the watch never touches the Nursery (consolidation.md §7.2, V42).
 4. **Night visitors (K306).** A: they are night rows of K30, one home per creature (consolidation.md §7.2, V43).
 5. **Cadence (K303).** B: unrung bells carry over one week (consolidation.md §7.2, V44). Unused reveals carry with them (K309).

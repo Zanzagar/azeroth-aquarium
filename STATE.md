@@ -17,13 +17,14 @@ One page, current truth. Correct a line where it stands; history lives in git.
       GetTime go to the ring, where base filed them right).
     - Replay's INCONCLUSIVE windows: read every one by hand on the first fishing capture.
   - Design: consolidated (f506d84). Round 3 is answered (4e36ab4, `owner-forks.md` round 3) and applied (4b90d01).
-    - AFK is a Settings choice: "Pause the tank" (the default) or "Keep watch" (R10), in idle-progression §2.1.
-    - The 57 vetoable defaults stay DEFAULT until the owner confirms them.
+    - AFK is a Settings choice: "Pause the tank" (the default) or "Keep watch", in idle-progression §2.1. Keep watch ships
+      display-only in W1, before R1 (`owner-forks.md#decided-asap-companion-2026-12-07`).
+    - Round 3's defaults are confirmed and audited (`owner-forks.md#decided-defaults-audit-2026-12-08`): 6 vetoes, 5 other
+      answers and 4 approvals await their design rework, behind W1.
     - The Curator standalone-client study is in `docs/research/curator-standalone-client.md` (8b905a8).
-    - Open owner question: should a display-only Keep watch ship right after R1, instead of waiting for R10?
   - Open before R3: Comm message ids reuse after 46 h 39 m uptime.
-  - Next build rung: R1 "Living Barrel" (GDD section 14), via implement-slices, once a fishing capture replays clean.
-    R1's schema is account 4.
+  - Next: W1 Lantern (implement-slices run A), then DC1 Spyglass (run B, from main with W1 merged), per asap-plan.md §5;
+    R1 after the fishing capture, at account schema 5
 - **Repository:** PUBLIC at github.com/Zanzagar/azeroth-aquarium (MIT), fresh history since 2026-12-01. The
   private `azeroth-aquarium-archive` holds the earlier history. Commit as the GitHub no-reply address.
 - **Design:** `docs/design/gdd.md`, spine Living Tank (Glimmer, 5 chambers, Keeper ranks, Tidemarks, Codex with
