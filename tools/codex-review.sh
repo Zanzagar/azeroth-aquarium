@@ -3,6 +3,10 @@
 # The model and effort are pinned on every call (never lowered), so the review cannot drift with
 # ~/.codex/config.toml: codex exec --sandbox read-only -m gpt-6-astra -c model_reasoning_effort="ultra".
 set -eu
+# One heavy process at a time on this box (AGENTS.md: at most 2 heavy, the WoW client counts): every Codex review and
+# every Electron packaging run takes the same lock, so parallel tracks queue for it instead of running at once.
+HEAVY_LOCK=${HEAVY_LOCK:-$HOME/.cache/azeroth-aquarium-scratch/heavy.lock}
+mkdir -p "$(dirname "$HEAVY_LOCK")"
 WT=${1:?worktree}; OUT=${2:?outfile}; FOCUS=${3:-"the uncommitted changes"}
 mkdir -p "$(dirname "$OUT")"
 cd "$WT"
@@ -16,5 +20,5 @@ violated project rules, tests that cannot fail. For each finding give file:line,
 (blocker/major/minor), a one-line failure scenario, and the smallest fix. Do not modify any file.
 End with exactly one final line: 'Verdict: approve' (no blocker or major findings) or
 'Verdict: needs-attention'."
-codex exec --sandbox read-only -m gpt-6-astra -c model_reasoning_effort="ultra" "$PROMPT" < /dev/null > "$OUT" 2>&1 || true
+flock "$HEAVY_LOCK" codex exec --sandbox read-only -m gpt-6-astra -c model_reasoning_effort="ultra" "$PROMPT" < /dev/null > "$OUT" 2>&1 || true
 tail -n 1 "$OUT"
