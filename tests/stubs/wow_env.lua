@@ -13,12 +13,60 @@ local WIDGETS = dofile("tests/stubs/widgets.lua")
 local EVENTS = dofile("tests/stubs/events.lua")
 local DUMP = dofile("tools/forever_globals.lua")
 
+-- Template sources below cite Blizzard's Forever UI source, UI/ = Gethe/wow-ui-source branch forever @ d9c22e3
+-- "1.60.1 (71139)" (docs/design/ui-style.md, "Path keys"); SUPT = UI/Blizzard_SharedXML/Mainline/
+-- SharedUIPanelTemplates.xml, which Forever loads for camelot (UI/Blizzard_SharedXML/Blizzard_SharedXML.toc:193).
+
 -- Lua-side mixin methods (not C methods, so absent from widgets.lua) that FrameXML templates add.
--- Each needs a source; add entries only with one.
+-- Each needs a source; add entries only with one. `true` records the call; a function runs as the
+-- mixin's source does.
 local TEMPLATE_METHODS = {
   -- Blizzard_SharedXML BackdropTemplateMixin (dump: BackdropTemplateMixin is a table global).
   BackdropTemplate = { SetBackdrop = true, SetBackdropColor = true, SetBackdropBorderColor = true,
     ApplyBackdrop = true, ClearBackdrop = true, GetBackdrop = true },
+  -- ButtonFrameTemplate (SUPT:711-719) inherits PortraitFrameBaseTemplate (SUPT:566), whose mixin is
+  -- PortraitFrameMixin (UI/Blizzard_SharedXML/PortraitFrame.lua:32), made from TitledPanelMixin (:2).
+  -- Dump: PortraitFrameMixin and TitledPanelMixin are table globals.
+  ButtonFrameTemplate = {
+    GetTitleText = function(self) return self.TitleContainer.TitleText end, -- PortraitFrame.lua:4-6
+    SetTitle = function(self, title) self:GetTitleText():SetText(title) end, -- :12-14
+    GetPortrait = function(self) return self.PortraitContainer.portrait end, -- :34-36
+    SetPortraitToAsset = function(self, texture) self:GetPortrait():SetTexture(texture) end, -- :47-49
+  },
+}
+
+-- Child keys (parentKey) that FrameXML templates create, built as the template's XML builds them, each frame at the
+-- level its XML gives (frameLevel="N", or useParentLevel="true" for the parent's own). Each needs a source; add
+-- entries only with one. build(frame, name, make, env): make(type, name, parent, level) is CreateFrame's widget
+-- maker, placing the frame at level when one is given.
+local TEMPLATE_CHILDREN = {
+  ButtonFrameTemplate = function(frame, name, make, env)
+    -- PortraitFrameBaseTemplate (SUPT:566-622): the portrait container (frameLevel 400) and its 62 px portrait
+    -- texture (:573-579), the title container (frameLevel 510) and its GameFontNormal title text (:597-610).
+    frame.PortraitContainer = make("Frame", nil, frame, 400)
+    frame.PortraitContainer.portrait = make("Texture", nil, frame.PortraitContainer)
+    frame.TitleContainer = make("Frame", nil, frame, 510)
+    frame.TitleContainer.TitleText = make("FontString", nil, frame.TitleContainer)
+    -- ButtonFrameBaseTemplate (SUPT:693-710): "$parentCloseButton", inheriting UIPanelCloseButtonDefaultAnchors and
+    -- UIPanelCloseButton (:148-157; frameLevel 510 from UIPanelCloseButtonNoScripts, :134), whose OnClick is
+    -- UIPanelCloseButton_OnClick (UI/Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.lua:152-164): it hides the
+    -- parent through HideUIPanel.
+    local close = make("Button", name and name .. "CloseButton", frame, 510)
+    close:SetScript("OnClick", function(self)
+      local parent = self:GetParent()
+      if parent then env.HideUIPanel(parent) end
+    end)
+    frame.CloseButton = close
+    -- ButtonFrameTemplate (SUPT:711-719): "$parentInset" at the parent's level, an InsetFrameTemplate (:389-402)
+    -- anchored (4, -60) and (-6, 26): its marble background (:396) and its border, a NineSlice at the Inset's level
+    -- (:400; NineSlicePanelTemplate's own frameLevel 500, :381, is not modelled).
+    local inset = make("Frame", name and name .. "Inset", frame, frame.__level)
+    inset:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -60)
+    inset:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -6, 26)
+    inset.Bg = make("Texture", nil, inset)
+    inset.NineSlice = make("Frame", nil, inset, inset.__level)
+    frame.Inset = inset
+  end,
 }
 
 -- Index the dump once for fast lookups.
@@ -142,7 +190,7 @@ function M.new()
   env.Enum = { AddOnProfilerMetric = { RecentAverageTime = 1 }, SendAddonMessageResult = { Success = 0 } }
 
   -- Widgets ----------------------------------------------------------------------------------
-  local newWidget
+  local newWidget, makeChild
   local impl = {}
   function impl.GetObjectType(self) return self.__type end
   function impl.GetName(self) return self.__name end
@@ -202,6 +250,12 @@ function M.new()
   function impl.GetTexture(self) return self.__texture end
   function impl.SetFrameStrata(self, s) self.__strata = s end
   function impl.GetFrameStrata(self) return self.__strata or "MEDIUM" end
+  -- Frame levels (ForeverAPI docs/widgets/Frame.md: GetFrameLevel, SetFrameLevel). A new frame sits one level above
+  -- its parent: Blizzard's code relies on that when it lifts an overlay to its target's level + 2, clear of the
+  -- target's children (UI/Blizzard_SharedXML/Shared/Scroll/ScrollBox.lua:46), and the XML attribute useParentLevel
+  -- opts out of it (SUPT:389). SetFrameLevel here moves only the frame itself, not its children.
+  function impl.GetFrameLevel(self) return self.__level end
+  function impl.SetFrameLevel(self, level) self.__level = level end
   function impl.CreateTexture(self, name) return newWidget("Texture", name, self) end
   function impl.CreateMaskTexture(self, name) return newWidget("MaskTexture", name, self) end
   function impl.CreateFontString(self, name) return newWidget("FontString", name, self) end
@@ -220,20 +274,31 @@ function M.new()
     assert(allowed, "CreateFrame: the Forever client has no widget type " .. tostring(wtype))
     local extras = {}
     for t in tostring(template or ""):gmatch("[^,%s]+") do
-      for m in pairs(TEMPLATE_METHODS[t] or {}) do extras[m] = true end
+      for m, how in pairs(TEMPLATE_METHODS[t] or {}) do extras[m] = how end
     end
     local w = { __type = wtype, __name = name, __parent = parent, __scripts = {}, __events = {},
-      __shown = true, __points = {}, __calls = {}, __alpha = 1, __w = 0, __h = 0 }
+      __shown = true, __points = {}, __calls = {}, __alpha = 1, __w = 0, __h = 0,
+      __level = parent and (parent.__level or 0) + 1 or 0 }
     setmetatable(w, { __index = function(_, k)
+      if type(extras[k]) == "function" then return extras[k] end
       if allowed[k] or extras[k] then
         return impl[k] or function(self, ...) self.__calls[#self.__calls + 1] = { k, ... } end
       end
       error(("%s:%s is not a method the Forever client's %s widget has"):format(wtype, tostring(k), wtype), 2)
     end })
     if type(name) == "string" then env[name] = w end
+    for t in tostring(template or ""):gmatch("[^,%s]+") do
+      local build = TEMPLATE_CHILDREN[t]
+      if build then build(w, name, makeChild, env) end
+    end
     return w
   end
   M.newWidget = newWidget
+  makeChild = function(wtype, name, parent, level)
+    local w = newWidget(wtype, name, parent)
+    if level then w.__level = level end
+    return w
+  end
 
   env.CreateFrame = function(ftype, name, parent, template)
     return newWidget(ftype, name, parent, template)

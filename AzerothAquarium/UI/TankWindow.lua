@@ -1,5 +1,7 @@
--- Tank window (first slice): a movable, resizable window whose water layer draws the tank's
--- swimmers. The render mode picks the look, saved per character in charDB.ui.renderMode:
+-- Tank window: a movable, resizable window whose water layer draws the tank's swimmers. Its chrome is
+-- Blizzard's own ButtonFrameTemplate (docs/design/ui-style.md section 4; section 8, steps M1-M3 and M7):
+-- the template's frame, portrait, title and close button, with the water well in its Inset.
+-- The render mode picks the look, saved per character in charDB.ui.renderMode:
 --   "2d"      each fish is its item icon, mirrored to face its swim direction (the default until
 --             /aquarium bench says the 3D look is affordable);
 --   "scene"   the hybrid look (docs/design/owner-forks.md#decided-fish-look-2026-12-01) with every
@@ -18,12 +20,94 @@ local NEXT_MODE = { ["2d"] = "scene", scene = "models", models = "2d" }
 local MODE_LABEL = { ["2d"] = "2D", scene = "Scene", models = "Models" }
 
 local FRAME_NAME = "AzerothAquariumTankFrame"
+local TITLE = "Azeroth Aquarium"
 local DEFAULT_W, DEFAULT_H, MIN_W, MIN_H, MAX_W, MAX_H = 520, 340, 320, 220, 1600, 1000
-local BORDER = "Interface\\DialogFrame\\UI-DialogBox-Border" -- used by working Forever addons (Vibe)
+-- The portrait (docs/design/ui-style.md section 4, item 1): Trade_Fishing, fileID 136245 (ui-style.md:187; the
+-- client's own Fishing icon: docs/research/forever-api.md:341), else the TOC's icon INV_Misc_Fish_02, fileID 133888
+-- (AzerothAquarium.toc:6; docs/research/wow-assets.md:140).
+local PORTRAIT, PORTRAIT_FALLBACK = 136245, 133888
+-- Open and close sounds (ui-style.md row 1): SOUNDKIT.IG_CHARACTER_INFO_OPEN and _CLOSE
+-- (UI/Blizzard_SharedXML/Mainline/SoundKitConstants.lua:36-37), as Forever's Legacy window plays them
+-- (UI/Blizzard_LegacySystem/Blizzard_LegacySystem.lua:23,54).
+local SOUND_OPEN, SOUND_CLOSE = 839, 840
 local GRABBER = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up"
 local GRABBER_DOWN = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down"
 local GRABBER_HL = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight"
 local FALLBACK_ICON = "Interface\\Icons\\INV_Misc_Fish_02"
+
+-- Older Blizzard art for a client without ButtonFrameTemplate: the classic dialog box's edge and dark fill
+-- (docs/research/wow-assets.md:198-199, and its fallback backdrop at :483).
+local DIALOG_EDGE = "Interface\\DialogFrame\\UI-DialogBox-Border"
+local DIALOG_FILL = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark"
+
+-- ui-style.md Rule 7: probe, then fall back to older Blizzard art, never to custom art. A probe asks the client once and
+-- keeps the answer. Only the client's answer that it lacks the thing falls back: a client that cannot answer (no probe
+-- function, or one that fails) keeps the designed art, which Forever's own windows use (ui-style.md section 2).
+local probed = {}
+local function clientHas(probe, what, isYes)
+  local key = probe .. "|" .. tostring(what)
+  if probed[key] == nil then
+    local has = true
+    local fn = ns.Env.resolve(probe)
+    if type(fn) == "function" then
+      local ok, answer = pcall(fn, what)
+      if ok then has = isYes(answer) end
+    end
+    probed[key] = has
+  end
+  return probed[key]
+end
+
+-- C_XMLUtil.GetTemplateInfo returns nothing for a template the client lacks (ForeverAPI docs, systems/XMLUtil.md).
+local function hasTemplate(name)
+  return clientHas("C_XMLUtil.GetTemplateInfo", name, function(info) return info ~= nil end)
+end
+
+-- C_Texture.GetFilenameFromFileDataID is the probe ui-style.md section 9 runs on these files.
+local function hasFile(fileID)
+  return clientHas("C_Texture.GetFilenameFromFileDataID", fileID,
+    function(name) return type(name) == "string" and name ~= "" end)
+end
+
+-- The window: Blizzard's ButtonFrameTemplate (ui-style.md section 4, item 1; SharedUIPanelTemplates.xml:711-719, which
+-- Forever loads for camelot: Blizzard_SharedXML.toc:193): its frame, portrait, centred GameFontNormal title, close
+-- button and Inset. A client without it gets the classic dialog box instead, with a title, a well where the template
+-- has its Inset, and Blizzard's close button when it has one. Returns the frame, the well, the close button (or nil)
+-- and the well's own border (or nil).
+local function makeWindow()
+  if hasTemplate("ButtonFrameTemplate") then
+    local f = CreateFrame("Frame", FRAME_NAME, UIParent, "ButtonFrameTemplate")
+    f:SetTitle(TITLE) -- TitledPanelMixin (UI/Blizzard_SharedXML/PortraitFrame.lua:12)
+    f:SetPortraitToAsset(hasFile(PORTRAIT) and PORTRAIT or PORTRAIT_FALLBACK) -- PortraitFrameMixin (:47)
+    return f, f.Inset, f.CloseButton, f.Inset.NineSlice
+  end
+  local backdrop = hasTemplate("BackdropTemplate")
+  local f = CreateFrame("Frame", FRAME_NAME, UIParent, backdrop and "BackdropTemplate" or nil)
+  if backdrop then
+    f:SetBackdrop({ bgFile = DIALOG_FILL, edgeFile = DIALOG_EDGE, tile = true, tileSize = 32, edgeSize = 24,
+      insets = { left = 6, right = 6, top = 6, bottom = 6 } })
+  end
+  local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  title:SetPoint("TOP", f, "TOP", 0, -11)
+  title:SetText(TITLE)
+  local well = CreateFrame("Frame", nil, f)
+  well:SetPoint("TOPLEFT", f, "TOPLEFT", 7, -60)
+  well:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -7, 26)
+  local close
+  if hasTemplate("UIPanelCloseButtonNoScripts") then -- SharedUIPanelTemplates.xml:134-140
+    close = CreateFrame("Button", nil, f, "UIPanelCloseButtonNoScripts")
+    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
+  end
+  return f, well, close, nil
+end
+
+-- A sound of ours plays only while the account's Sounds setting is on (ui-style.md Rule 5; settings.sound arrived
+-- with account schema 4, Core/SavedData.lua). Read at each sound, so a change applies at once.
+local function playSound(kit)
+  local db = ns.db
+  local settings = type(db) == "table" and db.settings
+  if type(settings) == "table" and settings.sound == true then ns.Env.call("PlaySound", kit) end
+end
 
 -- The character's saved window layout, created when missing; nil while the saved data is read-only (a newer addon
 -- version's), so not even an empty table is written into it.
@@ -127,7 +211,7 @@ function TankWindow:Create(tank)
   self.sprites = {}  -- swimmer id -> texture
   self.free = {}     -- hidden textures for reuse (WoW never frees textures)
 
-  local f = CreateFrame("Frame", FRAME_NAME, UIParent, "BackdropTemplate")
+  local f, well, close, border = makeWindow()
   self.frame = f
   local layout = savedLayout() or {}
   f:SetSize(layout.w or DEFAULT_W, layout.h or DEFAULT_H)
@@ -142,32 +226,28 @@ function TankWindow:Create(tank)
   f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", function(frame) frame:StartMoving() end)
   f:SetScript("OnDragStop", function(frame) frame:StopMovingOrSizing(); saveLayout(frame) end)
-  f:SetBackdrop({ edgeFile = BORDER, edgeSize = 24, insets = { left = 6, right = 6, top = 6, bottom = 6 } })
   f:Hide()
   table.insert(UISpecialFrames, FRAME_NAME) -- Escape closes it
 
-  -- Water: a vertical gradient, darker at depth.
-  local water = f:CreateTexture(nil, "BACKGROUND")
-  water:SetPoint("TOPLEFT", f, "TOPLEFT", 7, -28)
-  water:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -7, 7)
+  -- The water well is the template's Inset (ui-style.md section 4, item 5). Its first layer of ours is the water
+  -- tint (item 5.2): a vertical gradient, darker at depth, drawn in the Inset over the Inset's own background
+  -- (BACKGROUND sublevel -5: SharedUIPanelTemplates.xml:394-396). Opaque while no backdrop art lies under it.
+  local water = well:CreateTexture(nil, "BACKGROUND")
+  water:SetAllPoints(well)
   water:SetColorTexture(1, 1, 1, 1)
   water:SetGradient("VERTICAL", CreateColor(0.02, 0.10, 0.20, 1), CreateColor(0.10, 0.38, 0.55, 1))
   self.water = water
 
-  local titleBar = f:CreateTexture(nil, "BACKGROUND")
-  titleBar:SetPoint("TOPLEFT", f, "TOPLEFT", 7, -7)
-  titleBar:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", -7, -28)
-  titleBar:SetColorTexture(0.06, 0.05, 0.03, 0.95)
-
-  local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  title:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -11)
-  title:SetText("Azeroth Aquarium")
-
-  -- Title-bar toggle: cycles 2D, scene, models (UIPanelButtonTemplate ships in Forever's
-  -- Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:315; Curator UI/Merchant.lua:1277 uses it).
-  local modeButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  modeButton:SetSize(60, 18)
-  modeButton:SetPoint("TOPRIGHT", f, "TOPRIGHT", -32, -7)
+  -- The render-mode toggle cycles 2D, scene, models (UIPanelButtonTemplate, 22 px: ui-style.md row 8; it ships in
+  -- Forever's Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:315). It and the fish count sit at the right of
+  -- the band the template leaves between its title bar and the Inset (SharedUIPanelTemplates.xml:597-601,714-718),
+  -- until ui-style.md section 8, steps M5 and M6, move them. Without the template, Blizzard's font object alone draws
+  -- its label (Rule 7: no art of our own).
+  local buttonTemplate = hasTemplate("UIPanelButtonTemplate") and "UIPanelButtonTemplate" or nil
+  local modeButton = CreateFrame("Button", nil, f, buttonTemplate)
+  if not buttonTemplate then modeButton:SetNormalFontObject("GameFontNormal") end
+  modeButton:SetSize(70, 22)
+  modeButton:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -29)
   modeButton:SetScript("OnClick", function() self:SetRenderMode(NEXT_MODE[self:GetRenderMode()]) end)
   self.modeButton = modeButton
 
@@ -175,15 +255,27 @@ function TankWindow:Create(tank)
   count:SetPoint("RIGHT", modeButton, "LEFT", -6, 0)
   self.countText = count
 
-  local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-  close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
+  -- The template's close button hides through HideUIPanel, which refuses addon code in combat (ui-style.md
+  -- section 1, Rule 1): ours is a plain Hide, which works in combat too.
+  if close then close:SetScript("OnClick", function() self:Hide() end) end
 
-  -- The water layer clips its children so fish never draw outside the glass.
-  local layer = CreateFrame("Frame", nil, f)
-  layer:SetPoint("TOPLEFT", water, "TOPLEFT")
-  layer:SetPoint("BOTTOMRIGHT", water, "BOTTOMRIGHT")
+  -- The fish layer fills the well and clips its children, so fish never draw outside the glass.
+  local layer = CreateFrame("Frame", nil, well)
+  layer:SetAllPoints(well)
   layer:SetClipsChildren(true)
   self.layer = layer
+
+  -- Over the fish: Blizzard's shadow on the well's edges, then the Inset's own border (ui-style.md section 4, item
+  -- 5.6), as Forever's stable lays them over its model (UI/Blizzard_StableUI/Camelot/Blizzard_StableUI.xml:160-171).
+  -- The renderers' ModelScene and PlayerModels are the layer's children, a level above it, so the shadow goes two
+  -- levels above the layer, as Blizzard's ScrollBox lifts its shadows over its content
+  -- (UI/Blizzard_SharedXML/Shared/Scroll/ScrollBox.lua:46), and the border one more.
+  if hasTemplate("ShadowOverlayTemplate") then
+    local shadow = CreateFrame("Frame", nil, well, "ShadowOverlayTemplate") -- SharedUIPanelTemplates.xml:163
+    shadow:SetAllPoints(well)
+    shadow:SetFrameLevel(layer:GetFrameLevel() + 2)
+  end
+  if border then border:SetFrameLevel(layer:GetFrameLevel() + 3) end
 
   local grip = CreateFrame("Button", nil, f)
   grip:SetSize(16, 16)
@@ -195,8 +287,14 @@ function TankWindow:Create(tank)
   grip:SetScript("OnMouseUp", function() f:StopMovingOrSizing(); saveLayout(f) end)
 
   f:SetScript("OnUpdate", function(_, elapsed) self:OnUpdate(elapsed) end)
-  -- Closed windows hold no models (docs/design/gdd.md §7: "models clear on hide").
-  f:SetScript("OnHide", function() if self.renderer then self.renderer:ReleaseAll() end end)
+  -- Set after the Hide above, so logging in plays nothing. Show and Hide play the sounds however the window opens or
+  -- closes (/aquarium, Escape, the close button), as Blizzard's panels do in their OnShow and OnHide.
+  f:SetScript("OnShow", function() playSound(SOUND_OPEN) end)
+  f:SetScript("OnHide", function()
+    -- Closed windows hold no models (docs/design/gdd.md §7: "models clear on hide").
+    if self.renderer then self.renderer:ReleaseAll() end
+    playSound(SOUND_CLOSE)
+  end)
   self:ApplyRenderMode()
   return f
 end
@@ -244,7 +342,12 @@ function TankWindow:OnUpdate(elapsed)
   self.countText:SetText(("%d / %d fish"):format(tank:Count(), tank.capacity))
 end
 
+-- A plain Hide, never HideUIPanel (ui-style.md section 1, Rules 1 and 6): the close button's action.
+function TankWindow:Hide()
+  if self.frame then self.frame:Hide() end
+end
+
 function TankWindow:Toggle()
   if not self.frame then return end
-  if self.frame:IsShown() then self.frame:Hide() else self.frame:Show() end
+  if self.frame:IsShown() then self:Hide() else self.frame:Show() end
 end
