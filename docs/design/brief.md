@@ -101,6 +101,8 @@ FlightMinigames addon) and Curator. The binding style guide is `docs/design/ui-s
 <a id="decided-lean-progression-2026-12-01"></a>
 ## Decided: robust and exciting, never bloated or mobile-gamey (2026-12-01)
 
+**► Clarified 2026-12-08 by `#decided-lean-clarified-2026-12-08`: "lean" means no bloat and no look-alike systems, never less depth.**
+
 The owner, verbatim: "I dont want anythingto be bloated or feel mobile game-y but I want progression to feel
 robust and exciting".
 
@@ -153,3 +155,21 @@ What this decides:
   a release is cut.
 - The README says "not ready to download" until the owner gives the word. Whether guildmates should install is
   the owner's call.
+
+<a id="decided-lean-clarified-2026-12-08"></a>
+## Decided: "lean" means no bloat and no look-alike systems, never less depth (2026-12-08)
+
+On the defaults audit page, card V38's reason read: "Your rule of a few deep systems favoured building the Shore with no
+roadmap beyond it." The owner answered, verbatim: "should never mean sacrifice the depth of the systems in any way, it was
+just a comment regarding bloat and homogenization of system identity."
+
+What this decides:
+- The lean rule (`#decided-lean-progression-2026-12-01`) is against bloat (many shallow or duplicate systems) and against
+  systems losing their own identity (homogenization).
+- It is never a reason to reduce a system's depth, cut its content, or stop planning ahead.
+- It leaves alone the mobile-game-pattern clause of `#decided-lean-progression-2026-12-01`, the three lean-ups the owner
+  picked (`#decided-lean-ups-2026-12-01`), and `owner-forks.md#decided-round3-defaults-2026-12-07` until the owner's audit
+  answers change it.
+- Agent briefs state this rule. They never say "prefer cutting and folding to adding": that was Claude's wording,
+  never the owner's.
+
