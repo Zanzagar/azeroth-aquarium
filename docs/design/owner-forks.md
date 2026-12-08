@@ -266,6 +266,8 @@ Answer: "A".
 <a id="decided-round3-defaults-2026-12-07"></a>
 ## Decided: round 3's defaults are confirmed (2026-12-07)
 
+**► Amended 2026-12-08 by `#decided-defaults-audit-2026-12-08`: the owner's card-by-card audit changes eleven of them.**
+
 The owner, verbatim: "Defaults ok."
 - This confirms all 57 "defaults you can veto" in `forks-round-3.md` (V1-V57; Q4's three are among them).
 - It also confirms the AFK design's own defaults in `idle-progression.md` §2.1:
@@ -290,4 +292,54 @@ The owner, verbatim: "I would prefer keep watch and the standalone client to be 
 - The rest of the companion-order decision stands: the span probe, the in-game second screen, and Q4's three
   attached defaults. Art from the WoW install stays off until the owner opts in.
 - Claude sequences these work items against R1 and the fishing capture, and cuts them into slices.
+
+<a id="decided-defaults-audit-2026-12-08"></a>
+## Decided: the owner's audit of round 3's defaults (2026-12-08)
+
+The owner audited all 57 defaults, the AFK design's five and four open items on the audit page
+(https://claude.ai/artifact/JmzijHNgPFMBDveNr4CQXM; the answers are in its `choices` store). He then confirmed Claude's
+read-back with "OK". His comments are quoted verbatim.
+
+- **Kept:** everything not listed below, including A1-A5 (the AFK design's five).
+- **Vetoed** (the older plan returns, reworked where he asked):
+  - **V30.** "Older plan sounds like it has some fun components. I think we should allow for bosses in tank to be
+    something rare that can happen. I like visiting too. Gear as an outfit (such as weapons or certain pieces if designed
+    well) sounds fun and funny. Come up with a "Best of both worlds" type plan".
+  - **V36.** The addon reads the pet journal again, so water pets visit. They come as rows of V3's one visitor table,
+    because the owner kept V3.
+  - **V38.** The parked roadmap beyond the Shore returns:
+    - four expansions, each with its own tank area, bloodline mark, unlocks and milestones;
+    - the pirate cove set, the Hydraxian Waterlords visitor and the Mount Hyjal basket.
+    Raid crowns stay out (V35, and the trade-dress rule).
+  - **V39.** "Again, avoid simplifications and go for a "Best of both words" approach please".
+  - **V40.** These return: the regalia ladder, the relic banner, the Spoils shelf, the for-show plaques, the gold
+    Extravaganza plaque and the Master Angler header lettering.
+  - **V45.** Tonight's dish returns.
+- **Other:**
+  - **V12.** "A changing store every day is not the same as a mobile game log in reward. This was in insaniquarium which
+    predates mobile games and things were exciting looking at the store each day. Consider updating the plan".
+    - The stall rotates daily again, with the Stallholder talent.
+    - A shop whose stock changes daily is not, by itself, a mobile-game pattern.
+  - **V25.** "l evel 50 with current plan is fine for now once people approach that we can design beyond". The curve and
+    the cap of 50 stay. Level 50 is not "the end": content beyond it gets designed when players near it.
+  - **V29.** "Current plan, but what fun bonuses can we design for guild/group (such as a "Fishing band" system) play?"
+    Guild play still pays no XP. Claude designs fun group bonuses, such as a "Fishing band".
+  - **V47.** "The offhand addon uses wow with a second screen for bags, character sheet etc. Besides that go with current
+    plan. If it is more versatile to have the standalone client running while the game is running, go with that. Let me
+    know what the best plan is". The owner accepted Claude's recommendation with his OK:
+    - the in-game second screen (an Offhand-style span) stays the live second screen;
+    - the standalone client may run alongside it, showing the last-saved tank, and it serves when WoW is closed.
+  - **V48.** "Talk always animated forget about any frame rate considerations please". He confirmed it reads "Tank". The
+    pinned tank stays fully animated, even in combat, with no frame-rate step-down.
+- **Kept, with a note: V37.** "I like how they visit, but maybe we can plan a more expansive system for the beach later
+  where we actually own things". Settlers keep visiting now, and a later beach system where you own things gets planned.
+- **Approved** (open items the audit found):
+  - **X1:** the Keeper's Path header band for the crest, the worn title and the Standard;
+  - **X2:** the Codex cover slot;
+  - **X3:** boss-style rings on Lunker and Legend cards and badges.
+
+  X1-X3 amend `ui-style.md`.
+  - **X4:** a "chamber-day" counts played hours.
+- Claude designs the "best of both worlds" plans (V30, V39) and the Fishing band under
+  `brief.md#decided-lean-clarified-2026-12-08`: keep the depth, and no look-alike systems.
 
