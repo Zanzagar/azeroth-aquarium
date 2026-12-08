@@ -7,6 +7,8 @@ set -eu
 # packaging takes slot 1 ($HEAVY_LOCK) only. A Codex review may also use slot 2 ($HEAVY_LOCK.2), but only when Windows
 # reports no Wow.exe running; if that check fails for any reason, it waits for slot 1. So: WoW running, one heavy step
 # at a time; WoW closed, two.
+# These lock files are box-wide: the peggul-reloaded project's Codex reviews take the same two slots (its commit
+# 7a8ab64). Before moving or renaming them, tell that session (ListAgents: "Peg'gul Forever addon fork").
 HEAVY_LOCK=${HEAVY_LOCK:-$HOME/.cache/azeroth-aquarium-scratch/heavy.lock}
 mkdir -p "$(dirname "$HEAVY_LOCK")"
 WT=${1:?worktree}; OUT=${2:?outfile}; FOCUS=${3:-"the uncommitted changes"}
