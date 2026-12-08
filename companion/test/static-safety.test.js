@@ -9,13 +9,16 @@
 // rule can fail. A text scan raises the bar and forces review; it cannot prove that no capability is reachable.
 //
 // Later slices that need more add it here, each with its reason:
-//   ALLOWED_PACKAGES: 'wasmoon-lua5.1' for the page (slice 2), 'electron' for the shell (slice 3).
+//   ALLOWED_PACKAGES: each package with the files that may import it: 'wasmoon-lua5.1' for the page's entry (slice 2,
+//     added), 'electron' for the shell (slice 3).
 //   CHILD_PROCESS_FILES: the one main-process module that starts tasklist.exe or rundll32.exe. Such a file may not
 //     use exec, execSync, fork or shell: true, and may not read files itself.
 //   WRITER_FILES: the modules that write the companion's own files (userData, the app's folder). Each must refuse a
 //     target inside the WoW folder.
-//   LUA_RUNNER_FILES: the page module that runs the addon's bundled pure Lua in wasmoon (slice 2). It runs only those
-//     bundled files: never the save file, nor any text read from it.
+//   LUA_RUNNER_FILES: the page module that runs the addon's bundled pure Lua in wasmoon (slice 2, added). It runs only
+//     those bundled files: never the save file, nor any text read from it.
+//   BUNDLED_LUA: the one page module that imports the addon's six pure Lua files, as text, from the build copy in
+//     companion/lua/ (slice 2, added). esbuild's text loader puts them inside the bundle, so the page reads no file.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -29,10 +32,15 @@ const destructured = (names) =>
   new RegExp(`\\{[^{}]*\\b(?:${names})\\b[^{}]*\\}(?:\\s*\\})*\\s*(?:=|\\)|,|\\bof\\b|\\bin\\b)`);
 
 const ALLOWED_BUILTINS = new Set(['fs', 'path']);
-const ALLOWED_PACKAGES = new Set([]);
+// wasmoon-lua5.1: PUC Lua 5.1 in WASM. Only the page's entry imports it, and gives it to the sim with the bundled WASM.
+const ALLOWED_PACKAGES = new Map([['wasmoon-lua5.1', new Set(['renderer/tank.js'])]]);
 const CHILD_PROCESS_FILES = new Set([]);
 const WRITER_FILES = new Set([]);
-const LUA_RUNNER_FILES = new Set([]);
+// renderer/sim.js runs its own driver text and the six files its caller hands it (renderer/tank.js: the bundled copies).
+const LUA_RUNNER_FILES = new Set(['renderer/sim.js']);
+// The six files of renderer/lua-files.js, each by its one exact specifier, and only from renderer/tank.js.
+const BUNDLED_LUA = new Map([['renderer/tank.js', new Set(['Core/Init.lua', 'Core/Util.lua', 'Sim/Motion.lua',
+  'Data/ModelCandidates.lua', 'Data/Catalog.lua', 'Data/Visuals.lua'].map((f) => `../../lua/${f}`))]]);
 
 // Code from text: eval and the Function constructor (by name, so an alias is caught too); `constructor` (the route to
 // Function from any function value): every mention that is not a call, every property access (also across lines),
@@ -124,14 +132,16 @@ function violations(rel, text) {
   if (!CHILD_PROCESS_FILES.has(rel)) scan('child_process', CHILD_PROCESS_NAME);
   let usesChildProcess = false;
   for (const { spec, index } of found) {
-    if (spec.startsWith('./') || spec.startsWith('../')) {
+    if (BUNDLED_LUA.has(rel) && BUNDLED_LUA.get(rel).has(spec)) {
+      // One of the six copied Lua files, imported as text into the bundle.
+    } else if (spec.startsWith('./') || spec.startsWith('../')) {
       const target = path.resolve(SRC, path.dirname(rel), spec);
       const inside = target.startsWith(SRC + path.sep);
       if (!inside || !/\.c?js$/.test(spec)) add('require', index, `not a .js file inside src/: ${spec}`);
     } else if (builtinName(spec) === 'child_process') {
       usesChildProcess = true;
       if (!CHILD_PROCESS_FILES.has(rel)) add('child_process', index, `child_process outside the allowlist: ${spec}`);
-    } else if (!ALLOWED_BUILTINS.has(builtinName(spec)) && !ALLOWED_PACKAGES.has(spec)) {
+    } else if (!ALLOWED_BUILTINS.has(builtinName(spec)) && !(ALLOWED_PACKAGES.get(spec)?.has(rel))) {
       add('require', index, `a module outside the allowlist: ${spec}`);
     }
   }
@@ -160,7 +170,9 @@ const FILES = sourceFiles(SRC).map((full) => ({
 
 test('the scan reads every source file this slice adds', () => {
   const rels = FILES.map((f) => f.rel);
-  for (const rel of ['shared/aaq1.js', 'shared/snapshot.js', 'main/mode.js', 'main/paths.js', 'main/wow.js', 'cli/read-export.js']) {
+  for (const rel of ['shared/aaq1.js', 'shared/snapshot.js', 'main/mode.js', 'main/paths.js', 'main/wow.js', 'cli/read-export.js',
+    'renderer/lua-files.js', 'renderer/sim.js', 'renderer/palette.js', 'renderer/draw.js', 'renderer/loop.js',
+    'renderer/banner.js', 'renderer/tank.js', 'renderer/lodash-shim.js']) {
     assert.ok(rels.includes(rel), `the scan missed ${rel}`);
   }
 });
@@ -260,5 +272,37 @@ test('an allowlisted child_process file still may not use a shell, fork, or read
     }
   } finally {
     CHILD_PROCESS_FILES.delete('main/planted.js');
+  }
+});
+
+// Slice 2's three allowances stay as narrow as their reasons.
+test('only renderer/tank.js may import the six copied Lua files, and only by their exact specifiers', () => {
+  for (const f of ['Core/Init.lua', 'Data/Catalog.lua', 'Data/Visuals.lua']) {
+    assert.deepEqual(rulesOf(`import text from '../../lua/${f}';`, 'renderer/tank.js'), [], f);
+  }
+  for (const spec of ['../../lua/Core/Codec.lua', '../../lua/Core/../Core/Init.lua', '../../lua/core/init.lua',
+    '../../lua/../AzerothAquarium/Core/Init.lua', '../../../AzerothAquarium/Core/Init.lua', '../../lua/Data/Catalog.json']) {
+    assert.ok(rulesOf(`import text from '${spec}';`, 'renderer/tank.js').includes('require'), `missed: ${spec}`);
+  }
+  for (const rel of ['renderer/draw.js', 'renderer/sim.js', 'main/planted.js']) {
+    assert.ok(rulesOf("import text from '../../lua/Core/Init.lua';", rel).includes('require'), `missed in ${rel}`);
+  }
+});
+
+test('only the page\'s entry may import wasmoon-lua5.1, and nothing else from node_modules', () => {
+  assert.deepEqual(rulesOf("import { Lua } from 'wasmoon-lua5.1';", 'renderer/tank.js'), []);
+  for (const spec of ['lodash', 'wasmoon-lua5.1/dist/index.mjs', 'wasmoon', 'esbuild', 'electron']) {
+    assert.ok(rulesOf(`import x from '${spec}';`, 'renderer/tank.js').includes('require'), `missed: ${spec}`);
+  }
+  // Elsewhere it could start a VM without the bundled WASM, which makes wasmoon load its own (Codex review pass 1).
+  for (const rel of ['renderer/banner.js', 'renderer/sim.js', 'renderer/draw.js', 'shared/aaq1.js', 'main/planted.js']) {
+    assert.ok(rulesOf("import { Lua } from 'wasmoon-lua5.1';", rel).includes('require'), `missed in ${rel}`);
+  }
+});
+
+test('only renderer/sim.js may run Lua', () => {
+  assert.deepEqual(rulesOf('await lua.doString(DRIVER_LUA);', 'renderer/sim.js'), []);
+  for (const rel of ['renderer/tank.js', 'renderer/draw.js', 'shared/aaq1.js']) {
+    assert.ok(rulesOf('await lua.doString(text);', rel).includes('eval'), `missed in ${rel}`);
   }
 });

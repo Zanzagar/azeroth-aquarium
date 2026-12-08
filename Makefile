@@ -5,7 +5,7 @@ WOW      ?= /mnt/c/Program Files (x86)/World of Warcraft/_forever_
 ADDONS   := $(WOW)/Interface/AddOns
 SV_DIR   := $(WOW)/WTF/Account
 
-.PHONY: all setup test lint check gen deploy captures replay package companion-test clean
+.PHONY: all setup test lint check gen deploy captures replay package companion-test companion-page clean
 
 all: check
 
@@ -62,6 +62,12 @@ package: check
 # default Lua when that is missing: once the addon's codec exists, the cross-codec test fails without one.
 companion-test: $(LUA)
 	cd companion && npm ci --ignore-scripts --no-audit --no-fund && LUA51=$(abspath $(LUA)) npm test
+
+# The companion's tank page (asap-plan.md section 3.4): copies the addon's six pure Lua files into companion/lua/, then
+# bundles the page into companion/out/page/ (index.html, tank.css, tank.js and wasmoon-lua5.1's liblua5.1.wasm). Both
+# folders are gitignored. Kept out of `check`, as companion-test is.
+companion-page:
+	cd companion && npm ci --ignore-scripts --no-audit --no-fund && node scripts/bundle.mjs
 
 clean:
 	rm -rf dist .release

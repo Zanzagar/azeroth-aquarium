@@ -1,0 +1,111 @@
+'use strict';
+// The tank page and its build (src/renderer/index.html, tank.js, lodash-shim.js; scripts/bundle.mjs; asap-plan.md
+// sections 3.4 and 3.5, Appendix A S9). Evidence: WSL-verified build output; the page runs for real only in slice 3's
+// headless Electron smoke test.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const COMPANION = path.resolve(__dirname, '..', '..');
+const RENDERER = path.join(COMPANION, 'src', 'renderer');
+const ADDON = path.resolve(COMPANION, '..', 'AzerothAquarium');
+const WASM = require.resolve('wasmoon-lua5.1/dist/liblua5.1.wasm', { paths: [COMPANION] });
+const WASMOON_ESM = require.resolve('wasmoon-lua5.1', { paths: [COMPANION] }).replace(/index\.js$/, 'index.mjs');
+
+const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self' data:";
+
+test('index.html carries the page\'s CSP and loads only its own script and stylesheet', () => {
+  const html = fs.readFileSync(path.join(RENDERER, 'index.html'), 'utf8');
+  const csp = [...html.matchAll(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"\s*\/?>/gi)].map((m) => m[1]);
+  assert.deepEqual(csp, [CSP]);
+  assert.deepEqual([...html.matchAll(/<script\b[^>]*>/gi)].map((m) => m[0]), ['<script type="module" src="tank.js">']);
+  assert.match(html, /<script type="module" src="tank\.js"><\/script>/);
+  assert.deepEqual([...html.matchAll(/<link\b[^>]*>/gi)].map((m) => m[0]), ['<link rel="stylesheet" href="tank.css">']);
+  assert.doesNotMatch(html, /<style\b|\sstyle=|\son[a-z]+=|javascript:/i);
+  assert.doesNotMatch(html, /(?:https?:|wss?:|ftp:)?\/\/|\bsrc="(?!tank\.js")|\bhref="(?!tank\.css")/i);
+  assert.match(html, /<canvas id="tank"/);
+});
+
+test('tank.css loads nothing either: no url() or @import', () => {
+  const css = fs.readFileSync(path.join(RENDERER, 'tank.css'), 'utf8');
+  assert.doesNotMatch(css, /url\(|@import|@font-face/i);
+});
+
+test('wasmoon-lua5.1 takes only isArray and isPlainObject from lodash, and the shim answers both as lodash does', async () => {
+  const dist = fs.readFileSync(WASMOON_ESM, 'utf8');
+  assert.match(dist, /^import lodash from "lodash";$/m);
+  assert.deepEqual([...new Set([...dist.matchAll(/\blodash\.(\w+)/g)].map((m) => m[1]))].sort(), ['isArray', 'isPlainObject']);
+  const shim = (await import(path.join(RENDERER, 'lodash-shim.js'))).default;
+  const lodash = require(require.resolve('lodash', { paths: [path.dirname(WASMOON_ESM)] }));
+  class Box { constructor() { this.v = 1; } }
+  const values = [{}, { a: 1 }, Object.create(null), [], [1, 2], null, undefined, 0, 'x', true, new Date(0), new Box(),
+    new Map(), () => 1, Object.create({}), new Proxy({}, {}), new Proxy([], {}), Float64Array.of(1), /x/, Math, JSON,
+    Reflect];
+  for (const v of values) {
+    assert.equal(shim.isArray(v), lodash.isArray(v), `isArray(${Object.prototype.toString.call(v)})`);
+    assert.equal(shim.isPlainObject(v), lodash.isPlainObject(v), `isPlainObject(${Object.prototype.toString.call(v)})`);
+  }
+});
+
+async function buildPage(t) {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-page-'));
+  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+  const { bundlePage } = await import(path.join(COMPANION, 'scripts', 'bundle.mjs'));
+  return { out, result: await bundlePage({ outDir: out }) };
+}
+
+test('bundle.mjs builds the page: index.html, tank.css, tank.js and the bundled liblua5.1.wasm, and nothing else', async (t) => {
+  const { out } = await buildPage(t);
+  assert.deepEqual(fs.readdirSync(out).sort(), ['index.html', 'liblua5.1.wasm', 'tank.css', 'tank.js']);
+  for (const [built, source] of [['index.html', path.join(RENDERER, 'index.html')], ['tank.css', path.join(RENDERER, 'tank.css')],
+    ['liblua5.1.wasm', WASM]]) {
+    assert.equal(Buffer.compare(fs.readFileSync(path.join(out, built)), fs.readFileSync(source)), 0, built);
+  }
+});
+
+test('bundle.mjs rebuilds over its own four files, but refuses a folder holding anything else, and leaves it alone', async (t) => {
+  // An old file kept in the output would ship beside the page (Codex review pass 1). Deleting what it did not write
+  // could delete the wrong folder's files, so the build stops instead.
+  const { out } = await buildPage(t);
+  const { bundlePage } = await import(path.join(COMPANION, 'scripts', 'bundle.mjs'));
+  await bundlePage({ outDir: out });
+  assert.deepEqual(fs.readdirSync(out).sort(), ['index.html', 'liblua5.1.wasm', 'tank.css', 'tank.js']);
+  fs.writeFileSync(path.join(out, 'stale.png'), 'old');
+  fs.mkdirSync(path.join(out, 'old'));
+  await assert.rejects(bundlePage({ outDir: out }), /stale\.png/);
+  assert.equal(fs.readFileSync(path.join(out, 'stale.png'), 'utf8'), 'old');
+  assert.ok(fs.statSync(path.join(out, 'old')).isDirectory());
+});
+
+test('the bundle carries the six copied Lua files and the lodash shim, keeps node: imports out, and has no lodash', async (t) => {
+  const { result } = await buildPage(t);
+  const inputs = Object.entries(result.metafile.inputs);
+  const lua = inputs.filter(([p]) => p.startsWith('lua/'));
+  assert.deepEqual(lua.map(([p]) => p).sort(), ['lua/Core/Init.lua', 'lua/Core/Util.lua', 'lua/Data/Catalog.lua',
+    'lua/Data/ModelCandidates.lua', 'lua/Data/Visuals.lua', 'lua/Sim/Motion.lua']);
+  for (const [p, info] of lua) assert.equal(info.bytes, fs.statSync(path.join(ADDON, p.slice(4))).size, p);
+  assert.ok(inputs.some(([p]) => p === 'src/renderer/lodash-shim.js'), 'the shim is bundled');
+  assert.ok(!inputs.some(([p]) => p.includes('node_modules/lodash/')), 'lodash itself is bundled');
+  assert.ok(inputs.some(([p]) => p.endsWith('node_modules/wasmoon-lua5.1/dist/index.mjs')), 'wasmoon\'s ES module build is bundled');
+  const [output] = Object.values(result.metafile.outputs).filter((o) => o.entryPoint);
+  const external = output.imports.filter((i) => i.external).map((i) => i.path);
+  assert.ok(external.length > 0 && external.every((p) => p.startsWith('node:')), `external imports: ${external}`);
+});
+
+// URLs, as this test finds them in text.
+const urlsIn = (text) => new Set([...text.matchAll(/(?:https?|wss?|ftp):\/\/[^\s"'`)\\]+/gi)].map((m) => m[0]));
+
+test('the bundle names no remote address but wasmoon\'s own two and those quoted in the addon\'s Lua comments', async (t) => {
+  const { out } = await buildPage(t);
+  const { LUA_FILES } = await import(path.join(RENDERER, 'lua-files.js'));
+  // Text only, never requested: the Lua travels as strings, and Data/Catalog.lua's header cites its wago.tools sources.
+  const quoted = new Set(LUA_FILES.flatMap((f) => [...urlsIn(fs.readFileSync(path.join(ADDON, f), 'utf8'))]));
+  // wasmoon's unpkg default, which createSim never lets it use (test/renderer/sim.test.js), and an error message's link.
+  const wasmoon = ['https://emscripten.org/docs/getting_started/FAQ.html#how-do-i-run-a-local-webserver-for-testing-why-does-my-program-stall-in-downloading-or-preparing',
+    'https://unpkg.com/wasmoon-lua5.1@${version}/dist/liblua5.1.wasm'];
+  const found = [...urlsIn(fs.readFileSync(path.join(out, 'tank.js'), 'utf8'))].filter((u) => !quoted.has(u)).sort();
+  assert.deepEqual(found, wasmoon);
+  assert.ok(quoted.size > 0, 'the Lua comments quote their sources');
+});
