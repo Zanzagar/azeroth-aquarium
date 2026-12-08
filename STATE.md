@@ -2,6 +2,7 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
+- **PAUSED 2026-12-08 at the owner's request (he is working on other projects). Nothing is running.** Resume per the last section of `docs/handoffs/2026-12-01-recovery.md`.
 - **Phase (2026-12-07):** `main` 8b905a8 (755 tests) is DEPLOYED: the hardened probe, verdicts filed by the read that
   listed each unit, account schema 3, the replay (`make replay FILE=...`), the capture-report fixes and the K1-K70
   constants synced to the decided GDD. Catch is unchanged since 08a1a0c. The owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
