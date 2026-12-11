@@ -2,18 +2,20 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
-- **PAUSED 2026-12-08 at the owner's request (he is working on other projects). Nothing is running.** Resume per the last section of `docs/handoffs/2026-12-01-recovery.md`.
+- **Building (resumed 2026-12-10 after the owner's pause):** W1 Keep watch and DC1, the Windows companion, as two runs
+  side by side. Run ids, merge gates and next steps: `docs/handoffs/2026-12-10-resume.md`.
 - **Phase (2026-12-07):** `main` 8b905a8 (755 tests) is DEPLOYED: the hardened probe, verdicts filed by the read that
   listed each unit, account schema 3, the replay (`make replay FILE=...`), the capture-report fixes and the K1-K70
   constants synced to the decided GDD. Catch is unchanged since 08a1a0c. The owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
-  - First capture with today's build (`fixtures/captures/capture-20261207-161832-1.lua`): 15 mob-loot sessions, no
-    fishing. See Evidence. Its facts are pinned in `tests/test_client_fixtures.lua`.
+  - Two mob-loot captures so far, and no fishing yet. See Evidence. Their facts are pinned in
+    `tests/test_client_fixtures.lua`.
   - Open evidence work, all stub-verified:
     - Catch fix-a waits on branch `evidence/closeout` (replay worktree), not merged. The client names money-slot
       sources, so fix-a's path is live, but with the Codex step's a5c5f0f it misses a fish that base confirms (an open
       money-only mob window, then the bobber's empty first READY). The closeout verifier's fix (f) and Codex's F1 are
       in `~/.cache/azeroth-aquarium-scratch/night-20261201e/`. Build it as its own reviewed slice after a fishing
-      capture.
+      capture. Its tests must also cover what the 2026-12-10 capture shows: an empty first read, LOOT_OPENED with no
+      LOOT_READY, and a chest (a GameObject) as a money slot's source.
     - Probe filing has two limits: a verdict whose record has left the 400-record buffer, and z1 (two reads at one
       GetTime go to the ring, where base filed them right).
     - Replay's INCONCLUSIVE windows: read every one by hand on the first fishing capture.
@@ -24,7 +26,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
       answers and 4 approvals await their design rework, behind W1.
     - The Curator standalone-client study is in `docs/research/curator-standalone-client.md` (8b905a8).
   - Open before R3: Comm message ids reuse after 46 h 39 m uptime.
-  - Next: W1 Lantern (implement-slices run A), then DC1 Spyglass (run B, from main with W1 merged), per asap-plan.md §5;
+  - Next: merge and deploy W1 Lantern, then DC1 Spyglass rebased onto it, each through its merge gate (the handoff);
     R1 after the fishing capture, at account schema 5
 - **Repository:** PUBLIC at github.com/Zanzagar/azeroth-aquarium (MIT), fresh history since 2026-12-01. The
   private `azeroth-aquarium-archive` holds the earlier history. Commit as the GitHub no-reply address.
@@ -41,7 +43,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
   readiness gates are in `docs/release.md`. A real GitHub run has not happened yet; make the first tag a beta.
 - **README Progress section:** for the owner's guildmates (`brief.md#decided-readme-status-2026-12-01`). Update it with
   every milestone, client-verified item or release. It says "not ready to download" until the owner gives the word.
-- **Target client:** WoW Forever 1.60.1, build 71309 since 2026-12-06 (the research read 71139; the API dump is 70862),
+- **Target client:** WoW Forever 1.60.1, build 71346 in the 2026-12-10 capture (the research read 71139; the API dump is 70862),
   `## Interface: 16001`, one unsuffixed TOC.
 - **Research:** `docs/research/`: 8 studies (plus Curator and The Fishing Log) and the critic's README index.
 - **Tooling:**
@@ -57,6 +59,9 @@ One page, current truth. Correct a line where it stands; history lives in git.
     15 sessions with no addon Lua error; every module boots; the login self-test passes; 343 mob loot windows and
     not one counted as a catch; money slots name their loot source (564/564), which settles fix-a's client
     question; LOOT_READY usually fires twice, and one window in 343 never saw LOOT_CLOSED.
+  - Client-verified (mob-loot capture `fixtures/captures/capture-20261210-190730-1.lua`, the deployed 8b905a8, client
+    71346): no addon Lua error logged by session 39; the login self-test passes; none of the last 400 loot windows
+    counted as a catch. LOOT_OPENED came with no LOOT_READY in 5, and the first read listed zero slots in 15.
   - NOT client-verified: any fishing window, the bench, the comm test, ReloadUI, the 3D models, and anything social.
 - **Deploys:** every build merged to `main` that passes `make check` is deployed at once, even mid-session; the owner
   always tests the newest (`brief.md#decided-test-latest-build-2026-12-01`).

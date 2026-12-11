@@ -21,7 +21,7 @@ of the game.
 
 ## Progress
 
-Updated 2026-12-07. There is no release date yet. The game arrives in milestones, and v1.0 is
+Updated 2026-12-10. There is no release date yet. The game arrives in milestones, and v1.0 is
 milestones 1 to 7. The design is still being tightened, so what lands in each milestone may shift.
 
 | # | Milestone | What it adds | Status |
@@ -38,11 +38,11 @@ milestones 1 to 7. The design is still being tightened, so what lands in each mi
 
 ### What's built so far
 
-**Confirmed in the game** (logs from real Forever 1.60.1 play: a crafting session with an earlier
-test build, then 15 sessions of fighting mobs with today's build; no fishing yet):
-- Today's build loads and runs: 15 play sessions with no addon errors, and its built-in self-check
-  passes in the game.
-- It never mistook mob loot for a catch: 343 loot windows from mobs and objects, none counted as a fish.
+**Confirmed in the game** (logs from 39 sessions of real Forever 1.60.1 play since the first test
+build: crafting, fighting mobs and opening chests; no fishing yet):
+- Today's build loads and runs: no addon errors in the log, and its built-in self-check passes in
+  the game.
+- It never mistook mob loot for a catch: 743 loot windows from mobs and objects, none counted as a fish.
 - The 85 game functions, 22 events and 3D model widgets the earlier build checked for all exist.
 - It recognises your own loot messages and reads your Fishing skill.
 
