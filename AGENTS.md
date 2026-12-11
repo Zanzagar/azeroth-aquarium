@@ -47,7 +47,9 @@ WoW-style RPG progression and a rarity system. Harness:
   to `/mnt/c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/`. Read captures
   from `.../_forever_/WTF/Account/*/SavedVariables/AzerothAquarium.lua`.
 - Scratch: `~/.cache/azeroth-aquarium-scratch/`. `/tmp` is wiped when WSL restarts.
-- This box (Atman, 7.5 GB) has rebooted under multi-agent load. At most 2 heavy agents run at once.
+- This box (Atman, 7.5 GB) has rebooted under multi-agent load. On 2026-12-10 Windows itself ran out of memory: WoW
+  grew to 11.5 GB of the PC's 15.3 GB. Run every suite, node, Electron, packaging or mutation command through
+  `tools/capped.sh` (one memory cap, shared by all agents). At most 2 heavy agents run at once.
   "Heavy" means a process that can use about 1 GB or more (game client, browser, big build), or a
   pinned Codex review. This project's Lua suite (under 1 s, a few MB) is light. `implement-slices`
   runs at most `maxTracks` tracks at once (default 2). Use 3 only when the owner says his WoW client is

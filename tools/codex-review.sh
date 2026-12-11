@@ -11,6 +11,7 @@ set -eu
 # 7a8ab64). Before moving or renaming them, tell that session (ListAgents: "Peg'gul Forever addon fork").
 HEAVY_LOCK=${HEAVY_LOCK:-$HOME/.cache/azeroth-aquarium-scratch/heavy.lock}
 mkdir -p "$(dirname "$HEAVY_LOCK")"
+HERE=$(cd "$(dirname "$0")" && pwd -P)
 WT=${1:?worktree}; OUT=${2:?outfile}; FOCUS=${3:-"the uncommitted changes"}
 mkdir -p "$(dirname "$OUT")"
 cd "$WT"
@@ -29,5 +30,6 @@ TL=$(tasklist.exe /FI "IMAGENAME eq Wow.exe" 2>/dev/null || true)
 case "$TL" in *[Ww]ow.exe*) SLOTS=1 ;; *"No tasks"*) SLOTS=2 ;; *) SLOTS=1 ;; esac
 exec 8>"$HEAVY_LOCK.2"
 if [ "$SLOTS" -ge 2 ] && flock -n 8; then :; else exec 8>"$HEAVY_LOCK"; flock 8; fi
-codex exec --sandbox read-only -m gpt-6-astra -c model_reasoning_effort="ultra" "$PROMPT" < /dev/null > "$OUT" 2>&1 || true
+# Under the shared memory cap (tools/capped.sh); the wait for the lock above is outside it.
+"$HERE/capped.sh" codex exec --sandbox read-only -m gpt-6-astra -c model_reasoning_effort="ultra" "$PROMPT" < /dev/null > "$OUT" 2>&1 || true
 tail -n 1 "$OUT"
