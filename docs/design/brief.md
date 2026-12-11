@@ -173,3 +173,25 @@ What this decides:
 - Agent briefs state this rule. They never say "prefer cutting and folding to adding": that was Claude's wording,
   never the owner's.
 
+
+<a id="decided-choice-cards-2026-12-11"></a>
+## Decided: design choices come with the whole picture (2026-12-11)
+
+Cards U1-U12 (the cuts that never got a card) first reached the owner as two bare options each, "keep the cut" or
+"restore it". He sent them back, verbatim: "Please update the U1-U12 page. If you need some inspriation, look into how the
+swords and sandals progression project presents choices for progression design. Honestly, we may want to step back and take
+inspiration from how that project overall looks at progression design and how it breaks down progression choices, especially
+how it provides lovely detail for each choice including recommendations and alternatives per the vision."
+
+What this decides:
+- Step back first. A choice is shown with its place in the player's journey and against the vision, not on its own.
+- A choice that reaches the owner comes with real detail, a recommendation and real alternatives.
+
+How Claude applies it (tunable):
+- Each choice names the question under it and what it leaves open; the moment in play where the player meets it; at least
+  three options that would ship different play, today's plan and the older plan among them; what each gives, costs, how it
+  goes wrong and the guard; a recommendation tied to the owner's words, with its price and what would change it; and room to
+  write his own.
+- Only real forks reach him. Facts, tuning and wording do not.
+- Detail is not volume: plain words, no private codes, no chains of sub-questions.
+- The Swords & Sandals project is private. Its method may be used here; its content may not appear in this repository.
