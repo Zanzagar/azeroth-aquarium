@@ -65,6 +65,8 @@ WoW-style RPG progression and a rarity system. Harness:
 
 ## Git
 
+- **Before every push, run `tools/private-scan.sh`** (counts only, never a name; push only on 0): the repo is public,
+  and the owner's WoW account, realm and character names must never reach it.
 - Follow claude-harness `docs/git-hygiene.md`: commit as work completes and push after every
   commit, `main` included (PUBLIC remote `Zanzagar/azeroth-aquarium`; the full pre-2026-12-01 history is in the
   private `Zanzagar/azeroth-aquarium-archive`). Commit as the GitHub no-reply address (repo-local git config). Never force-push or
