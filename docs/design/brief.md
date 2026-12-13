@@ -211,5 +211,10 @@ What this decides:
 - Before Codex starts, the framework is researched and laid: what Codex needs to do here what Claude did (skills, connectors,
   repositories, configuration), and what it needs to understand the repo, the codebase, the open tasks and their outcomes.
 
+Later the same day, verbatim: "also please update the aliases for astra 6.3 and harness so that astra 6.3 does adversarial
+codex reviews for claude". So Codex's adversarial reviews of Claude's work run on `gpt-6.3-astra`, pinned by name: in
+`tools/codex-review.sh`, in the user-level `/adversarial-review` command, in the `astra` shell launcher and in Codex's default
+model (the harness's `docs/machine-sync.md` tells the owner's other machines to do the same).
+
 How it is applied (tunable): `docs/agents/codex.md`. Everything that binds a run stays in the repo and agent-neutral, with
 `AGENTS.md` as the one rule file both agents load.

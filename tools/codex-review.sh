@@ -1,7 +1,7 @@
 #!/bin/sh
 # Pinned Codex review for claude-harness implement-slices: codex-review.sh <worktree> <outfile> "<focus>"
 # The model and effort are pinned on every call (never lowered), so the review cannot drift with
-# ~/.codex/config.toml: codex exec --sandbox read-only -m gpt-6-astra -c model_reasoning_effort="ultra".
+# ~/.codex/config.toml: codex exec --sandbox read-only -m gpt-6.3-astra -c model_reasoning_effort="ultra".
 set -eu
 # Heavy steps share a lock (AGENTS.md: at most 2 heavy processes, and the owner's WoW client counts as one). Electron
 # packaging takes slot 1 ($HEAVY_LOCK) only. A Codex review may also use slot 2 ($HEAVY_LOCK.2), but only when Windows
@@ -31,5 +31,5 @@ case "$TL" in *[Ww]ow.exe*) SLOTS=1 ;; *"No tasks"*) SLOTS=2 ;; *) SLOTS=1 ;; es
 exec 8>"$HEAVY_LOCK.2"
 if [ "$SLOTS" -ge 2 ] && flock -n 8; then :; else exec 8>"$HEAVY_LOCK"; flock 8; fi
 # Under the shared memory cap (tools/capped.sh); the wait for the lock above is outside it.
-"$HERE/capped.sh" codex exec --sandbox read-only -m gpt-6-astra -c model_reasoning_effort="ultra" "$PROMPT" < /dev/null > "$OUT" 2>&1 || true
+"$HERE/capped.sh" codex exec --sandbox read-only -m gpt-6.3-astra -c model_reasoning_effort="ultra" "$PROMPT" < /dev/null > "$OUT" 2>&1 || true
 tail -n 1 "$OUT"
