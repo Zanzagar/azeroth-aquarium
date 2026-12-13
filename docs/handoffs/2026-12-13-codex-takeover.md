@@ -2,14 +2,15 @@
 
 Session: local Claude Code session 4d96c5c5 (continued from eee1295e), host Atman. It verified the three runs that finished
 after the last session died at its context limit, and laid the framework for Codex
-(`docs/design/brief.md#decided-codex-takeover-2026-12-13`). `2026-12-10-resume.md` is now frozen.
+(`docs/design/brief.md#decided-codex-takeover-2026-12-13`). `2026-12-10-resume.md` is now frozen, and so is this brief: the
+session ended on 2026-12-13 with everything below committed and pushed. The next session writes its own brief.
 
 ## Start here (Codex or Claude)
 
 1. **Codex: read `docs/agents/codex.md` first.** The machine setup is done on Atman. Under Codex's plain sandbox the memory cap,
    `.git`, the worktrees, the scratch folder, the WoW folder and the network are closed; the project profile in
    `.codex/config.toml` opens what the work needs, and `tools/codex-probe.sh` shows what a session can do.
-2. Read `STATE.md`, then this brief's "Next" section. Nothing below is committed on `main` except this brief and the records.
+2. Read `STATE.md`, then this brief's "Next" section. The framework for Codex is on `main`; the build work below is not.
 3. Both build branches are **uncommitted in their worktrees** and byte-identical to what their last Codex review approved.
    Do not edit them before taking a snapshot.
 
@@ -108,7 +109,7 @@ against the original briefs, 4 skeptics against their findings, 5 checkers on th
   efforts low, medium, high, xhigh, max, ultra and persistent. CLI 0.167.0 could not see it.
 - A research run (`wf_6b5dcd82-1ea`: 7 questions, each with one verifier) measured Codex on this box; its results, with
   evidence, are in `~/.cache/azeroth-aquarium-scratch/session-1213/research/results.json`, and `docs/agents/codex.md` is
-  written from it. Commits: c22f540 through the commit that adds this section.
+  written from it. Commits on `main`: c22f540 through 7efb510, then this brief's last edit.
 - Built and checked (stub- or WSL-verified; nothing client-verified):
   - the project profile, guard rules and hook in `.codex/` (Codex's twin of `.claude/settings.json`); live, under the
     owner's full-access flags in a scratch clone, the hook blocked `git push --force`;
@@ -121,6 +122,11 @@ against the original briefs, 4 skeptics against their findings, 5 checkers on th
     given the ordered open-task list;
   - in the private harness: upstream's `agents/openai.yaml` restored, five skills widened for Codex, the skills linked into
     `~/.agents/skills` (Codex lists 12), ADR 0001's review-model amendment dated again, `docs/machine-sync.md` updated.
+- WoW tools for both agents, the owner's pick of the community options: the `wow-addon-dev` plugin (3.0.2) and the
+  `hated-wow-mcp` server (0.10.1, as `wow`), pinned (`codex.md`, WoW tools).
+- The test of all this: a fresh read-only Codex session answered seven onboarding questions correctly from the repo alone
+  (reading order, the open tasks in order, W1's defects and merge gate, reviews, the private scan, private material, the
+  memory cap): `~/.cache/azeroth-aquarium-scratch/session-1213/comprehension.txt`.
 - On this machine, outside any repo: `~/.codex/config.toml` (model, effort ultra, trust for this repo, the hook's trust
   hash; backups `config.toml.bak-20261213*`), `~/.bashrc`'s `astra` launcher (backup `.bashrc.bak-20261213`), and
   `~/.claude/commands/adversarial-review.md`.

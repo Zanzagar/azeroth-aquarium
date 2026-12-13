@@ -3,7 +3,8 @@
 One page, current truth. Correct a line where it stands; history lives in git.
 
 - **Agents (2026-12-13):** development continues in Codex (GPT-6.3 Astra) for now; Claude and Codex may both work here
-  (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first.
+  (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first. Both agents
+  have the `wow-addon-dev` plugin and the `wow` MCP server (`codex.md`, WoW tools).
 - **Built, not merged (2026-12-11):** W1 Keep watch is complete in its worktree; DC1's screensaver slice never finished its
   report. Both trees are uncommitted and verified, with five W1 defects and four DC1 defects to settle before the merge
   gates: `docs/handoffs/2026-12-13-codex-takeover.md`.
