@@ -61,6 +61,14 @@ extends = ":read-only"
 "**/*.pem" = "deny"
 "**/*.key" = "deny"
 
+# WoW addon-development tools (hated-wow-mcp, MIT), pinned; the owner chose it on 2026-12-13, for Claude and Codex alike.
+# MCP servers run outside Codex's sandbox. Its WoW data is a secondary source: stubs and IDs still trace to ForeverAPI and
+# the client dump (AGENTS.md).
+[mcp_servers.wow]
+command = "npx"
+args = ["-y", "hated-wow-mcp@0.10.1"]
+startup_timeout_sec = 60   # the first npx run downloads the package
+
 # tools/capped.sh refuses to run a command uncapped (the box has died under load; AGENTS.md).
 [shell_environment_policy.set]
 CAPPED_REQUIRE = "1"

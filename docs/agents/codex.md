@@ -167,6 +167,24 @@ Codex lists these by name with their descriptions: `tdd` (code that must stay co
 project's own procedures are scripts and make targets, not skills: `tools/codex-review.sh`, `tools/private-scan.sh`,
 `tools/capped.sh`, `make test`, `make lint`, `make replay`, `make deploy`.
 
+## WoW tools: a plugin and an MCP server (the owner's choice, 2026-12-13)
+
+Installed for both agents on Atman, pinned:
+
+- **wow-addon-dev** 3.0.2 (JBurlison/WoWAddonAPIAgents, MIT, commit 0d58e84): 21 skills and one agent for Retail, Forever
+  and Classic addons, with a version-aware API catalogue. No hooks, no MCP servers, and its agent sets no model. Claude:
+  `claude plugin install wow-addon-dev@wow-addon-api-agents -s local` (this project only; about 1,900 tokens a session).
+  Codex: `codex plugin marketplace add JBurlison/WoWAddonAPIAgents --ref 0d58e8409aadf48038880777c04cec17e40efd01`, then
+  `codex plugin add wow-addon-dev@wow-addon-api-agents` (every Codex project).
+- **hated-wow-mcp** 0.10.1 (RdyGaming, MIT), the MCP server `wow`: WoW's Lua API (Forever included), Blizzard's UI source,
+  icons, Lua linting, TOC and XML checks. Claude: `claude mcp add -s local wow -- npx -y hated-wow-mcp@0.10.1`. Codex:
+  `[mcp_servers.wow]` in `.codex/config.toml`. Live, Codex called its `wow_api_search` for `UnitIsAFK`.
+
+This repo's rules come first. The plugin's workflow, testing tools and packaging advice give way to `AGENTS.md`, the
+design docs and the project's own checks; the server's data is a secondary source, so stubs and IDs still trace to
+ForeverAPI and the client dump. MCP servers run outside Codex's sandbox. To move a pin, change the version or commit
+deliberately, as with any dependency.
+
 ## Traps (Codex 0.177.4)
 
 - An "untrusted" entry for this repo drops `AGENTS.md` entirely; no entry keeps it but ignores `.codex/`.
