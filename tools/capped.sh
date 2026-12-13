@@ -7,21 +7,33 @@
 # directly.
 set -eu
 [ $# -gt 0 ] || { echo "usage: capped.sh <command...>" >&2; exit 2; }
-SLICE=aquarium.slice
-# Already inside the slice (a session started in it, as docs/agents/codex.md starts Codex): its cap covers this command,
-# and a sandboxed session could not reach systemd to start another scope anyway.
-if grep -q "/$SLICE/" /proc/self/cgroup 2>/dev/null; then exec "$@"; fi
-if command -v systemd-run >/dev/null 2>&1 && systemctl --user set-property --runtime "$SLICE" \
-  "MemoryHigh=${CAPPED_HIGH:-2G}" "MemoryMax=${CAPPED_MAX:-2560M}" >/dev/null 2>&1; then
-  exec systemd-run --user --scope --quiet --collect --slice="$SLICE" -- "$@"
+SLICE=${CAPPED_SLICE:-aquarium.slice}
+LIMITS="MemoryHigh=${CAPPED_HIGH:-2G} MemoryMax=${CAPPED_MAX:-2560M}"
+# Already inside the slice, and the slice really has a limit (a WSL restart deletes the runtime limit): run directly.
+UID_=$(id -u)
+MAXF=/sys/fs/cgroup/user.slice/user-$UID_.slice/user@$UID_.service/$SLICE/memory.max
+if grep -q "/$SLICE/" /proc/self/cgroup 2>/dev/null && m=$(cat "$MAXF" 2>/dev/null) && [ -n "$m" ] && [ "$m" != max ]; then
+  exec "$@"
 fi
-# No cap could be applied. On a systemd box that means the user bus is out of reach (measured 2026-12-13: Codex's
-# sandbox), and the command would run uncapped without anyone knowing, so say it. CAPPED_REQUIRE=1 makes it an error.
+if command -v systemd-run >/dev/null 2>&1; then
+  # shellcheck disable=SC2086
+  if systemctl --user set-property --runtime "$SLICE" $LIMITS >/dev/null 2>&1; then
+    exec systemd-run --user --scope --quiet --collect --slice="$SLICE" -- "$@"
+  fi
+  # Inside Codex's sandbox the private systemd socket drops the connection, but the D-Bus session bus answers while the
+  # sandbox allows network (measured 2026-12-13): reach it without XDG_RUNTIME_DIR, and give the command its value back.
+  # shellcheck disable=SC2086
+  if [ -n "${XDG_RUNTIME_DIR:-}" ] && env -u XDG_RUNTIME_DIR systemctl --user set-property --runtime "$SLICE" $LIMITS >/dev/null 2>&1; then
+    exec env -u XDG_RUNTIME_DIR systemd-run --user --scope --quiet --collect --slice="$SLICE" -- env XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" "$@"
+  fi
+fi
+# No cap could be applied. On a systemd box that means the user bus is out of reach (a Codex sandbox with network off),
+# and the command would run uncapped without anyone knowing, so say it. CAPPED_REQUIRE=1 makes it an error.
 if [ -d /run/systemd/system ]; then
   if [ "${CAPPED_REQUIRE:-0}" = 1 ]; then
-    echo "capped.sh: no memory cap here (no systemd user bus); start the session inside $SLICE (docs/agents/codex.md)" >&2
+    echo "capped.sh: no memory cap here (systemd unreachable); run this with network allowed or escalated (docs/agents/codex.md)" >&2
     exit 3
   fi
-  echo "capped.sh: WARNING: running WITHOUT the memory cap (no systemd user bus); see docs/agents/codex.md" >&2
+  echo "capped.sh: WARNING: running WITHOUT the memory cap (systemd unreachable); see docs/agents/codex.md" >&2
 fi
 exec "$@"

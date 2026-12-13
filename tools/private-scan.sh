@@ -3,7 +3,8 @@
 # names from the client's WTF folder, then count how often any of them appears in what would leave this machine: unpushed
 # commits, staged and unstaged changes, and untracked files. Prints counts only, never a name or a matching line.
 # Exit 0 = no match; 1 = a match (find it by length and type before calling it a false positive); 2 = nothing to check
-# against. Agent-neutral (Claude, Codex, a human). The list stays outside the repo, mode 600.
+# against; 4 = the list could not be refreshed (read-only here, e.g. a sandbox without scratch): nothing was counted.
+# Agent-neutral (Claude, Codex, a human). The list stays outside the repo, mode 600.
 set -eu
 LIST=${WTFNAMES:-$HOME/.cache/azeroth-aquarium-scratch/session-0c2/.wtfnames}
 WTF=${WTF_ACCOUNTS:-"/mnt/c/Program Files (x86)/World of Warcraft/_forever_/WTF/Account"}
@@ -12,7 +13,7 @@ cd "$(git rev-parse --show-toplevel)"
 # Refresh: every folder name under WTF/Account (accounts, realms, characters), except SavedVariables and all-digit realm
 # folders shorter than 4 digits, which would match any number. The list only grows; the owner makes new characters.
 if [ -d "$WTF" ]; then
-  python3 -I - "$WTF" "$LIST" <<'EOF'
+  python3 -I - "$WTF" "$LIST" <<'EOF' || { echo "private-scan: could not refresh $LIST (read-only here?); nothing was counted" >&2; exit 4; }
 import os, stat, sys
 root, path = sys.argv[1], sys.argv[2]
 def folders(p):

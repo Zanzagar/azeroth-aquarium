@@ -1,0 +1,74 @@
+# Azeroth Aquarium: the project's Codex config (Codex CLI 0.177.4; docs/agents/codex.md). Codex reads this file, and
+# .codex/rules/ and .codex/hooks.json, only when ~/.codex/config.toml trusts THIS EXACT PATH:
+#   [projects."/home/corey/projects/azeroth-aquarium"]
+#   trust_level = "trusted"
+# A trusted parent folder does not count. Never mark this repo "untrusted": Codex then drops AGENTS.md entirely.
+# Start sessions in the main checkout and work on the worktrees by path: a worktree reads its own branch's copy of
+# this file, and the build branches made before 2026-12-13 have none.
+# Passing -s/--sandbox, --approve-for-me or --yolo REPLACES the profile below with the legacy sandbox modes.
+
+model = "gpt-6.3-astra"                 # the owner's choice: docs/design/brief.md#decided-codex-takeover-2026-12-13
+approval_policy = "on-request"          # the owner approves escalations in the TUI; codex exec runs pass "never"
+default_permissions = "aquarium"
+
+[permissions.aquarium]
+description = "Azeroth Aquarium: repo (commits allowed), build worktrees, scratch, the WoW AddOns folder; network on"
+extends = ":workspace"                  # read everything; write the workspace root and /tmp; .codex and .agents read-only
+
+[permissions.aquarium.filesystem]
+# Commits and pushes run inside the sandbox; git's config and hooks (which run outside it later) stay read-only.
+"~/projects/azeroth-aquarium/.git" = "write"
+"~/projects/azeroth-aquarium/.git/config" = "read"
+"~/projects/azeroth-aquarium/.git/hooks" = "read"
+"~/projects/azeroth-aquarium-wt" = "write"                 # the build worktrees
+"~/.cache/azeroth-aquarium-scratch" = "write"              # scratch, evidence, the shared heavy.lock
+"/mnt/c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns" = "write"   # make deploy
+# The credentials .claude/settings.json denies, and the agents' own logins (network is on).
+"~/.ssh" = "deny"
+"~/.aws" = "deny"
+"~/.env" = "deny"
+"~/.codex/auth.json" = "deny"
+"~/.claude/.credentials.json" = "deny"
+
+[permissions.aquarium.filesystem.":workspace_roots"]
+"**/.env*" = "deny"
+"**/credentials*" = "deny"
+"**/*.pem" = "deny"
+"**/*.key" = "deny"
+# The commit gate's own files change only through an approved escalation (a change to the gate is the owner's call).
+".githooks" = "read"
+".github/workflows/grill-gate.yml" = "read"
+".claude" = "read"
+
+[permissions.aquarium.network]
+enabled = true                          # git push, gh, npm ci; and tools/capped.sh reaches systemd only with it
+
+# Read-only twin for review and verifier runs that must not write: select it with
+#   codex exec -c 'default_permissions="aquarium-review"' ...   (never with --sandbox, which drops the denies)
+[permissions.aquarium-review]
+extends = ":read-only"
+
+[permissions.aquarium-review.filesystem]
+"~/.ssh" = "deny"
+"~/.aws" = "deny"
+"~/.env" = "deny"
+"~/.codex/auth.json" = "deny"
+"~/.claude/.credentials.json" = "deny"
+
+[permissions.aquarium-review.filesystem.":workspace_roots"]
+"**/.env*" = "deny"
+"**/credentials*" = "deny"
+"**/*.pem" = "deny"
+"**/*.key" = "deny"
+
+# tools/capped.sh refuses to run a command uncapped (the box has died under load; AGENTS.md).
+[shell_environment_policy.set]
+CAPPED_REQUIRE = "1"
+
+[features]
+omit_skill_descriptions = false         # show skill descriptions: the harness skills trigger on them
+
+# The session-model floor, by removing the knob: spawn_agent offers no model or effort override, so every subagent
+# inherits the session's (AGENTS.md, Multi-agent runs). .codex/hooks/guard.py also denies an override.
+[features.multi_agent_v2]
+expose_spawn_agent_model_overrides = false

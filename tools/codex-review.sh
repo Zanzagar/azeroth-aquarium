@@ -1,5 +1,7 @@
 #!/bin/sh
-# Pinned Codex review for claude-harness implement-slices: codex-review.sh <worktree> <outfile> "<focus>"
+# Pinned Codex review: codex-review.sh <worktree> <outfile> "<focus>". Any agent may run it (Claude's implement-slices passes it
+# as args.codex; for Codex it is the default review of every slice, docs/agents/codex.md). It runs a nested `codex exec`, which
+# must write ~/.codex: inside a Codex sandbox that fails, so a sandboxed session runs this with an approved escalation.
 # The model and effort are pinned on every call (never lowered), so the review cannot drift with
 # ~/.codex/config.toml: codex exec --sandbox read-only -m gpt-6.3-astra -c model_reasoning_effort="ultra".
 set -eu
@@ -8,9 +10,10 @@ set -eu
 # reports no Wow.exe running; if that check fails for any reason, it waits for slot 1. So: WoW running, one heavy step
 # at a time; WoW closed, two.
 # These lock files are box-wide: the peggul-reloaded project's Codex reviews take the same two slots (its commit
-# 7a8ab64). Before moving or renaming them, tell that session (ListAgents: "Peg'gul Forever addon fork").
+# 7a8ab64). Ask the owner before moving or renaming them.
 HEAVY_LOCK=${HEAVY_LOCK:-$HOME/.cache/azeroth-aquarium-scratch/heavy.lock}
-mkdir -p "$(dirname "$HEAVY_LOCK")"
+mkdir -p "$(dirname "$HEAVY_LOCK")" 2>/dev/null || true
+[ -w "$(dirname "$HEAVY_LOCK")" ] || { echo "codex-review.sh: $(dirname "$HEAVY_LOCK") is read-only here (a sandbox?): run this with escalated permissions (docs/agents/codex.md)" >&2; exit 5; }
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 WT=${1:?worktree}; OUT=${2:?outfile}; FOCUS=${3:-"the uncommitted changes"}
 mkdir -p "$(dirname "$OUT")"
