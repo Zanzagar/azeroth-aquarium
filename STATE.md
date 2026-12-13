@@ -2,8 +2,11 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
-- **Building (since 2026-12-10):** W1 Keep watch and DC1, the Windows companion, as two runs side by side. Run ids, merge
-  gates and how to resume: `docs/handoffs/2026-12-10-resume.md`.
+- **Agents (2026-12-13):** development continues in Codex (GPT-6.3 Astra) for now; Claude and Codex may both work here
+  (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first.
+- **Built, not merged (2026-12-11):** W1 Keep watch is complete in its worktree; DC1's screensaver slice never finished its
+  report. Both trees are uncommitted and verified, with five W1 defects and four DC1 defects to settle before the merge
+  gates: `docs/handoffs/2026-12-13-codex-takeover.md`.
 - **Phase (2026-12-07):** `main` 8b905a8 (755 tests) is DEPLOYED: the hardened probe, verdicts filed by the read that
   listed each unit, account schema 3, the replay (`make replay FILE=...`), the capture-report fixes and the K1-K70
   constants synced to the decided GDD. Catch is unchanged since 08a1a0c. The owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
@@ -26,7 +29,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
       answers and 4 approvals await their design rework, behind W1.
     - The Curator standalone-client study is in `docs/research/curator-standalone-client.md` (8b905a8).
   - Open before R3: Comm message ids reuse after 46 h 39 m uptime.
-  - Next: merge and deploy W1 Lantern, then DC1 Spyglass rebased onto it, each through its merge gate (the handoff);
+  - Next: fix and merge W1, deploy it, then DC1 rebased onto it, each through its merge gate (the 2026-12-13 handoff);
     R1 after the fishing capture, at account schema 5
 - **Repository:** PUBLIC at github.com/Zanzagar/azeroth-aquarium (MIT), fresh history since 2026-12-01. The
   private `azeroth-aquarium-archive` holds the earlier history. Commit as the GitHub no-reply address.

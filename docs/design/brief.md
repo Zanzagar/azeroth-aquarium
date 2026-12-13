@@ -195,3 +195,21 @@ How Claude applies it (tunable):
 - Only real forks reach him. Facts, tuning and wording do not.
 - Detail is not volume: plain words, no private codes, no chains of sub-questions.
 - The Swords & Sandals project is private. Its method may be used here; its content may not appear in this repository.
+
+<a id="decided-codex-takeover-2026-12-13"></a>
+## Decided: development continues in Codex for now; Claude and Codex may both work here (2026-12-13)
+
+The owner, verbatim: "Handoff to next agent. There, I want you to research and lay the rigorous framework to allow ChatGPT's
+Codex 6.3 Astra to take over this project. We will nominally allow both Claude and Codex to each work on this project, but due
+to usage concerns right now, we will continue development next over in Codex. Research any skills, connectors, github repos,
+etc that we will need to mimic functionality in Codex, as well as anything else that is necessary to ensure full efficacy of
+its understanding of this project's repo, codebase, tasks, and outcomes"
+
+What this decides:
+- The next development runs in Codex, on GPT-6.3 Astra (`gpt-6.3-astra`, listed by Codex CLI 0.177.4 on 2026-12-13), because
+  of Claude usage limits. It decides where the work runs now; it retires nothing. Either agent may pick the project up.
+- Before Codex starts, the framework is researched and laid: what Codex needs to do here what Claude did (skills, connectors,
+  repositories, configuration), and what it needs to understand the repo, the codebase, the open tasks and their outcomes.
+
+How it is applied (tunable): `docs/agents/codex.md`. Everything that binds a run stays in the repo and agent-neutral, with
+`AGENTS.md` as the one rule file both agents load.
