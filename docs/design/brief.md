@@ -216,5 +216,9 @@ codex reviews for claude". So Codex's adversarial reviews of Claude's work run o
 `tools/codex-review.sh`, in the user-level `/adversarial-review` command, in the `astra` shell launcher and in Codex's default
 model (the harness's `docs/machine-sync.md` tells the owner's other machines to do the same).
 
+Then, verbatim: "I will want claude review off by default since I dont have much claude usage. Is there another way we can
+review?" So `tools/claude-review.sh` runs only when he asks for it (`CLAUDE_REVIEW=1`), and the default reviews of Codex's
+work use no Claude (`docs/agents/codex.md`, "Reviews").
+
 How it is applied (tunable): `docs/agents/codex.md`. Everything that binds a run stays in the repo and agent-neutral, with
 `AGENTS.md` as the one rule file both agents load.

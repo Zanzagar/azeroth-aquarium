@@ -32,3 +32,15 @@ systemd-run --user --scope --quiet --collect --slice=aquarium.slice \
 ```
 
 Network and the WoW folder still need the full guide's profile, or an approved escalation per command.
+
+## Reviews (the owner, 2026-12-13: Claude review off by default)
+
+- Every slice: a fresh, read-only Codex reviewer, `tools/codex-review.sh <worktree> <outfile> "<focus>"` (pinned
+  `gpt-6.3-astra` at ultra). It sees the diff and `AGENTS.md`, never the implementer's reasoning. Findings are claims:
+  reproduce each as a failing test first.
+- Every merge gate, in addition: Codex's built-in reviewer on a frozen review worktree, `codex review --base main`. Its
+  prompt and rubric differ from ours, so it fails differently.
+- Always: the checks no model can argue with: suite and luacheck, a named one-line mutation for every new assertion, the
+  replay of real captures, the commit gate, and write-nothing verifiers on one claim each. On 2026-12-11, verifiers found
+  real defects in trees that Codex reviews had approved.
+- Claude: only when the owner asks, `CLAUDE_REVIEW=1 tools/claude-review.sh <worktree> <outfile> "<focus>"`.

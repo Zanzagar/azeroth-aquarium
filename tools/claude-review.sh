@@ -1,12 +1,17 @@
 #!/bin/sh
 # Pinned Claude review, the mirror of tools/codex-review.sh for work Codex wrote: claude-review.sh <worktree> <outfile> "<focus>"
-# Who reviews whom (docs/agents/codex.md): the other model family reviews a diff that matters. Codex reviews Claude's work
-# with tools/codex-review.sh; Claude reviews Codex's with this script, when the owner says Claude usage allows it.
+# OFF BY DEFAULT (owner, 2026-12-13: "I will want claude review off by default since I dont have much claude usage"):
+# it runs only with CLAUDE_REVIEW=1 set for that one call, when the owner asks for it. Without it, it exits 4 and prints no
+# verdict line, so no runner can count it as a pass. The default reviews of Codex's work use no Claude: docs/agents/codex.md.
 # The model and effort are pinned on every call, so ambient settings cannot move them; CLAUDE_REVIEW_MODEL and
 # CLAUDE_REVIEW_EFFORT change them on purpose, and the output's first line records what reviewed. Tools are read-only,
 # anything that would prompt is denied, and no session is saved. It needs the network and writes Claude's own state under
 # ~/.claude, so a sandboxed Codex runs it with escalated permissions (or under the full-access launcher).
 set -eu
+if [ "${CLAUDE_REVIEW:-0}" != 1 ]; then
+  echo "claude-review.sh: off by default (the owner has little Claude usage). Use tools/codex-review.sh; set CLAUDE_REVIEW=1 only when he asks." >&2
+  exit 4
+fi
 MODEL=${CLAUDE_REVIEW_MODEL:-claude-opus-5-5}
 EFFORT=${CLAUDE_REVIEW_EFFORT:-max}
 # The heavy-process slots are shared box-wide with tools/codex-review.sh and the peggul-reloaded project (see that script).
