@@ -1,22 +1,25 @@
 # AGENTS.md — Azeroth Aquarium
 
-Rules for every agent (Claude, Codex, human) working here. Claude Code loads this
-through the one-line `CLAUDE.md`. **Keep it short**: it is paid for on every turn;
-detail goes behind a pointer.
+Rules for every agent (Claude, Codex, human) working here. Codex reads this file itself; Claude Code reads it
+through the one-line `CLAUDE.md`. **Keep it short**: it is paid for on every turn; detail goes behind a pointer.
+Codex: set up with `docs/agents/codex.md` first.
 
 ## What this project is
 
 A World of Warcraft: **Forever** addon (product `wowf`, `## Interface: 16001`,
 Lua 5.1, mainline-style `C_*` API). It is an Insaniquarium "Virtual Tank"-style
 aquarium filled with the fish the player really catches while fishing, plus
-WoW-style RPG progression and a rarity system. Harness:
-`~/projects/claude-harness`, adopted 2026-12-01 on the owner's decision.
+WoW-style RPG progression and a rarity system, plus a Windows companion (Electron, `companion/`, on its branch until
+DC1 merges). The git and review rules come from the owner's private harness (`~/projects/claude-harness`, adopted
+2026-12-01); what binds here is restated in this file. Never copy the harness's text into this public repo.
 
 ## Start here
 
-1. Newest file in `docs/handoffs/` (one dated brief per session).
-2. `STATE.md`: a one-page current state. Correct a wrong line where it stands; history lives in git.
-3. `docs/design/`: decisions (`<a id="decided-...">` anchors), and `docs/research/`: cited findings.
+1. Newest file in `docs/handoffs/` (one dated brief per session), read in this main checkout: a worktree holds its
+   branch's older AGENTS.md, STATE.md and handoffs.
+2. `STATE.md`: current state and the open tasks in order. Correct a wrong line where it stands; history lives in git.
+3. `docs/agents/map.md`: the codebase map, each check and what green looks like, where evidence lives, the glossary.
+4. `docs/design/`: decisions (`<a id="decided-...">` anchors), and `docs/research/`: cited findings.
 
 ## Non-negotiable
 
@@ -46,29 +49,32 @@ WoW-style RPG progression and a rarity system. Harness:
 - Deploy to the owner's client (approved 2026-12-01): `make deploy` copies `AzerothAquarium/`
   to `/mnt/c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/`. Read captures
   from `.../_forever_/WTF/Account/*/SavedVariables/AzerothAquarium.lua`.
-- Scratch: `~/.cache/azeroth-aquarium-scratch/`. `/tmp` is wiped when WSL restarts.
+- Scratch: `~/.cache/azeroth-aquarium-scratch/` (`/tmp` is wiped when WSL restarts). Never clear it wholesale.
 - This box (Atman, 7.5 GB) has rebooted under multi-agent load. On 2026-12-10 Windows itself ran out of memory: WoW
   grew to 11.5 GB of the PC's 15.3 GB. Run every suite, node, Electron, packaging or mutation command through
-  `tools/capped.sh` (one memory cap, shared by all agents). At most 2 heavy agents run at once.
-  "Heavy" means a process that can use about 1 GB or more (game client, browser, big build), or a
-  pinned Codex review. This project's Lua suite (under 1 s, a few MB) is light. `implement-slices`
-  runs at most `maxTracks` tracks at once (default 2). Use 3 only when the owner says his WoW client is
-  closed and RAM is free (owner, 2026-12-01: "we should have a little more ram available").
+  `tools/capped.sh` (one memory cap, shared by all agents); its WARNING means the cap is off. At most 2 heavy
+  processes at once, however they are started (build tracks, subagents, a shell). "Heavy" means about 1 GB or more
+  (game client, browser, big build) or a pinned model review. The Lua suite (under 1 s, a few MB) is light. A third
+  only when the owner says his WoW client is closed and RAM is free (owner, 2026-12-01).
 
 ## Multi-agent runs
 
-- State what a run will spawn before launching it. `Workflow` is NOT in `permissions.ask` here
-  (owner, 2026-12-01).
-- Verifiers write nothing. Each question gets one verifier, on its top-ranked claim. Treat every
-  premise in a brief as a hypothesis.
-- No subagent runs a cheaper model than its session's own unless the owner asks. Leave `model` unset.
+- Say what a run will start (agents, tracks, heavy steps) before starting it; it needs no separate approval (owner,
+  2026-12-01).
+- Build in parallel wherever tracks are file-disjoint, without dropping any check (owner, 2026-12-08).
+- A verifier is a read-only agent given one claim to break: it writes nothing. One verifier per question, on its
+  top-ranked claim. Treat every premise in a brief as a hypothesis.
+- No spawned agent runs a cheaper model than its session's own unless the owner asks: leave the model unset.
+- Reviews: the other agent's family reviews a diff that matters when it can; Claude reviews only when the owner asks
+  (`docs/agents/codex.md`, Reviews). Findings are claims: reproduce each as a failing test before fixing it.
 
 ## Git
 
 - **Before every push, run `tools/private-scan.sh`** (counts only, never a name; push only on 0): the repo is public,
   and the owner's WoW account, realm and character names must never reach it.
-- Follow claude-harness `docs/git-hygiene.md`: commit as work completes and push after every
-  commit, `main` included (PUBLIC remote `Zanzagar/azeroth-aquarium`; the full pre-2026-12-01 history is in the
-  private `Zanzagar/azeroth-aquarium-archive`). Commit as the GitHub no-reply address (repo-local git config). Never force-push or
-  rewrite pushed history; fix a goof with `git revert`. `.claude/settings.json` carries the deny rules.
+- Commit as work completes and push after every commit, `main` included (PUBLIC remote `Zanzagar/azeroth-aquarium`;
+  the full pre-2026-12-01 history is in the private `Zanzagar/azeroth-aquarium-archive`). Commit as the GitHub no-reply
+  address (repo-local git config), and end an agent's commit with a `Co-Authored-By:` line naming the agent and model.
+  Never amend or force-push pushed history; fix a goof with `git revert`. Deny rules: `.claude/settings.json` (Claude),
+  `.codex/rules/guards.rules` and `.codex/hooks/guard.py` (Codex, while this exact path is trusted).
 - **Grilling gate:** every commit ends with a `Decided: <path>#<anchor>` trailer (the recorded decision it implements) or a `Fix:`/`Docs:`/`Chore:`/`Test:` trailer saying why; rule 14 of claude-harness `docs/git-hygiene.md`. `.githooks/commit-msg` refuses anything else once a clone has run `git config core.hooksPath .githooks` (once per clone), and `.github/workflows/grill-gate.yml` re-checks every new commit, and a pull request's description, in CI. <!-- grill-gate:pointer -->

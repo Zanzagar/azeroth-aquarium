@@ -6,8 +6,9 @@ after the last session died at its context limit, and laid the framework for Cod
 
 ## Start here (Codex or Claude)
 
-1. **Codex: set up first.** Follow `docs/agents/codex.md`. Under Codex's default sandbox on this box, the memory cap silently
-   does not apply, and the worktrees, the scratch folder, the WoW folder and the network are closed. That guide fixes all of it.
+1. **Codex: read `docs/agents/codex.md` first.** The machine setup is done on Atman. Under Codex's plain sandbox the memory cap,
+   `.git`, the worktrees, the scratch folder, the WoW folder and the network are closed; the project profile in
+   `.codex/config.toml` opens what the work needs, and `tools/codex-probe.sh` shows what a session can do.
 2. Read `STATE.md`, then this brief's "Next" section. Nothing below is committed on `main` except this brief and the records.
 3. Both build branches are **uncommitted in their worktrees** and byte-identical to what their last Codex review approved.
    Do not edit them before taking a snapshot.
@@ -101,21 +102,44 @@ against the original briefs, 4 skeptics against their findings, 5 checkers on th
 - The harness runner reported "complete" although a slice returned blocked. Count blocked and partial slices as incomplete.
 - The owner's save of 2026-12-11 still shows Fishing at 1/75: no fishing capture yet.
 
-## Codex, as found on 2026-12-13
+## Codex, as found and set up on 2026-12-13
 
 - The owner updated Codex CLI to 0.177.4. `codex debug models` lists `gpt-6.3-astra` (GPT-6.3 Astra, released 2026-12-11) with
   efforts low, medium, high, xhigh, max, ultra and persistent. CLI 0.167.0 could not see it.
-- Probe under `codex sandbox -P :workspace` from the repo: writes to the repo and /tmp and `make test` work; `tools/capped.sh`
-  silently runs uncapped (no systemd user bus); the worktrees, the scratch folder, `heavy.lock` and /mnt/c are read-only;
-  `tasklist.exe` fails; there is no network. The probe script is in `docs/agents/codex.md`.
+- A research run (`wf_6b5dcd82-1ea`: 7 questions, each with one verifier) measured Codex on this box; its results, with
+  evidence, are in `~/.cache/azeroth-aquarium-scratch/session-1213/research/results.json`, and `docs/agents/codex.md` is
+  written from it. Commits: c22f540 through the commit that adds this section.
+- Built and checked (stub- or WSL-verified; nothing client-verified):
+  - the project profile, guard rules and hook in `.codex/` (Codex's twin of `.claude/settings.json`); live, under the
+    owner's full-access flags in a scratch clone, the hook blocked `git push --force`;
+  - `tools/capped.sh` caps commands inside Codex's sandbox (over the session bus) and refuses to run uncapped where it
+    cannot; `tools/codex-probe.sh`; `tools/check-codex-guards.sh`; `tools/private-scan.sh` (now named in AGENTS.md);
+  - reviews: Codex's adversarial reviews of Claude's work run on `gpt-6.3-astra` (this repo, Peg'gul Reloaded, the
+    `/adversarial-review` command, the `astra` launcher, Codex's default); `tools/claude-review.sh` runs only when the
+    owner asks (his decision, quoted in `brief.md#decided-codex-takeover-2026-12-13`);
+  - `AGENTS.md` made agent-neutral; `docs/agents/map.md` (codebase, checks, evidence, glossary); `STATE.md` corrected and
+    given the ordered open-task list;
+  - in the private harness: upstream's `agents/openai.yaml` restored, five skills widened for Codex, the skills linked into
+    `~/.agents/skills` (Codex lists 12), ADR 0001's review-model amendment dated again, `docs/machine-sync.md` updated.
+- On this machine, outside any repo: `~/.codex/config.toml` (model, effort ultra, trust for this repo, the hook's trust
+  hash; backups `config.toml.bak-20261213*`), `~/.bashrc`'s `astra` launcher (backup `.bashrc.bak-20261213`), and
+  `~/.claude/commands/adversarial-review.md`.
+
+## Open with the owner
+
+- **Review effort:** `ultra` reaches the API as `xhigh` plus delegation to subagents; `max` is the deepest single reviewer.
+  The reviews use `ultra` until he decides.
+- **Pages:** ChatGPT Pages (answers coming back is unproven; a pilot settles it) or a local HTML page (`codex.md`, Pages).
+- **GitHub rulesets** that stop a force-push or deleting `main` for every writer (ready in the research scratch).
+- **README "How it's made"**: crediting Codex beside Claude needs his wording.
 
 ## Next, in order
 
-1. Codex setup per `docs/agents/codex.md`, then its own check that the probe passes.
+1. Codex: read `docs/agents/codex.md`, run `tools/codex-probe.sh` and `tools/capped.sh tools/check-codex-guards.sh`.
 2. W1: fix defects 1, 2, 3 and 5, write up 4, commit the slices, run the merge gate, deploy, and ask the owner to restart WoW.
 3. DC1: write the screensaver report, fix the idle edge and the two untested lines, rebase onto W1, fix the palette test, run the
    merge gate, rebuild the zip.
-4. Cards U1-U12: rebuild them from the corrections and publish the page for the owner (Codex has no claude.ai artifacts: see
-   the guide for the page route).
-5. The owner's fishing session (`/aquarium checklist`) gates R1 and the Catch slice, and with W1 deployed it also answers the
+4. Cards U1-U12: rebuild them from the corrections and publish the page by the route the owner picks.
+5. Codex's build runner, `tools/codex-slices.mjs`, before the next multi-slice run (`codex.md`, Build runs).
+6. The owner's fishing session (`/aquarium checklist`) gates R1 and the Catch slice, and with W1 deployed it also answers the
    AFK probes.

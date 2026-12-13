@@ -7,13 +7,25 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Built, not merged (2026-12-11):** W1 Keep watch is complete in its worktree; DC1's screensaver slice never finished its
   report. Both trees are uncommitted and verified, with five W1 defects and four DC1 defects to settle before the merge
   gates: `docs/handoffs/2026-12-13-codex-takeover.md`.
-- **Phase (2026-12-07):** `main` 8b905a8 (755 tests) is DEPLOYED: the hardened probe, verdicts filed by the read that
+- **Open tasks, in order (2026-12-13; details in that handoff):**
+  1. Codex setup (`docs/agents/codex.md`; done on Atman): `tools/codex-probe.sh` and `tools/check-codex-guards.sh` pass.
+  2. W1: snapshot; fix defects 1, 2, 3 and 5 test-first; write limit 4 into asap-plan §2.4 and idle-progression §2.1;
+     commit the three slices; merge gate; `make deploy`; the owner restarts WoW (the TOC changes).
+  3. DC1: delete the three `mirror/` symlinks; write the screensaver report; fix the idle edge and the two untested lines;
+     decide `install.js:128`; rebase onto W1; fix the palette test; merge gate; rebuild the zip; then asap-plan §5.
+  4. Cards U1-U12: rebuild from the corrections and publish the page (the route is the owner's call: codex.md, Pages).
+  5. Codex's own build runner, `tools/codex-slices.mjs` (codex.md, Build runs), before the next multi-slice run.
+  6. The owner's fishing session (`/aquarium checklist`) gates R1 and the Catch slice.
+  7. Catch fix-a, the probe-filing limits and the INCONCLUSIVE windows; then R1 at account schema 5. Design rework behind
+     W1 (6 vetoes, 5 other answers, 4 approvals). Before R3: Comm id reuse.
+- **Phase (2026-12-07):** the DEPLOYED build is 8b905a8 (755 tests then; `main` has since gained docs, tools and tests, and
+  its addon differs from the deployed one only by a comment in `Data/Constants.lua`): the hardened probe, verdicts filed by the read that
   listed each unit, account schema 3, the replay (`make replay FILE=...`), the capture-report fixes and the K1-K70
   constants synced to the decided GDD. Catch is unchanged since 08a1a0c. The owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
   - Two mob-loot captures so far, and no fishing yet. See Evidence. Their facts are pinned in
     `tests/test_client_fixtures.lua`.
   - Open evidence work, all stub-verified:
-    - Catch fix-a waits on branch `evidence/closeout` (replay worktree), not merged. The client names money-slot
+    - Catch fix-a waits on branch `evidence/closeout` (replay worktree; local only, not on origin), not merged. The client names money-slot
       sources, so fix-a's path is live, but with the Codex step's a5c5f0f it misses a fish that base confirms (an open
       money-only mob window, then the bobber's empty first READY). The closeout verifier's fix (f) and Codex's F1 are
       in `~/.cache/azeroth-aquarium-scratch/night-20261201e/`. Build it as its own reviewed slice after a fishing
@@ -34,13 +46,15 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Repository:** PUBLIC at github.com/Zanzagar/azeroth-aquarium (MIT), fresh history since 2026-12-01. The
   private `azeroth-aquarium-archive` holds the earlier history. Commit as the GitHub no-reply address.
 - **Design:** `docs/design/gdd.md`, spine Living Tank (Glimmer, 5 chambers, Keeper ranks, Tidemarks, Codex with
-  Legends and Lunkers, two-parent genetics, Keep rule), milestone ladder R0-R8, v1.0 = R1-R7.
+  Legends and Lunkers, two-parent genetics, Keep rule), release ladder R0-R12 with side rungs W1, DC1 and W2
+  (`gdd.md` §14), v1.0 = R1-R7.
   - Owner decisions: `docs/design/brief.md` (brief, setup, public repo, release pipeline) and
     `docs/design/owner-forks.md`.
   - Round 1: 8 forks.
   - Round 2: ground rules (DEFAULTs 1, 2, 4 confirmed), the food pantry, the look and social fallbacks, a 2 h/day
     tuning target, weekly orders plus a banked daily, rested hours spent while fishing, the Keep rule.
-  - Still DEFAULT: forks 3 E, 3 G, 8 A, 9 D and 11 A. The GDD has 26 known polish issues in an appendix.
+  - Forks 3 E, 3 G, 8 A, 9 D and 11 A were confirmed on 2026-12-07 (`owner-forks.md#decided-round2-confirmed-2026-12-07`);
+    the GDD's 26 known issues are resolved in `consolidation.md` §5.
 - **Release:** `.pkgmeta` and `.github/workflows/release.yml` run the BigWigs packager (v2.7.0 pin). A tag publishes a
   GitHub Release; manual runs never upload. CurseForge switches on when the TOC ID and `CF_API_KEY` exist. The
   readiness gates are in `docs/release.md`. A real GitHub run has not happened yet; make the first tag a beta.
@@ -48,11 +62,13 @@ One page, current truth. Correct a line where it stands; history lives in git.
   every milestone, client-verified item or release. It says "not ready to download" until the owner gives the word.
 - **Target client:** WoW Forever 1.60.1, build 71346 in the 2026-12-10 capture (the research read 71139; the API dump is 70862),
   `## Interface: 16001`, one unsuffixed TOC.
-- **Research:** `docs/research/`: 8 studies (plus Curator and The Fishing Log) and the critic's README index.
+- **Research:** `docs/research/`: 17 studies, all indexed in its README (the critic's review covers the first seven).
 - **Tooling:**
   - `make setup` builds Lua 5.1.5 and luacheck, and generates the lint globals from ForeverAPI (not distributed).
   - `make check`; `make package`; `make deploy`; `make captures`.
-  - `tools/codex-review.sh` is the pinned Codex review.
+  - Agent tools: `tools/capped.sh` wraps every heavy command; `tools/private-scan.sh` runs before every push;
+    `tools/codex-review.sh` is the pinned Codex review (`tools/claude-review.sh` only when the owner asks);
+    `tools/codex-probe.sh` shows what a session may do; `tools/check-codex-guards.sh` checks Codex's guards.
   - Gap: headless Lua lacks the client's `bit` library and string/table extras, so pure code avoids them for now.
 - **Evidence:**
   - Client-verified (crafting capture `fixtures/captures/capture-20261201-043743-1.lua`): every probed API and event
@@ -69,7 +85,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Deploys:** every build merged to `main` that passes `make check` is deployed at once, even mid-session; the owner
   always tests the newest (`brief.md#decided-test-latest-build-2026-12-01`).
   `make deploy` runs `make check` in the tree it is run from. Uncommitted `gdd.md` edits break `test_constants`, which
-  checks `Data/Constants.lua`'s GDD line citations, and worktrees lack the built `tools/luacheck`.
+  checks `Data/Constants.lua`'s GDD line citations, and worktrees lack `tools/lua51/` and `tools/.cache/`:
+  run the main tree's interpreter and `tools/luacheck` from the worktree (`docs/agents/map.md`).
 - **Next client session (owner):** fish 10+ min with auto-loot on, then off (a pool, open water, a mob nearby). Then
   run `/aquarium models`, `/aquarium bench`, `/aquarium commtest` (in a guild or party) and `/aquarium reloadtest`,
   then log out.
