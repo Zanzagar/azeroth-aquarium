@@ -6273,6 +6273,266 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("uses the matching general log between the close and its last clock read", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    local reads = 0
+    ctl.api("GetTime", function()
+      reads = reads + 1
+      return reads <= 2 and 1010 or 1010.001
+    end)
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ctl.api("GetTime", function() return ctl.clock end)
+    ctl.clock = 1014
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1015
+    ns.Probe:OnEvent("CHAT_MSG_LOOT", "You receive loot: " .. link(FISH) .. ".",
+      "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+    local store = cap(env)
+    local a, ring = store.windows[1], store.events
+    T.eq(a.ev[2].t, 1010)
+    T.eq(ring[2].t, 1010.001)
+    T.eq(#a.receipts, 1)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    a.receipts[1] = nil
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    -- A shorter ring can no longer establish the close's precise time.
+    store.events = { ring[3], ring[4] }
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    -- Another close with the same timestamp but different payload
+    -- must not be used as the missing sample.
+    store.events = ring
+    ring[2].n = 1
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("retains a matched close after an older ring mismatch", function()
+    local a = window("1.1", 1006, { nextAt = 1014, ev = { ready(1006, false, 0), closed(1010, 0) } })
+    local r = { t = 1015, itemID = FISH, count = 1 }
+    local b = window("1.2", 1014, { cast = a.cast, ev = { ready(1014, false, 0), chat(r), closed(1016, 0) }, receipts = { r } })
+    local db = { schema = 1, capture = { windows = { a, b }, events = {
+      ready(998, false, 0), closed(1010.001, 0), ready(1014, false, 0), chat(r), closed(1016, 0) } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1] = r
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("joins an exact two-second repeat after a close with a later ring timestamp", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 8.0095, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    local n = 0
+    ctl.api("GetTime", function()
+      n = n + 1
+      return n <= 2 and 10.009 or 10.0095
+    end)
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ns.Probe:OnEvent("LOOT_READY")
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ctl.api("GetTime", function() return 11 end)
+    ns.Probe:OnEvent("LOOT_READY")
+    local store = cap(env)
+    local w = store.windows[1]
+    T.eq(w.ended, "next")
+    T.eq(w.ev[2].t, 10.009)
+    T.eq(store.events[2].t, 10.010)
+    T.eq(w.ev[3].t, 10.010)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  for _, ending in ipairs({ "tail", "active" }) do
+    T.it("a bracketed close bounds the repeat in a window ending " .. ending, function()
+      local a = window("1.1", 100, { ev = { ready(100, false, 0), closed(102, 0), ready(102.001, false, 0) } })
+      if ending == "active" then a.ended = nil end
+      local events = { a.ev[1], closed(102.001, 0), a.ev[3] }
+      local db = { schema = 1, capture = { windows = { a }, events = events } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      events[2].t = 102
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("matches the last active close forward from a read before tail expiry", function()
+    local a = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+    local b = window("1.2", 1015, { cast = a.cast, ev = { ready(1015, false, 0), closed(1016, 0) } })
+    local events = { a.ev[1], closed(1010.001, 0), closed(1015, 0), b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = events } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    events[2].t = 1010
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an orphan close at login cannot hide earlier paired timestamps", function()
+    local a = window("1.1", 1006, { nextAt = 1014, ev = { ready(1006, false, 0), closed(1010, 0) } })
+    local r = { t = 1015, itemID = FISH, count = 1 }
+    local b = window("1.2", 1014, { cast = a.cast, ev = { ready(1014, false, 0), chat(r) }, receipts = { r }, closes = 0 })
+    b.ended = nil
+    local c = window("2.1", 10, { ev = { ready(10, false, 0), closed(11, 0) } })
+    local db = { schema = 1, capture = { windows = { a, b, c }, events = {
+      a.ev[1], closed(1010.001, 0), b.ev[1], b.ev[2], closed(9, 0), c.ev[1], c.ev[2] } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1] = r
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the close before a two-second rejoin bounds the previous receipt cutoff", function()
+    local a = window("1.1", 7, { nextAt = 8.009, closes = 0, ev = { ready(7, false, 1, JUNK, "C0FFEE") } })
+    local r = { t = 13.009, itemID = FISH, count = 1 }
+    local b = window("1.2", 8.009, { closes = 2, receipts = { r }, ev = {
+      ready(8.009, false, 1, FISH, "0BEEF1"), closed(10.009, 0), ready(10.010, false, 0), chat(r), closed(14, 0) } })
+    a.cast, b.cast = nil, nil
+    local ring = { b.ev[1], closed(10.010, 0), b.ev[3], b.ev[4], b.ev[5] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1] = r
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    a.receipts, ring[2].t = {}, 10.009
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the paired close bounds an unlogged SENT in the tail", function()
+    local a = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+    local b = window("1.2", 1021, { ev = { ready(1021, false, 0), closed(1022, 0) } })
+    local ring = { a.ev[1], closed(1010.001, 0), b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.cast.t = 1015.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a mismatched read cannot erase the recorded tail close that followed it", function()
+    local a = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+    local b = window("1.2", 1015, { cast = a.cast, ev = { ready(1015, false, 0), closed(1016, 0) } })
+    local ring = { ready(998, false, 0), closed(1010.001, 0), closed(1015, 0), b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 2)
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an unrelated close mismatch keeps the matched close before a rejoin", function()
+    local a = window("1.1", 100, { nextAt = 104, closes = 2, ev = {
+      ready(100, false, 0), closed(102, 0), ready(102.001, false, 0), closed(103, 0) } })
+    local b = window("1.2", 104, { cast = a.cast, ev = { ready(104, false, 0), closed(105, 0) } })
+    local ring = { a.ev[1], closed(102.001, 0), a.ev[3], closed(103, 1), b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 102
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a mismatched successor read keeps the paired closes between earlier reads", function()
+    local a = window("1.1", 100, { nextAt = 104, closes = 2, ev = {
+      ready(100, false, 0), closed(102, 0), ready(102.001, false, 0), closed(103, 0) } })
+    local b = window("1.2", 104, { cast = a.cast, ev = { ready(104, false, 0), closed(105, 0) } })
+    local ring = { a.ev[1], closed(102.001, 0), a.ev[3], a.ev[4], ready(104, false, 0), b.ev[2] }
+    ring[5].autoLoot = false
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 102
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a mismatched read still identifies the closes before a login", function()
+    local a = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0), { t = 1010, e = "ZONE_CHANGED" } } })
+    local ring = { ready(1006, false, 0), closed(1010.001, 0), a.ev[3] }
+    ring[1].autoLoot = false
+    local db = { schema = 1, capture = { windows = { a }, sessions = 2, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 1010
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a duplicated final read and close can shift both timestamps", function()
+    local a = window("1.1", 100, { closes = 2, ev = {
+      ready(100, false, 0), closed(100, 0), ready(100, false, 0), closed(100.001, 0) } })
+    local ring = { a.ev[1], a.ev[2], ready(100.001, false, 0), a.ev[4], ready(100.001, false, 0), a.ev[4] }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[1] = ready(90, false, 0)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a surplus close cannot overwrite the first of two close samples", function()
+    local a = window("1.1", 1009, { closes = 2, ev = {
+      ready(1009, false, 0), closed(1010, 0), closed(1010, 0), ready(1010.002, false, 0) } })
+    local ring = { a.ev[1], a.ev[2], closed(1010.001, 0), closed(1010.001, 0), a.ev[4] }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 2)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a changed bag before a duplicated close still permits the earlier interval", function()
+    local a = window("1.1", 100, { closes = 2, ev = {
+      ready(100, false, 0), { t = 100, e = "ITEM_PUSH", bag = 1 }, closed(100, 0),
+      ready(100, false, 0), { t = 100, e = "ITEM_PUSH", bag = 2 }, closed(100.001, 0) } })
+    local e = a.ev
+    local ring = { e[1], e[2], e[3], e[4], e[5], e[6], e[4], e[5], e[6] }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[2] = { t = 100, e = "ITEM_PUSH", bag = 3 }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a mismatched read in a duplicated block keeps its position", function()
+    local a = window("1.1", 100, { closes = 2, ev = {
+      ready(100, false, 0), closed(100, 0), ready(100, false, 0),
+      ready(100, false, 0), closed(100.001, 0), ready(100.010, false, 0) } })
+    local e = a.ev
+    local ring = { e[1], e[2], e[3], e[4], e[5], e[6], e[4], e[5], e[6] }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[2] = closed(100.001, 0)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a copied receipt cannot arrive more than one clock read past the ring close and tail", function()
+    local a = window("1.1", 1006, { nextAt = 1014, ev = { ready(1006, false, 0), closed(1010.001, 0) } })
+    local r = { t = 1015.003, itemID = FISH, count = 1 }
+    local b = window("1.2", 1014, { cast = a.cast, ev = { ready(1014, false, 0), chat(r), closed(1016, 0) }, receipts = { r } })
+    a.receipts[1] = r
+    local ring = { a.ev[1], closed(1010.001, 0), b.ev[1], b.ev[2], b.ev[3] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 1010.002
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an uninterrupted channel bounds the earlier receipt at a paired close", function()
+    local a = window("1.1", 7.009, { nextAt = 8.009, closes = 0, ev = { ready(7.009, false, 1, JUNK, "C0FFEE") } })
+    local r = { t = 13.009, itemID = FISH, count = 1 }
+    local b = window("1.2", 8.009, { closes = 2, receipts = { r }, ev = {
+      ready(8.009, false, 1, FISH, "0BEEF1"), closed(9.009, 0), ready(9.010, false, 0), chat(r), closed(14, 0) } })
+    a.cast, b.cast = nil, nil
+    a.ev[1].channelAge, a.ev[1].channelSpell = 1, FISHING
+    b.ev[1].channelAge, b.ev[1].channelSpell = 2, FISHING
+    b.ev[3].channelAge, b.ev[3].channelSpell = 3, FISHING
+    local ring = { b.ev[1], closed(9.010, 0), b.ev[3], b.ev[4], b.ev[5] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    a.receipts[1] = r
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1] = nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 9.009
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a duplicated two-read block retains positions through a mismatched bag", function()
+    local a = window("1.1", 100, { closes = 3, ev = {
+      ready(100, false, 0), { t = 100, e = "ITEM_PUSH", bag = 1 }, closed(100, 0),
+      ready(100, false, 0), { t = 100, e = "ITEM_PUSH", bag = 2 }, closed(100, 0),
+      ready(100, false, 0), { t = 100, e = "ITEM_PUSH", bag = 2 }, closed(100.001, 0) } })
+    local e, ring = a.ev, {}
+    for i = 1, #e do ring[#ring + 1] = e[i] end
+    for i = 4, #e do ring[#ring + 1] = e[i] end
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[2] = { t = 100, e = "ITEM_PUSH", bag = 3 }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do

@@ -1018,12 +1018,15 @@ end
 -- Only the final SENT can supply the successor's snapshot. A later
 -- SENT during a gap may replace it. Use the same lower bound on the
 -- end of logging as sameCast. Only a close can start a five-second tail.
-local function replacementEvent(w, successor)
+local function replacementEvent(w, successor, sample)
   if not successor or not successor.cast then return end
   local sent, bound = nil, w.ev[#w.ev].t
   for _, e in ipairs(w.ev) do
     if e.e == "UNIT_SPELLCAST_SENT" then sent = e end
-    if e.e == "LOOT_CLOSED" then bound = math.max(bound, e.t + Report.WINDOW_TAIL - HALF_MS) end
+    if e.e == "LOOT_CLOSED" then
+      local tail = earliestTime(sample[e] or e.t) + Report.WINDOW_TAIL
+      bound = math.max(bound, math.floor(adjacent(tail, 1) * 1000 + 0.5) / 1000)
+    end
   end
   if w.ended == "next" or successor.cast.t < bound then return sent end
 end
@@ -1110,12 +1113,59 @@ local function spansStep(first, oldest)
   return oldest == 0 or first == 0 or oldest >= first - adjacent(first, -1)
 end
 
+-- Bound the previous opening by the same forward subtraction.
+-- Adding the age back to the channel time can round past a valid tie.
+local function earliestReading(low, high, age, clock, synthetic)
+  if not age then return low end
+  age = math.max(ageEndpoint(age, -1, synthetic), clock.minimum or 0)
+  if low - clock.lower >= age then return low end
+  while true do
+    local mid = low + (high - low) / 2
+    if mid == low or mid == high then return high end
+    if mid - clock.lower >= age then high = mid else low = mid end
+  end
+end
+
+-- A repeat after a close had to rejoin within two seconds of
+-- WindowFor. The Log immediately before that read, including a
+-- paired close, can narrow the opening that ended the prior window.
+local function rejoinFloor(w, history, first)
+  local samples, openingAge = history.sample, w.ev[1].channelAge
+  local previous, closed = first, false
+  for _, e in ipairs(w.ev) do
+    if e.e == "UNIT_SPELLCAST_CHANNEL_START" then openingAge = nil end
+    if e ~= w.ev[1] and lootRead(e.e) then
+      local read = math.max(previous, previousTick(earliestTime(e.t)))
+      if samples[e] then read = math.max(read, previousTick(earliestTime(samples[e]), 2 * ONE_MS)) end
+      local high = latestTime(w.t0)
+      -- Before another START, both ages measure the same channel.
+      -- Invert the two subtractions to retain representable ties.
+      if num(openingAge) and openingAge >= 0 and num(e.channelAge) and e.channelAge >= 0 then
+        local oldest = ageEndpoint(e.channelAge, 1, history.synthetic)
+        local clock = { lower = channelBound(read, oldest, false) }
+        first = earliestReading(first, high, openingAge, clock, history.synthetic)
+      end
+      while closed and first < high and read - first > Report.SAME_WINDOW_SECONDS do
+        local mid = first + (high - first) / 2
+        if mid == first or mid == high then first = high; break end
+        if read - mid > Report.SAME_WINDOW_SECONDS then first = mid else high = mid end
+      end
+      closed = false
+    end
+    if e.e == "LOOT_CLOSED" then closed = true end
+    previous = earliestTime(samples[e] or e.t)
+  end
+  return first
+end
+
 local function openingChannel(w, history)
   local sample = history.sample[w.ev[1]]
   if sample then
     history.clock.arrival = math.max(history.clock.arrival or 0, previousTick(earliestTime(sample), 2 * ONE_MS))
   end
   local low, high = firstOpening(w, history.clock), history.openBy
+  low = rejoinFloor(w, history, low)
+  history.clock.arrival = low
   if low > high then return false end
   local read, gained = w.ev[1], history.gained
   local age, start = read.channelAge, w.cast and w.cast.start
@@ -1150,19 +1200,6 @@ local function openingChannel(w, history)
     return constrain(clock, 0, latestTime(w.cast.t))
   end
   return before or constrain(clock, earliest, math.huge)
-end
-
--- Bound the previous opening by the same forward subtraction.
--- Adding the age back to the channel time can round past a valid tie.
-local function earliestReading(low, high, age, clock, synthetic)
-  if not age then return low end
-  age = math.max(ageEndpoint(age, -1, synthetic), clock.minimum or 0)
-  if low - clock.lower >= age then return low end
-  while true do
-    local mid = low + (high - low) / 2
-    if mid == low or mid == high then return high end
-    if mid - clock.lower >= age then high = mid else low = mid end
-  end
 end
 
 local function earliestOpening(w, history)
@@ -1572,23 +1609,32 @@ end
 -- Any other intervening event also belongs in the window. After
 -- its last event the ring can include activity outside the window.
 local function loggedInterval(w, j, last, ring, at, finish, shifted, following)
+  local mismatch, closes = false, nil
   for k = j + 1, last do
     at = skipVerdicts(ring, at, finish)
     -- A duplicate can include the read alone or a prefix of
     -- the following events. An unrelated event rules it out.
-    if at > finish then return shifted or false end
-    if not samePayload(w.ev[k], ring[at], 0) then return false end
+    if at > finish then return shifted or false, mismatch, closes end
+    if w.ev[k].e ~= ring[at].e then return false end
+    if not samePayload(w.ev[k], ring[at], 0) then
+      if shifted then return false end
+      mismatch = true
+    elseif w.ev[k].e == "LOOT_CLOSED" and paired(w.ev[k], ring[at]) then
+      closes = closes or {}
+      closes[w.ev[k]] = ring[at].t
+    end
     at = at + 1
   end
   -- A split hands the active window directly to the next read.
-  if not shifted and last == #w.ev and w.ended ~= "next" then return true end
+  if not shifted and last == #w.ev and w.ended ~= "next" then return true, mismatch, closes end
   at = skipVerdicts(ring, at, finish)
-  return at > finish or (last == #w.ev and outsideWindow(w, j, ring[at], following))
+  return at > finish or (last == #w.ev and outsideWindow(w, j, ring[at], following)), mismatch, closes
 end
 
--- Each loot read goes into both logs. Mismatched kinds break
--- alignment. A read of the same kind with different fields uses
--- its position but contributes no timing evidence.
+-- Every stored loot read also enters the general ring. Align the
+-- surviving suffix backwards by reads, never by timestamp alone.
+-- Closes between reads in a window appear in both logs. A "next"
+-- window is also still logging at the following opening.
 local function ringSamples(ws, events)
   local ring = eventSuffix(events)
   local sample, at = {}, #ring
@@ -1610,8 +1656,12 @@ local function ringSamples(ws, events)
           if not paired(pair.read, candidate) then break end
           local nextRead = index + 1
           while nextRead <= #ring and not lootRead(ring[nextRead].e) do nextRead = nextRead + 1 end
-          if not loggedInterval(pair.w, pair.j, pair.last, ring, index + 1, nextRead - 1, true, run[i - 1]) then
-            break
+          local fits, _, closes = loggedInterval(pair.w, pair.j, pair.last, ring, index + 1, nextRead - 1, true, run[i - 1])
+          if not fits then break end
+          if closes then
+            for e, t in pairs(closes) do
+              if sample[e] ~= t then uncertain[#uncertain + 1] = e end
+            end
           end
           if candidate.t ~= pair.row.t then uncertain[#uncertain + 1] = pair.read end
           index = nextRead
@@ -1626,29 +1676,34 @@ local function ringSamples(ws, events)
   end
   local function aligned(w, j, last, finish)
     local e, row = w.ev[j], ring[at]
-    if row.e ~= e.e or not loggedInterval(w, j, last, ring, at + 1, finish) then
+    -- A changed payload disqualifies this timestamp but leaves the
+    -- positions of earlier independent intervals intact.
+    local fits, mismatch, closes = loggedInterval(w, j, last, ring, at + 1, finish)
+    if row.e ~= e.e or not fits then
       discardShifted()
       return false
     end
-    if not paired(e, row) then
+    if closes then
+      for event, t in pairs(closes) do sample[event] = t end
+    end
+    if mismatch or not paired(e, row) then
       discardShifted()
-      run = {}
     else
       sample[e] = row.t
-      run[#run + 1] = { read = e, row = row, w = w, j = j, last = last }
     end
+    -- Keep the position even without a usable timestamp. A
+    -- duplicated prefix can still match across this read.
+    run[#run + 1] = { read = e, row = row, w = w, j = j, last = last, index = at }
     return true
   end
   for i = #ws, 1, -1 do
     local w = ws[i]
-    local last, finish = #w.ev, at
+    local last, endAt = #w.ev, at
     for j = #w.ev, 1, -1 do
-      local e = w.ev[j]
-      if lootRead(e.e) then
+      if lootRead(w.ev[j].e) then
         while at > 0 and not lootRead(ring[at].e) do at = at - 1 end
-        if at == 0 then return sample end
-        if not aligned(w, j, last, finish) then return sample end
-        last, finish = j - 1, at - 1
+        if at == 0 or not aligned(w, j, last, endAt) then return sample end
+        last, endAt = j - 1, at - 1
         at = at - 1
       end
     end
@@ -1699,7 +1754,7 @@ local function receiptPeriod(w, successor, history)
     return readInTime(baseAge, age, span, by, history.synthetic, prior)
   end
   local seen, closed, sent = {}, false, false
-  local snapshot, replacement = w.cast, replacementEvent(w, successor)
+  local snapshot, replacement = w.cast, replacementEvent(w, successor, history.sample)
   local openingParts, firstSent, lastStart = {}
   local castAt, lastSent, channels = w.cast and w.cast.t, nil, openingParts
   -- Every following dispatch, including the one which splits this
@@ -1794,6 +1849,11 @@ local function receiptPeriod(w, successor, history)
       closeRead, closeClock, finalRead = nil, nil, nil
       if lastStart then lastStart.afterClose = false end
       anchor = math.max(history.readAt, earliestTime(e.t))
+      local logged = history.sample[e]
+      if logged then
+        anchor = math.max(anchor, earliestTime(logged))
+        closeBy = math.min(closeBy, nextTick(latestTime(logged), ONE_MS))
+      end
       history.expiryAge = history.lastRead and history.lastRead.channelAge
     elseif e.e == "UNIT_SPELLCAST_SENT" then
       if channelAfter(w.cast, e.t) then return end
@@ -1905,6 +1965,11 @@ local function receiptPeriod(w, successor, history)
     if not canDispatch(at, activeBy) then return end
   end
   local untilTime = math.max(previous, deadline - HALF_MS)
+  if lastClose then
+    -- Only a dispatch strictly after expiry can go unlogged.
+    local after = adjacent(anchor + Report.WINDOW_TAIL, 1)
+    untilTime = math.max(untilTime, math.floor(after * 1000 + 0.5) / 1000)
+  end
   if w.ended == "next" or w.ended == nil then untilTime = math.huge end
   local openingUntil = firstSent and firstSent + HALF_MS or untilTime
   if w.cast and not channelsMatch(w.cast, openingParts, w.t0, openingUntil) then return end
@@ -1952,6 +2017,7 @@ local function receiptPeriod(w, successor, history)
     end
     local first = firstOpening(successor, history.clock)
     if sample then first = math.max(first, previousTick(earliestTime(sample), 2 * ONE_MS)) end
+    first = rejoinFloor(successor, history, first)
     return first + Report.RECEIPT_TAIL, nil, history.nextBy + Report.RECEIPT_TAIL
   end
   if successor then
