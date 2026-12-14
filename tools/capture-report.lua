@@ -943,6 +943,11 @@ local function previousTick(t, span)
   end
 end
 
+-- Earliest rounded sample one GetTime call before Log.
+local function firstSample(logged)
+  return math.floor(previousTick(earliestTime(logged)) * 1000 + 0.5) / 1000
+end
+
 -- A part absent in the preceding snapshot can first appear at the
 -- exact opening time only via the new window's own channel event.
 local function gainedAtOpening(w, key, part)
@@ -1054,17 +1059,34 @@ end
 -- SavedVariables writes channelAge with up to 16 significant digits
 -- (docs/research/curator-addon.md, Float precision). Include the raw
 -- neighbours that serialize to exactly the same saved number.
-local function ageEndpoint(age, direction)
+-- The replay fixture generator uses Lua 5.1 tostring instead. Only
+-- accept its shorter round trip on explicitly marked synthetic data.
+local function ageEndpoint(age, direction, synthetic)
   if age == 0 then return 0 end
   local value = age
   while true do
     local nearby = adjacent(value, direction)
-    if nearby == value or tonumber(("%.16g"):format(nearby)) ~= age then return value end
+    local written = synthetic and tostring(nearby) or ("%.16g"):format(nearby)
+    if nearby == value or tonumber(written) ~= age then return value end
     value = nearby
   end
 end
 
+-- WindowFor precedes the first Log by at most one clock tick.
+local function firstOpening(w, clock)
+  local fromLog = previousTick(earliestTime(w.ev[1].t))
+  return math.max(earliestTime(w.t0), clock.arrival or 0, fromLog)
+end
+
+-- Distinct readings must differ by at least one representable
+-- step. The smallest such step occurs at the earliest reading.
+local function spansStep(first, oldest)
+  return oldest == 0 or first == 0 or oldest >= first - adjacent(first, -1)
+end
+
 local function openingChannel(w, history)
+  local low, high = firstOpening(w, history.clock), latestTime(w.t0)
+  if low > high then return false end
   local read, gained = w.ev[1], history.gained
   local age, start = read.channelAge, w.cast and w.cast.start
   local after = start and (start.t > w.t0 or
@@ -1076,11 +1098,9 @@ local function openingChannel(w, history)
   end
   if not spellFields(read.channelSpell) then return false end
   local clock = history.clock
-  local low, high = math.max(earliestTime(w.t0), history.clock.arrival or 0), latestTime(w.t0)
-  if low > high then return false end
   if not num(age) or not (age >= 0 and age < math.huge) then return false end
-  local youngest, oldest = ageEndpoint(age, -1), ageEndpoint(age, 1)
-  if youngest > high then return false end
+  local youngest, oldest = ageEndpoint(age, -1, history.synthetic), ageEndpoint(age, 1, history.synthetic)
+  if youngest > high or not spansStep(low, oldest) then return false end
   if not constrain(clock, channelBound(low, oldest, false), channelBound(high, youngest, true)) then return false end
   if not w.cast then return true end
   -- Without an inherited part, the opening channel precedes SENT.
@@ -1101,9 +1121,9 @@ end
 
 -- Bound the previous opening by the same forward subtraction.
 -- Adding the age back to the channel time can round past a valid tie.
-local function earliestReading(low, high, age, clock)
+local function earliestReading(low, high, age, clock, synthetic)
   if not age then return low end
-  age = ageEndpoint(age, -1)
+  age = ageEndpoint(age, -1, synthetic)
   if low - clock.lower >= age then return low end
   while true do
     local mid = low + (high - low) / 2
@@ -1112,9 +1132,10 @@ local function earliestReading(low, high, age, clock)
   end
 end
 
-local function earliestOpening(w, clock)
-  local low = math.max(earliestTime(w.t0), clock.arrival or 0)
-  return earliestReading(low, latestTime(w.t0), w.ev[1].channelAge, clock)
+local function earliestOpening(w, history)
+  local clock = history.clock
+  local low = firstOpening(w, clock)
+  return earliestReading(low, latestTime(w.t0), w.ev[1].channelAge, clock, history.synthetic)
 end
 
 local function startClock(lastStart, history)
@@ -1156,8 +1177,8 @@ local function channelContinues(w, successor, lastStart, history, gap, replaced)
   -- two rounded timestamps. Include rounding of each subtraction,
   -- the timeout addition and numeric serialization.
   if keep and gap and history.expiryAge then
-    local youngest = ageEndpoint(history.expiryAge, -1)
-    local oldest = ageEndpoint(age, 1)
+    local youngest = ageEndpoint(history.expiryAge, -1, history.synthetic)
+    local oldest = ageEndpoint(age, 1, history.synthetic)
     local elapsed = adjacent(oldest, 1) - math.max(0, adjacent(youngest, -1))
     local duration = w.ended == "tail" and Report.WINDOW_TAIL or Report.WINDOW_TIMEOUT
     local slack = adjacent(gap, 1) - gap
@@ -1178,7 +1199,7 @@ local function channelContinues(w, successor, lastStart, history, gap, replaced)
   if replaced then keep = false end
   -- Only an unlogged START can change the channel in a gap. If both
   -- histories fit, let the successor's age and cast narrow them.
-  if gap and num(age) and age >= 0 and latestTime(successor.t0) - gap >= ageEndpoint(age, -1) then
+  if gap and num(age) and age >= 0 and latestTime(successor.t0) - gap >= ageEndpoint(age, -1, history.synthetic) then
     local clock = history.clock
     if not keep then
       history.clock = { lower = math.max(clock.lower or 0, gap), upper = math.huge }
@@ -1208,11 +1229,12 @@ local function repeatChannel(e, previous, lastStart, history)
   if not num(age) or not (age >= 0 and age < math.huge) or (prior and age < prior.channelAge) then return false end
   local last = latestTime(e.t)
   local clock = lastStart and lastStart.clock or history.clock
-  local youngest, oldest = ageEndpoint(age, -1), ageEndpoint(age, 1)
-  if youngest > last or not constrain(clock, channelBound(first, oldest, false), channelBound(last, youngest, true)) then
+  local youngest, oldest = ageEndpoint(age, -1, history.synthetic), ageEndpoint(age, 1, history.synthetic)
+  if youngest > last or not spansStep(first, oldest) then return false end
+  if not constrain(clock, channelBound(first, oldest, false), channelBound(last, youngest, true)) then
     return false
   end
-  history.readAt = earliestReading(first, last, age, clock)
+  history.readAt = earliestReading(first, last, age, clock, history.synthetic)
   return true
 end
 
@@ -1222,7 +1244,7 @@ local function receiptPeriod(w, successor, history)
   local gained = history.gained
   if not openingChannel(w, history) then return end
   history.lastRead = w.ev[1]
-  history.readAt = earliestOpening(w, history.clock)
+  history.readAt = earliestOpening(w, history)
   history.expiryAge = w.ev[1].channelAge
   local anchor = history.readAt
   local previous, deadline, lastClose = w.t0, w.t0 + Report.WINDOW_TIMEOUT
@@ -1238,7 +1260,6 @@ local function receiptPeriod(w, successor, history)
     -- therefore be logged two ticks after the last possible dispatch.
     local slack = (READS_BEFORE_LOG[e.e] or 0) * ONE_MS
     if previous > latest + HALF_MS or e.t < previous or e.t > latest + TICK + slack then return end
-    if i == 1 and e.t > w.t0 + TICK then return end
     if lastClose then latest = math.min(latest, e.t + Report.WINDOW_TAIL) end
     if e.e == "LOOT_CLOSED" then
       closed, lastClose, deadline = true, e.t, e.t + Report.WINDOW_TAIL
@@ -1253,7 +1274,7 @@ local function receiptPeriod(w, successor, history)
       if lastClose and snapshot then latest = math.min(latest, snapshot.t + Report.WINDOW_TAIL) end
       firstSent = firstSent or e.t
       sent, lastSent, channels = true, e, {}
-      castAt = math.max(previous, e.t - TICK)
+      castAt = math.max(previous, firstSample(e.t))
     elseif CHANNEL_PART[e.e] then
       local key = CHANNEL_PART[e.e]
       if key == "start" then
@@ -1263,7 +1284,7 @@ local function receiptPeriod(w, successor, history)
       end
       if not channels[key] then
         -- The final read is Log. CastPart has one fewer tick available.
-        channels[key] = { event = e, earliest = math.max(previous, e.t - TICK),
+        channels[key] = { event = e, earliest = math.max(previous, firstSample(e.t)),
           latest = math.min(e.t, latest + slack + HALF_MS) }
         -- If CastPart filled this snapshot, the preceding close must
         -- have finished before that read, even if Log ran a tick later.
@@ -1331,7 +1352,7 @@ local function receiptPeriod(w, successor, history)
     -- Re-evaluate the read that preceded the close before expiring it.
     if history.expiryAge then
       local clock = lastStart and lastStart.clock or history.clock
-      anchor = earliestReading(anchor, latestTime(previous), history.expiryAge, clock)
+      anchor = earliestReading(anchor, latestTime(previous), history.expiryAge, clock, history.synthetic)
     end
     local expiry = anchor + duration
     local gap = math.max(earliestTime(previous), history.readAt, adjacent(expiry, 1))
@@ -1430,7 +1451,7 @@ local function windows(out, cap, spells, indices, damaged)
   if not damaged then
     -- A part can be proven new (true), inherited (false) or unknown.
     -- Store the inference outside the captured tables.
-    local history = { gained = {}, clock = {} }
+    local history = { gained = {}, clock = {}, synthetic = type(list(cap.meta).synthetic) == "string" }
     for i in ipairs(ws) do
       if not receiptsComplete(ws, i, history) then damaged = true; break end
     end

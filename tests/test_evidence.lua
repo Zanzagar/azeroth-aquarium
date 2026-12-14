@@ -2960,7 +2960,10 @@ T.describe("The capture report", function()
         T.falsy(hasLine(Report.lines(db), "score:"))
         snapshot[part][field] = value
       end
+      -- A tick can cross two recorded milliseconds at these ties.
       snapshot[part].t = 1040.998
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      snapshot[part].t = 1040.997
       T.falsy(hasLine(Report.lines(db), "score:"))
       ev[#ev + 1] = { e = "UNIT_SPELLCAST_SENT", t = 1042.5, name = "Fishing", spellID = FISHING }
       snapshot.t, snapshot[part] = 1042.5, nil
@@ -3070,12 +3073,12 @@ T.describe("The capture report", function()
       local name = "UNIT_SPELLCAST_CHANNEL_" .. part:upper()
       w.ev[4] = { t = 1011, e = name, spellID = FISHING, name = "Fishing" }
       w.ev[5] = { t = 1012, e = name, spellID = "<secret>" }
-      local c = { t = 1010.999, spell = FISHING, name = "Fishing" }
+      local c = { t = 1010.998, spell = FISHING, name = "Fishing" }
       w.cast[part] = c
       T.truthy(hasLine(Report.lines(db), "score:"))
       for _, field in ipairs({ "spell", "name", "t" }) do
         local value = c[field]
-        c[field] = ({ spell = CRAFT, name = "Other", t = 1010.998 })[field]
+        c[field] = ({ spell = CRAFT, name = "Other", t = 1010.997 })[field]
         T.falsy(hasLine(Report.lines(db), "score:"))
         c[field] = value
       end
@@ -3219,6 +3222,7 @@ T.describe("The capture report", function()
 
   T.it("keeps the last START clock when SENT replaces the cast before the next opening", function()
     local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    db.capture.meta = nil -- check client precision, without the fixture writer
     local a, b = db.capture.windows[3], db.capture.windows[4]
     a.cast = { t = 1037, spell = FISHING, name = "Fishing", start = { t = 1041, spell = FISHING, name = "Fishing" } }
     a.ev[#a.ev + 1] = { t = 1041, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" }
@@ -3272,6 +3276,7 @@ T.describe("The capture report", function()
   for _, delta in ipairs({ -0.001, 0.001, -0.0008, 0.0008 }) do
     T.it("bounds the difference between two rounded openings, delta " .. delta, function()
       local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      db.capture.meta = nil -- check client precision, without the fixture writer
       -- Leave a full second between SENT and CastPart, so the cast's
       -- own lower bound cannot mask the drift between opening times.
       local ws = db.capture.windows
@@ -3609,6 +3614,92 @@ T.describe("The capture report", function()
     local db = { schema = 1, capture = { windows = { a, b } } }
     T.falsy(hasLine(Report.lines(db), "score:"))
     b.ev[1].channelAge = 1
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, which in ipairs({ "READY", "SENT", "START", "STOP" }) do
+    T.it("keeps one tick from a " .. which .. " sample to its Log across opposite ties", function()
+      local env, ctl, ns = setup()
+      ctl.clock, ctl.loot = 7, { isFishing = false, slots = {} }
+      local function fire(event)
+        if event == "READY" then ns.Probe:OnEvent("LOOT_READY")
+        elseif event == "SENT" then ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", FISHING)
+        else ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_" .. event, "player", "Cast-1", FISHING) end
+      end
+      if which ~= "READY" then fire("READY") end
+      ctl.clock = 8.0075
+      if which == "START" or which == "STOP" then fire("SENT") end
+      local tick = 0
+      ns.Env.now = function()
+        tick = tick + 1
+        if which == "START" and tick <= 2 then return 8.0085 end
+        return tick <= (which == "START" and 3 or 2) and 8.0095 or 8.0105
+      end
+      fire(which)
+      local ws = cap(env).windows
+      local ev = ws[1].ev
+      local logged = ev[#ev]
+      ns.Env.now = function() return 8.1355 end
+      if which ~= "READY" then fire("READY") end
+      local sample = which == "READY" and ws[1].t0 or
+        (which == "SENT" and ws[2].cast.t or ws[2].cast[which:lower()].t)
+      T.eq(sample, 8.009)
+      T.eq(logged.t, 8.011)
+      T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+      logged.t = 8.012
+      T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    end)
+  end
+
+  T.it("honors the fixture writer's precision only for a marked replay", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 999.9995, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", FISHING)
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", FISHING)
+    ctl.clock = 1006.0005 - 2 ^ -43
+    ns.Probe:OnEvent("LOOT_READY")
+    local db = { schema = 3, capture = { windows = cap(env).windows, meta = { synthetic = "clock" } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    local writer = dofile("fixtures/replay/generator/make-fixtures.lua")
+    local saved = {}
+    setfenv(assert(loadstring(writer.text(db, "clock"))), saved)()
+    local reloaded = saved.AzerothAquariumDB
+    T.eq(reloaded.capture.windows[1].ev[1].channelAge, 6.0009999999999)
+    T.truthy(hasLine(Report.lines(reloaded), "score:"))
+    reloaded.capture.meta = nil
+    T.falsy(hasLine(Report.lines(reloaded), "score:"))
+  end)
+
+  T.it("requires a positive age to span at least one representable clock step", function()
+    local db = Report.load("fixtures/replay/full-bags.lua")
+    local w = db.capture.windows[1]
+    w.cast.start.t, w.ev[1].channelAge = w.t0, 1e-15
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    w.ev[1].channelAge = 2 ^ -43
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    w.ev[1].channelAge = 0
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("bounds the opening age by the first Log as well as the rounded opening", function()
+    local r = ready(8.011, false, 0)
+    local w = window("1.1", 8.009, { ev = { r, closed(8.5, 0) } })
+    w.cast.t = 8.008
+    r.channelSpell, r.channelAge = FISHING, 2 ^ -11
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    r.channelAge = 2 ^ -9
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("requires a clock step for a positive repeat age too", function()
+    local w = window("1.1", 1006, { ev = { ready(1006, false, 0), ready(1006, false, 0), closed(1007, 0) } })
+    w.cast = nil
+    w.ev[1].channelSpell, w.ev[1].channelAge = FISHING, 0
+    w.ev[2].channelSpell, w.ev[2].channelAge = FISHING, 1e-15
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    w.ev[2].channelAge = 2 ^ -43
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
