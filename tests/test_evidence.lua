@@ -3929,6 +3929,58 @@ T.describe("The capture report", function()
     end)
   end
 
+  T.it("a START cannot move the successor before the last joined repeat", function()
+    local a = window("1.1", 100, { ended = "next", closes = 2,
+      ev = { ready(100, false, 0), closed(101.001, 0),
+        { t = 101.001, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" },
+        ready(102, false, 0), closed(102, 0),
+        { t = 102, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" } } })
+    local b = window("1.2", 102, { ev = { ready(102, false, 0), closed(103, 0) } })
+    a.cast, b.cast = nil, nil
+    -- The first possible channel reading forces the repeat to the
+    -- last representable instant still rounded to 102.
+    a.ev[4].channelSpell, a.ev[4].channelAge = FISHING, 1 - 2 ^ -46
+    b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 0
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.ev[4].channelAge = 1 - 2 ^ -45
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("requires a possible clock difference after a fresh START at the split", function()
+    local a = window("1.1", 100, { ended = "next", ev = { ready(100, false, 0), closed(100.5, 0),
+      { t = 101, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" } } })
+    local b = window("1.2", 102, { ev = { ready(102, false, 0), closed(103, 0) } })
+    a.cast, b.cast = nil, nil
+    b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 1 + 2 ^ -47
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.ev[1].channelAge = 1 + 2 ^ -46
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("bounds a split by the two channel clocks on opposite sides of a START", function()
+    local a = window("1.1", 100, { ended = "next", ev = { ready(100, false, 0), closed(100.5, 0),
+      { t = 101, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" } } })
+    a.cast.start = { t = 94, spell = FISHING, name = "Fishing" }
+    local b = window("1.2", 102, { cast = a.cast, ev = { ready(102, false, 0), closed(102.1, 0) } })
+    a.ev[1].channelSpell, a.ev[1].channelAge = FISHING, 6 + 3 * 2 ^ -12
+    b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 1 - 3 * 2 ^ -12
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.ev[1].channelAge = 1
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("keeps all 343 December 7 client windows scorable at the recorded precision", function()
+    local db = Report.load("fixtures/captures/capture-20261207-161832-1.lua")
+    local scores = 0
+    for _, line in ipairs(Report.lines(db)) do
+      if line:find("  score:", 1, true) then scores = scores + 1 end
+    end
+    T.eq(scores, 343)
+  end)
+
   T.it("times lastChannel before the first CastPart for the same event", function()
     local db = Report.load("fixtures/replay/auto-loot-on.lua")
     local ws = db.capture.windows

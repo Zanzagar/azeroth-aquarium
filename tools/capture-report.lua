@@ -1269,9 +1269,19 @@ end
 -- represent neighbours that no actual clock pair could produce.
 local function clockAge(value, direction, history)
   local age = ageEndpoint(value, direction, history.synthetic)
+  if direction < 0 then age = math.max(age, history.clock.minimum or 0) end
   local first = history.clock.lower
   if first == 0 or age == 0 then return age end
   local step = adjacent(first, 1) - first
+  local unit = adjacent(value, 1) - value
+  -- The December 7 and 10 client captures contain 103 read ages
+  -- where formatting the nearest possible difference with Lua's
+  -- %.16g misses the saved number by up to three doubles. Include
+  -- that difference only when the clock grid makes it unique.
+  if not history.synthetic and step > 6 * unit then
+    local nearest = math.floor(value / step + 0.5) * step
+    if math.abs(nearest - value) <= 3 * unit then return nearest end
+  end
   if step <= adjacent(age, 1) - age then return age end
   if direction < 0 then return math.ceil(age / step) * step end
   return math.floor(age / step) * step
@@ -1314,12 +1324,35 @@ local function possibleRepeat(w, read, lastStart, history)
   return constrain(lastStart.clock, 0, channelBound(deadline, youngest, true))
 end
 
+-- A source-less repeat after close joins through two seconds. The
+-- next split must also come strictly after every such joined read.
+local function possibleSplit(w, successor, lastStart, earlier, history)
+  local nextAge = successor.ev[1].channelAge
+  local limit, latest = Report.SAME_WINDOW_SECONDS, latestTime(successor.t0)
+  if latest - earlier <= limit then return false end
+  -- START replaces the channel but never undoes a joined repeat.
+  -- Apply the absolute lower bound to the successor's opening too.
+  local first = earlier + limit
+  while first - earlier <= limit do first = adjacent(first, 1) end
+  if history.joinedAt then first = math.max(first, adjacent(history.joinedAt, 1)) end
+  if first > latest then return false end
+  history.clock.arrival = first
+  if lastStart then
+    -- The latest channel must permit the new opening to occur after
+    -- the split. Keep this lower bound for later reads of that channel.
+    local oldest = clockAge(nextAge, 1, history)
+    if clockAge(nextAge, -1, history) > oldest then return false end
+    return constrain(history.clock, channelBound(first, oldest, false), math.huge)
+  end
+  return successor.t0 >= w.t0 + limit - HALF_MS
+end
+
 -- WindowFor only ends a window as "next" when it opens another one.
 -- Expire runs first. The recorded times have millisecond precision.
 local function receiptPeriod(w, successor, history)
   local gained = history.gained
   if not openingChannel(w, history) then return end
-  history.lastRead = w.ev[1]
+  history.lastRead, history.joinedAt = w.ev[1], nil
   history.readAt = earliestOpening(w, history)
   history.expiryAge = w.ev[1].channelAge
   local anchor = history.readAt
@@ -1382,7 +1415,10 @@ local function receiptPeriod(w, successor, history)
         return
       end
       if i > 1 and not repeatChannel(e, previous, lastStart, history) then return end
-      if closed and not possibleRepeat(w, e, lastStart, history) then return end
+      if closed then
+        if not possibleRepeat(w, e, lastStart, history) then return end
+        history.joinedAt = history.readAt
+      end
       local current = readSources(e)
       if not joinSources(seen, current) then return end
       for _, key in ipairs(current) do seen[#seen + 1] = key end
@@ -1414,11 +1450,12 @@ local function receiptPeriod(w, successor, history)
   end
   if w.ended == "next" then
     if not successor or previous > latest + HALF_MS or successor.t0 > latest + TICK then return end
+    local earlier = earliestOpening(w, history)
     if not channelContinues(w, successor, lastStart, history) then return end
     -- Probe:SameWindow. Without a possible source change, only a
     -- cast while open or the two-second rule after a close can split.
     if #seen == 0 or #readSources(successor.ev[1]) == 0 then
-      if closed and successor.t0 < w.t0 + Report.SAME_WINDOW_SECONDS - HALF_MS then return end
+      if closed and not possibleSplit(w, successor, lastStart, earlier, history) then return end
       if not closed and not sent then return end
     end
     return (lastClose or successor.t0) + Report.RECEIPT_TAIL
