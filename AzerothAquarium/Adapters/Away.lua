@@ -120,23 +120,27 @@ local function sampleFlag(t, source)
   if Away.timerDue and Away.timerDue <= t then Away.timerDue = nil end
   local raw = Env.call("UnitIsAFK", "player")
   local last, kind = machine:LastPresence()
+  local combat = lockdown()
   record({ e = "flag", t = ms(t), ts = Env.call("time"), v = raw, chat = Env.call("IsChatAFK"),
-    combat = lockdown(), since = ms(t - last), pk = kind, source = source,
+    combat = combat, since = ms(t - last), pk = kind, source = source,
     login = source == "PLAYER_LOGIN" or nil })
-  return plainBool(raw)
+  return plainBool(raw), plainBool(combat)
 end
 
 local function readFlag(t, source, entering)
   -- An unreadable world entry can leave a previous instance blocker set. Confirm an
   -- exit on a later plain read, after refreshing the flag so a stale spell cannot open.
   local exited = source ~= "PLAYER_ENTERING_WORLD" and machine.instance and inInstance() == false
-  local flag = sampleFlag(t, source)
+  local flag, combatNow = sampleFlag(t, source)
   -- A lockdown sample can close an existing view before the combat event.
   -- Keep it separate from the event, which requires a matching combat end.
   -- The window defers new opens through loading and rechecks lockdown
   -- on the next frame. Never discard that request on an earlier sample.
   local blockNow = lastCombat and (viewUp or not Away.loading)
-  feed(machine:Flag(flag, t, entering, blockNow), t)
+  -- A new player flag can supply plain clearance. An outdoor crossing
+  -- alone must never retry a refused open (W1 travel limit).
+  local combatCleared = source == "PLAYER_FLAGS_CHANGED" and combatNow == false
+  feed(machine:Flag(flag, t, entering, blockNow, combatCleared), t)
   if exited then feed(machine:Instance(false, t), t) end
 end
 
@@ -345,7 +349,9 @@ function Away.WatchOpened(a, b)
   if not machine then return end
   viewUp = true
   local now = Env.now()
-  feed(machine:WatchOpened(arg(a, b), now, watchCause(now, "open")), now)
+  -- An overdue flag refresh can see combat after the window's own check.
+  local cause = watchCause(now, "open")
+  feed(machine:WatchOpened(arg(a, b), now, cause, lastCombat), now)
 end
 
 function Away.WatchClosed(a, b)

@@ -158,6 +158,45 @@ local function enterCombat(c) c.ctl.fire("PLAYER_REGEN_DISABLED"); c.st.combat =
 local function leaveCombat(c) c.st.combat = false; c.ctl.fire("PLAYER_REGEN_ENABLED") end
 
 T.describe("Keep watch: combat", function()
+  -- Treating a login sample like a combat event loses the opening if
+  -- PLAYER_REGEN_ENABLED never arrives. A real start still needs its end.
+  for _, started in ipairs({ false, true }) do
+    T.it("a player flag sample clears only sampled combat, start event " .. tostring(started), function()
+      local c = client({ combat = true })
+      if started then enterCombat(c) end
+      setFlag(c, true)
+      c.st.combat = SECRET
+      c.ctl.advance(300)
+      T.eq(c.win:IsWatching(), false)
+      c.st.combat = false
+      setFlag(c, true)
+      T.eq(c.win:IsWatching(), not started)
+      if started then
+        leaveCombat(c)
+        T.eq(c.win:IsWatching(), true)
+      end
+    end)
+  end
+
+  -- Ignoring lockdown at the overdue flag refresh leaves a manual Watch
+  -- covering the fight. Only an ongoing AFK spell may bring it back.
+  for _, afk in ipairs({ false, true }) do
+    T.it("a manual open honors lockdown at the overdue sample, AFK " .. tostring(afk), function()
+      local c = client()
+      local before = openWindow(c)
+      setFlag(c, true)
+      c.ctl.clock, c.st.afk = 1301, afk
+      local reads = 0
+      c.ctl.api("InCombatLockdown", function() reads = reads + 1; return reads > 1 end)
+      c.ctl.slash("watch")
+      T.eq(c.win:IsWatching(), false)
+      T.deepEq(placement(c.frame), before)
+      c.ctl.api("InCombatLockdown", function() return false end)
+      leaveCombat(c)
+      T.eq(c.win:IsWatching(), afk)
+    end)
+  end
+
   -- The flag sampler can see lockdown before PLAYER_REGEN_DISABLED arrives.
   -- Logging combat alone leaves the full-screen frame over the fight.
   T.it("a deadline sample closes a manual Watch on lockdown before the combat event", function()

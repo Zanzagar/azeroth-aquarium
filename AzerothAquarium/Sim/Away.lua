@@ -165,13 +165,22 @@ function Machine:RefreshFlag(v, t)
   return cleared, changed
 end
 
+function Machine:closeForCombat(out)
+  -- Combat can end before the window acknowledges a deferred close.
+  self.retryCombat = self.away
+  -- A manual view can occupy the screen at the secret deadline, so the
+  -- pending confirmation would otherwise never reach open().
+  if self.away and self.unreadable and self.choice == "watch" then self.awaitingFlag = true end
+  self:close("combat", out)
+end
+
 -- Flag(v, t): the AFK flag read at t. true or false is a plain answer; nil (a secret or unreadable read) keeps the
 -- last plain answer.
 -- The first plain read is the baseline: a flag already on then was not seen turning on, so that spell never opens
 -- the view (it lasts until presence or a plain false). After a secret first read, the first plain read is the baseline.
 -- When combat or instance entry beats an overdue timer, apply the blocker and the
 -- fresh flag in one evaluation. Neither the cached flag nor an unblocked view is current.
-function Machine:Flag(v, t, entering, lockdown)
+function Machine:Flag(v, t, entering, lockdown, combatCleared)
   local out = {}
   -- The window checks every new open itself. A positive sample also closes a
   -- view already up. Let it inhibit automatic opening during this evaluation.
@@ -182,20 +191,17 @@ function Machine:Flag(v, t, entering, lockdown)
   end
   local cleared, changed = self:RefreshFlag(v, t)
   self:evaluate(t, changed and "flag" or nil, out, lockdown)
-  if closeForLockdown and self.viewOpen then
-    -- Combat can end before the window acknowledges a deferred close.
-    self.retryCombat = self.away
-    -- A manual view can occupy the screen at the secret deadline, so the
-    -- pending confirmation would otherwise never reach open().
-    if self.away and self.unreadable and self.choice == "watch" then self.awaitingFlag = true end
-    self:close("combat", out)
-  end
+  if closeForLockdown and self.viewOpen then self:closeForCombat(out) end
   if cleared then self:close("flag", out) end
   -- The window can still be waiting for a loading screen to end. Cancel that request on
   -- a secret read, without disturbing an already visible view.
   if self.unreadable and self.opening then
     self:close("flag", out)
     self.awaitingFlag = true
+  end
+  -- A sample has no guaranteed end event. Wait for plain AFK as well.
+  if combatCleared and self.retryCombat and not self.combat then
+    self.retryCombat, self.awaitingFlag = false, true
   end
   if self.awaitingFlag and not self.unreadable then
     self.awaitingFlag = false
@@ -266,10 +272,12 @@ end
 -- gave), and an open it refused as a close ("refused"). A close of the player's own (PLAYER_CLOSE) in an AFK spell
 -- stops the view reopening until the spell ends (a spell's start and end clear it, so such a close while present stops
 -- nothing).
-function Machine:WatchOpened(_how, t, cause)
+function Machine:WatchOpened(_how, t, cause, lockdown)
   self.awaitingFlag, self.opening, self.retryCombat = false, false, false
   self.viewOpen = true
-  return self:finish(t, self:evaluate(t, cause, {}))
+  local out = self:evaluate(t, cause, {})
+  if lockdown then self:closeForCombat(out) end
+  return self:finish(t, out)
 end
 
 function Machine:WatchClosed(how, t, cause, combatRefusal)
