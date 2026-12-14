@@ -2170,6 +2170,15 @@ T.describe("The capture report", function()
     local w = { id = id, t0 = t0, ev = {}, receipts = {}, verdicts = {}, closes = 1, ended = "tail",
       cast = { spell = FISHING, name = "Fishing", t = t0 - 6 } }
     for k, v in pairs(extra or {}) do w[k] = v end
+    -- Give hand-written reads the matching GUID tags that
+    -- ReadSlot records. Damage tests change the completed rows.
+    for _, e in ipairs(w.ev) do
+      for _, sl in ipairs(e.slots or {}) do
+        if sl.srcKind and sl.srcKind ~= "Player" and not sl.srcTag then
+          sl.srcTag = sl.srcKind == "Creature" and "0BEEF1" or "4E2A3B"
+        end
+      end
+    end
     return w
   end
   local function ready(t, isFishing, n, id, tag)
@@ -2261,6 +2270,84 @@ T.describe("The capture report", function()
       local lines = Report.lines(db)
       T.falsy(hasLine(lines, "score:"), showLines(lines))
       T.truthy(hasLine(lines, "window 1.2 at"), "later window remains visible")
+    end)
+  end
+
+  for _, tag in ipairs({ "0B0B0", "000B0B0" }) do
+    T.it("detects a malformed Item source tag of length " .. #tag, function()
+      local db = Report.load("fixtures/replay/double-ready.lua")
+      local ev = db.capture.windows[1].ev
+      for i = 1, 3 do
+        local sl = ev[i].slots[1]
+        sl.srcKind, sl.srcId = "Item", nil
+      end
+      T.truthy(hasLine(Report.lines(db), "score: ok"))
+      ev[2].slots[1].srcTag = tag
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  for _, change in ipairs({
+    { "missing source kind", function(ws) ws[2].ev[1].slots[1].srcKind = nil end },
+    { "source ID alone", function(ws)
+      local sl = ws[2].ev[1].slots[1]
+      sl.srcKind, sl.srcTag = nil, nil
+    end },
+    { "source tag alone", function(ws)
+      local sl = ws[2].ev[1].slots[1]
+      sl.srcKind, sl.srcId = nil, nil
+    end },
+    { "invalid source kind", function(ws) ws[2].ev[1].slots[1].srcKind = false end },
+    { "empty source kind", function(ws) ws[2].ev[1].slots[1].srcKind = "" end },
+  }) do
+    T.it("prints the surviving windows without scores for " .. change[1], function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      change[2](db.capture.windows)
+      local lines = Report.lines(db)
+      T.falsy(hasLine(lines, "score:"), showLines(lines))
+      T.truthy(hasLine(lines, "window 1.3 at"))
+    end)
+  end
+
+  T.it("allows a missing cast and a genuinely unreadable source", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local w = db.capture.windows[1]
+    w.cast = nil
+    local sl = w.ev[1].slots[1]
+    sl.srcKind, sl.srcId, sl.srcTag = nil, nil, nil
+    T.truthy(hasLine(Report.lines(db), "score: ok (listed 990001x1; received 990001x1; confirmed 990001x1)"))
+  end)
+
+  -- Probe derives both parts of a slot's identity from the raw read.
+  -- Without the spawn tag a repeated stack looks like three separate fish.
+  for _, change in ipairs({
+    { "missing tag", function(sl) sl.srcTag = nil end },
+    { "short tag", function(sl) sl.srcTag = sl.srcTag:sub(2) end },
+    { "empty tag", function(sl) sl.srcTag = "" end },
+    { "wrong tag type", function(sl) sl.srcTag = true end },
+    { "missing object ID", function(sl) sl.srcId = nil end },
+    { "invalid object ID", function(sl) sl.srcId = "990950" end },
+    { "fractional object ID", function(sl) sl.srcId = 1.5 end },
+  }) do
+    T.it("does not score a repeated slot with " .. change[1], function()
+      local db = Report.load("fixtures/replay/double-ready.lua")
+      T.truthy(hasLine(Report.lines(db), "score: ok"))
+      change[2](db.capture.windows[1].ev[2].slots[1])
+      local lines = Report.lines(db)
+      T.falsy(hasLine(lines, "score:"), showLines(lines))
+      T.truthy(hasLine(lines, "damaged window list"))
+      T.truthy(hasLine(lines, "window 1.2 at"))
+    end)
+  end
+
+  -- Player sources have no tag. Item sources have no numeric GUID ID.
+  for _, kind in ipairs({ "Player", "Item" }) do
+    T.it("accepts the fields recorded for a " .. kind .. " source", function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local sl = db.capture.windows[1].ev[1].slots[1]
+      sl.srcKind, sl.srcId = kind, nil
+      if kind == "Player" then sl.srcTag = nil end
+      T.truthy(hasLine(Report.lines(db), "score: ok"))
     end)
   end
 
@@ -2358,8 +2445,17 @@ T.describe("The capture report", function()
   -- A Creature lost from a mixed source slot can turn mob loot into a
   -- fishing catch. Schema 2 wrote only kinds, retained through migration.
   for _, change in ipairs({
+    { "secret legacy kind", function(sl)
+      sl.srcIds, sl.srcTags, sl.srcKinds[2] = nil, nil, "<secret>"
+    end },
     { "legacy", function(sl) sl.srcIds, sl.srcTags = nil, nil end, true },
     { "complete", function() end, true },
+    { "merged player", function(sl) sl.srcKinds[2], sl.srcIds[2], sl.srcTags[2] = "Player", false, false end, true },
+    { "invalid merged tag", function(sl) sl.srcTags[2] = "0BEEF" end },
+    { "invalid merged ID", function(sl) sl.srcIds[2] = false end },
+    { "mismatched first tag", function(sl) sl.srcTags[1] = "0000AB" end },
+    { "mismatched first ID", function(sl) sl.srcIds[1] = 990800 end },
+    { "mismatched first kind", function(sl) sl.srcKinds[1] = "Creature" end },
     { "missing kind", function(sl) sl.srcKinds[2] = nil end },
     { "missing ID", function(sl) sl.srcIds[2] = nil end },
     { "missing tag", function(sl) sl.srcTags[1] = nil end },
@@ -2794,7 +2890,7 @@ T.describe("The capture report", function()
   end
   -- The next window: a fish received and confirmed, a cast at `castAt` if given; open at the save unless `ended` says.
   local function nextOpen(t0, castAt, ended)
-    local ev = { ready(t0, true, 1, FISH2, "4E2A3B"), closed(t0 + 0.1, 0) }
+    local ev = { ready(t0, true, 1, FISH2, "C0FFEE"), closed(t0 + 0.1, 0) }
     if castAt then ev[#ev + 1] = { t = castAt, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" } end
     local w = window("1.2", t0, { ev = ev, receipts = { { t = t0 + 0.3, itemID = FISH2, count = 1 } },
       verdicts = { { t = t0 + 0.3, confirmed = true, itemID = FISH2, qty = 1, kind = "fish", how = "window" } } })
@@ -2863,6 +2959,7 @@ T.describe("The capture report", function()
   T.it("waits for a window the next one ended until its session shows Catch's deadline after its LOOT_CLOSED passed", function()
     local lines = reportOf(junkUnjudged(100, "next"), nextOpen(101.5)) -- saved 0.3 s into the next window
     T.truthy(hasLine(lines, "score: ok (listed 990001x1 990002x1; received 990001x1; confirmed 990001x1)"), showLines(lines))
+    T.truthy(hasLine(lines, "score: ok (listed 990003x1; received 990003x1; confirmed 990003x1)"), showLines(lines))
   end)
 
   T.it("reconciles a window the next one ended once its session goes on past the deadline", function()

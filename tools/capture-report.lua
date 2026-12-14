@@ -602,7 +602,21 @@ local function sourceCount(rows)
   if not damaged then return #indices end
 end
 
+-- WoWEnv.guidKind derives IDs for these GUID types only. ReadSlot
+-- records a tag for every plain, non-player GUID.
+local function sourceComplete(kind, id, tag)
+  if kind == nil then return id == nil and tag == nil end
+  if type(kind) ~= "string" or kind == "" or kind == "<secret>" then return false end
+  if kind == "Player" then return id == nil and tag == nil end
+  if type(tag) ~= "string" or #tag ~= 6 then return false end
+  if kind == "Creature" or kind == "GameObject" or kind == "Vehicle" or kind == "Pet" then
+    return positiveInteger(id)
+  end
+  return id == nil
+end
+
 local function sourcesComplete(sl)
+  if not sourceComplete(sl.srcKind, sl.srcId, sl.srcTag) then return false end
   local n = sourceCount(sl.srcKinds)
   if not n then return false end
   if n == 0 then
@@ -611,10 +625,15 @@ local function sourcesComplete(sl)
   end
   if n < 2 or (sl.nSources ~= nil and sl.nSources ~= n) then return false end
   for _, kind in ipairs(sl.srcKinds) do
-    if type(kind) ~= "string" or kind == "" then return false end
+    if type(kind) ~= "string" or kind == "" or kind == "<secret>" then return false end
   end
+  if sl.srcKinds[1] ~= sl.srcKind then return false end
   if sl.srcIds == nil and sl.srcTags == nil then return true end
-  return sourceCount(sl.srcIds) == n and sourceCount(sl.srcTags) == n
+  if sourceCount(sl.srcIds) ~= n or sourceCount(sl.srcTags) ~= n then return false end
+  for i, kind in ipairs(sl.srcKinds) do
+    if not sourceComplete(kind, sl.srcIds[i] or nil, sl.srcTags[i] or nil) then return false end
+  end
+  return sl.srcIds[1] == (sl.srcId or false) and sl.srcTags[1] == (sl.srcTag or false)
 end
 
 local function recoverWindow(w)
