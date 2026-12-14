@@ -934,6 +934,8 @@ T.describe("Adapters/Away: reads that must not count", function()
     secretTrue = true
     flagsChanged(ctl, st, true)
     T.eq(records(env, "flag")[2].v, "<secret>")
+    -- Accepting the boolean by type would hide the missed secret check until a plain read.
+    T.eq(ns2.Away.machine:NeedsFlag(), true)
     ctl.advance(299)
     T.eq(ns2.Away.IsAway(), false, "the secret true never counted")
     secretTrue = false

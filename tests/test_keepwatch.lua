@@ -224,10 +224,14 @@ T.describe("Keep watch: a flag change hidden by chat lockdown", function()
   -- Rescheduling a spent deadline would poll or spin.
   T.it("a still hidden transition after a plain false waits for the next event", function()
     local c = client()
-    local reads = 0
+    -- Env.call catches API errors. Bound scheduling itself so sampledAt <= due fails promptly.
+    local after, scheduled, reads = c.env.C_Timer.After, 0, 0
+    c.ctl.api("C_Timer.After", function(delay, fn)
+      scheduled = scheduled + 1
+      if scheduled == 1 then after(delay, fn) end
+    end)
     c.ctl.api("UnitIsAFK", function()
       reads = reads + 1
-      if reads > 3 then error("unexpected poll") end
       return c.st.afk
     end)
     setFlag(c, SECRET)
@@ -236,6 +240,7 @@ T.describe("Keep watch: a flag change hidden by chat lockdown", function()
     T.eq(c.ns.Away.IsAway(), false)
     c.st.afk = true
     c.ctl.advance(600)
+    T.eq(scheduled, 1, "no retry after a secret deadline")
     T.eq(reads, 2)
     T.eq(c.win:IsWatching(), false)
     setFlag(c, true)
