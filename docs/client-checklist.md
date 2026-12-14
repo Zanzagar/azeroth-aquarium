@@ -4,8 +4,10 @@
 never casts, loots, moves or uses anything. What each step yields is **client-verified** evidence once the
 capture is pulled (`make captures`). Until then, the code that records it is only stub-verified.
 
-Before the session the main session deploys the build (`make deploy`). Check it loaded with
-`/aquarium version`. Keep a few free bag slots: full bags change what the catch pipeline reports.
+After the W1 deployment, restart WoW completely so it loads the new files. Check the build with
+`/aquarium version`. Run `/aquarium capture` and look for **capture ON** before starting the trials.
+If it says **OFF**, run `/aquarium capture on`, then `/reload` to record the login flag and CVar.
+Check again before fishing. Leave a few free bag slots because full bags change the loot results.
 
 ## The session, step by step
 

@@ -334,8 +334,9 @@ function TankWindow:Create(tank)
 
   -- The template's close button hides through HideUIPanel, which refuses addon code in combat (ui-style.md
   -- section 1, Rule 1): ours is a plain Hide, which works in combat too.
+  -- ExitWatch handles a closing click after the deadline check in WatchClosed.
   local function watchClick()
-    if not (self.watching and ns.Away.IsAway()) then ns.Away.Presence("click") end
+    if not self.watching then ns.Away.Presence("click") end
   end
   if close then
     close:SetScript("OnClick", guard("Tank:close", function()
@@ -639,6 +640,7 @@ function TankWindow:ExitWatch(how)
     f:Show() -- it was hidden, and OnClosed, which called us, plays 840: the window comes back as it was
   end
   ns.Away.WatchClosed(how)
+  if (how == "lantern" or how == "close") and not ns.Away.IsAway() then ns.Away.Presence("click") end
   return true
 end
 

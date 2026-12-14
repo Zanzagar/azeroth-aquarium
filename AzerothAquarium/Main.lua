@@ -208,6 +208,10 @@ function commands.capture(arg)
     ns.capture:Clear()
     ns.Probe:ClearEvidence()
   end
+  if store ~= ns.db.capture then
+    Env.print("This session cannot save captures. Saved data is damaged or read-only.")
+    return
+  end
   local function count(t) return type(t) == "table" and #t or 0 end
   Env.print(("capture %s: %d events, %d catches, %d windows, %d errors, %d AFK records, %d sessions. /reload writes them to disk.")
     :format(store.enabled == false and "OFF" or "ON", count(store.events), count(store.catches),
@@ -277,6 +281,7 @@ end
 -- The owner's next play session, compact. docs/client-checklist.md has each step and what it proves.
 local CHECKLIST = {
   "Next client session (each step and what it proves: docs/client-checklist.md):",
+  "Check /aquarium capture. If OFF, run /aquarium capture on then /reload. Confirm ON before starting.",
   "1) Fish open water about 15 min with auto-loot ON, then about 5 min with auto-loot OFF.",
   "2) Fish one pool until it is gone. 3) Cast, then loot a mob before the bobber bites.",
   "4) /aquarium models, then /aquarium bench (it takes its 2 screenshots; keep the window in view).",

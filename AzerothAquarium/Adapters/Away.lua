@@ -59,13 +59,31 @@ local function recording()
   return capture
 end
 
+-- Compact saved evidence once before the first writable append. Lua 5.1 gives no
+-- reliable length for a list with gaps, so pushCapped could evict newer records first.
+local prepared
+local function prepareEvidence(rows)
+  local keys, dense = {}, {}
+  if type(rows) == "table" then
+    for k in pairs(rows) do
+      if type(k) == "number" and k >= 1 and k < 2 ^ 53 and k == math.floor(k) then keys[#keys + 1] = k end
+    end
+    table.sort(keys)
+    for _, k in ipairs(keys) do dense[#dense + 1] = rows[k] end
+  end
+  return dense
+end
+
 -- One evidence record into capture.afk, while the capture is recording. Values go through its sanitizer, so a secret is
 -- stored as "<secret>". Returns the stored record, or nil.
 local function record(rec)
   local capture = recording()
   if not capture then return end
   local store = capture.store
-  if type(store.afk) ~= "table" then store.afk = {} end
+  if not prepared or store.afk ~= prepared then
+    prepared = prepareEvidence(store.afk)
+    store.afk = prepared
+  end
   local out = {}
   for k, v in pairs(rec) do out[k] = capture:Sanitize(v) end
   Util.pushCapped(store.afk, out, Away.MAX_RECORDS)
@@ -303,12 +321,17 @@ function Away.Presence(a, b)
   if machine then presence(arg(a, b)) end
 end
 
+local function watchCause(now, source)
+  if not deadlineDue(now) then return nil end
+  local _, changed = machine:RefreshFlag(sampleFlag(now, source), now)
+  return changed and "flag" or nil
+end
+
 function Away.WatchOpened(a, b)
   if not machine then return end
   viewUp = true
   local now = Env.now()
-  if deadlineDue(now) then machine:RefreshFlag(sampleFlag(now, "open"), now) end
-  feed(machine:WatchOpened(arg(a, b), now), now)
+  feed(machine:WatchOpened(arg(a, b), now, watchCause(now, "open")), now)
 end
 
 function Away.WatchClosed(a, b)
@@ -317,8 +340,7 @@ function Away.WatchClosed(a, b)
   local now = Env.now()
   -- Blizzard can close the window before PLAYER_ENTERING_WORLD. Let WatchClosed
   -- evaluate the fresh answer with the automatic open inhibited.
-  if deadlineDue(now) then machine:RefreshFlag(sampleFlag(now, "close"), now) end
-  feed(machine:WatchClosed(arg(a, b), now), now)
+  feed(machine:WatchClosed(arg(a, b), now, watchCause(now, "close")), now)
 end
 
 function Away.Record(a, b)

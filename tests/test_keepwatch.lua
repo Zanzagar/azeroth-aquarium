@@ -340,6 +340,20 @@ T.describe("Keep watch: a flag change hidden by chat lockdown", function()
     T.eq(c.win:IsWatching(), true)
   end)
 
+  -- Dropping the change indicator labels a newly observed transition as an idle timeout.
+  for _, action in ipairs({ "open", "close" }) do
+    T.it("an overdue " .. action .. " records the newly confirmed flag as the cause", function()
+      local c = client()
+      if action == "close" then c.ctl.slash("watch") end
+      setFlag(c, SECRET)
+      c.st.afk = true
+      c.ctl.clock = 1301
+      c.ctl.slash("watch")
+      local rows = c.ns.db.capture.afk
+      T.eq(rows[#rows].why, "flag")
+    end)
+  end
+
   -- The manual open also evaluates elapsed time. A stale true would log a false spell here.
   T.it("checks an overdue flag before recording a manual open", function()
     local c = client()
@@ -496,6 +510,29 @@ local SHUTS = {
 }
 
 T.describe("Keep watch: a view the player closes stays shut until the AFK spell ends", function()
+  -- Deciding presence before WatchClosed refreshes an overdue flag can reopen the view
+  -- five minutes after a player close, or lose a real click if the flag has cleared.
+  for _, way in ipairs({ SHUTS[2], SHUTS[4] }) do
+    for _, current in ipairs({ true, false }) do
+      T.it(way[1] .. " counts an overdue click using the fresh flag " .. tostring(current), function()
+        local c = client()
+        c.ctl.slash("watch")
+        if not current then setFlag(c, true) end
+        setFlag(c, SECRET)
+        c.st.afk = current
+        c.ctl.clock = 1301
+        way[2](c)
+        T.eq(c.win:IsWatching(), false)
+        T.eq(c.ns.Away.IsAway(), current)
+        if not current then setFlag(c, true) end
+        c.ctl.advance(299)
+        T.eq(c.win:IsWatching(), false)
+        c.ctl.advance(1)
+        T.eq(c.win:IsWatching(), not current)
+      end)
+    end
+  end
+
   for _, way in ipairs(SHUTS) do
     T.it(way[1] .. ": neither combat's end nor an instance left opens it again, and a new AFK spell does", function()
       local c = client()

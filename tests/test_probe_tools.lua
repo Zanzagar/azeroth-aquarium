@@ -142,6 +142,20 @@ T.describe("Client checklist", function()
     return table.concat(out, "\n")
   end
 
+  -- A temporary store cannot write the evidence the checklist promises.
+  T.it("capture status warns when a damaged or read-only save cannot persist the trials", function()
+    for _, db in ipairs({ { schema = 4, capture = "broken" }, { schema = 999 } }) do
+      local _, ctl = boot({ AzerothAquariumDB = db })
+      for _, cmd in ipairs({ "capture", "capture on" }) do
+        local from = #ctl.printed
+        ctl.slash(cmd)
+        local line = printedSince(ctl, from) -- a silent command cannot reuse the previous warning
+        T.truthy(line:find("cannot save", 1, true), line)
+        T.falsy(line:find("capture ON", 1, true))
+      end
+    end
+  end)
+
   -- Without a clear flag, /afk after fishing can toggle it off. Both checklists must prevent this.
   T.it("/aquarium checklist prints the next session in order and points to docs/client-checklist.md", function()
     local _, ctl = boot()
@@ -149,7 +163,7 @@ T.describe("Client checklist", function()
     ctl.slash("checklist")
     local text = printedSince(ctl, from)
     T.truthy(text:find("docs/client-checklist.md", 1, true), text)
-    local order = { "auto%-loot ON", "auto%-loot OFF", "pool", "mob", "/aquarium models", "/aquarium bench",
+    local order = { "/aquarium capture", "OFF", "/aquarium capture on", "/reload", "auto%-loot ON", "auto%-loot OFF", "pool", "mob", "/aquarium models", "/aquarium bench",
       "/aquarium commtest", "/aquarium reloadtest", "3 seconds", "/reload", "make captures", "/aquarium selftest", "/aquarium render scene",
       "/aquarium render models", "P33", "AFK is off", "report any manual reset", "/afk, wait 6 min", "AFK is off",
       "marks you AFK", "AFK is off", "/afk", "confirm AFK is on", "chat message without moving",
@@ -177,6 +191,8 @@ T.describe("Client checklist", function()
       n = n + 1
       T.truthy(doc:find(cmd, 1, true), "the doc lacks " .. cmd)
     end
+    local intro = doc:match("^(.-)## The session")
+    T.truthy(intro:find("/aquarium capture.-OFF.-/aquarium capture on.-/reload"), "record login before trials")
     T.truthy(n >= 8, "commands found: " .. n)
   end)
 

@@ -795,6 +795,25 @@ T.describe("Adapters/Away: the AFK logout (P34)", function()
 end)
 
 T.describe("Adapters/Away: the evidence store", function()
+  -- Trusting # on a sparse table lets login jump ahead of older records or leave rows past the cap.
+  T.it("appends to sparse saved evidence in numeric order on the first writable record", function()
+    local sparse = { [300] = { e = "later" }, [3] = { e = "earlier" } }
+    local env, ctl, ns2 = client({ AzerothAquariumDB = { schema = 4, capture = { enabled = false, afk = sparse } } })
+    T.deepEq(afk(env), { [300] = { e = "later" }, [3] = { e = "earlier" } })
+    ctl.slash("capture on")
+    ns2.Away.Record({ e = "new" })
+    T.deepEq(afk(env), { { e = "earlier" }, { e = "later" }, { e = "new" } })
+  end)
+
+  T.it("the 200 new records evict a saved row beyond the first hole", function()
+    local env, _, ns2 = client({ AzerothAquariumDB = { schema = 4,
+      capture = { afk = { [300] = { e = "old" } } } } })
+    for i = 1, 200 do ns2.Away.Record({ e = "new", i = i }) end
+    T.eq(afk(env)[300], nil)
+    T.eq(afk(env)[1].i, 1)
+    T.eq(afk(env)[200].i, 200)
+  end)
+
   T.it("capture.afk keeps the newest 200 records", function()
     local env, ctl, _, st = client()
     for i = 1, 250 do flagsChanged(ctl, st, i % 2 == 0) end

@@ -233,22 +233,23 @@ function Machine:SetChoice(c)
   return out
 end
 
--- WatchOpened(how, t) and WatchClosed(how, t): the window reports every open and close of the view, however it happened
+-- cause is "flag" if an overdue read just changed the flag.
+-- WatchOpened(how, t, cause) and WatchClosed(how, t, cause): the window reports every open and close of the view, however it happened
 -- ("lantern", "slash", "escape", "close", "client" for a close the client made by itself, or the reason this machine
 -- gave), and an open it refused as a close ("refused"). A close of the player's own (PLAYER_CLOSE) in an AFK spell
 -- stops the view reopening until the spell ends (a spell's start and end clear it, so such a close while present stops
 -- nothing).
-function Machine:WatchOpened(_how, t)
+function Machine:WatchOpened(_how, t, cause)
   self.awaitingFlag, self.opening = false, false
   self.viewOpen = true
-  return self:finish(t, self:evaluate(t, nil, {}))
+  return self:finish(t, self:evaluate(t, cause, {}))
 end
 
-function Machine:WatchClosed(how, t)
+function Machine:WatchClosed(how, t, cause)
   -- The view was up until now, whatever this machine last asked for (UI/TankWindow.lua holds a close back during a loading
   -- screen). So an AFK spell found begun here, before its timer has run, asks for no open.
   self.viewOpen = true
-  local out = self:evaluate(t, nil, {})
+  local out = self:evaluate(t, cause, {})
   self.viewOpen, self.opening = false, false
   if PLAYER_CLOSE[how] then self.suppressed = true end
   return self:finish(t, out)
