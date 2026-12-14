@@ -1488,6 +1488,99 @@ local function readInTime(age, nextAge, duration, activeBy, synthetic, prior)
   return last - first <= duration + (prior and 0 or ONE_MS) + rounding
 end
 
+-- Probe:Append and Capture:Event sanitize the same fields separately.
+-- Ignore only the event timestamp. Capture:Sanitize caps nesting at
+-- three tables per field, so malformed inputs cannot recurse forever.
+local function samePayload(a, b, depth)
+  if a == b then return true end
+  if depth > 3 or type(a) ~= "table" or type(b) ~= "table" then return false end
+  for k, v in pairs(a) do
+    if (depth > 0 or k ~= "t") and not samePayload(v, b[k], depth + 1) then return false end
+  end
+  for k in pairs(b) do if a[k] == nil and (depth > 0 or k ~= "t") then return false end end
+  return true
+end
+
+local function paired(e, match)
+  return match and samePayload(e, match, 0) and timeRecorded(match.t) and match.t >= e.t
+    and withinTicks(latestTime(e.t), earliestTime(match.t), ONE_MS)
+end
+
+-- A hole or an unreadable event breaks alignment with older entries.
+-- Only use the consecutive suffix whose event kinds are still known.
+local function eventSuffix(events)
+  local indices = recordIndices(events)
+  local first = #indices + 1
+  for i = #indices, 1, -1 do
+    local k = indices[i]
+    if indices[i + 1] and indices[i + 1] ~= k + 1 then break end
+    local e = events[k]
+    if type(e) ~= "table" or type(e.e) ~= "string" or e.e == "" then break end
+    if lootRead(e.e) then
+      -- Only OnLoot writes slots. An incomplete or renamed read
+      -- can otherwise shift all older samples by one position.
+      local slots, bad = readableRows(e.slots)
+      -- OnLoot iterates zero slots when the count is secret.
+      local count = e.n == "<secret>" and 0 or e.n
+      if bad or #slots ~= count then break end
+    elseif e.slots ~= nil then
+      break
+    end
+    first = i
+  end
+  local ring = {}
+  for i = first, #indices do ring[#ring + 1] = events[indices[i]] end
+  return ring
+end
+
+-- Probe:Unfiled is the only ring-only writer while a window is active.
+local function skipVerdicts(ring, at, finish)
+  while at <= finish do
+    local kind = ring[at].e
+    if kind ~= "CATCH_CONFIRMED" and kind ~= "CATCH_UNCONFIRMED" then break end
+    at = at + 1
+  end
+  return at
+end
+
+-- Any other intervening event also belongs in the window. After
+-- its last event the ring can include activity outside the window.
+local function loggedInterval(w, j, last, ring, at, finish)
+  for k = j + 1, last do
+    at = skipVerdicts(ring, at, finish)
+    if at > finish or not samePayload(w.ev[k], ring[at], 0) then return false end
+    at = at + 1
+  end
+  -- A split hands the active window directly to the next read.
+  if last == #w.ev and w.ended ~= "next" then return true end
+  return skipVerdicts(ring, at, finish) > finish
+end
+
+-- Each loot read goes into both logs. Mismatched kinds break
+-- alignment. A read of the same kind with different fields uses
+-- its position but contributes no timing evidence.
+local function ringSamples(ws, events)
+  local ring = eventSuffix(events)
+  local sample, at = {}, #ring
+  for i = #ws, 1, -1 do
+    local w = ws[i]
+    local last, finish = #w.ev, at
+    for j = #w.ev, 1, -1 do
+      local e = w.ev[j]
+      if lootRead(e.e) then
+        while at > 0 and not lootRead(ring[at].e) do at = at - 1 end
+        if at == 0 then return sample end
+        local row = ring[at]
+        if row.e ~= e.e or not loggedInterval(w, j, last, ring, at + 1, finish) then return sample end
+        if paired(e, row) then sample[e] = row.t end
+        last, finish = j - 1, at - 1
+        at = at - 1
+      end
+    end
+  end
+  return sample
+end
+
 -- The elapsed channel age bounds the interval to the following
 -- read, whether it rejoins or starts another window. A channel that
 -- started after the deadline's anchor has at most that whole interval.
@@ -1721,7 +1814,7 @@ local function receiptPeriod(w, successor, history)
         end
       end
     end
-    previous = e.t
+    previous = history.sample[e] or e.t
   end
   -- A late Log can follow expiry by a tick, but the last dispatch
   -- must have been active. A "next" ending needs another dispatch
@@ -1957,6 +2050,7 @@ local function windows(out, cap, spells, indices, damaged)
     -- A part can be proven new (true), inherited (false) or unknown.
     -- Store the inference outside the captured tables.
     local history = { gained = {}, clock = {}, synthetic = type(list(cap.meta).synthetic) == "string" }
+    history.sample = ringSamples(ws, cap.events)
     for i in ipairs(ws) do
       if not receiptsComplete(ws, i, history) then damaged = true; break end
     end

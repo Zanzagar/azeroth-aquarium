@@ -5861,6 +5861,153 @@ T.describe("The capture report", function()
     end)
   end
 
+  T.it("uses a matched ring read to bound the following repeat", function()
+    local a = window("1.1", 101, { ended = "timeout", closes = 0, ev = { ready(101, false, 0), ready(101.001, false, 0) } })
+    local r = { t = 226, itemID = FISH, count = 1 }
+    local b = window("1.2", 222, { cast = a.cast, ev = { ready(222, false, 0), closed(227, 0) }, receipts = { r } })
+    local db = { schema = 1, capture = { windows = { a, b }, events = {
+      ready(101.001, false, 0), ready(101.001, false, 0), ready(222, false, 0), chat(r), closed(227, 0) } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1] = r
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, field in ipairs({ "autoLoot", "channelAge", "slots" }) do
+    T.it("ignores a ring read with different " .. field, function()
+      local n = field == "slots" and 1 or 0
+      local a = window("1.1", 101, { ended = "timeout", closes = 0, ev = {
+        ready(101, false, n, FISH), ready(101.001, false, 0) } })
+      local r = { t = 226, itemID = FISH, count = 1 }
+      local b = window("1.2", 222, { cast = a.cast, ev = { ready(222, false, 0), chat(r), closed(227, 0) }, receipts = { r } })
+      local first = ready(101.001, false, n, FISH)
+      local db = { schema = 1, capture = { windows = { a, b }, events = {
+        first, a.ev[2], b.ev[1], b.ev[2], b.ev[3] } } }
+      if field == "autoLoot" then first.autoLoot = false
+      elseif field == "channelAge" then first.channelAge = 2
+      else
+        for k, v in pairs(a.ev[1].slots[1]) do first.slots[1][k] = v end
+        first.slots[1].qty = 2
+      end
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      first.autoLoot, first.channelAge, first.slots = true, nil, a.ev[1].slots
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("the intact read suffix survives an older bad row but cannot cross a hole", function()
+    local a = window("1.1", 101, { ended = "timeout", closes = 0, ev = {
+      ready(101, false, 0), ready(101.001, false, 0) } })
+    local r = { t = 226, itemID = FISH, count = 1 }
+    local b = window("1.2", 222, { cast = a.cast, ev = {
+      ready(222, false, 0), chat(r), closed(227, 0) }, receipts = { r } })
+    local events = { false, ready(101.001, false, 0), a.ev[2], b.ev[1], b.ev[2], b.ev[3] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = events } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(events, 1, ready(98, false, 0))
+    events[2] = nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    events[4] = nil
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, kind in ipairs({ "LOOT_OPENED", "LOOT_READY" }) do
+    T.it("a bag event mislabeled " .. kind .. " must not shift earlier reads", function()
+      local a = window("1.1", 100, { closes = 0, ended = "timeout", ev = {
+        ready(100, false, 0), { t = 100, e = "BAG_UPDATE_DELAYED" }, ready(100.001, false, 0),
+        { t = 100.002, e = "BAG_UPDATE_DELAYED" } } })
+      local extra = { t = 100.002, e = kind, n = 0 }
+      if kind == "LOOT_OPENED" then extra.slots = {} end
+      local events = { ready(90, false, 0), a.ev[2], a.ev[3], a.ev[4], extra, a.ev[4] }
+      local db = { schema = 1, capture = { windows = { a }, events = events } }
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      events[1], events[5], events[6] = ready(100.001, false, 0), nil, nil
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("an extra slot list without a read count cannot shift earlier timestamps", function()
+    local a = window("1.1", 100, { closes = 0, ended = "timeout", ev = {
+      ready(100, false, 0), { t = 100, e = "BAG_UPDATE_DELAYED" }, ready(100.001, false, 0),
+      { t = 100.002, e = "BAG_UPDATE_DELAYED" } } })
+    local extra = { t = 100.002, e = "LOOT_READY", slots = {} }
+    local events = { ready(90, false, 0), a.ev[2], a.ev[3], a.ev[4], extra, a.ev[4] }
+    local db = { schema = 1, capture = { windows = { a }, events = events } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    extra.n = 1
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    events[1], events[5], events[6] = ready(100.001, false, 0), nil, nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a renamed read cannot borrow the preceding session's clock", function()
+    local a = window("2.1", 100, { closes = 0, ended = "timeout", ev = {
+      ready(100, false, 0), { t = 100, e = "BAG_UPDATE_DELAYED" } } })
+    local renamed = ready(100, false, 0)
+    renamed.e = "BAG_UPDATE_DELAYED"
+    local events = { ready(100.001, false, 0), renamed, a.ev[2] }
+    local db = { schema = 1, capture = { windows = { a }, events = events } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    events[2] = a.ev[2]
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a duplicated read cannot shift a timestamp across an intervening bag event", function()
+    local a = window("1.1", 100, { closes = 0, ended = "timeout", ev = {
+      ready(100, false, 0), { t = 100, e = "BAG_UPDATE_DELAYED" }, ready(100.001, false, 0) } })
+    local ring = { ready(90, false, 0), a.ev[2], a.ev[3], ready(100.001, false, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[1], ring[4] = ready(100.001, false, 0), nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a secret count cannot legitimize an extra read with recorded slots", function()
+    local a = window("1.1", 100, { closes = 0, ended = "timeout", ev = {
+      ready(100, false, 0), ready(100, false, 0) } })
+    local extra = ready(100.001, false, 1, FISH)
+    extra.n = "<secret>"
+    local events = { ready(90, false, 0), ready(100.001, false, 0), extra }
+    local db = { schema = 1, capture = { windows = { a }, events = events } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    extra.slots = {}
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a lost read cannot borrow the timestamp before an older session's close", function()
+    local a = window("2.1", 100, { ended = "timeout", closes = 0,
+      ev = { ready(100, false, 0), { t = 100, e = "BAG_UPDATE_DELAYED" } } })
+    local ring = { ready(100.001, false, 0), closed(100.001, 0), a.ev[2] }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    for _, kind in ipairs({ "CATCH_CONFIRMED", "CATCH_UNCONFIRMED" }) do
+      ring[2] = { t = 100.001, e = kind, how = "none" }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end
+  end)
+
+  T.it("a split cannot borrow a read followed by an extra SENT", function()
+    local sent = { t = 100, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
+    local a = window("2.1", 100, { ended = "next", closes = 0, ev = { ready(100, false, 0), sent } })
+    local b = window("2.2", 106, { ev = { ready(106, false, 0), closed(107, 0) } })
+    local ring = { ready(100.001, false, 0), sent, sent, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"), showLines(Report.lines(db)))
+    ring[3] = { t = 100, e = "CATCH_UNCONFIRMED", how = "none" }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 100
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an evicted read with a different bag cannot stand in for a lost read", function()
+    local a = window("2.1", 100, { ended = "timeout", closes = 0, ev = {
+      ready(100, false, 0), { t = 100, e = "ITEM_PUSH", bag = 1 } } })
+    local ring = { ready(100.001, false, 0), { t = 100.001, e = "ITEM_PUSH", bag = 2 } }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[2].bag = 1
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do
