@@ -340,7 +340,9 @@ function Away.WatchClosed(a, b)
   local now = Env.now()
   -- Blizzard can close the window before PLAYER_ENTERING_WORLD. Let WatchClosed
   -- evaluate the fresh answer with the automatic open inhibited.
-  feed(machine:WatchClosed(arg(a, b), now, watchCause(now, "close")), now)
+  local how = arg(a, b)
+  local combatRefusal = how == "refused" and lastCombat
+  feed(machine:WatchClosed(how, now, watchCause(now, "close"), combatRefusal), now)
 end
 
 function Away.Record(a, b)

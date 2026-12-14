@@ -121,7 +121,7 @@ function Machine:evaluate(t, cause, out)
   local now = self:IsAway(t)
   if now ~= self.away then
     self.away = now
-    self.suppressed = false -- a spell begins or ends
+    self.suppressed, self.retryCombat = false, false -- a spell begins or ends
     self.awaitingFlag = false
     local why
     if now then
@@ -203,6 +203,9 @@ end
 -- began inside). Only a real change is a moment to open: a repeated report opens nothing.
 function Machine:block(key, on, t)
   local was = self[key]
+  -- A lockdown read can refuse an automatic open before a combat-start event.
+  -- Count that refusal once, without blocking later spells if no combat event arrives.
+  if key == "combat" and self.retryCombat then was, self.retryCombat = true, false end
   self[key] = on == true
   local out = self:evaluate(t, nil, {})
   if self[key] then
@@ -227,7 +230,7 @@ function Machine:SetChoice(c)
   self.choice = c == "watch" and "watch" or "pause"
   local out = {}
   if self.choice == "pause" then
-    self.awaitingFlag = false
+    self.awaitingFlag, self.retryCombat = false, false
     if self.opening then self:close("pause", out) end
   end
   return out
@@ -240,17 +243,18 @@ end
 -- stops the view reopening until the spell ends (a spell's start and end clear it, so such a close while present stops
 -- nothing).
 function Machine:WatchOpened(_how, t, cause)
-  self.awaitingFlag, self.opening = false, false
+  self.awaitingFlag, self.opening, self.retryCombat = false, false, false
   self.viewOpen = true
   return self:finish(t, self:evaluate(t, cause, {}))
 end
 
-function Machine:WatchClosed(how, t, cause)
+function Machine:WatchClosed(how, t, cause, combatRefusal)
   -- The view was up until now, whatever this machine last asked for (UI/TankWindow.lua holds a close back during a loading
   -- screen). So an AFK spell found begun here, before its timer has run, asks for no open.
   self.viewOpen = true
   local out = self:evaluate(t, cause, {})
   self.viewOpen, self.opening = false, false
+  self.retryCombat = combatRefusal and self.away or false
   if PLAYER_CLOSE[how] then self.suppressed = true end
   return self:finish(t, out)
 end

@@ -494,6 +494,26 @@ T.describe("The Watch view and UIParent's visibility", function()
     end)
   end
 
+  -- A silent restore is still a show, so retry a grip that failed during the close.
+  T.it("retries a failed grip when the cinematic returns the tank", function()
+    local c = client({ visibility = ORDERS[1] })
+    local before = openElsewhere(c)
+    c.ctl.sounds = {}
+    c.ctl.slash("watch")
+    c.env.EventRegistry:TriggerEvent("CinematicFrame.CinematicStarting")
+    local g = grip(c)
+    local show = g.Show
+    g.Show = function() error("grip failed", 0) end
+    T.eq(T.raises(function() closeSpecialWindows(c.env) end), "grip failed")
+    g.Show = show
+    c.env.UIParent:Hide()
+    c.env.UIParent:Show()
+    c.env.EventRegistry:TriggerEvent("CinematicFrame.CinematicStopped")
+    T.eq(g:IsShown(), true)
+    T.deepEq(placement(c.frame), before)
+    T.deepEq(c.ctl.sounds, { OPEN, CLOSE })
+  end)
+
   -- Without the movie check the first stop restores too soon. Without the movie stop hook
   -- the second stop loses the tank. Restoring on both sweeps plays an extra close sound.
   T.it("restores the tank once after a movie overlaps the cinematic", function()

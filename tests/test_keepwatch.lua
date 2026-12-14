@@ -693,6 +693,35 @@ T.describe("Keep watch: when the view cannot open at once", function()
     T.eq(c.win:IsWatching(), true)
   end)
 
+  -- Without retaining the observed combat blocker, no transition is left for REGEN_ENABLED.
+  for _, current in ipairs({ true, false }) do
+    T.it("a combat refusal without the start event rechecks at combat end, flag " .. tostring(current), function()
+      local c = client()
+      c.st.combat = true
+      goAfk(c)
+      T.eq(c.win:IsWatching(), false)
+      c.st.afk = current
+      leaveCombat(c)
+      T.eq(c.win:IsWatching(), current)
+      T.deepEq(c.ctl.sounds, current and { OPEN } or {})
+    end)
+  end
+
+  -- A refusal belongs to this AFK spell only.
+  T.it("an old combat refusal cannot revive the view in a later spell", function()
+    local c = client()
+    c.st.combat = true
+    goAfk(c)
+    c.st.combat = false
+    setFlag(c, false)
+    T.eq(c.ns.Away.machine.retryCombat, false, "a spell change alone clears the refusal")
+    c.ns.Away.SetChoice("pause")
+    setFlag(c, true)
+    c.ns.Away.SetChoice("watch")
+    leaveCombat(c)
+    T.eq(c.win:IsWatching(), false)
+  end)
+
   T.it("a refused open is not the player's close: the end of combat opens it in the same AFK spell", function()
     local c = client()
     c.st.combat = true
@@ -1199,6 +1228,213 @@ end)
 
 -- Remove the guard at any named entry to lose its capture. Drop error(err, 0) to swallow or rewrite the failure.
 T.describe("Watch view: errors outside the event bus reach capture.errors and the client", function()
+  -- Discarding the stash loses the original strata. Skipping WatchClosed leaves the machine idle.
+  for _, shown in ipairs({ true, false }) do
+    for _, method in ipairs({ "SetFrameStrata", "SetSize", "GetFrameStrata", "GetSize", "IsKeyboardEnabled" }) do
+      T.it("restores the original layout after a failed " .. method .. " on close, shown " .. tostring(shown), function()
+        local c = client()
+        if shown then openWindow(c) end
+        local before = placement(c.frame)
+        c.ctl.slash("watch")
+        local original = c.frame[method]
+        c.frame[method] = function() error("restore failed", 0) end
+        T.eq(T.raises(function() c.ctl.slash("watch") end), "restore failed")
+        T.eq(c.win:IsWatching(), false)
+        T.eq(c.ns.Away.IsIdle(), false)
+        T.eq(#c.ns.db.capture.errors, 1)
+        T.eq(c.win.grip:IsShown(), true, "restore normal controls even on failure")
+        T.eq(c.frame:IsShown(), shown and method ~= "SetSize", "hide if the tank cannot be sized safely")
+        c.frame[method] = original
+        c.ctl.slash("watch")
+        T.eq(c.win:IsWatching(), true)
+        c.ctl.slash("watch")
+        T.deepEq(placement(c.frame), before)
+        T.eq(c.win.grip:IsShown(), true)
+        T.eq(c.ns.Away.IsIdle(), false)
+      end)
+    end
+  end
+
+  -- Broken anchors can strand a full-screen mouse target even if cosmetic restoration succeeds.
+  T.it("hides the full-screen frame if restoring the anchors fails", function()
+    local c = client()
+    local before = openWindow(c)
+    c.ctl.slash("watch")
+    local original = c.frame.ClearAllPoints
+    c.frame.ClearAllPoints = function() error("anchors failed", 0) end
+    enterCombat(c)
+    T.eq(c.frame:IsShown(), false)
+    T.eq(c.ns.Away.IsIdle(), false)
+    c.frame.ClearAllPoints = original
+    leaveCombat(c)
+    c.ctl.slash("watch")
+    c.ctl.slash("watch")
+    T.deepEq(placement(c.frame), before)
+  end)
+
+  -- A cosmetic failure must not prevent restoring the geometry in combat.
+  for _, component in ipairs({ "grip", "water" }) do
+    T.it("combat restores the tank despite a failed " .. component .. " update", function()
+      local c = client()
+      local before = openWindow(c)
+      c.ctl.slash("watch")
+      local part = c.win[component]
+      local method = component == "grip" and "Show" or "SetGradient"
+      local original = part[method]
+      part[method] = function() error("cosmetic failure", 0) end
+      enterCombat(c)
+      T.eq(#c.ns.db.capture.errors, 1)
+      T.eq(c.win:IsWatching(), false)
+      T.deepEq(placement(c.frame), before)
+      part[method] = original
+      leaveCombat(c)
+      c.ctl.slash("watch")
+      c.ctl.slash("watch")
+      T.deepEq(placement(c.frame), before)
+    end)
+  end
+
+  -- A pending strata change must not roll back a later move or resize of the ordinary tank.
+  T.it("preserves a new ordinary layout while a strata retry is pending", function()
+    local c = client()
+    openWindow(c)
+    c.ctl.slash("watch")
+    local original = c.frame.SetFrameStrata
+    c.frame.SetFrameStrata = function() error("strata failed", 0) end
+    T.eq(T.raises(function() c.ctl.slash("watch") end), "strata failed")
+    c.frame.SetFrameStrata = original
+    c.frame:ClearAllPoints()
+    c.frame:SetPoint("TOPLEFT", c.env.UIParent, "TOPLEFT", 250, -90)
+    c.frame:SetSize(620, 410)
+    c.frame:GetScript("OnDragStop")(c.frame)
+    T.eq(c.ns.charDB.ui.tank.w, 620)
+    local expected = placement(c.frame)
+    expected.strata = "LOW"
+    c.ctl.slash("watch")
+    c.ctl.slash("watch")
+    T.deepEq(placement(c.frame), expected)
+  end)
+
+  -- A cosmetic failure must not keep a geometry retry pending or block a normal open.
+  T.it("the ordinary tank opens despite a persistent grip failure and recovers on the next show", function()
+    local c = client()
+    c.ctl.slash("watch")
+    local original = c.win.grip.Show
+    c.win.grip.Show = function() error("grip failed", 0) end
+    T.eq(T.raises(function() c.ctl.slash("watch") end), "grip failed")
+    c.ctl.slash("")
+    T.eq(c.frame:IsShown(), true)
+    c.ctl.slash("")
+    c.win.grip.Show = original
+    c.ctl.slash("")
+    T.eq(c.win.grip:IsShown(), true)
+  end)
+
+  -- Reusing the original shown bit after an ordinary close resurrects the tank.
+  T.it("honors a later ordinary close while layout recovery is pending", function()
+    local c = client()
+    openWindow(c)
+    c.ctl.slash("watch")
+    local original = c.frame.SetFrameStrata
+    c.frame.SetFrameStrata = function() error("strata failed", 0) end
+    T.eq(T.raises(function() c.ctl.slash("watch") end), "strata failed")
+    c.frame.SetFrameStrata = original
+    click(c.frame.CloseButton)
+    T.eq(c.frame:IsShown(), false)
+    c.ctl.slash("watch")
+    c.ctl.slash("watch")
+    T.eq(c.frame:IsShown(), false)
+  end)
+
+  -- A failed P35 read must not leave the hidden frame in Watch mode after Escape.
+  T.it("a failed close measurement on Escape still releases the idle state", function()
+    local c = client()
+    local before = openWindow(c)
+    c.ctl.slash("watch")
+    c.ctl.sounds = {}
+    local original = c.frame.GetFrameStrata
+    c.frame.GetFrameStrata = function() error("measure failed", 0) end
+    T.eq(T.raises(function() closeSpecialWindows(c.env) end), "measure failed")
+    c.frame.GetFrameStrata = original
+    T.eq(c.win:IsWatching(), false)
+    T.eq(c.ns.Away.IsIdle(), false)
+    T.deepEq(placement(c.frame), before)
+    T.deepEq(c.ctl.sounds, { CLOSE })
+    T.eq(#c.ns.db.capture.errors, 1)
+  end)
+
+  -- Hiding first could leave a full-screen target when Hide itself fails.
+  T.it("a failed hide at combat start cannot prevent restoring the normal bounds", function()
+    local c = client()
+    local before = placement(c.frame)
+    c.ctl.slash("watch")
+    local original = c.frame.Hide
+    c.frame.Hide = function() error("hide failed", 0) end
+    enterCombat(c)
+    T.eq(#c.ns.db.capture.errors, 1)
+    T.eq(c.ns.Away.IsIdle(), false)
+    T.eq(c.win:IsWatching(), false)
+    local w, h = c.frame:GetSize()
+    T.eq(w, before.w)
+    T.eq(h, before.h)
+    T.eq(c.frame:GetFrameStrata(), before.strata)
+    c.frame.Hide = original
+    leaveCombat(c)
+    c.ctl.slash("watch")
+    c.ctl.slash("watch")
+    T.deepEq(placement(c.frame), before)
+  end)
+
+  -- A manual failure before taking the stash must cancel a previous deferred open.
+  T.it("an early layout read failure cannot let a deferred open survive Pause", function()
+    local c = client()
+    setFlag(c, true)
+    c.ctl.fire("PLAYER_LEAVING_WORLD")
+    c.ctl.advance(300)
+    c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
+    local original = c.frame.GetSize
+    c.frame.GetSize = function() error("measure failed", 0) end
+    T.eq(T.raises(function() c.ctl.slash("watch") end), "measure failed")
+    c.frame.GetSize = original
+    c.ns.Away.SetChoice("pause")
+    c.ctl.advance(0)
+    T.eq(c.win:IsWatching(), false)
+    T.deepEq(c.ctl.sounds, {})
+  end)
+
+  -- A second failure while retrying must release an automatic open as well.
+  T.it("a failed restore during automatic entry leaves no pending view", function()
+    local c = client()
+    c.ctl.slash("watch")
+    local original = c.frame.SetFrameStrata
+    c.frame.SetFrameStrata = function() error("strata failed", 0) end
+    T.eq(T.raises(function() c.ctl.slash("watch") end), "strata failed")
+    goAfk(c)
+    T.eq(c.win:IsWatching(), false)
+    T.eq(c.ns.Away.machine.viewOpen, false)
+    T.eq(c.ns.Away.machine.opening, false)
+    c.frame.SetFrameStrata = original
+    setFlag(c, false)
+    goAfk(c)
+    T.eq(c.win:IsWatching(), true)
+  end)
+
+  -- An open that fails after taking over the anchors must not leave a phantom view either.
+  T.it("a failed manual open keeps the original layout for the next successful toggle", function()
+    local c = client()
+    local before = openWindow(c)
+    local original = c.frame.SetFrameStrata
+    c.frame.SetFrameStrata = function() error("open failed", 0) end
+    T.eq(T.raises(function() c.ctl.slash("watch") end), "open failed")
+    T.eq(c.win:IsWatching(), false)
+    T.eq(c.ns.Away.IsIdle(), false)
+    c.frame.SetFrameStrata = original
+    c.ctl.slash("watch")
+    T.eq(c.win:IsWatching(), true)
+    c.ctl.slash("watch")
+    T.deepEq(placement(c.frame), before)
+  end)
+
   -- A second guard around the automatic hide reports one failure twice, here and on the bus.
   T.it("leaves an automatic hide failure to the bus once", function()
     local c = client()

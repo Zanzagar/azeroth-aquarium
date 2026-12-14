@@ -139,6 +139,9 @@ Why this order:
   Alt-Z closes the view and restores the tank under the hidden UI. The second Alt-Z lets Blizzard close the
   restored window with the other windows. A cinematic closes windows twice without a second player action.
   Restore the pre-Watch tank after the cinematic ends and play the close sound only once (owner, 2026-12-13).
+- **Recovery.** If WoW refuses to restore the normal size or anchors, hide the frame so it cannot cover
+  the game. Keep the original layout and retry on the next open. Do not retry automatically on the next
+  frame (owner, 2026-12-13).
 - **W1 travel limit.** A loading screen between outdoor zones, such as a boat or zeppelin crossing, closes
   the Watch view. The tank stays paused. The crossing itself never reopens the view, so it can stay shut
   for the rest of the AFK spell. A later combat end or instance exit still follows the usual reopening rule.

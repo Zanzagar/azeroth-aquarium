@@ -178,7 +178,7 @@ end
 
 -- Never while the Watch view fills the screen: that is not the window's layout.
 local function saveLayout(frame)
-  if TankWindow.watching then return end
+  if TankWindow.stash and not TankWindow.stash.placed then return end
   local layout = savedLayout()
   if not layout or ns.readOnly then return end
   layout.w, layout.h = frame:GetWidth(), frame:GetHeight()
@@ -262,6 +262,14 @@ function TankWindow:ApplyRenderMode()
     if r.scene then r.scene:SetShown(r == self.renderer) end
   end
   self.modeButton:SetText(MODE_LABEL[mode])
+end
+
+local function restoreAppearance(self)
+  local gripOK, gripError = pcall(self.grip.Show, self.grip)
+  local tintOK, tintError = pcall(tintWater, self.water, DAY_SHADE)
+  self.appearancePending = not gripOK or not tintOK
+  if not gripOK then return false, gripError end
+  return tintOK, tintError
 end
 
 function TankWindow:Create(tank)
@@ -435,6 +443,7 @@ function TankWindow:Create(tank)
   local function restoreTank()
     if self.restoreShown and not self.cinematic and not self.movie then
       self.restoreShown = nil
+      if self.appearancePending then restoreAppearance(self) end
       f:Show()
     end
   end
@@ -569,19 +578,56 @@ local function recordView(open, how)
     popup = ns.Env.call("StaticPopup_IsAnyDialogShown") })
 end
 
--- how: "lantern" or "slash" for the player's own opens, "afk" for Keep watch's (OnAwayAction). Returns true when the
--- view opened. The window's anchors, size, strata and shown state are kept, so leaving gives back exactly the window as
--- it was. Every open and close is told to ns.Away (WatchOpened, WatchClosed: Adapters/Away.lua), as Sim/Away expects: a
--- close of the player's own ("escape", "lantern", "close" or "slash": PLAYER_CLOSE in Sim/Away.lua) keeps the view shut
--- for the rest of an AFK spell; any other, such as the client's, does not.
-function TankWindow:EnterWatch(how)
+local function restoreBounds(f, stash)
+  if stash.placed then return end -- the player can move or resize the normal tank after this point
+  f:ClearAllPoints()
+  for _, p in ipairs(stash.points) do f:SetPoint(unpack(p, 1, p.n)) end
+  f:SetSize(stash.w, stash.h)
+  f:SetResizeBounds(MIN_W, MIN_H, MAX_W, MAX_H)
+  stash.placed = true
+end
+
+-- Keep the original geometry until every restore operation has succeeded. A failed
+-- frame call cannot turn a partial layout into the baseline for the next open.
+local function restoreWindow(self, silent)
   local f = self.frame
-  if not f or self.watching then return false end
-  local why = blocked()
-  if why then
-    if MANUAL[how] then ns.Env.print(why) end
-    return false
+  local stash = self.stash
+  -- A broken cosmetic must not prevent restoring the bounds, especially in combat.
+  local restored, appearanceError = restoreAppearance(self)
+  local sized, sizeError = pcall(restoreBounds, f, stash)
+  if not sized then
+    -- Never leave a full-screen mouse target up after a failed restore. This is
+    -- our own hide, so keep the visibility the player wanted for the next open.
+    local shown = stash.shown
+    f:Hide()
+    stash.shown = shown
+    error(sizeError, 0)
   end
+  -- A failed Hide must still leave a normal-sized window with its original strata.
+  local hidden, hideError = true, nil
+  if not stash.shown then hidden, hideError = pcall(f.Hide, f) end
+  f:SetFrameStrata(stash.strata)
+  if not hidden then error(hideError, 0) end
+  -- 840 as the view closes: OnClosed plays it when the window hides; one that stays open never hides.
+  if stash.shown and (self.cinematic or self.movie) then
+    -- A flag clear can leave the tank shown under the movie. Hide it before the final
+    -- UIParent sweep and restore silently afterwards. OnClosed owns the one close sound.
+    self.restoreShown = true
+    if f:IsShown() then f:Hide() end
+  elseif stash.shown then
+    if not f:IsShown() then
+      f:Show() -- OnClosed plays 840 for a window hidden by the client.
+    elseif not silent then
+      playSound(SOUND_CLOSE)
+    end
+  end
+  self.stash = nil
+  if not restored and not silent then error(appearanceError, 0) end
+end
+
+local function showWatch(self, how)
+  local f = self.frame
+  if self.stash then restoreWindow(self, true) end
   -- A move or resize still under way (a key-bound /aquarium watch, mid-drag) ends here, or the mouse would carry the view
   -- off; then, as at any drag's end, the window leaves the client's layout cache and saves its own layout.
   f:StopMovingOrSizing()
@@ -607,6 +653,31 @@ function TankWindow:EnterWatch(how)
   f:Show()
   playSound(SOUND_OPEN) -- 839 as the view opens (ui-style.md row 36), over a hidden window or an open one
   recordView(true, how)
+end
+
+-- how: "lantern" or "slash" for the player's own opens, "afk" for Keep watch's (OnAwayAction). Returns true when the
+-- view opened. The window's anchors, size, strata and shown state are kept, so leaving gives back exactly the window as
+-- it was. Every open and close is told to ns.Away (WatchOpened, WatchClosed: Adapters/Away.lua), as Sim/Away expects: a
+-- close of the player's own ("escape", "lantern", "close" or "slash": PLAYER_CLOSE in Sim/Away.lua) keeps the view shut
+-- for the rest of an AFK spell; any other, such as the client's, does not.
+function TankWindow:EnterWatch(how)
+  local f = self.frame
+  if not f or self.watching then return false end
+  local why = blocked()
+  if why then
+    if MANUAL[how] then ns.Env.print(why) end
+    return false
+  end
+  local ok, err = pcall(showWatch, self, how)
+  if not ok then
+    if self.watching then
+      self.watching = false
+      pcall(restoreWindow, self, true) -- a persistent error leaves the stash for the next open
+    end
+    self.waiting = nil -- even a failure before the first frame change cancels a queued open
+    ns.Away.WatchClosed("failed")
+    error(err, 0)
+  end
   ns.Away.WatchOpened(how)
   return true
 end
@@ -616,31 +687,14 @@ end
 function TankWindow:ExitWatch(how)
   local f = self.frame
   if not f or not self.watching then return false end
-  recordView(false, how) -- the view as it was, before the window goes back
-  local stash = self.stash
-  self.watching, self.stash, self.waiting = false, nil, nil
-  f:ClearAllPoints()
-  for _, p in ipairs(stash.points) do f:SetPoint(unpack(p, 1, p.n)) end
-  f:SetSize(stash.w, stash.h)
-  f:SetResizeBounds(MIN_W, MIN_H, MAX_W, MAX_H)
-  f:SetFrameStrata(stash.strata)
-  self.grip:Show()
-  tintWater(self.water, DAY_SHADE)
-  -- 840 as the view closes: OnClosed plays it when the window hides; one that stays open never hides.
-  if not stash.shown then
-    f:Hide()
-  elseif self.cinematic or self.movie then
-    -- A flag clear can leave the tank shown under the movie. Hide it before the final
-    -- UIParent sweep and restore silently afterwards. OnClosed owns the one close sound.
-    self.restoreShown = true
-    if f:IsShown() then f:Hide() end
-  elseif f:IsShown() then
-    playSound(SOUND_CLOSE)
-  else
-    f:Show() -- it was hidden, and OnClosed, which called us, plays 840: the window comes back as it was
-  end
+  -- A failed measurement still reaches the guard, after the window and machine are released.
+  local recorded, measurementError = pcall(recordView, false, how)
+  self.watching, self.waiting = false, nil
+  local ok, err = pcall(restoreWindow, self)
   ns.Away.WatchClosed(how)
   if (how == "lantern" or how == "close") and not ns.Away.IsAway() then ns.Away.Presence("click") end
+  if not recorded then error(measurementError, 0) end
+  if not ok then error(err, 0) end
   return true
 end
 
@@ -669,8 +723,12 @@ end
 -- The window closed, whoever hid it: the Watch view closes with it, and the close sound plays (ui-style.md row 1), as
 -- Blizzard's panels play theirs. The open sound plays where the window opens (TankWindow:Show, EnterWatch).
 function TankWindow:OnClosed()
-  if self.watching then self:ExitWatch(hiddenBy()) end
-  playSound(SOUND_CLOSE)
+  playSound(SOUND_CLOSE) -- the window has closed even if ExitWatch reports a failed measurement
+  if self.watching then
+    self:ExitWatch(hiddenBy())
+  elseif self.stash and not self.restoreShown then
+    self.stash.shown = false -- a later ordinary close supersedes a pending restore
+  end
 end
 
 -- Keep watch (asap-plan.md section 2.4; idle-progression.md section 2.1): the view does what Sim/Away says (its open
@@ -709,6 +767,11 @@ end
 -- A plain Show with the open sound (ui-style.md row 1: 839, behind the Sounds setting).
 function TankWindow:Show()
   if not self.frame then return end
+  if self.stash and not self.watching then
+    restoreWindow(self, true)
+  elseif self.appearancePending and not self.watching then
+    restoreAppearance(self) -- a previously reported cosmetic error cannot block the window
+  end
   self.restoreShown = nil
   self.frame:Show()
   playSound(SOUND_OPEN)
