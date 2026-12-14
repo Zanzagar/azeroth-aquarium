@@ -21,15 +21,23 @@ local function reportError(where, err, shown)
 end
 
 local function onAddonLoaded()
-  local db, report = SavedData.Load(AzerothAquariumDB, SavedData.AccountDefaults,
+  -- Load applies defaults and migrations in place. If either schema is newer, load the
+  -- other save on a private copy and never assign either result back to SavedVariables.
+  local account, character = AzerothAquariumDB, AzerothAquariumCharDB
+  if SavedData.IsFuture(account, SavedData.ACCOUNT_SCHEMA) then
+    character = ns.Util.deepCopy(character)
+  elseif SavedData.IsFuture(character, SavedData.CHAR_SCHEMA) then
+    account = ns.Util.deepCopy(account)
+  end
+  local db, report = SavedData.Load(account, SavedData.AccountDefaults,
     SavedData.ACCOUNT_SCHEMA, SavedData.accountMigrations)
-  local cdb, creport = SavedData.Load(AzerothAquariumCharDB, SavedData.CharDefaults,
+  local cdb, creport = SavedData.Load(character, SavedData.CharDefaults,
     SavedData.CHAR_SCHEMA, SavedData.charMigrations)
-  AzerothAquariumDB, AzerothAquariumCharDB = db, cdb
   ns.db, ns.charDB = db, cdb
   ns.dbReport, ns.charDBReport = report, creport
   -- Saved data from a NEWER addon version: run read-only so a downgrade never destroys it.
   ns.readOnly = report.future or creport.future
+  if not ns.readOnly then AzerothAquariumDB, AzerothAquariumCharDB = db, cdb end
   ns.bus = ns.EventBus.new(function(err, event) reportError("bus:" .. tostring(event), err) end)
   local store = ns.readOnly and { enabled = false } or db.capture
   ns.capture = ns.Capture.new(store, { isSecret = Env.isSecret, now = Env.now })
@@ -58,7 +66,15 @@ end
 -- At login the tank shows the newest capture records that are fish, reclassified, so junk never swims.
 local function startTank()
   local tank = ns.tank
-  local catches = (ns.db and ns.db.capture and ns.db.capture.catches) or {}
+  local catches = ns.db and ns.db.capture and ns.db.capture.catches
+  if ns.capture.damagedCatches then
+    recordError("boot:tank", "invalid capture.catches list")
+    Env.print("Saved catches are damaged. New fish will appear for this session only.")
+    catches = {}
+  elseif ns.readOnly and not ns.Capture.ValidCatches(catches) then
+    -- The read-only capture has a temporary empty store. Check the real list separately.
+    catches = {}
+  end
   local picked = {}
   for i = #catches, 1, -1 do
     if #picked >= tank.capacity then break end -- each record is at least one fish
@@ -69,6 +85,7 @@ local function startTank()
     end
   end
   for _, p in ipairs(picked) do tank:Admit(p.rec, p.kind, p.details) end
+  ns.tankFilled = not ns.capture.damagedCatches -- never replace a good export with a partial tank
   ns.bus:On("CATCH_CONFIRMED", function(catch)
     if type(catch) ~= "table" then return end
     local kind, details = classify(catch)
@@ -245,7 +262,8 @@ local CHECKLIST = {
   "1) Fish open water about 15 min with auto-loot ON, then about 5 min with auto-loot OFF.",
   "2) Fish one pool until it is gone. 3) Cast, then loot a mob before the bobber bites.",
   "4) /aquarium models, then /aquarium bench (it takes its 2 screenshots; keep the window in view).",
-  "5) /aquarium commtest in a guild or party. 6) /aquarium reloadtest, then /aquarium selftest.",
+  "5) /aquarium commtest in a guild or party. 6) /aquarium reloadtest (wait 3 seconds before a manual /reload if needed).",
+  "   Save the login result on the PC with make captures before /aquarium selftest.",
   "7) /aquarium render scene, then /aquarium render models (look at the tank), then /aquarium render 2d.",
   "8) AFK flag (P33): type /afk, wait 6 min, then move. Later stand still until the client marks you AFK, then move.",
   "   Then type /afk while fishing, and keep fishing a few minutes.",
@@ -253,7 +271,7 @@ local CHECKLIST = {
   "   Type /afk and stand still: after 5 min the tank fills the screen. Press Escape, then move. Type /aquarium watch,",
   "   then /camp: does the logout countdown show over the tank? Press Escape to stay, then move: the tank closes.",
   "10) Optional, AFK logout (P34): stay AFK in an inn until the client logs you out (that writes the capture too).",
-  "11) Otherwise log out: that writes the capture to SavedVariables.",
+  "11) Export line (P36): log out once, unless step 10 did. That writes the capture and the tank's export line to disk.",
 }
 
 function commands.checklist()

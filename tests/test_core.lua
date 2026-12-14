@@ -246,8 +246,8 @@ T.describe("SavedData account schema 3 (the probe's verdict and slot fields)", f
 end)
 
 -- Account schema 4 (W1 "Lantern": docs/design/asap-plan.md section 2.8): the account-wide settings ("When AFK" and
--- "Sounds"), the export line's sequence number and capture.afk, W1's AFK evidence (P33, P34). The whole bump lands in
--- one slice, so the later W1 slices only read it. AGENTS.md: every schema change ships a migration and a test.
+-- "Sounds"), the export line's sequence number and capture.afk, W1's AFK evidence (P33-P35). Later W1 slices update
+-- these values under the same schema. AGENTS.md requires a migration and test for every schema change.
 T.describe("SavedData account schema 4 (settings, export.seq and capture.afk)", function()
   local W4 = dofile("tests/stubs/wow_env.lua")
   local env4 = W4.new()

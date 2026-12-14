@@ -76,8 +76,8 @@ SavedData.accountMigrations[3] = function() end
 
 -- Account schema 4 (W1 "Lantern", docs/design/asap-plan.md section 2.8): settings = { afk, sound }, the
 -- account-wide "When AFK" and "Sounds" settings; export = { seq }, the AAQ 1 export line's sequence number;
--- and capture.afk, the AFK evidence list (P33-P35). All of W1's saved-data change lands here, so W1's later
--- slices only read it. As with account schemas 2 and 3, an additive change still bumps, so a schema-3 build
+-- and capture.afk, the AFK evidence list (P33-P35). The rest of W1 reads and updates these keys without
+-- another schema change. As with account schemas 2 and 3, an additive change still bumps, so a schema-3 build
 -- opens this data read-only. (The GDD's R1 persistent tank therefore becomes account schema 5.)
 -- The migration makes each new key a table of the right shape and repairs a damaged value: an AFK choice other
 -- than "pause" or "watch", a sound that is not a boolean, a seq that is not a whole number >= 0. It keeps every
@@ -97,6 +97,10 @@ SavedData.accountMigrations[4] = function(db)
   if type(db.capture.afk) ~= "table" then db.capture.afk = {} end
 end
 
+function SavedData.IsFuture(raw, currentSchema)
+  return type(raw) == "table" and (tonumber(raw.schema) or 0) > currentSchema
+end
+
 -- Load(raw, defaultsFn, currentSchema, migrations) -> db, report
 -- report = { created=bool, from=number|nil, to=number, applied={...}, future=bool }
 -- A db written by a NEWER addon version is returned untouched with report.future = true;
@@ -109,7 +113,7 @@ function SavedData.Load(raw, defaultsFn, currentSchema, migrations)
   end
   local from = tonumber(raw.schema) or 0
   report.from = from
-  if from > currentSchema then
+  if SavedData.IsFuture(raw, currentSchema) then
     report.future = true
     return raw, report
   end

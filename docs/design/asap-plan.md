@@ -202,7 +202,9 @@ with `export` (§5).
     (`AzerothAquarium/Core/Capture.lua:37`) [V], which the companion's v1 shape check would call damaged;
   - a `style` that is not a string becomes `midwater`.
 
-  Any other error keeps the old line and `seq`.
+  Any other error keeps the old line and `seq`, including a failed AAQ 1 login vector.
+- If the saved catches are not a dense list of records, keep that list intact for recovery. Skip restoration,
+  record the damage and show new catches for this session only. Keep the last good export (owner, 2026-12-13).
 - **Payload v1:** `v`, `seq`, `savedAt` (`GetServerTime()`), `clockOffset` (`GetServerTime() - time()`), `addon` (the
   version), `tank.capacity`, and per resident `item`, `q` (quality) and `style`. Later rungs add fields without a bump:
   grade, weight and name in R1, for example. No capture data, character or realm names, chat or icons.

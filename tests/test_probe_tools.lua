@@ -149,9 +149,10 @@ T.describe("Client checklist", function()
     local text = printedSince(ctl, from)
     T.truthy(text:find("docs/client-checklist.md", 1, true), text)
     local order = { "auto%-loot ON", "auto%-loot OFF", "pool", "mob", "/aquarium models", "/aquarium bench",
-      "/aquarium commtest", "/aquarium reloadtest", "/aquarium selftest", "/aquarium render scene",
+      "/aquarium commtest", "/aquarium reloadtest", "3 seconds", "/reload", "make captures", "/aquarium selftest", "/aquarium render scene",
       "/aquarium render models", "P33", "/afk, wait 6 min", "marks you AFK", "/afk while fishing", "P35", "Keep watch",
-      "/afk", "fills the screen", "Escape", "/aquarium watch", "/camp", "countdown", "P34", "inn", "log out" }
+      "/afk", "fills the screen", "Escape", "/aquarium watch", "/camp", "countdown", "P34", "inn", "P36", "log out once",
+      "export line" }
     local at = 0
     for _, step in ipairs(order) do
       local pos = text:find(step, at + 1)
@@ -212,10 +213,13 @@ T.describe("Client checklist", function()
     f:close()
     local at = {}
     for i, row in ipairs(rows) do
-      for _, probe in ipairs({ "P33", "P34", "P35" }) do if row:find("| " .. probe .. ":", 1, true) then at[probe] = i end end
+      for _, probe in ipairs({ "P33", "P34", "P35", "P36" }) do
+        if row:find("| " .. probe .. ":", 1, true) then at[probe] = i end
+      end
     end
     T.truthy(at.P33 and at.P35 and at.P34, "each probe has its own row")
     T.truthy(at.P33 < at.P35 and at.P35 < at.P34, "P33, then P35, then P34")
+    T.eq(at.P36, #rows, "P36 comes last: its logout ends the session")
     local step, pos = rows[at.P35], 0
     for _, part in ipairs({ "Keep watch", "/afk", "Escape", "/aquarium watch", "/camp", "countdown" }) do
       local found = step:find(part, pos + 1, true)
@@ -224,6 +228,30 @@ T.describe("Client checklist", function()
     end
     T.truthy(step:find("inn", 1, true), "it says where not to do it")
     T.truthy(step:find("`watch`", 1, true) and step:find("`camping`", 1, true), "and names the records")
+  end)
+
+  -- asap-plan.md section 2.6: P36 joined the checklist with the slice that writes the export line (Adapters/Export.lua).
+  T.it("the doc's P36 step is one logout, names the self-test's checks and the line, and says what decodes it", function()
+    local f = assert(io.open("docs/client-checklist.md", "r"))
+    local doc = f:read("*a")
+    f:close()
+    local does, proves, lands = doc:match("\n| %d+ | ([^|]*) | (P36: [^|]*) | ([^|]*) |\n")
+    -- Omitting the intermediate pull in either checklist loses the login check to the manual self-test.
+    -- Removing the wait races the two-second probe. Omitting the sequence check accepts an old line.
+    T.truthy(doc:match("/aquarium reloadtest.-3 seconds.-/reload.-make captures.-/aquarium selftest"),
+      "wait for the marker, then save the login result")
+    T.truthy(doc:find("export.seq` must advance", 1, true), "P36 requires a fresh export")
+    T.truthy(does, "a step row whose proof names P36")
+    T.truthy(does:find("Log out once", 1, true), does)
+    for _, part in ipairs({ "`codec.aaq1`", "`codec.aaq1.g3`", "decoding that on the PC" }) do
+      T.truthy(proves:find(part, 1, true), part .. ": " .. proves)
+    end
+    for _, part in ipairs({ "`AzerothAquariumExport`", "last line of `WTF/Account/*/SavedVariables/AzerothAquarium.lua`",
+      "`capture.meta.selftest`" }) do
+      T.truthy(lands:find(part, 1, true), part .. ": " .. lands)
+    end
+    local after = doc:sub((assert(doc:find("## After the session", 1, true))))
+    T.truthy(after:find("node companion/src/cli/read-export.js fixtures/captures/<file>.lua", 1, true), after)
   end)
 end)
 

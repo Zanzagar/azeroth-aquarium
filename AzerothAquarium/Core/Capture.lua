@@ -13,6 +13,37 @@ local MAX_CATCHES = 2000
 local MAX_DEPTH = 3
 local MAX_STRING = 300
 
+-- Capture sanitizes secret values to a marker. Ordinary IDs and slot types are
+-- whole numbers, with zero possible for the currency field of a non-currency slot.
+local function validField(value, minimum)
+  return value == "<secret>" or (type(value) == "number" and value >= minimum
+    and value < 2 ^ 53 and value == math.floor(value))
+end
+
+-- Lua 5.1 gives no reliable length for a table with holes. Require a dense list
+-- of records before restoring fish or appending to the saved history.
+function Capture.ValidCatches(catches)
+  if type(catches) ~= "table" then return false end
+  local count = 0
+  for key, rec in pairs(catches) do
+    count = count + 1
+    if type(key) ~= "number" or key < 1 or key ~= math.floor(key) or type(rec) ~= "table" then return false end
+    -- Probe:RecordCatch records non-item slots too. They can lack itemID but still
+    -- carry the slot type, currency or the loot event and its time.
+    if rec.itemID ~= nil and not validField(rec.itemID, 1) then return false end
+    if rec.slotType ~= nil and not validField(rec.slotType, 0) then return false end
+    if rec.currencyID ~= nil and not validField(rec.currencyID, 0) then return false end
+    if rec.itemID == nil and rec.slotType == nil and rec.currencyID == nil then
+      if rec.via ~= "LOOT_READY" and rec.via ~= "LOOT_OPENED" then return false end
+      if type(rec.gt) ~= "number" or not (rec.gt >= 0 and rec.gt < math.huge) then return false end
+    end
+  end
+  for i = 1, count do
+    if rawget(catches, i) == nil then return false end
+  end
+  return true
+end
+
 -- opts: isSecret(v)->bool, now()->number (session clock), maxEvents, maxCatches
 function Capture.new(store, opts)
   opts = opts or {}
@@ -24,7 +55,8 @@ function Capture.new(store, opts)
     maxCatches = opts.maxCatches or MAX_CATCHES,
   }, Capture)
   store.events = store.events or {}
-  store.catches = store.catches or {}
+  if store.catches == nil then store.catches = {} end
+  self.damagedCatches = not Capture.ValidCatches(store.catches)
   store.meta = store.meta or {}
   store.apiPresence = store.apiPresence or {}
   return self
@@ -81,7 +113,8 @@ end
 function Capture:Catch(record)
   if not self:Enabled() then return end
   local rec = self:Sanitize(record)
-  Util.pushCapped(self.store.catches, rec, self.maxCatches)
+  -- Keep a damaged list intact for recovery. The live tank uses CATCH_CONFIRMED independently.
+  if not self.damagedCatches then Util.pushCapped(self.store.catches, rec, self.maxCatches) end
   return rec
 end
 
@@ -96,4 +129,5 @@ end
 function Capture:Clear()
   self.store.events = {}
   self.store.catches = {}
+  self.damagedCatches = false
 end
