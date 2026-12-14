@@ -52,10 +52,13 @@ local function onAddonLoaded()
     AzerothAquariumDB, AzerothAquariumCharDB = db, cdb
   end
   ns.bus = ns.EventBus.new(function(err, event) reportError("bus:" .. tostring(event), err) end)
+  -- Never replace a damaged capture with the live session's temporary store.
+  local damaged = type(db.capture) ~= "table"
   local store = ns.readOnly and { enabled = false } or db.capture
+  if damaged and not ns.readOnly then store = {} end
   ns.capture = ns.Capture.new(store, { isSecret = Env.isSecret, now = Env.now,
-    missingCatches = not ns.readOnly and missingCatches })
-  if not ns.readOnly then db.capture.sessions = (db.capture.sessions or 0) + 1 end
+    missingCatches = not ns.readOnly and (damaged or missingCatches) })
+  if not ns.readOnly then store.sessions = (tonumber(store.sessions) or 0) + 1 end
   ns.tank = ns.Tank.new(ns.Motion.newRng(math.floor(Env.call("time") or 1)))
 end
 
@@ -80,7 +83,7 @@ end
 -- At login the tank shows the newest capture records that are fish, reclassified, so junk never swims.
 local function startTank()
   local tank = ns.tank
-  local catches = ns.db and ns.db.capture and ns.db.capture.catches
+  local catches = type(ns.db.capture) == "table" and ns.db.capture.catches
   if ns.capture.damagedCatches then
     recordError("boot:tank", "invalid capture.catches list")
     Env.print("Saved catches are damaged. New fish will appear for this session only.")
@@ -282,7 +285,8 @@ local CHECKLIST = {
   "8) AFK flag (P33): type /afk, wait 6 min, then move. Later stand still until the client marks you AFK, then move.",
   "   Then type /afk while fishing, and keep fishing a few minutes.",
   "9) Watch view (P35), outside inns and cities: in Options > AddOns > Azeroth Aquarium set When AFK to Keep watch.",
-  "   Type /afk and stand still: after 5 min the tank fills the screen. Press Escape, then move. Type /aquarium watch,",
+  "   First clear the AFK flag if it is set. Then type /afk and stand still. After 5 min the tank fills the screen.",
+  "   Press Escape, then move. Type /aquarium watch,",
   "   then /camp: does the logout countdown show over the tank? Press Escape to stay, then move: the tank closes.",
   "10) Optional, AFK logout (P34): stay AFK in an inn until the client logs you out (that writes the capture too).",
   "11) Export line (P36): log out once, unless step 10 did. That writes the capture and the tank's export line to disk.",

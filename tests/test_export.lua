@@ -232,6 +232,24 @@ T.describe("The export line when the export fails", function()
     T.eq(env.AzerothAquariumDB.export.seq, 41)
   end)
 
+  -- Passing a broken parent into Capture, indexing it during restore or incrementing
+  -- its session count aborts login. Replacing it with {} loses the evidence on disk.
+  T.it("keeps a damaged capture intact and still shows live catches", function()
+    for _, bad in ipairs({ true, false, "broken" }) do
+      local db = saved({}, 41)
+      db.capture = bad
+      local env, ctl, ns = login(db, GOLDEN.G2.line)
+      T.eq(#ctl.errors, 0)
+      T.truthy(ns.TankWindow.frame)
+      ns.bus:Emit("CATCH_CONFIRMED", catch(6358, 1))
+      T.eq(ns.tank:Count(), 1)
+      ctl.fire("PLAYER_LOGOUT")
+      T.eq(env.AzerothAquariumDB.capture, bad)
+      T.eq(env.AzerothAquariumDB.export.seq, 41)
+      T.eq(env.AzerothAquariumExport, GOLDEN.G2.line)
+    end
+  end)
+
   -- Merging defaults before checking for missing history loses the last good pair.
   -- Saving the synthesized empty list makes the second login replace it anyway.
   for _, case in ipairs({

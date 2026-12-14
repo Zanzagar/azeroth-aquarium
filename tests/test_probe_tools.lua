@@ -142,6 +142,7 @@ T.describe("Client checklist", function()
     return table.concat(out, "\n")
   end
 
+  -- Without a clear flag, /afk after fishing can toggle it off. Both checklists must prevent this.
   T.it("/aquarium checklist prints the next session in order and points to docs/client-checklist.md", function()
     local _, ctl = boot()
     local from = #ctl.printed
@@ -150,7 +151,7 @@ T.describe("Client checklist", function()
     T.truthy(text:find("docs/client-checklist.md", 1, true), text)
     local order = { "auto%-loot ON", "auto%-loot OFF", "pool", "mob", "/aquarium models", "/aquarium bench",
       "/aquarium commtest", "/aquarium reloadtest", "3 seconds", "/reload", "make captures", "/aquarium selftest", "/aquarium render scene",
-      "/aquarium render models", "P33", "/afk, wait 6 min", "marks you AFK", "/afk while fishing", "P35", "Keep watch",
+      "/aquarium render models", "P33", "/afk, wait 6 min", "marks you AFK", "/afk while fishing", "P35", "Keep watch", "clear the AFK flag",
       "/afk", "fills the screen", "Escape", "/aquarium watch", "/camp", "countdown", "P34", "inn", "P36", "log out once",
       "export line" }
     local at = 0
@@ -221,7 +222,7 @@ T.describe("Client checklist", function()
     T.truthy(at.P33 < at.P35 and at.P35 < at.P34, "P33, then P35, then P34")
     T.eq(at.P36, #rows, "P36 comes last: its logout ends the session")
     local step, pos = rows[at.P35], 0
-    for _, part in ipairs({ "Keep watch", "/afk", "Escape", "/aquarium watch", "/camp", "countdown" }) do
+    for _, part in ipairs({ "Keep watch", "clear the AFK flag", "/afk", "Escape", "/aquarium watch", "/camp", "countdown" }) do
       local found = step:find(part, pos + 1, true)
       T.truthy(found, "missing or out of order: " .. part)
       pos = found
@@ -251,7 +252,8 @@ T.describe("Client checklist", function()
       T.truthy(lands:find(part, 1, true), part .. ": " .. lands)
     end
     local after = doc:sub((assert(doc:find("## After the session", 1, true))))
-    T.truthy(after:find("node companion/src/cli/read-export.js fixtures/captures/<file>.lua", 1, true), after)
+    -- Dropping the wrapper would invite an uncapped Node run.
+    T.truthy(after:find("tools/capped.sh node companion/src/cli/read-export.js fixtures/captures/<file>.lua", 1, true), after)
   end)
 end)
 
