@@ -4829,6 +4829,129 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("preserves an exact dispatch tick when the raw repeat rounds up", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 1000, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", FISHING)
+    ctl.clock = 1029.9995
+    ns.Probe:OnEvent("LOOT_READY")
+    local tick = 0
+    ns.Env.now = function()
+      tick = tick + 1
+      return tick <= 2 and 1029.9995 or 1030
+    end
+    ns.Probe:OnEvent("LOOT_READY")
+    tick = 0
+    ns.Env.now = function()
+      tick = tick + 1
+      return tick == 1 and 1149.9995 or 1150.0005
+    end
+    ns.Probe:OnEvent("LOOT_READY")
+    ns.Env.now = function() return 1270.0005 end
+    ns.Probe:OnEvent("BAG_UPDATE_DELAYED")
+    ns.Probe:OnEvent("BAG_UPDATE_DELAYED")
+    local w = cap(env).windows[1]
+    T.eq(#w.ev, 5)
+    T.eq(w.ev[2].channelAge, w.ev[1].channelAge)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    w.ev[4].t, w.ev[5].t = 1270.002, 1270.002
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  for _, ending in ipairs({ "active", "next" }) do
+    T.it("checks the last dispatch against the repeat clock when " .. ending, function()
+      local r = { t = 1620.001, itemID = FISH, count = 1 }
+      local a = window("1.1", 1500, { closes = 0, ev = { ready(1500, false, 1, JUNK, "C0FFEE"),
+        ready(1500.001, false, 0), { t = 1620, e = "BAG_UPDATE_DELAYED" }, chat(r) }, receipts = { r } })
+      a.cast, a.ended = nil, nil
+      a.ev[1].channelAge, a.ev[1].channelSpell = 6, FISHING
+      a.ev[2].channelAge, a.ev[2].channelSpell = 6, FISHING
+      local db = { schema = 1, capture = { windows = { a } } }
+      if ending == "next" then
+        a.ended = "next"
+        local b = window("1.2", 1620.001, { ev = { ready(1620.001, false, 1, FISH, "0BEEF1"), closed(1621, 0) } })
+        b.cast = nil
+        b.ev[1].channelAge, b.ev[1].channelSpell = 126.001, FISHING
+        db.capture.windows[2] = b
+        -- A further opening needs its own active dispatch.
+        r.t, a.ev[4].t = 1620, 1620
+      end
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      r.t, a.ev[4].t = 1620.001, 1620.001
+      if ending == "active" then a.ev[3].t = 1620.001 end
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  for _, event in ipairs({ "close", "repeat" }) do
+    T.it("checks the active deadline before a " .. event .. " resets it", function()
+      local r = { t = 1620, itemID = FISH, count = 1 }
+      local last = event == "close" and closed(1620.001, 0) or ready(1620.001, false, 0)
+      if event == "repeat" then last.channelAge, last.channelSpell = 126.001, FISHING end
+      local a = window("1.1", 1500, { ev = { ready(1500, false, 0), ready(1500.001, false, 0),
+        chat(r), last }, receipts = { r } })
+      a.cast = nil
+      if event == "repeat" then a.ended, a.closes = nil, 0 end
+      a.ev[1].channelAge, a.ev[1].channelSpell = 6, FISHING
+      a.ev[2].channelAge, a.ev[2].channelSpell = 6, FISHING
+      local db = { schema = 1, capture = { windows = { a } } }
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      r.t, a.ev[3].t = 1620.001, 1620.001
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("bounds a close by the following channel clock", function()
+    local a = window("1.1", 1000, { ev = { ready(1000, false, 0), closed(1001, 0),
+      { e = "UNIT_SPELLCAST_CHANNEL_START", t = 1001.002, spellID = FISHING, name = "Fishing" },
+      ready(1002, false, 0), { t = 1006, e = "BAG_UPDATE_DELAYED" }, { t = 1006, e = "BAG_UPDATE_DELAYED" } } })
+    a.cast = nil
+    a.ev[4].channelAge, a.ev[4].channelSpell = 1, FISHING
+    local db = { schema = 1, capture = { windows = { a } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    a.ev[5].t, a.ev[6].t = 1006.002, 1006.002
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("bounds a timeout repeat by the elapsed channel time before Log", function()
+    local a = window("1.1", 1006, { closes = 0, ev = { ready(1006, false, 0), ready(1126.002, false, 0) } })
+    a.ended, a.cast = nil, nil
+    a.ev[1].channelAge, a.ev[1].channelSpell = 6, FISHING
+    a.ev[2].channelAge, a.ev[2].channelSpell = 126.0009765625, FISHING
+    local db = { schema = 1, capture = { windows = { a } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    a.ev[2].channelAge = 126.00146484375
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("checks elapsed channel time from a read after close to a later repeat", function()
+    local a = window("1.1", 1000, { ev = { ready(1000, false, 0), closed(1000, 0),
+      ready(1000, false, 0), ready(1005.002, false, 0) } })
+    a.cast = nil
+    a.ev[1].channelAge, a.ev[1].channelSpell = 6, FISHING
+    a.ev[3].channelAge, a.ev[3].channelSpell = 6, FISHING
+    a.ev[4].channelAge, a.ev[4].channelSpell = 11.0009765625, FISHING
+    local db = { schema = 1, capture = { windows = { a } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    a.ev[4].channelAge = 11.00146484375
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("carries dispatch evidence into the following read", function()
+    local a = window("1.1", 1500, { ended = "timeout", closes = 0, ev = {
+      ready(1500, false, 0), ready(1500.001, false, 0), { t = 1620.001, e = "BAG_UPDATE_DELAYED" },
+      ready(1620.001, false, 0), ready(1620.002, false, 0) } })
+    a.cast = nil
+    for i, age in pairs({ 6, 6.00048828125, nil, 126.00146484375, 126.001953125 }) do
+      a.ev[i].channelAge, a.ev[i].channelSpell = age, FISHING
+    end
+    a.ended = nil
+    local db = { schema = 1, capture = { windows = { a } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    a.ev[5].t = 1620.001
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
   -- Probe:Log mirrors each identified own-item message into a receipt.
   -- Losing the last receipt leaves no gap and can invent an UNBACKED catch.
   -- A later window's messages may also reach this window during its tail.
