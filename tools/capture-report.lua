@@ -963,20 +963,20 @@ end
 
 -- A part absent in the preceding snapshot can first appear at the
 -- exact opening time only via the new window's own channel event.
-local function gainedAtOpening(w, key, part)
-  local present = w.ev[1].t
+local function gainedAtOpening(w, key, part, samples)
+  local present = samples[w.ev[1]] or w.ev[1].t
   for i = 2, #w.ev do
     local e = w.ev[i]
     if e.e == "UNIT_SPELLCAST_SENT" or present > w.t0 or not withinTicks(latestTime(w.t0), earliestTime(e.t), ONE_MS) then return false end
     if CHANNEL_PART[e.e] == key then return part.spell == e.spellID and part.name == e.name end
-    present = e.t
+    present = samples[e] or e.t
   end
   return false
 end
 
 -- Probe snapshots the latest SENT. A replacement cast gets its
 -- channel data even though it no longer updates the old snapshot.
-local function sameCast(opening, lastSent, successor, channels, untilTime, gained)
+local function sameCast(opening, lastSent, successor, channels, untilTime, gained, samples)
   local nextCast, nextAt = successor.cast, successor.t0
   if lastSent then
     if nextCast then
@@ -984,7 +984,7 @@ local function sameCast(opening, lastSent, successor, channels, untilTime, gaine
         local part = nextCast[key]
         if part and channels[key] then gained[part] = false end
         if part and part.t == nextAt and not channels[key] and untilTime > nextAt then
-          if not gainedAtOpening(successor, key, part) then return false end
+          if not gainedAtOpening(successor, key, part, samples) then return false end
           gained[part] = true
         end
       end
@@ -1002,7 +1002,7 @@ local function sameCast(opening, lastSent, successor, channels, untilTime, gaine
     if a then gained[b] = false end
     if not a and b and b.t < nextAt then return false end
     if not a and b and b.t == nextAt then
-      if not gainedAtOpening(successor, part, b) then return false end
+      if not gainedAtOpening(successor, part, b, samples) then return false end
       gained[b] = true
     end
   end
@@ -1111,12 +1111,16 @@ local function spansStep(first, oldest)
 end
 
 local function openingChannel(w, history)
+  local sample = history.sample[w.ev[1]]
+  if sample then
+    history.clock.arrival = math.max(history.clock.arrival or 0, previousTick(earliestTime(sample), 2 * ONE_MS))
+  end
   local low, high = firstOpening(w, history.clock), history.openBy
   if low > high then return false end
   local read, gained = w.ev[1], history.gained
   local age, start = read.channelAge, w.cast and w.cast.start
   local after = start and (start.t > w.t0 or
-    (start.t == w.t0 and gained[start] ~= false and gainedAtOpening(w, "start", start)))
+    (start.t == w.t0 and gained[start] ~= false and gainedAtOpening(w, "start", start, history.sample)))
   if age == nil then
     if read.channelSpell ~= nil or (start and not after) then return false end
     if start then gained[start] = true end
@@ -1255,6 +1259,8 @@ local function repeatChannel(e, previous, lastStart, history, readBy)
   history.lastRead = e
 
   local first = math.max(history.readAt, earliestTime(previous), previousTick(earliestTime(e.t)))
+  local sample = history.sample[e]
+  if sample then first = math.max(first, previousTick(earliestTime(sample), 2 * ONE_MS)) end
   history.readAt = first
   if not spell then return age == nil end
   if not num(age) or not (age >= 0 and age < math.huge) or (prior and age < prior.channelAge) then return false end
@@ -1446,10 +1452,10 @@ end
 -- Any unlogged cast or newly filled part visible in these snapshots
 -- bounds expiry from above. CastPart can still update the old record
 -- in a gap, even if the next SENT replaces it before the next opening.
-local function firstAfterExpiry(w, successor, lastSent, openingParts, channels)
+local function firstAfterExpiry(w, successor, lastSent, openingParts, channels, samples)
   local after = successor and latestTime(successor.t0) or math.huge
   local nextCast = successor and successor.cast
-  if nextCast and not sameCast(w.cast, lastSent, successor, channels, 0, {}) then
+  if nextCast and not sameCast(w.cast, lastSent, successor, channels, 0, {}, samples) then
     after = math.min(after, latestTime(nextCast.t))
   end
   for _, key in ipairs({ "start", "stop" }) do
@@ -1769,6 +1775,8 @@ local function receiptPeriod(w, successor, history)
     local activeBy = lastClose and closeBy + Report.WINDOW_TAIL or lastReadBy + Report.WINDOW_TIMEOUT
     if e.e == "UNIT_SPELLCAST_SENT" then snapshot = e == replacement and successor.cast or nil end
     active = math.max(history.readAt, dispatchAt(e, previous, snapshot))
+    local sample = history.sample[e]
+    if sample then active = math.max(active, previousTick(earliestTime(sample), 2 * ONE_MS + slack)) end
     if not canDispatch(active, activeBy) then return end
     if lastClose then
       closeBy = math.min(closeBy, latestTime(e.t))
@@ -1909,10 +1917,15 @@ local function receiptPeriod(w, successor, history)
     -- An earlier cast would already be visible in this window, including
     -- the time it continued logging after its last close.
     if w.ended == "next" or (nextCast and nextCast < untilTime) then
-      if not sameCast(w.cast, lastSent, successor, channels, untilTime, gained) then return end
+      if not sameCast(w.cast, lastSent, successor, channels, untilTime, gained, history.sample) then return end
     end
   end
   if w.ended == "next" then
+    -- Dispatch precedes WindowFor, Log and the general ring. Bound
+    -- the whole sequence to avoid granting extra rounding at each step.
+    local read = successor.ev[1]
+    local sample = history.sample[read]
+    if sample and not withinTicks(activeBy, earliestTime(sample), 3 * ONE_MS) then return end
     if lastClose and not ageFits(successor.ev[1].channelAge, activeBy) then return end
     if not readFitsDeadline(history, lastStart, lastClose, closeRead, successor.ev[1].channelAge, activeBy) then
       return
@@ -1938,6 +1951,7 @@ local function receiptPeriod(w, successor, history)
       return anchor + Report.RECEIPT_TAIL, nil, closeBy + Report.RECEIPT_TAIL
     end
     local first = firstOpening(successor, history.clock)
+    if sample then first = math.max(first, previousTick(earliestTime(sample), 2 * ONE_MS)) end
     return first + Report.RECEIPT_TAIL, nil, history.nextBy + Report.RECEIPT_TAIL
   end
   if successor then
@@ -1956,12 +1970,12 @@ local function receiptPeriod(w, successor, history)
     local nextStart = successor.cast and successor.cast.start
     local replaced = false
     if nextStart and (nextStart.t < successor.t0 or
-      (nextStart.t == successor.t0 and not gainedAtOpening(successor, "start", nextStart))) then
+      (nextStart.t == successor.t0 and not gainedAtOpening(successor, "start", nextStart, history.sample))) then
       if lastSent then
-        replaced = not channels.start or not sameCast(w.cast, lastSent, successor, channels, 0, {})
+        replaced = not channels.start or not sameCast(w.cast, lastSent, successor, channels, 0, {}, history.sample)
       else
         local old = w.cast and w.cast.start
-        replaced = not old or not sameCast(w.cast, nil, successor, channels, 0, {})
+        replaced = not old or not sameCast(w.cast, nil, successor, channels, 0, {}, history.sample)
       end
     end
     if not channelContinues(w, successor, lastStart, history, gap, replaced) then return end
@@ -1978,7 +1992,7 @@ local function receiptPeriod(w, successor, history)
     -- The receipt list can still grow after event logging stopped.
     local expires = math.max(anchor + Report.WINDOW_TIMEOUT, active)
     local latestExpiry = lastReadBy + Report.WINDOW_TIMEOUT
-    local after = firstAfterExpiry(w, successor, lastSent, openingParts, channels)
+    local after = firstAfterExpiry(w, successor, lastSent, openingParts, channels, history.sample)
     if after < math.huge then latestExpiry = math.min(latestExpiry, adjacent(after, -1)) end
     if latestExpiry < expires then return end
     return expires + Report.RECEIPT_TAIL, expires, latestExpiry + Report.RECEIPT_TAIL

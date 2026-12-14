@@ -2730,7 +2730,9 @@ T.describe("The capture report", function()
       w.closes, w.ended = 0, "timeout"
       if name == "LOOT_READY" then
         w.ev[3] = ready(at, false, 0)
-        w.ev[3].channelAge, w.ev[3].channelSpell = 126.001, w.ev[1].channelSpell
+        -- Leave only the raw dispatch boundary. A channel age can
+        -- independently disprove the late Log even without expiry.
+        w.cast.start, w.ev[1].channelAge, w.ev[1].channelSpell = nil, nil, nil
       elseif name == "LOOT_CLOSED" then
         w.closes, w.ended, w.ev[3] = 1, "tail", closed(at, 0)
       else
@@ -5891,6 +5893,68 @@ T.describe("The capture report", function()
       T.truthy(hasLine(Report.lines(db), "score:"))
       first.autoLoot, first.channelAge, first.slots = true, nil, a.ev[1].slots
       T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("a paired read must fit both clock ticks after the two-second limit", function()
+    local a = window("1.1", 8.009, { ev = { ready(8.009, false, 0), closed(10.009, 0), ready(10.011, false, 0) } })
+    a.cast = nil
+    local events = { a.ev[1], a.ev[2], ready(10.013, false, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = events } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    events[3].t = 10.012
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("bounds the next read and both logs by the previous dispatch deadline", function()
+    local a = window("1.1", 100, { nextAt = 106.002, ev = {
+      ready(100, false, 0), closed(101, 0), { t = 101, e = "ZONE_CHANGED" } } })
+    local b = window("1.2", 106.002, { cast = a.cast, ev = { ready(106.003, false, 0), closed(107, 0) } })
+    local events = { ready(106.005, false, 0), b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = events } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    events[1].t = 106.003
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("bounds the start of the next window by its paired opening Log", function()
+    local a = window("1.1", 7, { nextAt = 8.009, closes = 0, ev = { ready(7, false, 1, JUNK, "C0FFEE") } })
+    local r = { t = 13.009, itemID = FISH, count = 1 }
+    local b = window("1.2", 8.009, { ev = { ready(8.010, false, 1, FISH, "0BEEF1"), chat(r), closed(14, 0) },
+      receipts = { r } })
+    a.cast, b.cast = nil, nil
+    local paired = {}
+    for k, v in pairs(b.ev[1]) do paired[k] = v end
+    paired.t = 8.012
+    local db = { schema = 1, capture = { windows = { a, b }, events = { paired, b.ev[2], b.ev[3] } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1] = r
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("uses only one rounding allowance across the three successor clock reads", function()
+    local a = window("1.1", 9, { nextAt = 15.002, ev = {
+      ready(9, false, 0), closed(10, 0), { t = 10, e = "ZONE_CHANGED" } } })
+    local b = window("1.2", 15.002, { ev = { ready(15.003, false, 0), closed(17, 0) } })
+    a.cast, b.cast = nil, nil
+    local events = { ready(15.004, false, 0), b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = events } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    events[1].t = 15.003
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, key in ipairs({ "start", "stop" }) do
+    T.it("the paired opening Log must precede a newly gained " .. key, function()
+      local a = window("1.1", 100, { nextAt = 104, ev = { ready(100, false, 0), closed(101, 0) } })
+      local b = window("1.2", 104, { ev = { ready(104, false, 0),
+        { t = 104.001, e = "UNIT_SPELLCAST_CHANNEL_" .. key:upper(), spellID = FISHING }, closed(105, 0) } })
+      b.cast.t, b.cast[key] = a.cast.t, { t = 104, spell = FISHING }
+      local ring = { ready(104.001, false, 0), b.ev[2], b.ev[3] }
+      local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      ring[1].t = 104
+      T.truthy(hasLine(Report.lines(db), "score:"))
     end)
   end
 
