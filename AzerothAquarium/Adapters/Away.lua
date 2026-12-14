@@ -103,7 +103,7 @@ end
 
 -- InCombatLockdown is undocumented (ForeverAPI docs/globals-undocumented.md:962).
 -- Keep the last plain observation for a later unreadable open check, and the raw answer for P33.
-local lastCombat = false
+local lastCombat -- nil until the first plain answer or combat event, including after /reload
 local function lockdown()
   local raw = Env.call("InCombatLockdown")
   local locked = plainBool(raw)
@@ -300,7 +300,7 @@ end
 function Away.WatchBlocker()
   if machine and machine.combat then return "combat" end
   lockdown()
-  if lastCombat then return "combat" end
+  if lastCombat ~= false then return "combat" end
   local inside = inInstance()
   if destinationUnknown then return "instance" end
   if machine then inside = machine:RefreshInstance(inside) end
@@ -357,7 +357,9 @@ function Away.WatchClosed(a, b)
   -- Refusing a reopen during loading leaves the original close outstanding.
   if how ~= "refused" then viewUp = false end
   local combatRefusal = how == "refused" and lastCombat
-  if how == "refused" and not combatRefusal and destinationUnknown then how = "destination" end
+  if how == "refused" and not combatRefusal and (lastCombat == nil or destinationUnknown) then
+    how = "unconfirmed"
+  end
   feed(machine:WatchClosed(how, now, watchCause(now, "close"), combatRefusal), now)
 end
 

@@ -279,9 +279,9 @@ function Machine:WatchClosed(how, t, cause, combatRefusal)
   local out = self:evaluate(t, cause, {})
   self.viewOpen, self.opening = false, false
   self.retryCombat = self.away and (combatRefusal or self.retryCombat) or false
-  -- Retry only an automatic request refused for an unknown destination.
-  -- The next flag confirmation must still pass the window's destination check.
-  if how == "destination" then self.awaitingFlag = self.away end
+  -- An automatic request refused for unknown combat or instance status
+  -- can retry on a fresh flag confirmation. The window rechecks both.
+  if how == "unconfirmed" then self.awaitingFlag = self.away end
   if PLAYER_CLOSE[how] then self.suppressed = true end
   return self:finish(t, out)
 end

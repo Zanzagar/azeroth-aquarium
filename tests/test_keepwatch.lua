@@ -44,7 +44,7 @@ local function client(opts)
   -- UnitIsAFK(unit) -> bool (ForeverAPI docs/systems/Unit.md:1345-1354); InCombatLockdown is undocumented
   -- (docs/globals-undocumented.md:962); IsInInstance() -> bool, string (docs/systems/Instance.md:135-142).
   if not opts.noFlag then ctl.api("UnitIsAFK", function(unit) return unit == "player" and st.afk end) end
-  ctl.api("InCombatLockdown", function() return st.combat end)
+  if not opts.noCombat then ctl.api("InCombatLockdown", function() return st.combat end) end
   ctl.api("IsInInstance", function() return st.instance, st.instance and "party" or "none" end)
   -- StaticPopup_IsAnyDialogShown() -> bool; StaticPopup_Visible(which) -> the dialog's name and the dialog, or nil
   -- (UI/Blizzard_StaticPopup/StaticPopup.lua:1051-1053, 170-181).
@@ -895,6 +895,55 @@ T.describe("Keep watch: when the view cannot open at once", function()
     c.ctl.slash("watch")
     T.eq(c.win:IsWatching(), true)
   end)
+
+  -- A reload in combat can miss the start event. An absent or secret login
+  -- reading gives no clearance, even when the instance check says outdoors.
+  for _, missing in ipairs({ false, true }) do
+    for _, release in ipairs({ "plain", "event" }) do
+      local label = (missing and "missing" or "secret") .. " until " .. release
+      local function uncertain()
+        return client({ combat = SECRET, noCombat = missing })
+      end
+      local function cleared(c)
+        if release == "event" then
+          c.ctl.fire("PLAYER_REGEN_ENABLED")
+        else
+          c.ctl.api("InCombatLockdown", function() return false end)
+          setFlag(c, c.st.afk)
+        end
+      end
+
+      T.it("requires combat clearance before a manual open, " .. label, function()
+        local c = uncertain()
+        c.ctl.slash("watch")
+        T.eq(c.win:IsWatching(), false)
+        T.truthy(c.ctl.printed[#c.ctl.printed]:find("combat"))
+        cleared(c)
+        c.ctl.slash("watch")
+        T.eq(c.win:IsWatching(), true)
+      end)
+
+      T.it("waits for combat clearance before automatic Watch, " .. label, function()
+        local c = uncertain()
+        goAfk(c)
+        T.eq(c.win:IsWatching(), false)
+        T.deepEq(c.ctl.sounds, {})
+        cleared(c)
+        T.eq(c.win:IsWatching(), true)
+      end)
+    end
+  end
+
+  -- A clearance is not a new AFK spell and cannot undo a player's return.
+  for _, notified in ipairs({ false, true }) do
+    T.it("combat clearance respects a fresh AFK clear, flag event " .. tostring(notified), function()
+      local c = client({ noCombat = true })
+      goAfk(c)
+      if notified then setFlag(c, false) else c.st.afk = false end
+      c.ctl.fire("PLAYER_REGEN_ENABLED")
+      T.deepEq(c.ctl.sounds, {})
+    end)
+  end
 
   -- Relying on fresh API answers alone forgets a known blocker on a missing or secret read.
   T.it("a manual open respects combat even without InCombatLockdown", function()

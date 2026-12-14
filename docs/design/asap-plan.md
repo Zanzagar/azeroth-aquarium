@@ -126,6 +126,8 @@ Why this order:
   once per AFK spell, at the moment away begins. It never opens at login or after `/reload` (the first flag read is a
   baseline). After combat or an instance it opens again if the player is still away, unless he closed it in that spell.
   It opens only out of combat and outside instances. A refused manual open prints one line saying why.
+  After login or reload, both manual and automatic Watch wait for a plain out-of-combat reading or
+  `PLAYER_REGEN_ENABLED`. An absent or secret reading alone gives no clearance (owner, 2026-12-13).
   Choosing Pause the tank cancels a pending automatic opening and leaves a visible Watch alone
   (owner, 2026-12-13).
 - **Looks:** the tank window in a night tint, filling UIParent inside its own chrome, at strata HIGH. Blizzard's popups
