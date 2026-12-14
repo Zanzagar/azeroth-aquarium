@@ -3703,6 +3703,68 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("checks a repeat after close against the channel's elapsed time", function()
+    local a = window("1.1", 100, { ev = { ready(100, false, 0), closed(100.5, 0), ready(102.001, false, 0) } })
+    a.cast = nil
+    a.ev[1].channelSpell, a.ev[1].channelAge = FISHING, 10
+    a.ev[3].channelSpell, a.ev[3].channelAge = FISHING, 12.001
+    local db = { schema = 1, capture = { windows = { a } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    -- The two absolute ranges can still overlap at this offset.
+    -- Only subtracting the ages on the same channel rules it out.
+    a.ev[3].channelAge = 12.0006
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.ev[3].channelAge = 12
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a fresh START still bounds a repeat after a close", function()
+    local w = window("1.1", 100, { ev = { ready(100, false, 0), closed(101.001, 0),
+      { t = 101.001, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" },
+      ready(102.001, false, 0) } })
+    w.cast = nil
+    w.ev[4].channelAge, w.ev[4].channelSpell = 1, FISHING
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    w.ev[4].channelAge = 0.99951171875
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("limits a repeat after START by the original channel's latest opening", function()
+    local w = window("1.1", 100, { ev = { ready(100, false, 0), closed(101.001, 0),
+      { t = 101.001, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" },
+      ready(102.001, false, 0) } })
+    w.cast.start = { t = 101.001, spell = FISHING, name = "Fishing" }
+    w.ev[1].channelAge, w.ev[1].channelSpell = 5.9990234375, FISHING
+    w.ev[4].channelAge, w.ev[4].channelSpell = 0.99951171875, FISHING
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    w.ev[1].channelAge = 6
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a repeat with exact ages cannot exceed the two-second boundary by one step", function()
+    local a = window("1.1", 15, { ev = { ready(15, false, 0), closed(16, 0), ready(17, false, 0) } })
+    a.cast = nil
+    a.ev[1].channelSpell, a.ev[1].channelAge = FISHING, 6
+    a.ev[3].channelSpell, a.ev[3].channelAge = FISHING, 8 + 2 ^ -49
+    local db = { schema = 1, capture = { windows = { a } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.ev[3].channelAge = 8
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a repeat cannot round away a full age step beyond the limit", function()
+    local a = window("1.1", 6, { ev = { ready(6, false, 0), closed(7, 0), ready(8, false, 0) } })
+    a.cast = nil
+    a.ev[1].channelSpell, a.ev[1].channelAge = FISHING, 5
+    a.ev[3].channelSpell, a.ev[3].channelAge = FISHING, 7 + 2 ^ -49
+    local db = { schema = 1, capture = { windows = { a } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.ev[3].channelAge = 7
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
   T.it("allows the channel age written to SavedVariables at 16 significant digits", function()
     local env, ctl, ns = setup()
     ctl.clock, ctl.loot = 1.0625, { isFishing = false, slots = {} }

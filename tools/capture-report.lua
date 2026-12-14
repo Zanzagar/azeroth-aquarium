@@ -1238,6 +1238,82 @@ local function repeatChannel(e, previous, lastStart, history)
   return true
 end
 
+-- A later START can leave two independent channel clocks bounding
+-- a repeat. Use the clock that was active at opening to obtain its
+-- latest possible timestamp, as in earliestOpening.
+local function latestOpening(w, history)
+  local high, age = latestTime(w.t0), w.ev[1].channelAge
+  if not age then return high end
+  local upper = history.clock.gapEnd or history.clock.upper
+  local oldest = ageEndpoint(age, 1, history.synthetic)
+  if high - upper <= oldest then return high end
+  local low = firstOpening(w, history.clock)
+  while true do
+    local mid = low + (high - low) / 2
+    if mid == low or mid == high then return low end
+    if mid - upper <= oldest then low = mid else high = mid end
+  end
+end
+
+-- Bound the unrounded difference behind one recorded age. The
+-- subtraction is exact for operands within a factor of two (Sterbenz).
+-- Otherwise it may round up to half a step, including the midpoint
+-- only when the last bit of the stored double is even.
+local function ageError(age, direction, latest, clock)
+  if age == 0 or 2 * clock.lower >= latest then return 0, true end
+  return math.abs(adjacent(age, direction) - age) / 2, math.frexp(age) * 2 ^ 53 % 2 == 0
+end
+
+-- Both readings are multiples of the smallest possible START
+-- spacing. Their difference is on that grid too. A saved age may
+-- represent neighbours that no actual clock pair could produce.
+local function clockAge(value, direction, history)
+  local age = ageEndpoint(value, direction, history.synthetic)
+  local first = history.clock.lower
+  if first == 0 or age == 0 then return age end
+  local step = adjacent(first, 1) - first
+  if step <= adjacent(age, 1) - age then return age end
+  if direction < 0 then return math.ceil(age / step) * step end
+  return math.floor(age / step) * step
+end
+
+-- Bound the least elapsed time on a shared channel. FastTwoSum
+-- retains the residual of nextAge - age when nextAge >= age.
+local function withinRepeat(first, last, earlier, limit, history)
+  local age = clockAge(first.channelAge, 1, history)
+  local nextAge = clockAge(last.channelAge, -1, history)
+  if nextAge < age then return true end
+  local elapsed = nextAge - age
+  local residual = (nextAge - elapsed) - age
+  local left, leftTie = ageError(age, 1, latestTime(first.t), history.clock)
+  local right, rightTie = ageError(nextAge, -1, latestTime(last.t), history.clock)
+  local excess = (elapsed - limit) + residual - (left + right)
+  -- The elapsed time is a multiple of the earlier timestamp's step.
+  -- Half a step above two rounds to two.
+  local step = earlier > 0 and adjacent(earlier, 1) - earlier or 0
+  local midpoint = (adjacent(limit, 1) - limit) / 2
+  local threshold = step > midpoint and 0 or midpoint
+  if excess == threshold then return leftTie and rightTie end
+  return excess < threshold
+end
+
+-- A joined read also imposes an upper bound on its channel. Later
+-- reads of the same channel must not push it past the deadline.
+local function possibleRepeat(w, read, lastStart, history)
+  local limit = Report.SAME_WINDOW_SECONDS
+  local latest = latestOpening(w, history)
+  if history.readAt - latest > limit then return false end
+  if not read.channelAge then return true end
+  if not lastStart then
+    return withinRepeat(w.ev[1], read, earliestOpening(w, history), limit, history)
+  end
+  local deadline = latest + limit
+  if deadline - latest > limit then deadline = adjacent(deadline, -1) end
+  if adjacent(deadline, 1) - latest <= limit then deadline = adjacent(deadline, 1) end
+  local youngest = ageEndpoint(read.channelAge, -1, history.synthetic)
+  return constrain(lastStart.clock, 0, channelBound(deadline, youngest, true))
+end
+
 -- WindowFor only ends a window as "next" when it opens another one.
 -- Expire runs first. The recorded times have millisecond precision.
 local function receiptPeriod(w, successor, history)
@@ -1306,6 +1382,7 @@ local function receiptPeriod(w, successor, history)
         return
       end
       if i > 1 and not repeatChannel(e, previous, lastStart, history) then return end
+      if closed and not possibleRepeat(w, e, lastStart, history) then return end
       local current = readSources(e)
       if not joinSources(seen, current) then return end
       for _, key in ipairs(current) do seen[#seen + 1] = key end
