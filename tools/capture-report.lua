@@ -1072,6 +1072,19 @@ local function ageEndpoint(age, direction, synthetic)
   end
 end
 
+-- A forced halfway tie places START half a step off the time grid.
+-- Every age with that spacing must then end on an even last bit.
+-- Remember the incompatible steps throughout this channel, including
+-- earlier and later windows. Ambiguous saved numbers can round either way.
+local function noteAge(clock, youngest, oldest)
+  if youngest ~= oldest or math.frexp(youngest) * 2 ^ 53 % 2 == 0 then return true end
+  local spacing = adjacent(youngest, 1) - youngest
+  if clock.tie == spacing then return false end
+  clock.odd = clock.odd or {}
+  clock.odd[spacing] = true
+  return true
+end
+
 -- WindowFor precedes the first Log by at most one clock tick.
 local function firstOpening(w, clock)
   local fromLog = previousTick(earliestTime(w.ev[1].t))
@@ -1098,9 +1111,12 @@ local function openingChannel(w, history)
   end
   if not spellFields(read.channelSpell) then return false end
   local clock = history.clock
+  clock.minimum, clock.nextMinimum = clock.nextMinimum or clock.minimum, nil
   if not num(age) or not (age >= 0 and age < math.huge) then return false end
   local youngest, oldest = ageEndpoint(age, -1, history.synthetic), ageEndpoint(age, 1, history.synthetic)
-  if youngest > high or not spansStep(low, oldest) then return false end
+  youngest = math.max(youngest, clock.minimum or 0)
+  if youngest > oldest or youngest > high or not spansStep(low, oldest) then return false end
+  if not noteAge(clock, youngest, oldest) then return false end
   if not constrain(clock, channelBound(low, oldest, false), channelBound(high, youngest, true)) then return false end
   if not w.cast then return true end
   -- Without an inherited part, the opening channel precedes SENT.
@@ -1123,7 +1139,7 @@ end
 -- Adding the age back to the channel time can round past a valid tie.
 local function earliestReading(low, high, age, clock, synthetic)
   if not age then return low end
-  age = ageEndpoint(age, -1, synthetic)
+  age = math.max(ageEndpoint(age, -1, synthetic), clock.minimum or 0)
   if low - clock.lower >= age then return low end
   while true do
     local mid = low + (high - low) / 2
@@ -1201,6 +1217,8 @@ local function channelContinues(w, successor, lastStart, history, gap, replaced)
   -- histories fit, let the successor's age and cast narrow them.
   if gap and num(age) and age >= 0 and latestTime(successor.t0) - gap >= ageEndpoint(age, -1, history.synthetic) then
     local clock = history.clock
+    -- A possible unlogged START may replace the previous alignment.
+    clock.odd, clock.tie, clock.minimum = nil, nil, nil
     if not keep then
       history.clock = { lower = math.max(clock.lower or 0, gap), upper = math.huge }
     elseif gap > clock.upper then
@@ -1231,6 +1249,7 @@ local function repeatChannel(e, previous, lastStart, history)
   local clock = lastStart and lastStart.clock or history.clock
   local youngest, oldest = ageEndpoint(age, -1, history.synthetic), ageEndpoint(age, 1, history.synthetic)
   if youngest > last or not spansStep(first, oldest) then return false end
+  if not noteAge(clock, youngest, oldest) then return false end
   if not constrain(clock, channelBound(first, oldest, false), channelBound(last, youngest, true)) then
     return false
   end
@@ -1261,7 +1280,11 @@ end
 -- only when the last bit of the stored double is even.
 local function ageError(age, direction, latest, clock)
   if age == 0 or 2 * clock.lower >= latest then return 0, true end
-  return math.abs(adjacent(age, direction) - age) / 2, math.frexp(age) * 2 ^ 53 % 2 == 0
+  local spacing = math.abs(adjacent(age, direction) - age)
+  -- Both timestamps are multiples of START's smallest possible step.
+  -- If the age grid is at least that fine, no rounding was possible.
+  if clock.lower > 0 and adjacent(clock.lower, 1) - clock.lower >= spacing then return 0, true end
+  return spacing / 2, math.frexp(age) * 2 ^ 53 % 2 == 0
 end
 
 -- Both readings are multiples of the smallest possible START
@@ -1287,24 +1310,70 @@ local function clockAge(value, direction, history)
   return math.floor(age / step) * step
 end
 
--- Bound the least elapsed time on a shared channel. FastTwoSum
--- retains the residual of nextAge - age when nextAge >= age.
-local function withinRepeat(first, last, earlier, limit, history)
-  local age = clockAge(first.channelAge, 1, history)
-  local nextAge = clockAge(last.channelAge, -1, history)
-  if nextAge < age then return true end
+-- The readings share a clock. Their exact difference must be a
+-- multiple of the earlier reading's step, even when both ages lie on
+-- a finer grid. Measure from the largest elapsed time down to its
+-- preceding multiple and check that it is still inside the interval.
+local function gridFits(first, last, age, nextAge, slack, step, history, upperTie)
+  if step == 0 then return true end
+  local a = clockAge(first.channelAge, 1, history)
+  local b = clockAge(last.channelAge, -1, history)
+  local left, aTie = ageError(a, 1, latestTime(first.t), history.clock)
+  local right, bTie = ageError(b, -1, latestTime(last.t), history.clock)
+  local width = (a - age) + (nextAge - b) + slack + left + right
+  local distance = ((nextAge % step) - (age % step) + slack) % step
+  -- An open upper endpoint cannot supply the last multiple.
+  -- An exact lower endpoint needs both roundings to include it.
+  if distance == 0 and not upperTie then distance = step end
+  return distance < width or (distance == width and aTie and bTie)
+end
+
+-- Compare two readings of one channel. A split needs the greatest
+-- possible difference, a repeat the least. Use FastTwoSum to keep
+-- the residual of nextAge - age, whose operands are nonnegative and
+-- in descending order for a potential split.
+local function intervalFits(first, last, earlier, limit, history, split)
+  local direction = split and 1 or -1
+  local age = clockAge(first.channelAge, -direction, history)
+  local nextAge = clockAge(last.channelAge, direction, history)
+  if nextAge < age then return not split end
   local elapsed = nextAge - age
   local residual = (nextAge - elapsed) - age
-  local left, leftTie = ageError(age, 1, latestTime(first.t), history.clock)
-  local right, rightTie = ageError(nextAge, -1, latestTime(last.t), history.clock)
-  local excess = (elapsed - limit) + residual - (left + right)
+  local left, leftTie = ageError(age, -direction, latestTime(first.t), history.clock)
+  local right, rightTie = ageError(nextAge, direction, latestTime(last.t), history.clock)
+  local excess = (elapsed - limit) + residual + direction * (left + right)
   -- The elapsed time is a multiple of the earlier timestamp's step.
-  -- Half a step above two rounds to two.
+  -- Half a step above two rounds to two, so a split must pass it.
   local step = earlier > 0 and adjacent(earlier, 1) - earlier or 0
-  local midpoint = (adjacent(limit, 1) - limit) / 2
+  local midpoint = limit > 0 and (adjacent(limit, 1) - limit) / 2 or 0
   local threshold = step > midpoint and 0 or midpoint
-  if excess == threshold then return leftTie and rightTie end
-  return excess < threshold
+  if split then
+    if not gridFits(first, last, age, nextAge, left + right, step, history, leftTie and rightTie) then return false end
+    if excess <= midpoint then return false end
+    threshold = threshold + step
+    -- One saved age can represent several raw readings. The one that
+    -- ended this split is also the one that starts the next. Keep the
+    -- least possible age, adding the small corrections together so
+    -- that incrementing across a power of two does not lose a step.
+    local sum = age + limit
+    local large, small = math.max(age, limit), math.min(age, limit)
+    local error = small - (sum - large)
+    local minimum = sum + (error + threshold - left)
+    local clock = history.clock
+    clock.nextMinimum = math.max(clock.nextMinimum or 0, minimum)
+  end
+  if excess == threshold then
+    if not leftTie or not rightTie then return false end
+    if left > 0 and right > 0 and left ~= right then return false end
+    local spacing, clock = 2 * math.max(left, right), history.clock
+    if spacing > 0 then
+      if clock.tie and clock.tie ~= spacing then return false end
+      if clock.odd and clock.odd[spacing] then return false end
+      clock.tie = spacing
+    end
+    return true
+  end
+  return direction * (excess - threshold) > 0
 end
 
 -- A joined read also imposes an upper bound on its channel. Later
@@ -1315,7 +1384,7 @@ local function possibleRepeat(w, read, lastStart, history)
   if history.readAt - latest > limit then return false end
   if not read.channelAge then return true end
   if not lastStart then
-    return withinRepeat(w.ev[1], read, earliestOpening(w, history), limit, history)
+    return intervalFits(w.ev[1], read, earliestOpening(w, history), limit, history, false)
   end
   local deadline = latest + limit
   if deadline - latest > limit then deadline = adjacent(deadline, -1) end
@@ -1327,7 +1396,7 @@ end
 -- A source-less repeat after close joins through two seconds. The
 -- next split must also come strictly after every such joined read.
 local function possibleSplit(w, successor, lastStart, earlier, history)
-  local nextAge = successor.ev[1].channelAge
+  local age, nextAge = w.ev[1].channelAge, successor.ev[1].channelAge
   local limit, latest = Report.SAME_WINDOW_SECONDS, latestTime(successor.t0)
   if latest - earlier <= limit then return false end
   -- START replaces the channel but never undoes a joined repeat.
@@ -1337,6 +1406,9 @@ local function possibleSplit(w, successor, lastStart, earlier, history)
   if history.joinedAt then first = math.max(first, adjacent(history.joinedAt, 1)) end
   if first > latest then return false end
   history.clock.arrival = first
+  local joined = history.joined
+  if joined and not intervalFits(joined.read, successor.ev[1], joined.at, 0, history, true) then return false end
+  if age and not lastStart then return intervalFits(w.ev[1], successor.ev[1], earlier, limit, history, true) end
   if lastStart then
     -- The latest channel must permit the new opening to occur after
     -- the split. Keep this lower bound for later reads of that channel.
@@ -1352,7 +1424,7 @@ end
 local function receiptPeriod(w, successor, history)
   local gained = history.gained
   if not openingChannel(w, history) then return end
-  history.lastRead, history.joinedAt = w.ev[1], nil
+  history.lastRead, history.joined, history.joinedAt = w.ev[1], nil, nil
   history.readAt = earliestOpening(w, history)
   history.expiryAge = w.ev[1].channelAge
   local anchor = history.readAt
@@ -1389,7 +1461,7 @@ local function receiptPeriod(w, successor, history)
       if key == "start" then
         local lower = previousTick(earliestTime(e.t), 2 * ONE_MS)
         lastStart = { event = e, earliest = math.max(earliestTime(previous), lower) }
-        history.lastRead, history.expiryAge = nil, nil
+        history.lastRead, history.expiryAge, history.joined = nil, nil, nil
       end
       if not channels[key] then
         -- The final read is Log. CastPart has one fewer tick available.
@@ -1418,6 +1490,7 @@ local function receiptPeriod(w, successor, history)
       if closed then
         if not possibleRepeat(w, e, lastStart, history) then return end
         history.joinedAt = history.readAt
+        if e.channelAge then history.joined = { read = e, at = history.readAt } end
       end
       local current = readSources(e)
       if not joinSources(seen, current) then return end
