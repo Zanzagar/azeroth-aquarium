@@ -208,6 +208,15 @@ T.describe("The export line when the export fails", function()
     local data = saved({ catch(6291, 1), "broken" }, 41)
     local env, ctl, ns = login(data, GOLDEN.G2.line, { schema = 999 })
     T.eq(ns.tank:Count(), 0)
+    T.truthy(table.concat(ctl.printed, " "):find("session only", 1, true))
+    -- Clearing a temporary log cannot repair the saved history.
+    for _, cmd in ipairs({ "capture", "capture clear", "capture" }) do
+      local first = #ctl.printed + 1
+      ctl.slash(cmd)
+      local out = table.concat(ctl.printed, " ", first)
+      T.truthy(out:find("session only", 1, true), cmd)
+      T.truthy(out:find("cannot save", 1, true), cmd)
+    end
     ctl.fire("PLAYER_LOGOUT")
     T.deepEq(env.AzerothAquariumDB, saved({ catch(6291, 1), "broken" }, 41))
   end)
@@ -255,6 +264,47 @@ T.describe("The export line when the export fails", function()
     T.deepEq(env.AzerothAquariumDB.capture.catches, { [2] = catch(6291, 1) })
     T.eq(env.AzerothAquariumExport, GOLDEN.G2.line)
     T.eq(env.AzerothAquariumDB.export.seq, 41)
+  end)
+
+  -- Capture can still record AFK evidence. Its ON/OFF switch says nothing about
+  -- whether this session can save catches or replace the last good export.
+  T.it("repeats the session-only and export warning alongside capture status", function()
+    local _, ctl = login(saved({ [2] = catch(6291, 1) }, 41), GOLDEN.G2.line)
+    local start = table.concat(ctl.printed, " ")
+    T.truthy(start:find("session only", 1, true))
+    T.truthy(start:find("Export is paused", 1, true))
+    for _, cmd in ipairs({ "capture", "capture off", "capture on" }) do
+      local first = #ctl.printed + 1
+      ctl.slash(cmd)
+      local out = table.concat(ctl.printed, " ", first)
+      T.truthy(out:find(cmd == "capture off" and "capture OFF" or "capture ON", 1, true), cmd)
+      T.truthy(out:find("session only", 1, true), cmd)
+      T.truthy(out:find("Export is paused", 1, true), cmd)
+    end
+  end)
+
+  -- Clearing the log allows new catches to persist, but this session still
+  -- cannot replace the last good export with a partial tank.
+  T.it("keeps the export warning after clearing a damaged list", function()
+    local env, ctl = login(saved({ [2] = catch(6291, 1) }, 41), GOLDEN.G2.line)
+    for _, cmd in ipairs({ "capture clear", "capture" }) do
+      local first = #ctl.printed + 1
+      ctl.slash(cmd)
+      local out = table.concat(ctl.printed, " ", first)
+      T.truthy(out:find("Export is paused", 1, true), cmd)
+      T.eq(out:find("session only", 1, true), nil, cmd)
+    end
+    ctl.fire("PLAYER_LOGOUT")
+    T.eq(env.AzerothAquariumExport, GOLDEN.G2.line)
+  end)
+
+  -- An unconditional warning would make a healthy save look damaged.
+  T.it("does not warn of damaged catches on an intact save", function()
+    local _, ctl = login(saved({ catch(6291, 1) }, 41), GOLDEN.G2.line)
+    ctl.slash("capture")
+    local out = table.concat(ctl.printed, " ")
+    T.eq(out:find("session only", 1, true), nil)
+    T.eq(out:find("Export is paused", 1, true), nil)
   end)
 
   -- Passing a broken parent into Capture, indexing it during restore or incrementing

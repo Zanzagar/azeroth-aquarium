@@ -165,14 +165,22 @@ end
 -- the view (it lasts until presence or a plain false). After a secret first read, the first plain read is the baseline.
 -- When combat or instance entry beats an overdue timer, apply the blocker and the
 -- fresh flag in one evaluation. Neither the cached flag nor an unblocked view is current.
-function Machine:Flag(v, t, entering)
+function Machine:Flag(v, t, entering, lockdown)
   local out = {}
+  -- The window checks every new open itself. A positive sample also closes a
+  -- view already up. Let it inhibit automatic opening during this evaluation.
+  local closeForLockdown = lockdown and self.viewOpen and not self.opening
   if entering == "combat" or entering == "instance" then
     self[entering] = true
     self:close(entering, out)
   end
   local cleared, changed = self:RefreshFlag(v, t)
   self:evaluate(t, changed and "flag" or nil, out)
+  if closeForLockdown and self.viewOpen then
+    -- Combat can end before the window acknowledges a deferred close.
+    self.retryCombat = self.away
+    self:close("combat", out)
+  end
   if cleared then self:close("flag", out) end
   -- The window can still be waiting for a loading screen to end. Cancel that request on
   -- a secret read, without disturbing an already visible view.
@@ -254,7 +262,7 @@ function Machine:WatchClosed(how, t, cause, combatRefusal)
   self.viewOpen = true
   local out = self:evaluate(t, cause, {})
   self.viewOpen, self.opening = false, false
-  self.retryCombat = combatRefusal and self.away or false
+  self.retryCombat = self.away and (combatRefusal or self.retryCombat) or false
   if PLAYER_CLOSE[how] then self.suppressed = true end
   return self:finish(t, out)
 end

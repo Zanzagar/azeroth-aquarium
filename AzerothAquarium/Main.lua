@@ -56,8 +56,12 @@ local function onAddonLoaded()
   local damaged = type(db.capture) ~= "table"
   local store = ns.readOnly and { enabled = false } or db.capture
   if damaged and not ns.readOnly then store = {} end
+  -- A newer character save uses a temporary capture. Check the real account
+  -- history for the warning, without diagnosing an unknown account schema.
+  local invalid = damaged or missingCatches or (ns.readOnly and not report.future
+    and not ns.Capture.ValidCatches(db.capture.catches))
   ns.capture = ns.Capture.new(store, { isSecret = Env.isSecret, now = Env.now,
-    missingCatches = not ns.readOnly and (damaged or missingCatches) })
+    missingCatches = not report.future and invalid })
   if not ns.readOnly then store.sessions = (tonumber(store.sessions) or 0) + 1 end
   ns.tank = ns.Tank.new(ns.Motion.newRng(math.floor(Env.call("time") or 1)))
 end
@@ -77,6 +81,8 @@ local function classify(rec)
   }, ns.Catalog)
 end
 
+local DAMAGED_CATCHES = "Saved catches are damaged. New fish will appear for this session only. Export is paused."
+
 -- The tank (docs/design/owner-forks.md#decided-catch-types-2026-12-01): residents come from Catch's
 -- CATCH_CONFIRMED (the item reached the bags), never from the Probe's CATCH, which only records
 -- evidence. Only fish swim; junk, coins, treasure and the rest go to the tank's in-memory finds.
@@ -86,9 +92,9 @@ local function startTank()
   local catches = type(ns.db.capture) == "table" and ns.db.capture.catches
   if ns.capture.damagedCatches then
     recordError("boot:tank", "invalid capture.catches list")
-    Env.print("Saved catches are damaged. New fish will appear for this session only.")
+    Env.print(DAMAGED_CATCHES)
     catches = {}
-  elseif ns.readOnly and not ns.Capture.ValidCatches(catches) then
+  elseif ns.dbReport.future and not ns.Capture.ValidCatches(catches) then
     -- The read-only capture has a temporary empty store. Check the real list separately.
     catches = {}
   end
@@ -205,8 +211,14 @@ function commands.capture(arg)
   if arg == "on" then store.enabled = true
   elseif arg == "off" then store.enabled = false
   elseif arg == "clear" then
-    ns.capture:Clear()
+    ns.capture:Clear(store ~= ns.db.capture)
     ns.Probe:ClearEvidence()
+  end
+  if ns.capture.damagedCatches then
+    Env.print(DAMAGED_CATCHES)
+  elseif ns.tankFilled == false then
+    -- Clearing a damaged list restores recording, but the live tank is still incomplete.
+    Env.print("Export is paused for this session.")
   end
   if store ~= ns.db.capture then
     Env.print("This session cannot save captures. Saved data is damaged or read-only.")

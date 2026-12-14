@@ -211,6 +211,8 @@ with `export` (§5).
   Any other error keeps the old line and `seq`, including a failed AAQ 1 login vector.
 - If the saved catches are not a dense list of records, keep that list intact for recovery. Skip restoration,
   record the damage and show new catches for this session only. Keep the last good export (owner, 2026-12-13).
+  At login and with `/aquarium capture`, warn that new fish are session-only and export is paused.
+  The ON/OFF status still describes recording other evidence, including AFK.
   Missing history counts as damage if a previous export or a positive sequence exists. First use and a
   first upgrade without either still initialize normally. An explicit empty list is valid. Preserve a
   missing or zero sequence when a previous export exists, since starting again at one can repeat an old sequence.

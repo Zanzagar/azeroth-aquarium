@@ -158,6 +158,53 @@ local function enterCombat(c) c.ctl.fire("PLAYER_REGEN_DISABLED"); c.st.combat =
 local function leaveCombat(c) c.st.combat = false; c.ctl.fire("PLAYER_REGEN_ENABLED") end
 
 T.describe("Keep watch: combat", function()
+  -- The flag sampler can see lockdown before PLAYER_REGEN_DISABLED arrives.
+  -- Logging combat alone leaves the full-screen frame over the fight.
+  T.it("a deadline sample closes a manual Watch on lockdown before the combat event", function()
+    local c = client()
+    local before = openWindow(c)
+    setFlag(c, true)
+    c.ctl.slash("watch")
+    c.st.combat = true
+    c.ctl.advance(300)
+    T.eq(c.win:IsWatching(), false)
+    T.deepEq(placement(c.frame), before)
+    local reason
+    for _, r in ipairs(c.ns.db.capture.afk) do
+      if r.e == "watch" and not r.open then reason = r.how end
+    end
+    T.eq(reason, "combat")
+    leaveCombat(c)
+    T.eq(c.win:IsWatching(), true, "still AFK")
+  end)
+
+  -- Closing only at the deadline misses an AFK flag event while already away.
+  T.it("a flag event during lockdown closes an automatic Watch without a combat event", function()
+    local c = client()
+    goAfk(c)
+    c.st.combat = true
+    setFlag(c, SECRET)
+    T.eq(c.win:IsWatching(), false)
+    c.st.afk = false
+    leaveCombat(c)
+    T.eq(c.win:IsWatching(), false, "the player came back")
+  end)
+
+  -- A sample can close the view. Only an actual combat-start event must wait
+  -- for the matching end event before a plain negative can allow another open.
+  for _, how in ipairs({ "slash", "automatic" }) do
+    T.it("a plain clear after sampled lockdown allows a later " .. how .. " open", function()
+      local c = client()
+      c.ctl.slash("watch")
+      c.st.combat = true
+      setFlag(c, true)
+      T.eq(c.win:IsWatching(), false)
+      c.st.combat = false
+      if how == "slash" then c.ctl.slash("watch") else c.ctl.advance(300) end
+      T.eq(c.win:IsWatching(), true)
+    end)
+  end
+
   T.it("closes the view, and the end of combat opens it again while the player is still AFK", function()
     local c = client()
     local before = placement(c.frame)
@@ -744,6 +791,50 @@ T.describe("Keep watch: when the view cannot open at once", function()
     T.eq(c.win:IsWatching(), false, "a loading screen alone opens nothing")
   end)
 
+  -- A sampled close can itself wait for world entry. Remember the retry before
+  -- waiting, even if the client hides the window before the deferred close runs.
+  for _, swept in ipairs({ false, true }) do
+    T.it("combat can end before the sampled close completes, client sweep " .. tostring(swept), function()
+      local c = client()
+      goAfk(c)
+      c.ctl.fire("PLAYER_LEAVING_WORLD")
+      c.st.combat = true
+      setFlag(c, true)
+      if swept then closeSpecialWindows(c.env) end
+      leaveCombat(c)
+      c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
+      c.ctl.advance(0)
+      T.eq(c.win:IsWatching(), true)
+    end)
+  end
+
+  -- A lockdown sample must leave a pending open to the window's blocker check.
+  -- Otherwise there is no refusal to retry when combat ends.
+  T.it("retries a queued open after lockdown sampled at world entry", function()
+    local c = client()
+    c.ctl.fire("PLAYER_LEAVING_WORLD")
+    goAfk(c)
+    c.st.combat = true
+    c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
+    c.ctl.advance(0)
+    T.eq(c.win:IsWatching(), false)
+    leaveCombat(c)
+    T.eq(c.win:IsWatching(), true)
+  end)
+
+  -- A later retry can hide an early cancellation. If the plain check at
+  -- the next frame is already clear, no combat-end event is needed.
+  T.it("uses the fresh lockdown check when a queued open reaches the next frame", function()
+    local c = client()
+    c.ctl.fire("PLAYER_LEAVING_WORLD")
+    goAfk(c)
+    c.st.combat = true
+    c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
+    c.st.combat = false
+    c.ctl.advance(0)
+    T.eq(c.win:IsWatching(), true)
+  end)
+
   T.it("away beginning during a loading screen opens it once the loading screen has ended", function()
     for _, first in ipairs(FIRSTS) do
       local c = client()
@@ -904,6 +995,20 @@ T.describe("Keep watch: when the view cannot open at once", function()
     c.ctl.advance(0)
     T.eq(c.win:IsWatching(), true)
     T.deepEq(c.ctl.sounds, { OPEN, CLOSE, OPEN })
+  end)
+
+  -- A close request clears the machine's view state before the loading screen
+  -- allows the window to close. Idle follows what the window actually reports.
+  T.it("stays idle until a deferred close takes the manual view down", function()
+    local c = client()
+    c.ctl.slash("watch")
+    c.ctl.fire("PLAYER_LEAVING_WORLD")
+    c.ctl.fire("PLAYER_STARTED_MOVING")
+    T.eq(c.win:IsWatching(), true)
+    T.eq(c.ns.Away.IsIdle(), true)
+    c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
+    c.ctl.advance(0)
+    T.eq(c.ns.Away.IsIdle(), false)
   end)
 
   -- A loading screen's last frame: what Sim/Away said during it still waits for the next one.

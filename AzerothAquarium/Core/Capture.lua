@@ -137,8 +137,9 @@ function Capture:SetApiPresence(map)
   self.store.apiPresence = out
 end
 
-function Capture:Clear()
+function Capture:Clear(temporary)
   self.store.events = {}
   self.store.catches = {}
-  self.damagedCatches = false
+  -- Clearing the temporary log leaves the saved list untouched.
+  if not temporary then self.damagedCatches = false end
 end

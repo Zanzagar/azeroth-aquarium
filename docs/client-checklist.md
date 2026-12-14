@@ -7,7 +7,10 @@ capture is pulled (`make captures`). Until then, the code that records it is onl
 After the W1 deployment, restart WoW completely so it loads the new files. Check the build with
 `/aquarium version`. Run `/aquarium capture` and look for **capture ON** before starting the trials.
 If it says **OFF**, run `/aquarium capture on`, then `/reload` to record the login flag and CVar.
-Check again before fishing. Leave a few free bag slots because full bags change the loot results.
+Check again before fishing. If you see “Saved catches are damaged”, capture ON still records AFK evidence.
+New fish stay in this session and the export cannot advance. Report the warning and preserve the save
+before testing catches or P36.
+Leave a few free bag slots because full bags change the loot results.
 
 ## The session, step by step
 

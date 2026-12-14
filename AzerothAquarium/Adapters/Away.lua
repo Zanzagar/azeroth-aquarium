@@ -124,7 +124,10 @@ local function readFlag(t, source, entering)
   -- An unreadable world entry can leave a previous instance blocker set. Confirm an
   -- exit on a later plain read, after refreshing the flag so a stale spell cannot open.
   local exited = source ~= "PLAYER_ENTERING_WORLD" and machine.instance and inInstance() == false
-  feed(machine:Flag(sampleFlag(t, source), t, entering), t)
+  local flag = sampleFlag(t, source)
+  -- A lockdown sample can close an existing view before the combat event.
+  -- Keep it separate from the event, which requires a matching combat end.
+  feed(machine:Flag(flag, t, entering, lastCombat), t)
   if exited then feed(machine:Instance(false, t), t) end
 end
 
@@ -295,7 +298,8 @@ function Away.WatchBlocker()
 end
 
 function Away.IsAway() return machine ~= nil and machine:IsAway(Env.now()) end
-function Away.IsIdle() return machine ~= nil and machine:IsIdle(Env.now()) end
+-- A loading screen can delay the actual close past the machine's request.
+function Away.IsIdle() return viewUp or Away.IsAway() end
 function Away.Choice() return machine and machine:Choice() or savedChoice() end
 
 -- Called with a colon by mistake, the first argument is ns.Away itself: skip it.
