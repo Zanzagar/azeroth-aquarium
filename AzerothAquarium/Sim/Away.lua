@@ -98,9 +98,15 @@ function Machine:canOpen()
     and not self.combat and not self.instance and not self.viewOpen
 end
 
-function Machine:open(reason, out)
+function Machine:open(reason, out, lockdown)
   if self.unreadable then
     self.awaitingFlag = true
+    return
+  end
+  -- A positive sample blocks this attempt only. Unlike a combat-start event,
+  -- it need not be followed by a combat-end event (for example at login).
+  if lockdown then
+    self.retryCombat = true
     return
   end
   self.viewOpen, self.opening = true, true
@@ -117,7 +123,7 @@ end
 -- Reports a change of the away state at t; under Keep watch the view opens as an AFK spell begins. cause is what
 -- this input changed: "flag" when the plain flag changed, a presence kind, or nil. Away begins with why = "flag" when
 -- the flag turning on began it, else "idle" (the window ran out); it ends with why = the presence kind or "flag".
-function Machine:evaluate(t, cause, out)
+function Machine:evaluate(t, cause, out, lockdown)
   local now = self:IsAway(t)
   if now ~= self.away then
     self.away = now
@@ -132,7 +138,7 @@ function Machine:evaluate(t, cause, out)
       why = cause or "mode"
     end
     out[#out + 1] = { kind = "away", on = now, why = why, spell = self.spell, mode = self:Mode() }
-    if now and self:canOpen() then self:open("away", out) end
+    if now and self:canOpen() then self:open("away", out, lockdown) end
   end
   return out
 end
@@ -175,10 +181,13 @@ function Machine:Flag(v, t, entering, lockdown)
     self:close(entering, out)
   end
   local cleared, changed = self:RefreshFlag(v, t)
-  self:evaluate(t, changed and "flag" or nil, out)
+  self:evaluate(t, changed and "flag" or nil, out, lockdown)
   if closeForLockdown and self.viewOpen then
     -- Combat can end before the window acknowledges a deferred close.
     self.retryCombat = self.away
+    -- A manual view can occupy the screen at the secret deadline, so the
+    -- pending confirmation would otherwise never reach open().
+    if self.away and self.unreadable and self.choice == "watch" then self.awaitingFlag = true end
     self:close("combat", out)
   end
   if cleared then self:close("flag", out) end
@@ -190,7 +199,7 @@ function Machine:Flag(v, t, entering, lockdown)
   end
   if self.awaitingFlag and not self.unreadable then
     self.awaitingFlag = false
-    if self:canOpen() then self:open("away", out) end
+    if self:canOpen() then self:open("away", out, lockdown) end
   end
   return self:finish(t, out)
 end
@@ -225,7 +234,14 @@ function Machine:block(key, on, t)
 end
 
 function Machine:Combat(on, t) return self:block("combat", on, t) end
-function Machine:Instance(on, t) return self:block("instance", on, t) end
+function Machine:Instance(on, t)
+  if on ~= nil then return self:block("instance", on, t) end
+  -- The new world is unreadable. Close any visible view without inventing
+  -- an instance transition. A queued open still has a check at the next frame.
+  local out = {}
+  if not self.opening then self:close("client", out) end
+  return self:finish(t, out)
+end
 
 -- Refresh the blocker at a Watch check without treating the check as a new world entry.
 function Machine:RefreshInstance(inside)
@@ -263,6 +279,9 @@ function Machine:WatchClosed(how, t, cause, combatRefusal)
   local out = self:evaluate(t, cause, {})
   self.viewOpen, self.opening = false, false
   self.retryCombat = self.away and (combatRefusal or self.retryCombat) or false
+  -- Retry only an automatic request refused for an unknown destination.
+  -- The next flag confirmation must still pass the window's destination check.
+  if how == "destination" then self.awaitingFlag = self.away end
   if PLAYER_CLOSE[how] then self.suppressed = true end
   return self:finish(t, out)
 end

@@ -35,6 +35,7 @@ Away.EVENTS = { "PLAYER_FLAGS_CHANGED", "PLAYER_STARTED_MOVING", "PLAYER_REGEN_D
 Away.UNIT_EVENTS = { "UNIT_SPELLCAST_SENT" }
 
 local machine -- the Sim/Away machine, from PLAYER_LOGIN
+Away.loading = false -- the window holds requests until the first frame after world entry
 local viewUp = false -- whether the Watch view is up, as the window last reported it (WatchOpened, WatchClosed)
 local handlers = {}
 
@@ -91,8 +92,13 @@ local function record(rec)
 end
 
 -- In an instance now (IsInInstance's first value: docs/systems/Instance.md:135-142).
+-- After a crossing the old world's outside answer no longer grants permission.
+-- A deferred open can still get a plain answer on its own frame.
+local destinationUnknown = true
 local function inInstance()
-  return plainBool((Env.call("IsInInstance")))
+  local inside = plainBool((Env.call("IsInInstance")))
+  if inside ~= nil then destinationUnknown = false end
+  return inside
 end
 
 -- InCombatLockdown is undocumented (ForeverAPI docs/globals-undocumented.md:962).
@@ -127,7 +133,10 @@ local function readFlag(t, source, entering)
   local flag = sampleFlag(t, source)
   -- A lockdown sample can close an existing view before the combat event.
   -- Keep it separate from the event, which requires a matching combat end.
-  feed(machine:Flag(flag, t, entering, lastCombat), t)
+  -- The window defers new opens through loading and rechecks lockdown
+  -- on the next frame. Never discard that request on an earlier sample.
+  local blockNow = lastCombat and (viewUp or not Away.loading)
+  feed(machine:Flag(flag, t, entering, blockNow), t)
   if exited then feed(machine:Instance(false, t), t) end
 end
 
@@ -224,7 +233,7 @@ function handlers.PLAYER_REGEN_ENABLED() combat(false) end
 function handlers.PLAYER_ENTERING_WORLD()
   local now = Env.now()
   local inside = inInstance()
-  if inside == nil then inside = machine.instance end
+  destinationUnknown = inside == nil
   if inside and (deadlineDue(now) or machine:NeedsFlag()) then return readFlag(now, "PLAYER_ENTERING_WORLD", "instance") end
   if not inside and (machine:NeedsFlag() or machine:IsAway(now)) then readFlag(now, "PLAYER_ENTERING_WORLD") end
   feed(machine:Instance(inside, now), now)
@@ -281,7 +290,7 @@ function Away:OnLogin()
   record({ e = "cvar", t = ms(now), ts = Env.call("time"), autoClearAFK = Env.call("C_CVar.GetCVar", "autoClearAFK") })
   -- The flag first, so a plain read ends the fallback before any deadline is scheduled.
   readFlag(now, "PLAYER_LOGIN") -- the baseline: Sim/Away never opens the view for a flag already on now
-  feed(machine:Combat(lastCombat, now), now)
+  -- Login sampled lockdown in readFlag. Only a combat event sets the lasting blocker.
   feed(machine:Instance(inInstance(), now), now)
 end
 
@@ -293,6 +302,7 @@ function Away.WatchBlocker()
   lockdown()
   if lastCombat then return "combat" end
   local inside = inInstance()
+  if destinationUnknown then return "instance" end
   if machine then inside = machine:RefreshInstance(inside) end
   if inside then return "instance" end
 end
@@ -340,12 +350,14 @@ end
 
 function Away.WatchClosed(a, b)
   if not machine then return end
-  viewUp = false
   local now = Env.now()
   -- Blizzard can close the window before PLAYER_ENTERING_WORLD. Let WatchClosed
   -- evaluate the fresh answer with the automatic open inhibited.
   local how = arg(a, b)
+  -- Refusing a reopen during loading leaves the original close outstanding.
+  if how ~= "refused" then viewUp = false end
   local combatRefusal = how == "refused" and lastCombat
+  if how == "refused" and not combatRefusal and destinationUnknown then how = "destination" end
   feed(machine:WatchClosed(how, now, watchCause(now, "close"), combatRefusal), now)
 end
 

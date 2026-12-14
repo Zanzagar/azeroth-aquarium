@@ -32,13 +32,13 @@ end
 local SECRET = setmetatable({}, { __tostring = function() return "SECRET" end })
 
 -- A logged-in client at 1000 s (the stub's clock), with Keep watch chosen unless opts.choice says otherwise. st holds what
--- the client reports: the AFK flag (opts.afk at the login; opts.noFlag leaves UnitIsAFK out), combat, instances and the
+-- the client reports: the AFK flag (opts.afk at login; opts.noFlag leaves UnitIsAFK out), combat (opts.combat), instances and the
 -- name of the Blizzard popup on screen. opts.db overrides fields of the account save; opts.loaded(ns) runs between the
 -- addon's load and its login. Every PlaySound call lands in ctl.sounds.
 local function client(opts)
   opts = opts or {}
   local env, ctl = W.new()
-  local st = { afk = opts.afk or false, combat = false, instance = false, popup = nil }
+  local st = { afk = opts.afk or false, combat = opts.combat or false, instance = opts.instance or false, popup = nil }
   ctl.sounds = {}
   ctl.api("PlaySound", function(kit) ctl.sounds[#ctl.sounds + 1] = kit; return true end)
   -- UnitIsAFK(unit) -> bool (ForeverAPI docs/systems/Unit.md:1345-1354); InCombatLockdown is undocumented
@@ -822,6 +822,36 @@ T.describe("Keep watch: when the view cannot open at once", function()
     T.eq(c.win:IsWatching(), true)
   end)
 
+  -- During loading the window, not the stale deadline sample, decides when
+  -- a queued open is safe. There may be no combat event between those reads.
+  for _, locked in ipairs({ false, true }) do
+    T.it("rechecks a positive lockdown at a loading-screen deadline, still locked " .. tostring(locked), function()
+      local c = client()
+      setFlag(c, true)
+      c.ctl.fire("PLAYER_LEAVING_WORLD")
+      c.st.combat = true
+      c.ctl.advance(300)
+      c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
+      c.st.combat = locked
+      c.ctl.advance(0)
+      T.eq(c.win:IsWatching(), not locked)
+      if locked then
+        leaveCombat(c)
+        T.eq(c.win:IsWatching(), true)
+      end
+    end)
+  end
+
+  -- Until the first plain destination, login gives no permission to open.
+  T.it("refuses an unreadable login destination before the first world entry", function()
+    local c = client({ instance = SECRET })
+    c.ctl.slash("watch")
+    T.eq(c.win:IsWatching(), false)
+    c.st.instance = false
+    c.ctl.slash("watch")
+    T.eq(c.win:IsWatching(), true)
+  end)
+
   -- A later retry can hide an early cancellation. If the plain check at
   -- the next frame is already clear, no combat-end event is needed.
   T.it("uses the fresh lockdown check when a queued open reaches the next frame", function()
@@ -887,6 +917,98 @@ T.describe("Keep watch: when the view cannot open at once", function()
     T.eq(c.win:IsWatching(), false)
   end)
 
+  -- An unreadable flag still needs a plain confirmation, even if the
+  -- deadline's combat sample was positive and no combat events followed.
+  T.it("a clear lockdown sample lets a later plain AFK confirmation open Watch", function()
+    local c = client()
+    setFlag(c, true)
+    c.st.afk, c.st.combat = SECRET, true
+    c.ctl.advance(300)
+    T.eq(c.win:IsWatching(), false)
+    c.st.combat = false
+    setFlag(c, true)
+    T.eq(c.win:IsWatching(), true)
+  end)
+
+  -- If a manual view occupied the screen at the deadline, the sampled
+  -- close must preserve the same confirmation as a blocked initial open.
+  for _, source in ipairs({ "flag", "world" }) do
+    T.it("a secret deadline under a manual view waits for a plain " .. source .. " confirmation", function()
+      local c = client()
+      c.ctl.slash("watch")
+      setFlag(c, true)
+      setFlag(c, SECRET)
+      c.st.combat = true
+      c.ctl.advance(300)
+      T.eq(c.win:IsWatching(), false)
+      c.st.combat, c.st.afk = false, true
+      if source == "flag" then setFlag(c, true) else loadingScreen(c, false, FIRSTS[1]) end
+      T.eq(c.win:IsWatching(), true)
+    end)
+  end
+
+  -- An unknown destination can close the view, but cannot invent an instance
+  -- exit later, even if a manual attempt was refused while still unknown.
+  for _, first in ipairs(FIRSTS) do
+    for _, manual in ipairs({ false, true }) do
+      T.it("an unreadable outdoor crossing stays closed, " .. first .. ", manual " .. tostring(manual), function()
+        local c = client()
+        goAfk(c)
+        loadingScreen(c, SECRET, first)
+        if manual then c.ctl.slash("watch") end
+        T.eq(c.win:IsWatching(), false)
+        c.st.instance = false
+        setFlag(c, true)
+        T.eq(c.win:IsWatching(), false)
+      end)
+    end
+  end
+
+  -- The loading screen may leave the window up. Require a close before
+  -- confirming whether the destination is an instance.
+  T.it("an unreadable crossing also dismisses a Watch the client left up", function()
+    local c = client()
+    goAfk(c)
+    c.ctl.fire("PLAYER_LEAVING_WORLD")
+    c.st.instance = SECRET
+    c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
+    c.ctl.advance(0)
+    T.eq(c.win:IsWatching(), false)
+    c.st.instance = false
+    setFlag(c, true)
+    T.eq(c.win:IsWatching(), false)
+  end)
+
+  -- The previous world's outdoor answer must not cross an unreadable loading screen.
+  -- A fresh plain result at the deferred open or a later flag event can resolve it.
+  for _, destination in ipairs({ "inside", "outside", "outside on next frame" }) do
+    T.it("requires a plain destination after leaving outdoors, " .. destination, function()
+      local c = client()
+      setFlag(c, true)
+      c.ctl.advance(299)
+      c.ctl.fire("PLAYER_LEAVING_WORLD")
+      c.st.instance = SECRET
+      c.ctl.advance(2)
+      c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
+      if destination == "outside on next frame" then c.st.instance = false end
+      c.ctl.advance(0)
+      T.eq(c.win:IsWatching(), destination == "outside on next frame")
+      c.st.instance = destination == "inside"
+      setFlag(c, true)
+      T.eq(c.win:IsWatching(), destination ~= "inside")
+    end)
+  end
+
+  -- Login provides a sample, not a combat-start event. No matching event is guaranteed.
+  for _, manual in ipairs({ true, false }) do
+    T.it("a plain clear after login lockdown restores Watch, manual = " .. tostring(manual), function()
+      local c = client({ combat = true })
+      c.st.combat = false
+      if manual then c.ctl.slash("watch") else goAfk(c) end
+      T.eq(c.win:IsWatching(), true)
+    end)
+  end
+
   T.it("a secret instance read cannot release a known instance blocker", function()
     local c = client()
     loadingScreen(c, true, FIRSTS[1])
@@ -950,7 +1072,7 @@ T.describe("Keep watch: when the view cannot open at once", function()
   for _, key in ipairs({ "instance", "combat" }) do
     T.it("a missing read preserves a manual refusal for " .. key .. " until a plain clear", function()
       local c = client()
-      loadingScreen(c, SECRET, FIRSTS[1])
+      loadingScreen(c, false, FIRSTS[1])
       c.st[key] = true
       c.ctl.slash("watch")
       T.eq(c.win:IsWatching(), false)
@@ -996,6 +1118,39 @@ T.describe("Keep watch: when the view cannot open at once", function()
     T.eq(c.win:IsWatching(), true)
     T.deepEq(c.ctl.sounds, { OPEN, CLOSE, OPEN })
   end)
+
+  -- A fresh automatic request may supersede a deferred close only if the
+  -- still-visible view could open now. Keep the actual close and the retry.
+  for _, blocker in ipairs({ "combat", "instance", "combat at confirmation" }) do
+    T.it("rechecks " .. blocker .. " before canceling a deferred close", function()
+      local c = client()
+      goAfk(c)
+      c.ctl.fire("PLAYER_LEAVING_WORLD")
+      closeSpecialWindows(c.env)
+      c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
+      c.ctl.slash("watch")
+      setFlag(c, false)
+      if blocker == "combat at confirmation" then
+        local calls = 0
+        c.ctl.api("InCombatLockdown", function()
+          calls = calls + 1
+          return calls > 1
+        end)
+      else
+        c.st[blocker] = true
+      end
+      setFlag(c, true)
+      c.ctl.advance(0)
+      T.eq(c.win:IsWatching(), false)
+      if blocker == "instance" then
+        loadingScreen(c, false, FIRSTS[1])
+      else
+        c.ctl.api("InCombatLockdown", function() return false end)
+        leaveCombat(c)
+      end
+      T.eq(c.win:IsWatching(), true, "still AFK after the blocker clears")
+    end)
+  end
 
   -- A close request clears the machine's view state before the loading screen
   -- allows the window to close. Idle follows what the window actually reports.

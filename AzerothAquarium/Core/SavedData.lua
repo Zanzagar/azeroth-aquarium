@@ -86,11 +86,15 @@ local function wholeCount(v)
   return type(v) == "number" and v >= 0 and v < math.huge and v == math.floor(v)
 end
 
-SavedData.accountMigrations[4] = function(db)
+local function repairSettings(db)
   if type(db.settings) ~= "table" then db.settings = {} end
   local settings = db.settings
   if settings.afk ~= "pause" and settings.afk ~= "watch" then settings.afk = "pause" end
   if type(settings.sound) ~= "boolean" then settings.sound = true end
+end
+
+SavedData.accountMigrations[4] = function(db)
+  repairSettings(db)
   if type(db.export) ~= "table" then db.export = {} end
   if not wholeCount(db.export.seq) then db.export.seq = 0 end
   if type(db.capture) ~= "table" then db.capture = {} end
@@ -125,6 +129,9 @@ function SavedData.Load(raw, defaultsFn, currentSchema, migrations)
     end
     raw.schema = v
   end
+  -- Current accounts skip migration. Repair only the Settings controls' backing
+  -- table here so a damaged export counter or capture stays intact for recovery.
+  if from == currentSchema and migrations == SavedData.accountMigrations then repairSettings(raw) end
   Util.mergeDefaults(raw, defaultsFn())
   raw.schema = currentSchema
   return raw, report

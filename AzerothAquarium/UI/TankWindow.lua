@@ -477,7 +477,7 @@ function TankWindow:Create(tank)
     elseif event == "PLAYER_CONTROL_GAINED" then
       self.controlLost = false
     elseif event == "PLAYER_LEAVING_WORLD" then
-      screens, self.loading, self.loadClosed = screens + 1, true, false
+      screens, ns.Away.loading, self.loadClosed = screens + 1, true, false
     else
       -- With no view to close at world entry, a manual open and Escape before the timer
       -- are both the player's, even if this crossing never called OnClosed.
@@ -485,7 +485,7 @@ function TankWindow:Create(tank)
       local this = screens
       C_Timer.After(0, guard("Tank:loading", function()
         if this ~= screens then return end
-        self.loading = false
+        ns.Away.loading = false
         local action = self.waiting
         self.waiting = nil
         if action then self:OnAwayAction(action) end
@@ -709,7 +709,7 @@ end
 -- In doubt use "escape", which keeps the view shut for the rest of the AFK spell.
 local function hiddenBy()
   -- A loading screen closes windows once. A second close before the next frame can be Escape.
-  if TankWindow.loading and not TankWindow.loadClosed then
+  if ns.Away.loading and not TankWindow.loadClosed then
     TankWindow.loadClosed = true
     return "client"
   end
@@ -739,11 +739,17 @@ end
 function TankWindow:OnAwayAction(action)
   if action.kind ~= "open" and action.kind ~= "close" then return end
   if action.kind == "open" and self.watching then
-    -- This request supersedes a deferred close. Confirm the still-visible view now,
-    -- or choosing Pause could cancel it as though it had yet to open.
-    self.waiting = nil
-    ns.Away.WatchOpened("afk")
-  elseif self.loading then
+    -- Only supersede a deferred close if the view could actually open now.
+    local blocker = ns.Away.WatchBlocker()
+    if not blocker then
+      self.waiting = nil
+      ns.Away.WatchOpened("afk")
+      return
+    end
+    ns.Away.WatchClosed("refused")
+    action = { kind = "close", reason = blocker }
+  end
+  if ns.Away.loading then
     self.waiting = action
   elseif action.kind == "open" then
     if not self:EnterWatch("afk") then ns.Away.WatchClosed("refused") end

@@ -361,6 +361,33 @@ T.describe("Options: When AFK and Sounds write the account's settings", function
     T.eq(c.ns.Away.Choice(), "pause")
   end)
 
+  -- Running repair only during migration loses the category on a damaged current save.
+  T.it("restores both controls on a schema-4 account whose settings are not a table", function()
+    for _, bad in ipairs({ false, true, "broken", 1 }) do
+      local c = client({ account = { schema = 4, settings = bad } })
+      local panel = c.ctl.settings
+      T.eq(#panel.addOnCategories, 1)
+      T.eq(panel.byKey.afk:GetValue(), "pause")
+      T.eq(panel.byKey.sound:GetValue(), true)
+      panel.byKey.afk:SetValue("watch")
+      panel.byKey.sound:SetValue(false)
+      T.deepEq(c.env.AzerothAquariumDB.settings, { afk = "watch", sound = false })
+    end
+  end)
+
+  -- Replacing the entire table to fix one field would reset preferences and drop other keys.
+  T.it("repairs only invalid settings before registering the schema-4 controls", function()
+    for _, case in ipairs({
+      { { afk = "bad", sound = false, extra = 7 }, "pause", false },
+      { { afk = "watch", sound = 1, extra = 7 }, "watch", true },
+    }) do
+      local c = client({ account = { schema = 4, settings = case[1] } })
+      T.eq(c.ctl.settings.byKey.afk:GetValue(), case[2])
+      T.eq(c.ctl.settings.byKey.sound:GetValue(), case[3])
+      T.eq(c.env.AzerothAquariumDB.settings.extra, 7)
+    end
+  end)
+
   T.it("keeps a saved Keep watch and Sounds off", function()
     local c = client({ account = { schema = 4, settings = { afk = "watch", sound = false } } })
     T.eq(c.ctl.settings.byKey.afk:GetValue(), "watch")
@@ -377,6 +404,16 @@ T.describe("Options: when nothing is registered", function()
     T.eq(c.ctl.settings.calls, 0, "not one call: registering would write a default into the newer save")
     T.eq(c.env.AzerothAquariumDB.settings.sound, nil, "no default written")
     T.eq(#c.ctl.errors, 0)
+  end)
+
+  -- Repairing either original save before checking both schemas breaks read-only mode.
+  T.it("leaves damaged settings untouched if either save is newer", function()
+    for _, versions in ipairs({ { 4, 99 }, { 99, 1 } }) do
+      local c = client({ account = { schema = versions[1], settings = false }, char = { schema = versions[2] } })
+      T.eq(c.ctl.settings.calls, 0)
+      T.deepEq(c.env.AzerothAquariumDB, { schema = versions[1], settings = false })
+      T.deepEq(c.env.AzerothAquariumCharDB, { schema = versions[2] })
+    end
   end)
 
   T.it("boots without the Settings API, as older test boots do", function()
