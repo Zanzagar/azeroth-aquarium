@@ -213,11 +213,21 @@ end
 function Machine:Combat(on, t) return self:block("combat", on, t) end
 function Machine:Instance(on, t) return self:block("instance", on, t) end
 
--- SetChoice(c): "watch" for Keep watch; anything else is "pause". It changes what later moments do, never opens or
--- closes anything itself (whoever changes it is at the keyboard).
+-- Refresh the blocker at a Watch check without treating the check as a new world entry.
+function Machine:RefreshInstance(inside)
+  if inside ~= nil then self.instance = inside end
+  return self.instance
+end
+
+-- Pause cancels a pending automatic open. Neither choice changes a visible view.
 function Machine:SetChoice(c)
   self.choice = c == "watch" and "watch" or "pause"
-  return {}
+  local out = {}
+  if self.choice == "pause" then
+    self.awaitingFlag = false
+    if self.opening then self:close("pause", out) end
+  end
+  return out
 end
 
 -- WatchOpened(how, t) and WatchClosed(how, t): the window reports every open and close of the view, however it happened

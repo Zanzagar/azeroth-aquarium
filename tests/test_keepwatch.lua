@@ -654,12 +654,210 @@ T.describe("Keep watch: when the view cannot open at once", function()
     end
   end)
 
+  -- Recording a plain lockdown without remembering it loses the blocker before the combat event.
+  T.it("a combat observation during a flag read survives a secret manual check", function()
+    local c = client()
+    c.st.combat = true
+    setFlag(c, true)
+    c.st.combat = SECRET
+    c.ctl.slash("watch")
+    T.eq(c.win:IsWatching(), false)
+    c.ctl.fire("PLAYER_REGEN_ENABLED")
+    c.ctl.slash("watch")
+    T.eq(c.win:IsWatching(), true)
+  end)
+
+  -- Relying on fresh API answers alone forgets a known blocker on a missing or secret read.
+  T.it("a manual open respects combat even without InCombatLockdown", function()
+    local c = client()
+    c.env.InCombatLockdown = nil
+    enterCombat(c)
+    c.ctl.slash("watch")
+    T.eq(c.win:IsWatching(), false)
+    T.truthy(c.ctl.printed[#c.ctl.printed]:find("combat"))
+    leaveCombat(c)
+    c.ctl.slash("watch")
+    T.eq(c.win:IsWatching(), true)
+  end)
+
+  -- PLAYER_REGEN_DISABLED can precede the API change. Dropping the event check opens in that gap.
+  T.it("combat entry blocks a manual request before lockdown starts", function()
+    local c = client()
+    c.ctl.fire("PLAYER_REGEN_DISABLED")
+    c.ctl.slash("watch")
+    T.eq(c.win:IsWatching(), false)
+  end)
+
+  T.it("a secret instance read cannot release a known instance blocker", function()
+    local c = client()
+    loadingScreen(c, true, FIRSTS[1])
+    c.st.instance = SECRET
+    c.ctl.slash("watch")
+    T.eq(c.win:IsWatching(), false)
+    T.truthy(c.ctl.printed[#c.ctl.printed]:find("instance"))
+    loadingScreen(c, SECRET, FIRSTS[1])
+    c.ctl.slash("watch")
+    T.eq(c.win:IsWatching(), false)
+    loadingScreen(c, false, FIRSTS[1])
+    c.ctl.slash("watch")
+    T.eq(c.win:IsWatching(), true)
+  end)
+
+  -- A missed exit must release the blocker after the flag refresh, or the old spell can flash open.
+  for _, stillAfk in ipairs({ true, false }) do
+    T.it("a player flag event confirms a pending instance exit, AFK = " .. tostring(stillAfk), function()
+      local c = client()
+      loadingScreen(c, true, FIRSTS[1])
+      goAfk(c)
+      loadingScreen(c, SECRET, FIRSTS[1])
+      c.st.instance = false
+      setFlag(c, stillAfk)
+      T.eq(c.win:IsWatching(), stillAfk)
+      T.deepEq(c.ctl.sounds, stillAfk and { OPEN } or {})
+    end)
+  end
+
+  -- Refreshing only before a new spell leaves the old blocker set on combat end.
+  T.it("combat end rechecks an unreadable instance exit in the same AFK spell", function()
+    local c = client()
+    loadingScreen(c, true, FIRSTS[1])
+    goAfk(c)
+    enterCombat(c)
+    loadingScreen(c, SECRET, FIRSTS[1])
+    c.st.instance = false
+    leaveCombat(c)
+    T.eq(c.win:IsWatching(), true)
+  end)
+
+  -- A stale simulated blocker after an unreadable exit could suppress every later AFK opening.
+  for _, manual in ipairs({ true, false }) do
+    T.it("a plain instance exit releases the next AFK opening, manual check = " .. tostring(manual), function()
+      local c = client()
+      loadingScreen(c, true, FIRSTS[1])
+      loadingScreen(c, SECRET, FIRSTS[1])
+      c.st.instance = false
+      if manual then
+        c.ctl.slash("watch")
+        T.eq(c.win:IsWatching(), true)
+        c.ctl.slash("watch")
+        c.st.instance = SECRET -- the confirmed exit must survive a second unreadable answer
+      end
+      goAfk(c)
+      T.eq(c.win:IsWatching(), true)
+    end)
+  end
+
+  -- Discarding the last plain answer lets a second manual request through during lockdown.
+  for _, key in ipairs({ "instance", "combat" }) do
+    T.it("a missing read preserves a manual refusal for " .. key .. " until a plain clear", function()
+      local c = client()
+      loadingScreen(c, SECRET, FIRSTS[1])
+      c.st[key] = true
+      c.ctl.slash("watch")
+      T.eq(c.win:IsWatching(), false)
+      c.st[key] = SECRET
+      c.ctl.slash("watch")
+      T.eq(c.win:IsWatching(), false)
+      c.st[key] = false
+      c.ctl.slash("watch")
+      T.eq(c.win:IsWatching(), true)
+    end)
+  end
+
+  -- Skipping confirmation of a visible view leaves the machine thinking it is still opening.
+  for _, before in ipairs({ true, false }) do
+    T.it("Pause leaves a visible Watch alone across a deferred reopen, before next frame = " .. tostring(before), function()
+      local c = client()
+      goAfk(c)
+      c.ctl.fire("PLAYER_LEAVING_WORLD")
+      enterCombat(c)
+      leaveCombat(c)
+      c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
+      if not before then c.ctl.advance(0) end
+      c.ns.Away.SetChoice("pause")
+      c.ctl.advance(0)
+      T.eq(c.win:IsWatching(), true)
+      T.deepEq(c.ctl.sounds, { OPEN })
+    end)
+  end
+
+  T.it("a manual open after a client sweep survives a flag reset then Pause", function()
+    local c = client()
+    goAfk(c)
+    loadingScreen(c, true, FIRSTS[1])
+    c.ctl.fire("PLAYER_LEAVING_WORLD")
+    c.st.instance = false
+    closeSpecialWindows(c.env)
+    c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
+    c.ctl.slash("watch")
+    setFlag(c, false)
+    setFlag(c, true)
+    c.ns.Away.SetChoice("pause")
+    c.ctl.advance(0)
+    T.eq(c.win:IsWatching(), true)
+    T.deepEq(c.ctl.sounds, { OPEN, CLOSE, OPEN })
+  end)
+
   -- A loading screen's last frame: what Sim/Away said during it still waits for the next one.
   local function endsWith(c, instance)
     c.st.instance = instance
     closeSpecialWindows(c.env)
     c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
   end
+
+  -- Discarding the close action lets an old request through even after a round trip to Pause.
+  T.it("switching back to Keep watch cannot revive a canceled opening", function()
+    local c = client()
+    setFlag(c, true)
+    c.ctl.fire("PLAYER_LEAVING_WORLD")
+    c.ctl.advance(300)
+    endsWith(c, false)
+    c.ns.Away.SetChoice("pause")
+    c.ns.Away.SetChoice("watch")
+    c.ctl.advance(0)
+    T.eq(c.win:IsWatching(), false)
+  end)
+
+  -- A stale awaitingFlag could revive a canceled request on the next flag event.
+  T.it("Pause cancels an automatic open waiting for a plain read", function()
+    local c = client()
+    setFlag(c, true)
+    setFlag(c, SECRET)
+    c.ctl.advance(300)
+    c.ns.Away.SetChoice("pause")
+    c.ns.Away.SetChoice("watch")
+    setFlag(c, true)
+    T.eq(c.win:IsWatching(), false)
+  end)
+
+  -- Closing viewOpen instead of only opening would dismiss a visible Watch.
+  T.it("switching to Pause leaves a visible Watch alone", function()
+    local c = client()
+    goAfk(c)
+    c.ns.Away.SetChoice("pause")
+    T.eq(c.win:IsWatching(), true)
+    T.deepEq(c.ctl.sounds, { OPEN })
+  end)
+
+  -- Without canceling a pending open, Pause lets the request through.
+  T.it("does not display a pending automatic open after the player switches to Pause", function()
+    local c = client()
+    setFlag(c, true)
+    c.ctl.advance(299)
+    c.ctl.fire("PLAYER_LEAVING_WORLD")
+    c.ctl.advance(2)
+    endsWith(c, false)
+    c.ns.Away.SetChoice("pause")
+    -- Merely emitting close leaves these set until a click cleans up the pending request.
+    T.eq(c.ns.Away.machine.opening, false)
+    T.eq(c.ns.Away.machine.viewOpen, false)
+    c.ctl.advance(0)
+    T.eq(c.win:IsWatching(), false)
+    T.deepEq(c.ctl.sounds, {})
+    -- A canceled open must release the machine's view state too.
+    c.ns.Away.Presence("click")
+    T.eq(c.ns.Away.IsIdle(), false)
+  end)
 
   -- Omitting self.opening from Presence leaves the machine idle and opens over
   -- the player. Treating the cancellation as suppression loses the next spell.

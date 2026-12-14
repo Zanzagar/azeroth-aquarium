@@ -559,6 +559,39 @@ T.describe("Adapters/Away: ns.Away and the login", function()
 end)
 
 T.describe("Adapters/Away: the AFK flag (P33)", function()
+  -- Giving the timer and event the same source hides a missed movement clear in P33.
+  T.it("distinguishes a player flag event from a timer read on the same frame", function()
+    local function sample(event)
+      local env, ctl, _, st = client()
+      flagsChanged(ctl, st, true)
+      ctl.clock = 1300
+      st.afk = false
+      if event then ctl.fire("PLAYER_FLAGS_CHANGED", "player") end
+      ctl.advance(0)
+      local f = records(env, "flag")
+      T.eq(#f, 3, "a new sample at the deadline")
+      T.eq(f[3].t, 1300)
+      T.eq(f[3].v, false)
+      return f[3].source
+    end
+    T.eq(sample(true), "PLAYER_FLAGS_CHANGED")
+    T.eq(sample(false), "timer")
+  end)
+
+  -- A blocker refresh is not evidence of PLAYER_FLAGS_CHANGED either.
+  T.it("labels reads at login, combat end and world entry", function()
+    local env, ctl, _, st = client()
+    flagsChanged(ctl, st, true)
+    ctl.advance(300)
+    ctl.fire("PLAYER_REGEN_DISABLED")
+    ctl.fire("PLAYER_REGEN_ENABLED")
+    ctl.fire("PLAYER_ENTERING_WORLD", false, false)
+    local f = records(env, "flag")
+    T.eq(f[1].source, "PLAYER_LOGIN")
+    T.eq(f[4].source, "PLAYER_REGEN_ENABLED")
+    T.eq(f[5].source, "PLAYER_ENTERING_WORLD")
+  end)
+
   T.it("a PLAYER_FLAGS_CHANGED for player with the flag on, then 300 s with no presence: away, with no event at 300", function()
     local env, ctl, ns2, st = client()
     local seen = {}

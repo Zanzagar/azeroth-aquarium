@@ -151,7 +151,9 @@ T.describe("Client checklist", function()
     T.truthy(text:find("docs/client-checklist.md", 1, true), text)
     local order = { "auto%-loot ON", "auto%-loot OFF", "pool", "mob", "/aquarium models", "/aquarium bench",
       "/aquarium commtest", "/aquarium reloadtest", "3 seconds", "/reload", "make captures", "/aquarium selftest", "/aquarium render scene",
-      "/aquarium render models", "P33", "/afk, wait 6 min", "marks you AFK", "/afk while fishing", "P35", "Keep watch", "clear the AFK flag",
+      "/aquarium render models", "P33", "AFK is off", "report any manual reset", "/afk, wait 6 min", "AFK is off",
+      "marks you AFK", "AFK is off", "/afk", "confirm AFK is on", "chat message without moving",
+      "AFK is off", "/afk while fishing", "P35", "Keep watch", "clear the AFK flag",
       "/afk", "fills the screen", "Escape", "/aquarium watch", "/camp", "countdown", "P34", "inn", "P36", "log out once",
       "export line" }
     local at = 0
@@ -190,6 +192,11 @@ T.describe("Client checklist", function()
         if line:find("^| %d+ |") and line:find(probe, 1, true) then row = line end
       end
       T.truthy(row, "a step row names " .. probe)
+      -- Dropping any reset makes the next trial depend on autoClearAFK.
+      if probe == "P33" then
+        T.truthy(row:find("AFK is off.-report any manual reset.-/afk.-AFK is off.-marks you AFK.-AFK is off"
+          .. ".-/afk.-confirm AFK is on.-chat message without moving.-AFK is off.-/afk. while fishing"), row)
+      end
       local cells = {}
       for cell in row:gmatch("|([^|]*)") do cells[#cells + 1] = cell end
       T.truthy(#cells >= 4, probe .. ": do, proves, lands")

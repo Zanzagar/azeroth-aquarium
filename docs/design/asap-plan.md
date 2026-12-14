@@ -124,7 +124,9 @@ Why this order:
 - **Opens** from the lantern, `/aquarium watch`, or the AFK flag when "When AFK" is Keep watch. Under Keep watch it opens
   once per AFK spell, at the moment away begins. It never opens at login or after `/reload` (the first flag read is a
   baseline). After combat or an instance it opens again if the player is still away, unless he closed it in that spell.
-  It opens only out of combat and outside instances; a refused manual open prints one line saying why.
+  It opens only out of combat and outside instances. A refused manual open prints one line saying why.
+  Choosing Pause the tank cancels a pending automatic opening and leaves a visible Watch alone
+  (owner, 2026-12-13).
 - **Looks:** the tank window in a night tint, filling UIParent inside its own chrome, at strata HIGH. Blizzard's popups
   take DIALOG (`UI/Blizzard_StaticPopup/StaticPopup.lua:908-910`, cited at ui-style.md:178), so a ready check or the
   logout countdown draws over it. It shows today's tank: the same swimmers as the window.
@@ -160,7 +162,7 @@ Every record goes into `capture.afk` (new in account schema 4, capped at 200), n
 
 | Probe | What W1 records | The owner's step (added to `/aquarium checklist` and `docs/client-checklist.md`) |
 |---|---|---|
-| P33 AFK flag | each flag read (plain value or "<secret>", `IsChatAFK()`, combat, seconds since presence and its kind); each away change and why; the `autoClearAFK` CVar at login | type `/afk`, wait 6 minutes, then move; later stand still until the client marks you AFK; type `/afk` while fishing |
+| P33 AFK flag | each flag read (its source, including `PLAYER_FLAGS_CHANGED` or the timer, plain value or "<secret>", `IsChatAFK()`, combat, seconds since presence and its kind); each away change and why; the `autoClearAFK` CVar at login | confirm AFK is off before each trial, type `/afk`, wait 6 minutes, then move; later stand still until the client marks you AFK, test chat alone after `/afk`, then type `/afk` while fishing |
 | P34 AFK logout | the AFK spell's age, resting state and zone at `PLAYER_CAMPING` and `PLAYER_LOGOUT` | optional: stay AFK in an inn until the client logs you out |
 | P35 Watch view | each open and close: how, strata, its size against UIParent's, the keyboard flag, whether any popup was up (`StaticPopup_IsAnyDialogShown`); at a `PLAYER_CAMPING` while open, whether the logout countdown (`StaticPopupDialogs["CAMP"]`) is showing | choose Keep watch, go AFK, wait for the view; press Escape; type `/camp` while it is open and say whether the countdown shows over it |
 | P36 export | the self-test's `codec.aaq1` and `codec.aaq1.g3` results; the export line itself | log out once; the main session runs `node companion/src/cli/read-export.js` on the pulled file |

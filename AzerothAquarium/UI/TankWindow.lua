@@ -549,11 +549,10 @@ local function plainTrue(v) return not ns.Env.isSecret(v) and v == true end
 local function plainFalse(v) return not ns.Env.isSecret(v) and v == false end
 
 -- Why the view cannot open now, or nil: it opens only out of combat and outside instances (ui-style.md row 36).
--- InCombatLockdown is undocumented (ForeverAPI docs/globals-undocumented.md:962); IsInInstance's first value says
--- whether the player is in an instance (docs/systems/Instance.md:135-142).
 local function blocked()
-  if plainTrue(ns.Env.call("InCombatLockdown")) then return "the Watch view opens only out of combat." end
-  if plainTrue((ns.Env.call("IsInInstance"))) then return "the Watch view opens only outside instances." end
+  local blocker = ns.Away.WatchBlocker()
+  if blocker == "combat" then return "the Watch view opens only out of combat." end
+  if blocker == "instance" then return "the Watch view opens only outside instances." end
 end
 
 -- GDD probe P35's evidence (docs/design/asap-plan.md section 2.6): each open and close of the view, as the client has
@@ -679,10 +678,15 @@ end
 -- the window refuses is told as a close, or Sim/Away would go on as if the view were up.
 function TankWindow:OnAwayAction(action)
   if action.kind ~= "open" and action.kind ~= "close" then return end
-  if self.loading then
+  if action.kind == "open" and self.watching then
+    -- This request supersedes a deferred close. Confirm the still-visible view now,
+    -- or choosing Pause could cancel it as though it had yet to open.
+    self.waiting = nil
+    ns.Away.WatchOpened("afk")
+  elseif self.loading then
     self.waiting = action
   elseif action.kind == "open" then
-    if not self.watching and not self:EnterWatch("afk") then ns.Away.WatchClosed("refused") end
+    if not self:EnterWatch("afk") then ns.Away.WatchClosed("refused") end
   else
     self:ExitWatch(action.reason)
   end

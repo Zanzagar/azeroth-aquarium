@@ -7,6 +7,7 @@
 --
 -- ns.Away, for the rest of the addon (call with a dot):
 --   ns.Away.IsAway(), ns.Away.IsIdle()   the state now: away, or idle (away or the Watch view up)
+--   ns.Away.WatchBlocker()               "combat" or "instance" when the view cannot open, else nil
 --   ns.Away.Choice()                     the "When AFK" choice: "pause" (the default) or "watch" (Keep watch)
 --   ns.Away.SetChoice(c)                 sets it and saves it in AzerothAquariumDB.settings.afk; false if c is neither
 --   ns.Away.Subscribe(fn)                fn(action) for each "away", "open" and "close" action, in order; returns a bus
@@ -71,22 +72,42 @@ local function record(rec)
   return out
 end
 
+-- In an instance now (IsInInstance's first value: docs/systems/Instance.md:135-142).
+local function inInstance()
+  return plainBool((Env.call("IsInInstance")))
+end
+
+-- InCombatLockdown is undocumented (ForeverAPI docs/globals-undocumented.md:962).
+-- Keep the last plain observation for a later unreadable open check, and the raw answer for P33.
+local lastCombat = false
+local function lockdown()
+  local raw = Env.call("InCombatLockdown")
+  local locked = plainBool(raw)
+  if locked ~= nil then lastCombat = locked end
+  return raw
+end
+
 local feed
 
 -- Read the AFK flag and IsChatAFK together and record the evidence.
-local function sampleFlag(t, login)
+local function sampleFlag(t, source)
   -- An event can evaluate the deadline before its timer runs. Retire that timer
   -- so a secret read waits for the next event, even on this same frame.
   if Away.timerDue and Away.timerDue <= t then Away.timerDue = nil end
   local raw = Env.call("UnitIsAFK", "player")
   local last, kind = machine:LastPresence()
   record({ e = "flag", t = ms(t), ts = Env.call("time"), v = raw, chat = Env.call("IsChatAFK"),
-    combat = Env.call("InCombatLockdown"), since = ms(t - last), pk = kind, login = login or nil })
+    combat = lockdown(), since = ms(t - last), pk = kind, source = source,
+    login = source == "PLAYER_LOGIN" or nil })
   return plainBool(raw)
 end
 
-local function readFlag(t, login, entering)
-  feed(machine:Flag(sampleFlag(t, login), t, entering), t)
+local function readFlag(t, source, entering)
+  -- An unreadable world entry can leave a previous instance blocker set. Confirm an
+  -- exit on a later plain read, after refreshing the flag so a stale spell cannot open.
+  local exited = source ~= "PLAYER_ENTERING_WORLD" and machine.instance and inInstance() == false
+  feed(machine:Flag(sampleFlag(t, source), t, entering), t)
+  if exited then feed(machine:Instance(false, t), t) end
 end
 
 -- One C_Timer.After at a time for the machine's next deadline (Adapters/Comm.lua's Schedule works the same way). A
@@ -114,7 +135,7 @@ local function schedule(at)
     if not machine:NextDeadline(Env.now()) then return end
     -- The flag may have cleared in chat lockdown without another event once readable.
     -- Flag evaluates the deadline too, including the fallback when there is no plain answer.
-    local ok, err = pcall(readFlag, Env.now())
+    local ok, err = pcall(readFlag, Env.now(), "timer")
     if not ok then
       if ns.Probe then ns.Probe.RecordError("Away:tick", err) end
       geterrorhandler()(err)
@@ -139,7 +160,7 @@ end
 
 function handlers.PLAYER_FLAGS_CHANGED(unit)
   if Env.isSecret(unit) or unit ~= "player" then return end
-  readFlag(Env.now())
+  readFlag(Env.now(), "PLAYER_FLAGS_CHANGED")
 end
 
 local function presence(kind)
@@ -161,29 +182,26 @@ local function deadlineDue(now)
 end
 
 local function combat(on)
+  lastCombat = on
   local now = Env.now()
-  if on and deadlineDue(now) then return readFlag(now, nil, "combat") end
+  if on and deadlineDue(now) then return readFlag(now, "PLAYER_REGEN_DISABLED", "combat") end
   -- A deadline can pass while the flag is still secret. Refresh before releasing either
   -- blocker, while the machine cannot reopen the view on the stale answer.
-  if not on and (machine:NeedsFlag() or machine:IsAway(now)) then readFlag(now) end
+  if not on and (machine:NeedsFlag() or machine:IsAway(now)) then readFlag(now, "PLAYER_REGEN_ENABLED") end
   feed(machine:Combat(on, now), now)
 end
 
 function handlers.PLAYER_REGEN_DISABLED() combat(true) end
 function handlers.PLAYER_REGEN_ENABLED() combat(false) end
 
--- In an instance now (IsInInstance's first value: docs/systems/Instance.md:135-142).
-local function inInstance()
-  return plainBool((Env.call("IsInInstance"))) == true
-end
-
 -- (isInitialLogin, isReloadingUi). Sim/Away needs neither: PLAYER_LOGIN fires at a login and at a /reload alike, and
 -- its read there is the baseline. Every loading screen fires this event, so the instance state is read again here.
 function handlers.PLAYER_ENTERING_WORLD()
   local now = Env.now()
   local inside = inInstance()
-  if inside and (deadlineDue(now) or machine:NeedsFlag()) then return readFlag(now, nil, "instance") end
-  if not inside and (machine:NeedsFlag() or machine:IsAway(now)) then readFlag(now) end
+  if inside == nil then inside = machine.instance end
+  if inside and (deadlineDue(now) or machine:NeedsFlag()) then return readFlag(now, "PLAYER_ENTERING_WORLD", "instance") end
+  if not inside and (machine:NeedsFlag() or machine:IsAway(now)) then readFlag(now, "PLAYER_ENTERING_WORLD") end
   feed(machine:Instance(inside, now), now)
 end
 
@@ -192,7 +210,7 @@ end
 -- most when the timer runs on time).
 local function logoutRecord(e)
   local now = Env.now()
-  if deadlineDue(now) then readFlag(now) end
+  if deadlineDue(now) then readFlag(now, e) end
   local _, start = machine:Spell()
   return record({ e = e, t = ms(now), ts = Env.call("time"), away = machine:IsAway(now),
     spellAge = start and ms(now - start) or nil, resting = Env.call("IsResting"),
@@ -237,12 +255,22 @@ function Away:OnLogin()
   if ns.bus then ns.bus:On("CATCH_CONFIRMED", function() presence("catch") end) end
   record({ e = "cvar", t = ms(now), ts = Env.call("time"), autoClearAFK = Env.call("C_CVar.GetCVar", "autoClearAFK") })
   -- The flag first, so a plain read ends the fallback before any deadline is scheduled.
-  readFlag(now, true) -- the baseline: Sim/Away never opens the view for a flag already on now
-  feed(machine:Combat(plainBool(Env.call("InCombatLockdown")) == true, now), now)
+  readFlag(now, "PLAYER_LOGIN") -- the baseline: Sim/Away never opens the view for a flag already on now
+  feed(machine:Combat(lastCombat, now), now)
   feed(machine:Instance(inInstance(), now), now)
 end
 
 -- Public -----------------------------------------------------------------------------------------------------------
+
+-- The event can precede lockdown. A fresh read can also catch a blocker before its event.
+function Away.WatchBlocker()
+  if machine and machine.combat then return "combat" end
+  lockdown()
+  if lastCombat then return "combat" end
+  local inside = inInstance()
+  if machine then inside = machine:RefreshInstance(inside) end
+  if inside then return "instance" end
+end
 
 function Away.IsAway() return machine ~= nil and machine:IsAway(Env.now()) end
 function Away.IsIdle() return machine ~= nil and machine:IsIdle(Env.now()) end
@@ -254,7 +282,7 @@ local function arg(a, b) if a == Away then return b end return a end
 function Away.SetChoice(a, b)
   local c = arg(a, b)
   if c ~= "pause" and c ~= "watch" then return false end
-  if machine then machine:SetChoice(c) end
+  if machine then feed(machine:SetChoice(c), Env.now()) end
   if not ns.readOnly and type(ns.db) == "table" then
     if type(ns.db.settings) ~= "table" then ns.db.settings = {} end
     ns.db.settings.afk = c
@@ -275,7 +303,7 @@ function Away.WatchOpened(a, b)
   if not machine then return end
   viewUp = true
   local now = Env.now()
-  if deadlineDue(now) then machine:RefreshFlag(sampleFlag(now)) end
+  if deadlineDue(now) then machine:RefreshFlag(sampleFlag(now, "open")) end
   feed(machine:WatchOpened(arg(a, b), now), now)
 end
 
@@ -285,7 +313,7 @@ function Away.WatchClosed(a, b)
   local now = Env.now()
   -- Blizzard can close the window before PLAYER_ENTERING_WORLD. Let WatchClosed
   -- evaluate the fresh answer with the automatic open inhibited.
-  if deadlineDue(now) then machine:RefreshFlag(sampleFlag(now)) end
+  if deadlineDue(now) then machine:RefreshFlag(sampleFlag(now, "close")) end
   feed(machine:WatchClosed(arg(a, b), now), now)
 end
 
