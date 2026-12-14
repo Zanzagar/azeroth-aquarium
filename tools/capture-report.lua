@@ -1435,6 +1435,27 @@ local function possibleSplit(w, successor, lastStart, earlier, history)
   return successor.t0 >= w.t0 + limit - HALF_MS
 end
 
+-- Any unlogged cast or newly filled part visible in these snapshots
+-- bounds expiry from above. CastPart can still update the old record
+-- in a gap, even if the next SENT replaces it before the next opening.
+local function firstAfterExpiry(w, successor, lastSent, openingParts, channels)
+  local after = successor and latestTime(successor.t0) or math.huge
+  local nextCast = successor and successor.cast
+  if nextCast and not sameCast(w.cast, lastSent, successor, channels, 0, {}) then
+    after = math.min(after, latestTime(nextCast.t))
+  end
+  for _, key in ipairs({ "start", "stop" }) do
+    local old = w.cast and w.cast[key]
+    if old and old.t > w.t0 and not openingParts[key] then
+      after = math.min(after, latestTime(old.t))
+    end
+    if nextCast and lastSent and nextCast[key] and not channels[key] then
+      after = math.min(after, latestTime(nextCast[key].t))
+    end
+  end
+  return after
+end
+
 -- Dispatch checks expiry before each handler. The previous Log
 -- and the current handler's intervening clock reads both bound it.
 local function dispatchAt(last, previous, snapshot)
@@ -1630,7 +1651,13 @@ local function receiptPeriod(w, successor, history)
       if closed and not possibleSplit(w, successor, lastStart, earlier, history) then return end
       if not closed and not sent then return end
     end
-    return (lastClose or successor.t0) + Report.RECEIPT_TAIL
+    if lastClose then
+      -- Window and receipt tails both start at lastCloseAt. A successor
+      -- may receive a copy up to the latest possible close deadline.
+      closeBy = math.min(closeBy, latestTime(successor.t0))
+      return anchor + Report.RECEIPT_TAIL, nil, closeBy + Report.RECEIPT_TAIL
+    end
+    return firstOpening(successor, history.clock) + Report.RECEIPT_TAIL, nil, latestTime(successor.t0) + Report.RECEIPT_TAIL
   end
   if successor then
     local duration = lastClose and Report.WINDOW_TAIL or Report.WINDOW_TIMEOUT
@@ -1668,43 +1695,118 @@ local function receiptPeriod(w, successor, history)
   if successor and (w.ended == nil or successor.t0 < deadline - HALF_MS) then return end
   if w.ended == "timeout" and not lastClose then
     -- The receipt list can still grow after event logging stopped.
-    return latest + Report.RECEIPT_TAIL, deadline
+    local expires = math.max(anchor + Report.WINDOW_TIMEOUT, active)
+    local latestExpiry = lastReadBy + Report.WINDOW_TIMEOUT
+    local after = firstAfterExpiry(w, successor, lastSent, openingParts, channels)
+    if after < math.huge then latestExpiry = math.min(latestExpiry, adjacent(after, -1)) end
+    if latestExpiry < expires then return end
+    return expires + Report.RECEIPT_TAIL, expires, latestExpiry + Report.RECEIPT_TAIL
   end
   if w.ended == "tail" and lastClose then return lastClose + Report.RECEIPT_TAIL end
   if w.ended == nil then return deadline end -- still active at the save
 end
 
--- Probe:Log writes each identified own loot message to this window and
--- to earlier records still in Probe:Receipt's tail. Only the current one
--- keeps the message itself. Receipts beyond its own messages may also
--- arrive with no active window, so allow extra rows in the tail.
-local function receiptsComplete(ws, i, history)
-  local w, successor = ws[i], ws[i + 1]
-  if successor and session(successor) ~= session(w) then successor = nil end
-  local through = receiptPeriod(w, successor, history)
-  if not through then return false end
-  local nextRow = 1
-  local function matched(e)
-    local r = w.receipts[nextRow]
-    return r and r.t == e.t and r.itemID == e.itemID and r.count == e.count
-  end
-  for _, e in ipairs(w.ev) do
-    if e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID then
-      if not matched(e) then return false end
-      nextRow = nextRow + 1
-    end
-  end
+local function sameReceipt(r, e)
+  return r and r.t == e.t and r.itemID == e.itemID and r.count == e.count
+end
+
+-- Probe:Receipt copies a prefix of later own messages. A timestamp at
+-- the cutoff can group messages from either side of the actual instant.
+-- When the buffer is full, any missing message within the latest cutoff
+-- could also be a dropped receipt (Probe.MAX_RECEIPTS).
+local RECEIPT_CAP = 30
+local function laterMessages(ws, i, through, latest, forced)
+  local messages, required = {}, 0
+  local w = ws[i]
   for j = i + 1, #ws do
     local later = ws[j]
-    if session(later) ~= session(w) or later.t0 > through + HALF_MS then break end
+    if session(later) ~= session(w) or earliestTime(later.t0) > latest then break end
     for _, e in ipairs(later.ev) do
-      if e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID and e.t <= through + HALF_MS then
-        while w.receipts[nextRow] and not matched(e) do nextRow = nextRow + 1 end
-        if not matched(e) then return false end
-        nextRow = nextRow + 1
+      if e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID and earliestTime(e.t) <= latest then
+        messages[#messages + 1] = e
+        if e == forced or latestTime(e.t) <= through then
+          required = #messages
+          if e == forced then forced = nil end
+        end
       end
     end
   end
+  if forced then return end
+  return messages, required
+end
+
+-- Own messages match the beginning. Only a timeout can leave
+-- unmatched gap receipts before the copies from later windows.
+local function receiptsComplete(ws, i, history)
+  local w, successor = ws[i], ws[i + 1]
+  if successor and session(successor) ~= session(w) then successor = nil end
+  local through, timeout, latest = receiptPeriod(w, successor, history)
+  if not through then return false end
+  local first, last, previous = 1, #w.receipts, w.t0
+  local risk = history.risk
+  history.risk = nil
+  if last > RECEIPT_CAP then return false end
+  local forced = history.copyThrough
+  history.copyThrough = nil
+  for _, r in ipairs(w.receipts) do
+    if r.t < previous then return false end
+    previous = r.t
+  end
+  for _, e in ipairs(w.ev) do
+    if e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID then
+      if not sameReceipt(w.receipts[first], e) or e == risk then return false end
+      first = first + 1
+      if e == forced then forced = nil end
+    end
+  end
+  if w.ended ~= "timeout" and w.ended ~= "next" then return first > last and not forced end
+  local messages, required = laterMessages(ws, i, through, latest, forced)
+  if not messages then return false end
+  local gapEnd = first - 1
+  if timeout then
+    local from = w.ev[#w.ev].t
+    local untilTime = successor and successor.t0 or math.huge
+    while gapEnd < last do
+      local t = w.receipts[gapEnd + 1].t
+      if t < from or t > untilTime or latestTime(t) <= timeout or earliestTime(t) > latest then break end
+      gapEnd = gapEnd + 1
+    end
+  end
+  -- A receipt and the next opening may have rounded together. Try
+  -- each possible division, in order, across at most 30 receipts.
+  -- Check shorter prefixes too. A full buffer can have filled up
+  -- just before the successor supplied an identical message.
+  local copies
+  for n = last - gapEnd, math.min(#messages, last - first + 1) do
+    -- Expiry is strictly before the first receipt logged in the gap.
+    -- That same expiry also limits the last gap row or later copy.
+    local cutoff, matches = latest, true
+    if last - n >= first then
+      local beforeGap = adjacent(latestTime(w.receipts[first].t), -1)
+      cutoff = math.min(cutoff, beforeGap + Report.RECEIPT_TAIL)
+      matches = earliestTime(w.receipts[last].t) <= cutoff
+    end
+    -- Only after separating out any gap receipts do we know
+    -- whether a full buffer could have lost the next copy.
+    for k = 1, n do
+      if not sameReceipt(w.receipts[last - n + k], messages[k]) then matches = false; break end
+    end
+    if matches and last == RECEIPT_CAP and messages[n + 1] and earliestTime(messages[n + 1].t) <= cutoff then
+      -- An intervening window that did not get this copy proves
+      -- the earlier tail ended before the message. Otherwise it may
+      -- have been dropped. Check against the next record's matches.
+      history.risk = history.risk or messages[n + 1]
+    end
+    if matches and n >= required then copies = n end
+  end
+  -- Prefer the longest valid prefix. Otherwise an opening and its
+  -- first receipt can be mistaken for a second, independent receipt.
+  if not copies then return false end
+  for k = 1, copies do
+    if messages[k] == risk then return false end
+  end
+  -- Every intervening window ended at least as late as this one.
+  history.copyThrough = messages[copies]
   return true
 end
 

@@ -4952,6 +4952,484 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("caps the close clock by the next opening", function()
+    local a = window("1.1", 1006, { ended = "next", ev = { ready(1006, false, 0), closed(1010, 0) } })
+    local r = { t = 1015.002, itemID = FISH, count = 1 }
+    local b = window("1.2", 1010, { cast = a.cast, ev = { ready(1010, false, 0), closed(1016, 0) }, receipts = { r } })
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    a.receipts[1] = r
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1] = nil
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a later message can round to the same millisecond as the cutoff", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1010
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ctl.clock = 1014
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1015.0002
+    ns.Probe:OnEvent("CHAT_MSG_LOOT", "You receive loot: " .. link(FISH) .. ".",
+      "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+    local a, b = unpack(cap(env).windows)
+    T.eq(#a.receipts, 0)
+    T.eq(b.receipts[1].t, 1015)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    b.receipts[1].t, b.ev[2].t = 1014.999, 1014.999
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("can copy just the earlier of two messages rounding to the last tick", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    local reads = 0
+    ctl.api("GetTime", function()
+      reads = reads + 1
+      return reads <= 2 and 1010 or 1010.001
+    end)
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ctl.api("GetTime", function() return ctl.clock end)
+    ctl.clock = 1014
+    ns.Probe:OnEvent("LOOT_READY")
+    for i, id in ipairs({ FISH, JUNK }) do
+      ctl.clock = i == 1 and 1015.0008 or 1015.0012
+      ns.Probe:OnEvent("CHAT_MSG_LOOT", "You receive loot: " .. link(id) .. ".",
+        "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+    end
+    local a, b = unpack(cap(env).windows)
+    T.eq(#a.receipts, 1)
+    T.eq(b.receipts[1].t, b.receipts[2].t)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    a.receipts[1] = b.receipts[2]
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("the repeat clock can expire before its log time implies", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 100, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    local reads = 0
+    ctl.api("GetTime", function()
+      reads = reads + 1
+      return reads <= 2 and 101 or 101.001
+    end)
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.api("GetTime", function() return ctl.clock end)
+    ctl.clock = 222
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 226.001
+    ns.Probe:OnEvent("CHAT_MSG_LOOT", "You receive loot: " .. link(FISH) .. ".",
+      "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+    local a, b = unpack(cap(env).windows)
+    T.eq(a.ended, "timeout")
+    T.eq(a.ev[2].t, 101.001)
+    T.eq(#a.receipts, 0)
+    T.eq(#b.receipts, 1)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    a.receipts[1] = b.receipts[1]
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    b.receipts[1].t, b.ev[2].t = 226.002, 226.002
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("a timeout receipt must follow even the last late event", function()
+    local db = Report.load("fixtures/replay/full-bags.lua")
+    local w = db.capture.windows[1]
+    db.capture.windows[2] = nil
+    w.closes, w.ended = 0, "timeout"
+    w.ev[3] = { e = "BAG_UPDATE_DELAYED", t = 1126.001 }
+    w.receipts[1] = { t = 1126, itemID = FISH, count = 1 }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    w.receipts[1].t = 1126.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("rejects a timeout gap longer than Probe's receipt buffer", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0) } })
+    local db = { schema = 1, capture = { windows = { a } } }
+    for i = 1, 31 do a.receipts[i] = { t = 221, itemID = FISH, count = 1 } end
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.receipts[31] = nil
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a copied message must reach every intervening window", function()
+    local a = window("1.1", 100, { ended = "next", closes = 0, ev = { ready(100, false, 1, FISH, "4E2A3B") } })
+    local b = window("1.2", 101, { ended = "next", cast = a.cast, closes = 0,
+      ev = { ready(101, false, 1, FISH, "C0FFEE") } })
+    local r = { t = 106, itemID = FISH, count = 1 }
+    local c = window("1.3", 101, { cast = a.cast, ev = { ready(101, false, 1, FISH, "0BEEF1"), closed(107, 0) },
+      receipts = { r } })
+    a.receipts[1] = r
+    local db = { schema = 1, capture = { windows = { a, b, c } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.receipts[1] = r
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("requires one timeout to explain both a gap receipt and a later copy", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0), ready(101.001, false, 0) } })
+    local r = { t = 226.001, itemID = FISH, count = 1 }
+    local b = window("1.2", 222, { cast = a.cast, ev = { ready(222, false, 0), closed(227, 0) }, receipts = { r } })
+    a.receipts = { { t = 221, itemID = JUNK, count = 1 }, r }
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1].t = 221.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("adds both timeout durations before rounding the receipt cutoff", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 100.00049999999999, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = ctl.clock + 120 + 5
+    ns.Probe:OnEvent("CHAT_MSG_LOOT", "You receive loot: " .. link(FISH) .. ".",
+      "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+    local w = cap(env).windows[1]
+    T.eq(w.t0, 100)
+    T.eq(w.receipts[1].t, 225.001)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    w.receipts[1].t = 225.002
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("requires copies through the last proven active dispatch", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0), ready(101.001, false, 0),
+      { e = "BAG_UPDATE_DELAYED", t = 221.001 }, { e = "BAG_UPDATE_DELAYED", t = 221.001 } } })
+    local r = { t = 226, itemID = FISH, count = 1 }
+    local b = window("1.2", 222, { cast = a.cast, ev = { ready(222, false, 0), closed(227, 0) }, receipts = { r } })
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1] = r
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("identical ages cap a repeat's clock before its late Log", function()
+    local a = window("1.1", 1006, { ended = "timeout", closes = 0, ev = { ready(1006, false, 0), ready(1006.001, false, 0) } })
+    a.cast = nil
+    a.ev[1].channelAge, a.ev[1].channelSpell = 6, FISHING
+    a.ev[2].channelAge, a.ev[2].channelSpell = 6, FISHING
+    a.receipts[1] = { t = 1131.001, itemID = FISH, count = 1 }
+    local db = { schema = 1, capture = { windows = { a } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1].t = 1131
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, part in ipairs({ "sent", "start", "stop" }) do
+    T.it("uses an unlogged " .. part .. " to cap the timeout", function()
+      local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0), ready(101.001, false, 0) } })
+      local r = { t = 226.001, itemID = FISH, count = 1 }
+      local b = window("1.2", 222, { cast = a.cast, ev = { ready(222, false, 0), closed(227, 0) }, receipts = { r } })
+      if part == "sent" then
+        b.cast = { t = 221, spell = FISHING, name = "Fishing" }
+      else
+        a.cast[part] = { t = 221, spell = FISHING, name = "Fishing" }
+        if part == "start" then b.ev[1].channelAge, b.ev[1].channelSpell = 1, FISHING end
+      end
+      local db = { schema = 1, capture = { windows = { a, b } } }
+      a.receipts[1] = r
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      a.receipts[1] = nil
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("allows close and tail to round in opposite directions over two clock ticks", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 8, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    local n = 0
+    ctl.api("GetTime", function()
+      n = n + 1
+      if n <= 2 then return 8.0095 end
+      return n == 3 and 8.0105 or 8.0115
+    end)
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ctl.api("GetTime", function() return ctl.clock end)
+    ctl.clock = 12
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 13.0115
+    ns.Probe:OnEvent("CHAT_MSG_LOOT", "You receive loot: " .. link(FISH) .. ".",
+      "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+    local a = cap(env).windows[1]
+    T.eq(a.ev[2].t, 8.009)
+    T.eq(a.receipts[1].t, 13.012)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("caps the close time by a repeat with the original channel age", function()
+    local a = window("1.1", 1006, { nextAt = 1010, ev = { ready(1006, false, 1, FISH, "C0FFEE"),
+      closed(1006, 0), ready(1006.001, false, 1, FISH, "C0FFEE") } })
+    local r = { t = 1011.001, itemID = FISH, count = 1 }
+    local b = window("1.2", 1010, { ev = { ready(1010, false, 1, FISH, "0BEEF1"), closed(1012, 0) }, receipts = { r } })
+    a.cast, b.cast = nil, nil
+    a.ev[1].channelAge, a.ev[1].channelSpell = 6, FISHING
+    a.ev[3].channelAge, a.ev[3].channelSpell = 6, FISHING
+    b.ev[1].channelAge, b.ev[1].channelSpell = 10, FISHING
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1] = r
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("uses the sampled STOP to bound the final active dispatch", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0), ready(101.001, false, 0),
+      { e = "UNIT_SPELLCAST_CHANNEL_STOP", t = 221.002, spellID = FISHING, name = "Fishing" } } })
+    a.cast.stop = { t = 221.002, spell = FISHING, name = "Fishing" }
+    local r = { t = 226, itemID = FISH, count = 1 }
+    local b = window("1.2", 222, { cast = a.cast, ev = { ready(222, false, 0), closed(227, 0) }, receipts = { r } })
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    a.receipts[1] = r
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1] = nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("caps the close by the joining repeat's two-second deadline", function()
+    local a = window("1.1", 1006, { nextAt = 1010, ev = { ready(1006, false, 1, FISH, "C0FFEE"),
+      closed(1008, 0), ready(1008.001, false, 1, FISH, "C0FFEE") } })
+    local r = { t = 1013.001, itemID = FISH, count = 1 }
+    local b = window("1.2", 1010, { cast = a.cast, ev = { ready(1010, false, 1, FISH, "0BEEF1"),
+      closed(1014, 0) }, receipts = { r } })
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1] = r
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("withholds scores if a full timeout buffer might have lost a copy", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0), ready(101, false, 0) } })
+    for i = 1, 30 do
+      local r = { t = 102, itemID = JUNK, count = 1 }
+      a.ev[#a.ev + 1], a.receipts[i] = chat(r), r
+    end
+    local r = { t = 226.002, itemID = FISH, count = 1 }
+    local b = window("1.2", 222, { cast = a.cast, ev = { ready(222, false, 0), chat(r), closed(227, 0) }, receipts = { r } })
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    -- A repeat at 101.00049999999999 rounds down to 101, while
+    -- adding 120 and then 5 rounds the cutoff up to 226.001.
+    r.t, b.ev[2].t = 226.001, 226.001
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    r.t, b.ev[2].t = 226, 226
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("uses the first gap receipt to bound possible drops from a full buffer", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0), ready(101, false, 0) } })
+    for i = 1, 30 do a.receipts[i] = { t = 220.999, itemID = JUNK, count = 1 } end
+    local r = { t = 226.001, itemID = FISH, count = 1 }
+    local b = window("1.2", 222, { cast = a.cast, ev = { ready(222, false, 0), chat(r), closed(227, 0) }, receipts = { r } })
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    r.t, b.ev[2].t = 225.998, 225.998
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("narrows the first post-close read when the next read bounds its clock", function()
+    local a = window("1.1", 1006, { nextAt = 1010, ev = { ready(1006, false, 1, JUNK, "C0FFEE"), closed(1006, 0),
+      ready(1006.001, false, 0), ready(1007, false, 0) } })
+    a.ev[1].channelAge, a.ev[1].channelSpell = 6, FISHING
+    a.ev[3].channelAge, a.ev[3].channelSpell = 6.00048828125, FISHING
+    a.ev[4].channelAge, a.ev[4].channelSpell = 7.0009765625, FISHING
+    for i = 1, 30 do
+      local r = { t = 1008, itemID = JUNK, count = 1 }
+      a.ev[#a.ev + 1], a.receipts[i] = chat(r), r
+    end
+    local r = { t = 1011.001, itemID = FISH, count = 1 }
+    local b = window("1.2", 1010, { ev = { ready(1010, false, 1, FISH, "0BEEF1"), chat(r), closed(1012, 0) }, receipts = { r } })
+    a.cast, b.cast = nil, nil
+    b.ev[1].channelAge, b.ev[1].channelSpell = 10, FISHING
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    r.t, b.ev[2].t = 1010.999, 1010.999
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("does not mistake a full buffer's last gap receipt for an identical copy", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0) } })
+    for i = 1, 29 do
+      local r = { t = 101, itemID = JUNK, count = 1 }
+      a.ev[#a.ev + 1], a.receipts[i] = chat(r), r
+    end
+    local r = { t = 221.001, itemID = FISH, count = 1 }
+    local b = window("1.2", 221, { cast = a.cast, ev = { ready(221, false, 0), chat(r), closed(222, 0) }, receipts = { r } })
+    a.receipts[30] = { t = r.t, itemID = FISH, count = 1 }
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    a.receipts[30].t, r.t, b.ev[2].t = 221, 221, 221
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("retains dispatch evidence when a repeat restarts the timeout", function()
+    local a = window("1.1", 1500, { ended = "timeout", closes = 0, ev = {
+      ready(1500, false, 0), ready(1500.001, false, 0), { t = 1620.001, e = "BAG_UPDATE_DELAYED" },
+      ready(1620.001, false, 0), ready(1620.002, false, 0) } })
+    a.cast = nil
+    for i, age in pairs({ 6, 6.00048828125, nil, 126.00146484375, 126.001953125 }) do
+      a.ev[i].channelAge, a.ev[i].channelSpell = age, FISHING
+    end
+    a.receipts[1] = { t = 1740.002, itemID = FISH, count = 1 }
+    local db = { schema = 1, capture = { windows = { a } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1].t = 1740.001
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a non-full window can rule out a lost receipt in an earlier full one", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0), ready(101, false, 0) } })
+    for i = 1, 30 do
+      local r = { t = 102, itemID = JUNK, count = 1 }
+      a.ev[#a.ev + 1], a.receipts[i] = chat(r), r
+    end
+    local b = window("1.2", 221.001, { cast = a.cast, nextAt = 225,
+      ev = { ready(221.001, false, 0), closed(221.001, 0) } })
+    local r = { t = 226.001, itemID = FISH, count = 1 }
+    local c = window("1.3", 225, { cast = a.cast, ev = { ready(225, false, 0), closed(227, 0) }, receipts = { r } })
+    local db = { schema = 1, capture = { windows = { a, b, c } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    b.receipts[1] = r
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  -- The close timestamp is logged before the general ring and lastCloseAt.
+  -- Messages at the edge can be copied or absent depending on those reads.
+  for _, delay in ipairs({ 0, 1, 2 }) do
+    for _, tick in ipairs({ 1, 2, 3 }) do
+      T.it("checks a copied message at tick " .. tick .. " with a close delay of " .. delay, function()
+        local env, ctl, ns = setup()
+        ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+        ns.Probe:OnEvent("LOOT_READY")
+        local reads = 0
+        ctl.api("GetTime", function()
+          reads = reads + 1
+          return 1010 + math.min(delay, math.max(0, reads - 2)) / 1000
+        end)
+        ns.Probe:OnEvent("LOOT_CLOSED")
+        ctl.api("GetTime", function() return ctl.clock end)
+        ctl.clock = 1014
+        ns.Probe:OnEvent("LOOT_READY")
+        ctl.clock = 1015 + tick / 1000
+        ns.Probe:OnEvent("CHAT_MSG_LOOT", "You receive loot: " .. link(FISH) .. ".",
+          "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+        local ws = cap(env).windows
+        T.eq(#ws[1].receipts, tick <= delay and 1 or 0)
+        T.eq(#ws[2].receipts, 1)
+        T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+        if tick == 3 then
+          ws[1].receipts[1] = ws[2].receipts[1]
+          T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+        elseif tick <= delay then
+          -- Isolate the upper bound from the later ring sample.
+          cap(env).events = {}
+          ws[1].ev[3] = { t = 1010, e = "BAG_UPDATE_DELAYED" }
+          T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+          ws[1].receipts[1] = nil
+          T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+        end
+      end)
+    end
+  end
+
+  -- WindowFor uses the time before the opening read. Its first Log
+  -- can be later, but a real repeat read resets the 120-second timeout.
+  for _, case in ipairs({ { 1131, false, true }, { 1131.001, false, false }, { 1131.001, true, true } }) do
+    T.it("bounds a receipt at " .. case[1] .. " with a repeat " .. tostring(case[2]), function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local w = db.capture.windows[1]
+      db.capture.windows[2] = nil
+      w.ev[1].t, w.closes, w.ended, w.ev[3] = 1006.001, 0, "timeout", nil
+      if case[2] then
+        w.ev[3] = ready(1007, false, 0)
+        w.ev[3].channelAge, w.ev[3].channelSpell = w.ev[1].channelAge + 1, w.ev[1].channelSpell
+      end
+      w.receipts[1] = { t = case[1], itemID = FISH, count = 1 }
+      T.eq(hasLine(Report.lines(db), "score:") ~= nil, case[3])
+    end)
+  end
+
+  -- A receipt logged while the probe was still taking events must have
+  -- a CHAT_MSG_LOOT, even at the opening or the last instant of the tail.
+  for _, at in ipairs({ 1006, 1011, 1015 }) do
+    T.it("rejects an unmatched receipt in an active window at " .. at, function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      db.capture.windows[1].receipts[1] = { t = at, itemID = FISH, count = 1 }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  -- Reaching a timeout leaves five seconds with no active window.
+  -- A new window during that interval must log any receipts from then on.
+  for _, case in ipairs({
+    { "during a gap", 1127, true }, { "after the gap", 1129, false },
+  }) do
+    T.it("checks extra receipts " .. case[1], function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local w = db.capture.windows[1]
+      w.closes, w.ended, w.ev[3] = 0, "timeout", nil
+      w.receipts[1] = { t = case[2], itemID = FISH, count = 1 }
+      local read = ready(1128, false, 0)
+      read.channelAge, read.channelSpell = 1128 - w.cast.start.t, w.ev[1].channelSpell
+      db.capture.windows[2] = window("1.2", 1128, { cast = w.cast, ev = { read, closed(1128.1, 0) } })
+      T.eq(hasLine(Report.lines(db), "score:") ~= nil, case[3])
+    end)
+  end
+
+  -- No event timestamps can mask a receipt order error in this gap.
+  T.it("checks the order of extra receipts after the event timeout", function()
+    local db = Report.load("fixtures/replay/full-bags.lua")
+    local w = db.capture.windows[1]
+    db.capture.windows[2] = nil
+    w.closes, w.ended, w.ev[3] = 0, "timeout", nil
+    w.receipts = { { t = 1127, itemID = FISH, count = 1 }, { t = 1128, itemID = JUNK, count = 1 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    w.receipts[1], w.receipts[2] = w.receipts[2], w.receipts[1]
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  -- A receipt for a full bag well after the tail invents a MISSED catch.
+  -- The bounds include both the opening read and the last recorded millisecond.
+  for _, case in ipairs({
+    { "before open", 1005.999, false }, { "at open", 1006, true },
+    { "at close plus five", 1015, true }, { "outside tail", 1022, false },
+    { "last window", 1015.001, false, "last" },
+    { "timeout end", 1131, true, "timeout" }, { "after timeout", 1131.001, false, "timeout" },
+    { "next read end", 1031, true, "next" }, { "after next read", 1031.001, false, "next" },
+  }) do
+    T.it("bounds extra receipts, " .. case[1], function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local ws, how = db.capture.windows, case[4]
+      local w = ws[1]
+      if how == "timeout" or how == "next" then
+        w.ended, w.closes, w.ev[3] = how, 0, nil
+      end
+      if how == "last" or how == "timeout" then ws[2] = nil end
+      local r = { t = case[2], itemID = FISH, count = 1 }
+      w.receipts[1] = r
+      if how == "next" then
+        ws[2] = window("1.2", 1026, { cast = w.cast, ev = { ready(1026, false, 1, JUNK, "C0FFEE"), closed(1026.1, 0) }, receipts = { r } })
+        ws[2].ev[1].channelAge, ws[2].ev[1].channelSpell = 1026 - w.cast.start.t, w.ev[1].channelSpell
+      elseif case[3] and how ~= "timeout" and how ~= "last" then
+        table.insert(w.ev, r.t <= w.t0 and 2 or #w.ev + 1, chat(r))
+      end
+      local lines = Report.lines(db)
+      T.eq(hasLine(lines, "score:") ~= nil, case[3], showLines(lines))
+    end)
+  end
+
+  T.it("allows a matched own message logged one tick after dispatch at tail expiry", function()
+    local db = Report.load("fixtures/replay/full-bags.lua")
+    local w = db.capture.windows[1]
+    w.receipts[1] = { t = 1015.001, itemID = FISH, count = 1 }
+    w.ev[4] = chat(w.receipts[1])
+    T.truthy(hasLine(Report.lines(db), "score: MISSED"))
+  end)
+
   -- Probe:Log mirrors each identified own-item message into a receipt.
   -- Losing the last receipt leaves no gap and can invent an UNBACKED catch.
   -- A later window's messages may also reach this window during its tail.
@@ -4997,6 +5475,7 @@ T.describe("The capture report", function()
     { "full buffer", 30, 101.2, "1.2", false, false },
     { "missing tail", 0, 101.2, "1.2", false, false },
     { "last receipt fits", 29, 101.2, "1.2", true, true },
+    { "last instant with space", 29, 105.1, "1.2", false, true },
     { "last instant of tail", 30, 105.1, "1.2", false, false },
     { "after tail", 30, 105.2, "1.2", false, true },
     { "new session", 30, 101.2, "2.1", false, true },
@@ -5018,7 +5497,7 @@ T.describe("The capture report", function()
       local mob = ready(101, false, 1, JUNK, "0000AB")
       mob.slots[1].srcKind, mob.slots[1].srcId = "Creature", 990800
       local b = window(id, 101, { cast = a.cast, ev = { mob,
-        { t = at, e = "CHAT_MSG_LOOT", mine = true, itemID = FISH, count = 1 }, closed(at + 0.1, 0) },
+        { t = at, e = "CHAT_MSG_LOOT", mine = true, itemID = FISH, count = 1 }, closed(math.floor(at * 1000 + 100.5) / 1000, 0) },
         receipts = { r } })
       local lines = Report.lines({ schema = 4, capture = { windows = { a, b } } })
       T.eq(hasLine(lines, "score:") ~= nil, score, showLines(lines))
