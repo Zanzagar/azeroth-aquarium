@@ -3145,11 +3145,37 @@ T.describe("The capture report", function()
     end)
   end
 
+  T.it("requires the latest logged channel even when there is no cast snapshot", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local a, b = db.capture.windows[3], db.capture.windows[4]
+    db.capture.windows = { a, b }
+    a.cast, b.cast = nil, nil
+    a.ev[#a.ev + 1] = { t = 1041, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" }
+    local read = b.ev[1]
+    read.channelAge = 2
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    read.channelAge, read.channelSpell = nil, nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
   T.it("requires a recorded start when the channel is newer than the cast", function()
     local db = Report.load("fixtures/replay/auto-loot-on.lua")
     db.capture.windows[2].cast = { t = 1014, spell = CRAFT, name = "Test Bolt of Cloth" }
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
+
+  for _, change in ipairs({
+    { "age", function(r) r.channelAge = 10 end },
+    { "spell", function(r) r.channelSpell = CRAFT end },
+    { "missing age", function(r) r.channelAge = nil end },
+    { "missing channel", function(r) r.channelAge, r.channelSpell = nil, nil end },
+  }) do
+    T.it("preserves the last channel across a continuous window pair, " .. change[1], function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      change[2](db.capture.windows[4].ev[1])
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
 
   for _, offset in ipairs({ 0.0004, -0.0004 }) do
     T.it("allows opposite rounding at a channel start and a new window, offset " .. offset, function()
@@ -3191,6 +3217,31 @@ T.describe("The capture report", function()
     end)
   end
 
+  T.it("keeps the last START clock when SENT replaces the cast before the next opening", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local a, b = db.capture.windows[3], db.capture.windows[4]
+    a.cast = { t = 1037, spell = FISHING, name = "Fishing", start = { t = 1041, spell = FISHING, name = "Fishing" } }
+    a.ev[#a.ev + 1] = { t = 1041, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" }
+    a.ev[#a.ev + 1] = { t = 1042, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
+    b.cast = { t = 1042, spell = FISHING, name = "Fishing" }
+    b.ev[1].channelAge = 2.002
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.ev[1].channelAge = 2.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("rejects a decreasing age between openings in one millisecond", function()
+    local left, right = ready(101, false, 1, FISH, "4E2A3B"), ready(101, false, 1, JUNK, "0BEEF1")
+    left.channelAge, left.channelSpell = 10, FISHING
+    right.channelAge, right.channelSpell = 9.9995, FISHING
+    local a = window("1.1", 101, { closes = 0, ended = "next", ev = { left } })
+    local b = window("1.2", 101, { cast = a.cast, ev = { right, closed(102, 0) } })
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    right.channelAge = 10
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
   T.it("a part acquired at opening cannot explain an earlier channel after SENT", function()
     local db = Report.load("fixtures/replay/full-bags.lua")
     local w = db.capture.windows[1]
@@ -3218,6 +3269,18 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
+  for _, delta in ipairs({ -0.001, 0.001, -0.0008, 0.0008 }) do
+    T.it("bounds the difference between two rounded openings, delta " .. delta, function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      -- Leave a full second between SENT and CastPart, so the cast's
+      -- own lower bound cannot mask the drift between opening times.
+      local ws = db.capture.windows
+      ws[3].cast.t, ws[4].cast.t = 1029, 1029
+      ws[4].ev[1].channelAge = 13 + delta
+      T.eq(hasLine(Report.lines(db), "score:") ~= nil, math.abs(delta) < 0.001)
+    end)
+  end
+
   T.it("a START in the opening tick cannot replace proven inheritance", function()
     local a = window("1.1", 94, { ev = { ready(94, false, 0), closed(95, 0) } })
     a.cast.start = { t = 101, spell = FISHING, name = "Fishing" }
@@ -3228,6 +3291,47 @@ T.describe("The capture report", function()
     local db = { schema = 1, capture = { windows = { a, b } } }
     T.falsy(hasLine(Report.lines(db), "score:"))
     b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 0
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a first START during opening still bounds the last channel clock", function()
+    local a = window("1.1", 100, { closes = 0, ended = "next", ev = { ready(100, false, 1, FISH, "4E2A3B"),
+      { t = 100.001, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" } } })
+    a.cast.start = { t = 100, spell = FISHING, name = "Fishing" }
+    local b = window("1.2", 101, { cast = a.cast, ev = { ready(101, false, 1, JUNK, "0BEEF1"), closed(102, 0) } })
+    b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 0.9985
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.ev[1].channelAge = 0.9992
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, sign in ipairs({ -1, 1 }) do
+    T.it("retains a single feasible channel clock across three openings, sign " .. sign, function()
+      local ws = {}
+      for i = 1, 3 do
+        local at = 99 + i
+        local r = ready(at, false, 1, FISH, i == 2 and "0BEEF1" or "4E2A3B")
+        r.channelSpell, r.channelAge = FISHING, 9 + i + sign * 0.0008 * (i - 1)
+        ws[i] = window("1." .. i, at, { closes = 0, ended = "next", ev = { r } })
+        ws[i].cast = nil
+      end
+      ws[3].ended = nil
+      local db = { schema = 1, capture = { windows = ws } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      ws[3].ev[1].channelAge = 12
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("retains the preceding opening's lower bound through a new START", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local a, b = db.capture.windows[3], db.capture.windows[4]
+    a.ev[1].channelAge = 8.7508
+    table.insert(a.ev, 2, { t = a.t0, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" })
+    b.ev[1].channelAge = 4.2508
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.ev[1].channelAge = 4.25
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
@@ -3280,6 +3384,52 @@ T.describe("The capture report", function()
     T.eq(w.t0, 16.003)
     T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
     w.ev[1].channelAge = w.ev[1].channelAge + 0.00001
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("a prior channel cannot precede clock zero", function()
+    local a = window("1.1", 100, { closes = 0, ended = "next", ev = { ready(100, false, 1, FISH, "4E2A3B"),
+      { t = 100, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" } } })
+    local b = window("1.2", 101, { ev = { ready(101, false, 1, JUNK, "0BEEF1"), closed(102, 0) } })
+    a.cast, b.cast = nil, nil
+    a.ev[1].channelSpell, a.ev[1].channelAge = FISHING, 100
+    b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 1.0008
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.ev[1].channelAge = 1.0004
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("retains the age of a repeat even when the next opening rounds to the same time", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 90, { isFishing = false, slots = { slot(FISH, 1, POOL) } }
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", FISHING)
+    ctl.clock = 100
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 101.0004
+    ns.Probe:OnEvent("LOOT_OPENED")
+    ctl.loot = { isFishing = false, slots = { slot(JUNK, 1, MOB) } }
+    ns.Probe:OnEvent("LOOT_READY")
+    local a, b = unpack(cap(env).windows)
+    T.eq(a.ev[2].t, b.t0)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    b.ev[1].channelAge = 11
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("bounds a repeat by its fresh START even without a successor", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 100, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 101
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", FISHING)
+    ctl.clock = 101.5
+    ns.Probe:OnEvent("LOOT_OPENED")
+    local e = cap(env).windows[1].ev[3]
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    e.channelAge = 1.5
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    e.channelAge, e.channelSpell = 0.5, CRAFT
     T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
   end)
 
@@ -3386,6 +3536,119 @@ T.describe("The capture report", function()
       a.ev[1].channelAge = age
       T.falsy(hasLine(Report.lines(db), "score:"))
     end
+  end)
+
+  T.it("compares the previous age in the recorded direction at a new START", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 100.0505, { isFishing = false, slots = { slot(FISH, 1, POOL) } }
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", FISHING)
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", FISHING)
+    ctl.clock = 1000.0625 - 2 ^ -43
+    ns.Probe:OnEvent("LOOT_READY")
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", FISHING)
+    ctl.loot = { isFishing = false, slots = { slot(JUNK, 1, MOB) } }
+    ctl.clock = 1001
+    ns.Probe:OnEvent("LOOT_READY")
+    local ws = cap(env).windows
+    T.eq(#ws, 2)
+    T.eq(ws[1].ev[1].channelAge, 900.012)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  for _, times in ipairs({ { 16.0035, 16.0045, 16.1285 }, { 63.9995, 64.0005, 64.0015 } }) do
+    T.it("retains a measured channel tick across openings at " .. times[1], function()
+      local env, ctl, ns = setup()
+      ctl.clock, ctl.loot = 15, { isFishing = false, slots = {} }
+      ns.Probe:OnEvent("LOOT_READY")
+      ctl.clock = times[1] - 0.001
+      ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", FISHING)
+      local tick = 0
+      ns.Env.now = function()
+        tick = tick + 1
+        return tick <= 2 and times[1] or times[2]
+      end
+      ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", FISHING)
+      ns.Env.now = function() return times[3] end
+      ns.Probe:OnEvent("LOOT_READY")
+      local ws = cap(env).windows
+      T.eq(#ws, 2)
+      T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    end)
+  end
+
+  T.it("times lastChannel before the first CastPart for the same event", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local ws = db.capture.windows
+    local ev, read = ws[3].ev, ws[4].ev[1]
+    ev[#ev + 1] = { t = 1040, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
+    ev[#ev + 1] = { t = 1041, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" }
+    ws[4].cast = { t = 1040, spell = FISHING, name = "Fishing",
+      start = { t = 1040.999, spell = FISHING, name = "Fishing" } }
+    read.channelAge = 2
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    read.channelAge = 2.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    read.channelAge = 2.002
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an age placing a start in the previous active window needs a channel event", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local ws = db.capture.windows
+    local ev, read = ws[3].ev, ws[4].ev[1]
+    -- Keep the new age larger than the preceding one. A decreasing
+    -- age would reject the row independently of the missing START.
+    ws[3].cast.start.t, ev[1].channelAge, read.channelAge = 1037, 1.75, 6
+    ev[#ev + 1] = { t = 1040, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
+    ws[4].cast = { t = 1040, spell = FISHING, name = "Fishing" }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    -- Put START before the next SENT, so only the missing event rejects it.
+    read.channelAge = 4
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the channel clock cannot predate the preceding event", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local ws = db.capture.windows
+    local ev, read = ws[3].ev, ws[4].ev[1]
+    ev[#ev + 1] = { t = 1040, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
+    ev[#ev + 1] = { t = 1040, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" }
+    ws[4].cast = { t = 1040, spell = FISHING, name = "Fishing",
+      start = { t = 1040, spell = FISHING, name = "Fishing" } }
+    read.channelAge = 3
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    read.channelAge = 3.002
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    -- Keep the inherited part much older than the latest channel.
+    -- Only the intervening event can now rule out that age.
+    ev[#ev + 1] = { t = 1041, e = "BAG_UPDATE_DELAYED" }
+    ev[#ev + 1] = { t = 1041, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" }
+    read.channelAge = 2.002
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    read.channelAge = 2
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("checks the most recent logged channel start against the next opening read", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local ws = db.capture.windows
+    local ev, read = ws[3].ev, ws[4].ev[1]
+    ev[#ev + 1] = { e = "UNIT_SPELLCAST_SENT", t = 1040, spellID = FISHING, name = "Fishing" }
+    ev[#ev + 1] = { e = "UNIT_SPELLCAST_CHANNEL_START", t = 1041, spellID = FISHING, name = "Fishing" }
+    ev[#ev + 1] = { e = "UNIT_SPELLCAST_CHANNEL_START", t = 1042, spellID = "<secret>" }
+    ws[4].cast = { t = 1040, spell = FISHING, name = "Fishing",
+      start = { t = 1041, spell = FISHING, name = "Fishing" } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    read.channelSpell = "<secret>"
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    read.channelAge = 1.002
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    read.channelAge = 1.003
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    read.channelAge = 0.999
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    read.channelAge, read.channelSpell = 1, FISHING
+    T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
   T.it("rejects a cast introduced while the last tail was still logging", function()

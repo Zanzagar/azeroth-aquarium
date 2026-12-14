@@ -920,22 +920,26 @@ end
 
 -- Each GetTime reading can round by half the distance to its next
 -- representable value towards the other reading. Their difference can
--- therefore exceed one millisecond even for a single tick.
-local function withinTick(first, last)
-  if last <= first + ONE_MS then return true end
+-- therefore slightly exceed the nominal interval.
+local function withinTicks(first, last, span)
+  if last <= first + span then return true end
+  if first == 0 then return false end
   local slack = ((adjacent(first, 1) - first) + (last - adjacent(last, -1))) / 2
-  return last - first <= ONE_MS + slack
+  return last - first <= span + slack
 end
 
--- Earliest raw reading that can reach t on the next tick.
+-- Earliest raw reading that can reach t within the given interval.
+-- Compare both endpoints once. Two successive comparisons could
+-- allow the middle reading to round in both directions.
 -- Subtracting the tick can round past a valid lower endpoint.
-local function previousTick(t)
-  if t <= ONE_MS then return 0 end
+local function previousTick(t, span)
+  span = span or ONE_MS
+  if t <= span then return 0 end
   local low, high = 0, t
   while true do
     local mid = low + (high - low) / 2
     if mid == low or mid == high then return high end
-    if withinTick(mid, t) then high = mid else low = mid end
+    if withinTicks(mid, t, span) then high = mid else low = mid end
   end
 end
 
@@ -945,7 +949,7 @@ local function gainedAtOpening(w, key, part)
   local present = w.ev[1].t
   for i = 2, #w.ev do
     local e = w.ev[i]
-    if e.e == "UNIT_SPELLCAST_SENT" or present > w.t0 or not withinTick(latestTime(w.t0), earliestTime(e.t)) then return false end
+    if e.e == "UNIT_SPELLCAST_SENT" or present > w.t0 or not withinTicks(latestTime(w.t0), earliestTime(e.t), ONE_MS) then return false end
     if CHANNEL_PART[e.e] == key then return part.spell == e.spellID and part.name == e.name end
     present = e.t
   end
@@ -1083,17 +1087,88 @@ local function openingChannel(w, history)
   return before or constrain(clock, earliest, math.huge)
 end
 
+-- Bound the previous opening by the same forward subtraction.
+-- Adding the age back to the channel time can round past a valid tie.
+local function earliestReading(low, high, age, clock)
+  if not age then return low end
+  age = ageEndpoint(age, -1)
+  if low - clock.lower >= age then return low end
+  while true do
+    local mid = low + (high - low) / 2
+    if mid == low or mid == high then return high end
+    if mid - clock.lower >= age then high = mid else low = mid end
+  end
+end
+
+local function earliestOpening(w, clock)
+  return earliestReading(earliestTime(w.t0), latestTime(w.t0), w.ev[1].channelAge, clock)
+end
+
+local function startClock(lastStart, history)
+  -- The handler samples the channel after the preceding event,
+  -- before CastPart and up to two ticks before Log.
+  local earliest, latest = lastStart.earliest, latestTime(lastStart.event.t)
+  earliest = math.max(earliest, history.readAt)
+  local first = lastStart.part
+  if first then
+    earliest = math.max(earliest, previousTick(earliestTime(first.t)))
+    latest = math.min(latest, latestTime(first.t))
+  end
+  return { lower = earliest, upper = latest }
+end
+
+-- A START replaces the channel clock. Unlike SENT it survives the
+-- following cast. Without a START, advancing openings preserve it.
+local function channelContinues(successor, lastStart, history)
+  local prior, read = history.lastRead, successor.ev[1]
+  local age = read.channelAge
+  if lastStart then history.clock = lastStart.clock end
+  local keep
+  if not prior then
+    keep = num(age) and read.channelSpell == lastStart.event.spellID
+  elseif prior.channelSpell == read.channelSpell then
+    keep = prior.channelAge == nil and age == nil or
+      (num(age) and num(prior.channelAge) and age >= prior.channelAge)
+  end
+  return keep
+end
+
+-- A repeat samples the age in WindowFor before its Log timestamp.
+-- Keep the age and intersect its possible channel times with earlier
+-- reads until a fresh START replaces the clock.
+local function repeatChannel(e, previous, lastStart, history)
+  local prior, age = history.lastRead, e.channelAge
+  local spell = prior and prior.channelSpell
+  if not prior then spell = lastStart.event.spellID end
+  if e.channelSpell ~= spell then return false end
+  history.lastRead = e
+
+  local first = math.max(history.readAt, earliestTime(previous), previousTick(earliestTime(e.t)))
+  history.readAt = first
+  if not spell then return age == nil end
+  if not num(age) or not (age >= 0 and age < math.huge) or (prior and age < prior.channelAge) then return false end
+  local last = latestTime(e.t)
+  local clock = lastStart and lastStart.clock or history.clock
+  local youngest, oldest = ageEndpoint(age, -1), ageEndpoint(age, 1)
+  if youngest > last or not constrain(clock, channelBound(first, oldest, false), channelBound(last, youngest, true)) then
+    return false
+  end
+  history.readAt = earliestReading(first, last, age, clock)
+  return true
+end
+
 -- WindowFor only ends a window as "next" when it opens another one.
 -- Expire runs first. The recorded times have millisecond precision.
 local function receiptPeriod(w, successor, history)
-  history.clock = {}
   local gained = history.gained
   if not openingChannel(w, history) then return end
+  history.lastRead = w.ev[1]
+  history.readAt = earliestOpening(w, history.clock)
   local previous, deadline, lastClose = w.t0, w.t0 + Report.WINDOW_TIMEOUT
   local latest = deadline
   local seen, closed, sent = {}, false, false
   local snapshot, replacement = w.cast, replacementEvent(w, successor)
-  local openingParts, firstSent = {}
+  local openingParts, firstSent, lastStart = {}
   local castAt, lastSent, channels = w.cast and w.cast.t, nil, openingParts
   for i, e in ipairs(w.ev) do
     -- Dispatch checks expiry before the handler reads GetTime for Log.
@@ -1118,6 +1193,11 @@ local function receiptPeriod(w, successor, history)
       castAt = math.max(previous, e.t - TICK)
     elseif CHANNEL_PART[e.e] then
       local key = CHANNEL_PART[e.e]
+      if key == "start" then
+        local lower = previousTick(earliestTime(e.t), 2 * ONE_MS)
+        lastStart = { event = e, earliest = math.max(earliestTime(previous), lower) }
+        history.lastRead = nil
+      end
       if not channels[key] then
         -- The final read is Log. CastPart has one fewer tick available.
         channels[key] = { event = e, earliest = math.max(previous, e.t - TICK),
@@ -1128,8 +1208,11 @@ local function receiptPeriod(w, successor, history)
         -- sameCast can prove acquisition even at the opening tick.
         if part and (lastSent or part.t > w.t0 or gained[part]) then
           if lastClose then latest = math.min(latest, part.t + Report.WINDOW_TAIL) end
+          -- SENT replaces the cast but does not reset lastChannel.
+          if key == "start" then lastStart.part = part end
         end
       end
+      if key == "start" then lastStart.clock = startClock(lastStart, history) end
     elseif lootRead(e.e) then
       if closed then
         local limit = w.t0 + Report.SAME_WINDOW_SECONDS
@@ -1138,6 +1221,7 @@ local function receiptPeriod(w, successor, history)
       elseif sent then
         return
       end
+      if i > 1 and not repeatChannel(e, previous, lastStart, history) then return end
       local current = readSources(e)
       if not joinSources(seen, current) then return end
       for _, key in ipairs(current) do seen[#seen + 1] = key end
@@ -1168,6 +1252,7 @@ local function receiptPeriod(w, successor, history)
   end
   if w.ended == "next" then
     if not successor or previous > latest + HALF_MS or successor.t0 > latest + TICK then return end
+    if not channelContinues(successor, lastStart, history) then return end
     -- Probe:SameWindow. Without a possible source change, only a
     -- cast while open or the two-second rule after a close can split.
     if #seen == 0 or #readSources(successor.ev[1]) == 0 then
@@ -1176,6 +1261,7 @@ local function receiptPeriod(w, successor, history)
     end
     return (lastClose or successor.t0) + Report.RECEIPT_TAIL
   end
+  history.clock = {}
   -- An open window would have ended as "next" on the following read.
   -- A tail or timeout must already have expired by then.
   if successor and (w.ended == nil or successor.t0 < deadline - HALF_MS) then return end
