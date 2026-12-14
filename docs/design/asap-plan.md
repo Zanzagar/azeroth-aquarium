@@ -106,6 +106,9 @@ Why this order:
 - The flag is `UnitIsAFK("player")`, read at login and on each `PLAYER_FLAGS_CHANGED` whose unit is `"player"`; the
   event fires for other units too. `IsChatAFK()` is recorded beside it. Both exist in the client dump
   (`tools/forever_globals.lua:45521,23986` [V]). A secret read keeps the last plain answer (idle-progression.md §2.1).
+- Recheck the flag at the idle deadline. If it is still secret, use the last plain answer to pause. Wait for
+  plain AFK confirmation on the next player flag change, combat end or world entry before opening the view.
+  There is no retry timer (owner, 2026-12-13).
 - **Presence wins.** A cast (`UNIT_SPELLCAST_SENT` for player), a catch (`CATCH_CONFIRMED`), movement
   (`PLAYER_STARTED_MOVING`) or a tank click in the last 300 real seconds keeps the player present, so `/afk` while
   fishing never counts as away.
@@ -127,7 +130,16 @@ Why this order:
   logout countdown draws over it. It shows today's tank: the same swimmers as the window.
 - **Closes** on Escape (through `UISpecialFrames`), the lantern, its close button, movement, a cast or a catch, combat,
   an instance, or the flag clearing. The window then returns to its exact earlier points, size, strata and shown state.
-  A close by Escape, the lantern or the button during an AFK spell stops it reopening until the spell ends.
+  A player close during an AFK spell, including the lantern, close button and slash commands, leaves the tank
+  paused and stops the view reopening until the spell ends. Other tank clicks count as presence, including
+  closing the ordinary tank window (owner, 2026-12-13).
+  Alt-Z closes the view and restores the tank under the hidden UI. The second Alt-Z lets Blizzard close the
+  restored window with the other windows. A cinematic closes windows twice without a second player action.
+  Restore the pre-Watch tank after the cinematic ends and play the close sound only once (owner, 2026-12-13).
+- **W1 travel limit.** A loading screen between outdoor zones, such as a boat or zeppelin crossing, closes
+  the Watch view. The tank stays paused. The crossing itself never reopens the view, so it can stay shut
+  for the rest of the AFK spell. A later combat end or instance exit still follows the usual reopening rule.
+  The lantern and `/aquarium watch` can still open it by hand.
 - **Never** takes the keyboard (`EnableKeyboard` is never called), and saves no layout while open. It plays 839 and 840
   on open and close behind the Sounds setting, however it opens or closes (ui-style.md row 1).
 - **The lantern** is `SquareIconButtonTemplate` (`UI/Blizzard_SharedXML/Shared/Button/IconButtonTemplate.xml:40`, loaded

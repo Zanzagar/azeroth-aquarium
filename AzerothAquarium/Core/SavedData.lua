@@ -27,7 +27,8 @@ function SavedData.AccountDefaults()
       catches = {},     -- capped list of structured fishing-catch records
       windows = {},     -- capped per-loot-window traces (Capture/Probe.lua, account schema 2)
       errors = {},      -- our own Lua errors, deduplicated (Capture/Probe.lua, account schema 2)
-      afk = {},         -- AFK evidence, P33 and P34: flag reads, away changes, logouts (Adapters/Away.lua, account schema 4)
+      afk = {},         -- AFK evidence, P33-P35: flag reads, away changes, logouts, the Watch view's opens and closes
+                        -- (Adapters/Away.lua, UI/TankWindow.lua; account schema 4)
       sessions = 0,
     },
   }
@@ -75,7 +76,7 @@ SavedData.accountMigrations[3] = function() end
 
 -- Account schema 4 (W1 "Lantern", docs/design/asap-plan.md section 2.8): settings = { afk, sound }, the
 -- account-wide "When AFK" and "Sounds" settings; export = { seq }, the AAQ 1 export line's sequence number;
--- and capture.afk, the AFK evidence list (P33, P34). All of W1's saved-data change lands here, so W1's later
+-- and capture.afk, the AFK evidence list (P33-P35). All of W1's saved-data change lands here, so W1's later
 -- slices only read it. As with account schemas 2 and 3, an additive change still bumps, so a schema-3 build
 -- opens this data read-only. (The GDD's R1 persistent tank therefore becomes account schema 5.)
 -- The migration makes each new key a table of the right shape and repairs a damaged value: an AFK choice other

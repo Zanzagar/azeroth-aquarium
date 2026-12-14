@@ -1,14 +1,17 @@
 -- WoW glue for K301's idle state (docs/design/idle-progression.md section 2.1; docs/design/asap-plan.md section 2.3).
 -- It feeds Sim/Away (ns.AwaySim) the AFK flag, presence, combat and instances, keeps one timer for the machine's next
--- deadline, and records the P33 and P34 evidence in AzerothAquariumDB.capture.afk (account schema 4).
--- Evidence: stub-verified only (tests/test_away.lua). P33 and P34 are client-verified only from the owner's capture.
+-- deadline, and records the P33 and P34 evidence, with P35's logout countdown, in AzerothAquariumDB.capture.afk (account
+-- schema 4).
+-- Evidence: stub-verified only (tests/test_away.lua, tests/test_keepwatch.lua). P33-P35 are client-verified only from
+-- the owner's capture.
 --
--- ns.Away, for W1's later slices (call with a dot):
+-- ns.Away, for the rest of the addon (call with a dot):
 --   ns.Away.IsAway(), ns.Away.IsIdle()   the state now: away, or idle (away or the Watch view up)
 --   ns.Away.Choice()                     the "When AFK" choice: "pause" (the default) or "watch" (Keep watch)
 --   ns.Away.SetChoice(c)                 sets it and saves it in AzerothAquariumDB.settings.afk; false if c is neither
 --   ns.Away.Subscribe(fn)                fn(action) for each "away", "open" and "close" action, in order; returns a bus
---                                        token (ns.bus:Off(token) unsubscribes)
+--                                        token (ns.bus:Off(token) unsubscribes). UI/TankWindow.lua opens and closes the
+--                                        Watch view on them
 --   ns.Away.Presence(kind)               presence from outside this file: "click" for a tank click
 --   ns.Away.WatchOpened(how), ns.Away.WatchClosed(how)   the Watch view reports every open and close
 --   ns.Away.Record(rec)                  one evidence record into capture.afk, with this file's cap and guards (P35)
@@ -31,6 +34,7 @@ Away.EVENTS = { "PLAYER_FLAGS_CHANGED", "PLAYER_STARTED_MOVING", "PLAYER_REGEN_D
 Away.UNIT_EVENTS = { "UNIT_SPELLCAST_SENT" }
 
 local machine -- the Sim/Away machine, from PLAYER_LOGIN
+local viewUp = false -- whether the Watch view is up, as the window last reported it (WatchOpened, WatchClosed)
 local handlers = {}
 
 -- A plain boolean, or nil for a secret, a missing API or anything else.
@@ -47,19 +51,43 @@ local function savedChoice()
   return type(settings) == "table" and settings.afk == "watch" and "watch" or "pause"
 end
 
--- One evidence record into capture.afk, never while the save is read-only (a newer addon's) or the capture is off.
--- Values go through the capture's sanitizer, so a secret is stored as "<secret>".
-local function record(rec)
+-- The capture while it takes evidence, else nil: never while the save is read-only (a newer addon's) or the capture is off.
+local function recording()
   local capture = ns.capture
-  if ns.readOnly or not capture or not capture:Enabled() then return end
+  if ns.readOnly or not capture or not capture:Enabled() then return nil end
+  return capture
+end
+
+-- One evidence record into capture.afk, while the capture is recording. Values go through its sanitizer, so a secret is
+-- stored as "<secret>". Returns the stored record, or nil.
+local function record(rec)
+  local capture = recording()
+  if not capture then return end
   local store = capture.store
   if type(store.afk) ~= "table" then store.afk = {} end
   local out = {}
   for k, v in pairs(rec) do out[k] = capture:Sanitize(v) end
   Util.pushCapped(store.afk, out, Away.MAX_RECORDS)
+  return out
 end
 
 local feed
+
+-- Read the AFK flag and IsChatAFK together and record the evidence.
+local function sampleFlag(t, login)
+  -- An event can evaluate the deadline before its timer runs. Retire that timer
+  -- so a secret read waits for the next event, even on this same frame.
+  if Away.timerDue and Away.timerDue <= t then Away.timerDue = nil end
+  local raw = Env.call("UnitIsAFK", "player")
+  local last, kind = machine:LastPresence()
+  record({ e = "flag", t = ms(t), ts = Env.call("time"), v = raw, chat = Env.call("IsChatAFK"),
+    combat = Env.call("InCombatLockdown"), since = ms(t - last), pk = kind, login = login or nil })
+  return plainBool(raw)
+end
+
+local function readFlag(t, login, entering)
+  feed(machine:Flag(sampleFlag(t, login), t, entering), t)
+end
 
 -- One C_Timer.After at a time for the machine's next deadline (Adapters/Comm.lua's Schedule works the same way). A
 -- deadline can only move later, except when a plain flag read ends the fallback: then away can begin at the last
@@ -81,10 +109,12 @@ local function schedule(at)
   Env.call("C_Timer.After", math.max(at - now, 0), function()
     if Away.timerDue ~= at then return end
     Away.timerDue = nil
-    local ok, err = pcall(function()
-      local t = Env.now()
-      feed(machine:Tick(t), t)
-    end)
+    -- A fallback wake can outlive its deadline. It cannot confirm an open
+    -- that is waiting for a player flag change, combat end or world entry.
+    if not machine:NextDeadline(Env.now()) then return end
+    -- The flag may have cleared in chat lockdown without another event once readable.
+    -- Flag evaluates the deadline too, including the fallback when there is no plain answer.
+    local ok, err = pcall(readFlag, Env.now())
     if not ok then
       if ns.Probe then ns.Probe.RecordError("Away:tick", err) end
       geterrorhandler()(err)
@@ -107,15 +137,6 @@ feed = function(actions, t)
   end
 end
 
--- Reads the AFK flag (and IsChatAFK beside it), records the read, and feeds the plain answer to the machine.
-local function readFlag(t, login)
-  local raw = Env.call("UnitIsAFK", "player")
-  local last, kind = machine:LastPresence()
-  record({ e = "flag", t = ms(t), ts = Env.call("time"), v = raw, chat = Env.call("IsChatAFK"),
-    combat = Env.call("InCombatLockdown"), since = ms(t - last), pk = kind, login = login or nil })
-  feed(machine:Flag(plainBool(raw), t), t)
-end
-
 function handlers.PLAYER_FLAGS_CHANGED(unit)
   if Env.isSecret(unit) or unit ~= "player" then return end
   readFlag(Env.now())
@@ -134,8 +155,17 @@ function handlers.UNIT_SPELLCAST_SENT(unit)
   presence("cast")
 end
 
+local function deadlineDue(now)
+  local at = machine:NextDeadline(now)
+  return at and at <= now
+end
+
 local function combat(on)
   local now = Env.now()
+  if on and deadlineDue(now) then return readFlag(now, nil, "combat") end
+  -- A deadline can pass while the flag is still secret. Refresh before releasing either
+  -- blocker, while the machine cannot reopen the view on the stale answer.
+  if not on and (machine:NeedsFlag() or machine:IsAway(now)) then readFlag(now) end
   feed(machine:Combat(on, now), now)
 end
 
@@ -151,7 +181,10 @@ end
 -- its read there is the baseline. Every loading screen fires this event, so the instance state is read again here.
 function handlers.PLAYER_ENTERING_WORLD()
   local now = Env.now()
-  feed(machine:Instance(inInstance(), now), now)
+  local inside = inInstance()
+  if inside and (deadlineDue(now) or machine:NeedsFlag()) then return readFlag(now, nil, "instance") end
+  if not inside and (machine:NeedsFlag() or machine:IsAway(now)) then readFlag(now) end
+  feed(machine:Instance(inside, now), now)
 end
 
 -- P34: whether Forever logs out an AFK character, where, and after how long (idle-progression.md section 4.4). The
@@ -159,15 +192,31 @@ end
 -- most when the timer runs on time).
 local function logoutRecord(e)
   local now = Env.now()
-  feed(machine:Tick(now), now)
+  if deadlineDue(now) then readFlag(now) end
   local _, start = machine:Spell()
-  record({ e = e, t = ms(now), ts = Env.call("time"), away = machine:IsAway(now),
+  return record({ e = e, t = ms(now), ts = Env.call("time"), away = machine:IsAway(now),
     spellAge = start and ms(now - start) or nil, resting = Env.call("IsResting"),
     zone = Env.call("GetRealZoneText"), map = Env.call("C_Map.GetBestMapForUnit", "player") })
 end
 
-function handlers.PLAYER_CAMPING() logoutRecord("camping") end
 function handlers.PLAYER_LOGOUT() logoutRecord("logout") end
+
+-- The logout countdown is up: StaticPopupDialogs["CAMP"] (UI/Blizzard_StaticPopup_Game/GameDialogDefs.lua:245-258).
+local function countdownUp()
+  return Env.call("StaticPopup_Visible", "CAMP") and true or false
+end
+
+-- P35: with the Watch view open, the camping record also says so (watch) and whether the countdown is up (camp). The
+-- client raises it in its own handler of this event (UI/Blizzard_Game/Shared/EventImplementation.lua:160-162), which may
+-- run after this one, so the next frame asks again, if the capture still records.
+function handlers.PLAYER_CAMPING()
+  local rec = logoutRecord("camping")
+  if not rec or not viewUp then return end
+  rec.watch, rec.camp = true, countdownUp()
+  if not rec.camp then
+    Env.call("C_Timer.After", 0, function() if recording() then rec.camp = countdownUp() end end)
+  end
+end
 
 function Away:OnLogin()
   if machine then return end
@@ -224,13 +273,19 @@ end
 
 function Away.WatchOpened(a, b)
   if not machine then return end
+  viewUp = true
   local now = Env.now()
+  if deadlineDue(now) then machine:RefreshFlag(sampleFlag(now)) end
   feed(machine:WatchOpened(arg(a, b), now), now)
 end
 
 function Away.WatchClosed(a, b)
   if not machine then return end
+  viewUp = false
   local now = Env.now()
+  -- Blizzard can close the window before PLAYER_ENTERING_WORLD. Let WatchClosed
+  -- evaluate the fresh answer with the automatic open inhibited.
+  if deadlineDue(now) then machine:RefreshFlag(sampleFlag(now)) end
   feed(machine:WatchClosed(arg(a, b), now), now)
 end
 

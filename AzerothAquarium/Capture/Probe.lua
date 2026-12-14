@@ -105,6 +105,23 @@ function Probe.RecordError(where, err)
   pcall(recordError, where, err)
 end
 
+-- Like OnEvent, record failures and let the client report them. A nil source means the bus
+-- already owns reporting and this callback only needs to protect nested calls.
+-- A guarded close can call the guarded Hide hook. Let the outer callback report a propagated failure once.
+local guarding = false
+function Probe.Guard(where, fn)
+  return function(...)
+    if guarding then return fn(...) end
+    guarding = true
+    local ok, err = pcall(fn, ...)
+    guarding = false
+    if not ok then
+      if where then Probe.RecordError(where, err) end
+      error(err, 0)
+    end
+  end
+end
+
 -- /aquarium capture clear: the windows, errors and AFK records (capture.afk: Adapters/Away.lua) go too, and recording
 -- starts afresh.
 function Probe:ClearEvidence()

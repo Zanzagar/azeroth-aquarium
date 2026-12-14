@@ -10,7 +10,12 @@ ns.AwaySim = Away
 -- Real seconds. They stay out of ns.K, which holds exactly the GDD's K1-K70.
 Away.PRESENCE_WINDOW = 300 -- presence (a cast, catch, movement or tank click) keeps the player present this long
 Away.FALLBACK_IDLE = 900   -- with no plain flag read, this long with no presence counts as away (a guess)
-Away.FLAG_TRUSTED = true   -- the AFK flag is trusted; false sends every session to the fallback
+
+-- The P33 gate, and its one switch: whether the AFK flag is trusted. The same decision allows no Keep watch at all if GDD
+-- probe P33 fails, so a failed P33 capture flips this to false: every session then uses the fallback, which only pauses
+-- the tank and never opens the view. A follow-up slice then removes "Keep watch" from the "When AFK" dropdown
+-- (UI/Options.lua). The lantern still opens the view by hand (docs/design/asap-plan.md section 2.10).
+Away.FLAG_TRUSTED = true
 
 -- Presence: what keeps the player present for PRESENCE_WINDOW (idle-progression.md section 2.1, "Presence wins").
 Away.PRESENCE = { cast = true, catch = true, move = true, click = true }
@@ -31,6 +36,8 @@ function Away.new(opts)
     lastPresence = now,
     lastKind = "login",
     flag = nil,      -- the last plain AFK flag (true or false); nil until the first plain read
+    unreadable = false, -- keep the last plain answer for pausing, but never open on a secret
+    awaitingFlag = false, -- an automatic open waiting for plain confirmation in this spell
     held = false,    -- the first plain read found the flag on: no AFK open until presence or a plain false
     away = false,    -- the state the actions last reported
     spell = 0,       -- AFK spells so far this session; an AFK spell is one unbroken stretch of away
@@ -39,6 +46,7 @@ function Away.new(opts)
     combat = false,
     instance = false,
     viewOpen = false,
+    opening = false, -- automatic open requested, not yet confirmed by the window
   }, Machine)
 end
 
@@ -72,6 +80,8 @@ function Machine:NextDeadline(_t)
   return self.lastPresence + Away.FALLBACK_IDLE
 end
 
+function Machine:NeedsFlag() return self.unreadable end
+
 function Machine:Choice() return self.choice end
 
 -- The last presence's time and kind ("login" until the first presence).
@@ -87,14 +97,18 @@ function Machine:canOpen()
 end
 
 function Machine:open(reason, out)
-  self.viewOpen = true
+  if self.unreadable then
+    self.awaitingFlag = true
+    return
+  end
+  self.viewOpen, self.opening = true, true
   out[#out + 1] = { kind = "open", reason = reason }
 end
 
 -- Closes the view, if it is open.
 function Machine:close(reason, out)
   if not self.viewOpen then return end
-  self.viewOpen = false
+  self.viewOpen, self.opening = false, false
   out[#out + 1] = { kind = "close", reason = reason }
 end
 
@@ -106,6 +120,7 @@ function Machine:evaluate(t, cause, out)
   if now ~= self.away then
     self.away = now
     self.suppressed = false -- a spell begins or ends
+    self.awaitingFlag = false
     local why
     if now then
       self.spell, self.spellStart = self.spell + 1, t
@@ -127,20 +142,45 @@ function Machine:finish(t, out)
   return out
 end
 
--- Flag(v, t): the AFK flag read at t. true or false is a plain answer; nil (a secret or unreadable read) keeps the
--- last plain answer.
--- The first plain read is the baseline: a flag already on then was not seen turning on, so that spell never opens
--- the view (it lasts until presence or a plain false). After a secret first read, the first plain read is the baseline.
-function Machine:Flag(v, t)
-  local out, cleared, changed = {}, false, false
-  if v == true or v == false then
+-- Save a read without evaluating the deadline yet. An overdue window report must
+-- apply its own shown state before evaluation, or a close can request a new open.
+function Machine:RefreshFlag(v)
+  local cleared, changed = false, false
+  self.unreadable = v ~= true and v ~= false
+  if not self.unreadable then
     if self.flag == nil then self.held = v elseif not v then self.held = false end
     cleared = self.flag == true and v == false
     changed = self.flag ~= v
     self.flag = v
   end
+  return cleared, changed
+end
+
+-- Flag(v, t): the AFK flag read at t. true or false is a plain answer; nil (a secret or unreadable read) keeps the
+-- last plain answer.
+-- The first plain read is the baseline: a flag already on then was not seen turning on, so that spell never opens
+-- the view (it lasts until presence or a plain false). After a secret first read, the first plain read is the baseline.
+-- When combat or instance entry beats an overdue timer, apply the blocker and the
+-- fresh flag in one evaluation. Neither the cached flag nor an unblocked view is current.
+function Machine:Flag(v, t, entering)
+  local out = {}
+  if entering == "combat" or entering == "instance" then
+    self[entering] = true
+    self:close(entering, out)
+  end
+  local cleared, changed = self:RefreshFlag(v)
   self:evaluate(t, changed and "flag" or nil, out)
   if cleared then self:close("flag", out) end
+  -- The window can still be waiting for a loading screen to end. Cancel that request on
+  -- a secret read, without disturbing an already visible view.
+  if self.unreadable and self.opening then
+    self:close("flag", out)
+    self.awaitingFlag = true
+  end
+  if self.awaitingFlag and not self.unreadable then
+    self.awaitingFlag = false
+    if self:canOpen() then self:open("away", out) end
+  end
   return self:finish(t, out)
 end
 
@@ -150,7 +190,8 @@ function Machine:Presence(kind, t)
   self.lastPresence, self.lastKind = t, kind
   self.held = false
   local out = self:evaluate(t, kind, {})
-  if CLOSING[kind] then self:close(kind, out) end
+  -- A click leaves a visible view up but cancels an unconfirmed open immediately.
+  if CLOSING[kind] or self.opening then self:close(kind, out) end
   return self:finish(t, out)
 end
 
@@ -179,18 +220,23 @@ function Machine:SetChoice(c)
   return {}
 end
 
--- WatchOpened(how, t) and WatchClosed(how, t): the window reports every open and close of the view, however it
--- happened ("lantern", "slash", "escape", "close", "client" for a close the client made by itself, or the reason this
--- machine gave). A close of the player's own (PLAYER_CLOSE) in an AFK spell stops the view reopening until the spell
--- ends (a spell's start and end clear it, so such a close while present stops nothing).
+-- WatchOpened(how, t) and WatchClosed(how, t): the window reports every open and close of the view, however it happened
+-- ("lantern", "slash", "escape", "close", "client" for a close the client made by itself, or the reason this machine
+-- gave), and an open it refused as a close ("refused"). A close of the player's own (PLAYER_CLOSE) in an AFK spell
+-- stops the view reopening until the spell ends (a spell's start and end clear it, so such a close while present stops
+-- nothing).
 function Machine:WatchOpened(_how, t)
+  self.awaitingFlag, self.opening = false, false
   self.viewOpen = true
   return self:finish(t, self:evaluate(t, nil, {}))
 end
 
 function Machine:WatchClosed(how, t)
+  -- The view was up until now, whatever this machine last asked for (UI/TankWindow.lua holds a close back during a loading
+  -- screen). So an AFK spell found begun here, before its timer has run, asks for no open.
+  self.viewOpen = true
   local out = self:evaluate(t, nil, {})
-  self.viewOpen = false
+  self.viewOpen, self.opening = false, false
   if PLAYER_CLOSE[how] then self.suppressed = true end
   return self:finish(t, out)
 end

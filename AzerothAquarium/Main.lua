@@ -249,8 +249,11 @@ local CHECKLIST = {
   "7) /aquarium render scene, then /aquarium render models (look at the tank), then /aquarium render 2d.",
   "8) AFK flag (P33): type /afk, wait 6 min, then move. Later stand still until the client marks you AFK, then move.",
   "   Then type /afk while fishing, and keep fishing a few minutes.",
-  "9) Optional, AFK logout (P34): stay AFK in an inn until the client logs you out (that writes the capture too).",
-  "10) Otherwise log out: that writes the capture to SavedVariables.",
+  "9) Watch view (P35), outside inns and cities: in Options > AddOns > Azeroth Aquarium set When AFK to Keep watch.",
+  "   Type /afk and stand still: after 5 min the tank fills the screen. Press Escape, then move. Type /aquarium watch,",
+  "   then /camp: does the logout countdown show over the tank? Press Escape to stay, then move: the tank closes.",
+  "10) Optional, AFK logout (P34): stay AFK in an inn until the client logs you out (that writes the capture too).",
+  "11) Otherwise log out: that writes the capture to SavedVariables.",
 }
 
 function commands.checklist()
@@ -283,8 +286,9 @@ commands[""] = commands.tank
 
 SLASH_AZEROTHAQUARIUM1 = "/aquarium"
 SLASH_AZEROTHAQUARIUM2 = "/azaq"
-SlashCmdList.AZEROTHAQUARIUM = function(msg)
+local function slash(msg)
   local cmd, rest = tostring(msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
   local fn = commands[(cmd or ""):lower()] or commands.help
   fn(rest)
 end
+SlashCmdList.AZEROTHAQUARIUM = ns.Probe and ns.Probe.Guard("slash", slash) or slash

@@ -527,6 +527,39 @@ T.describe("The Watch view and UIParent's visibility", function()
     T.eq(c.win:IsWatching(), true)
   end)
 
+  -- Omitting the movie guard restores on loss of control. UIParent:Show then closes the tank a second time.
+  T.it("restores the pre-Watch tank once after loss of control during a movie", function()
+    local c = client({ visibility = ORDERS[1] })
+    local before = openElsewhere(c)
+    c.ctl.sounds = {}
+    c.ctl.slash("watch")
+    c.env.MovieFrame:Show()
+    c.st.control = false
+    closeSpecialWindows(c.env) -- GameEvent.HandlePlayerControlLost, as in loseControl below
+    c.ctl.fire("PLAYER_CONTROL_LOST")
+    c.env.MovieFrame:Hide()
+    T.deepEq(c.ctl.sounds, { OPEN, CLOSE })
+    T.deepEq(placement(c.frame), before)
+  end)
+
+  -- Checking IsShown before movie deferral leaves the ordinary window shown under the movie.
+  -- The final UIParent sweep then hides it and plays the close sound twice.
+  T.it("waits for movie exit after a flag clear closes Watch", function()
+    local c = client({ visibility = ORDERS[1] })
+    local before = openElsewhere(c)
+    c.st.afk = true
+    c.ctl.fire("PLAYER_FLAGS_CHANGED", "player")
+    c.ctl.sounds = {}
+    c.ctl.slash("watch")
+    c.env.MovieFrame:Show()
+    c.st.afk = false
+    c.ctl.fire("PLAYER_FLAGS_CHANGED", "player")
+    T.eq(c.frame:IsShown(), false)
+    c.env.MovieFrame:Hide()
+    T.deepEq(c.ctl.sounds, { OPEN, CLOSE })
+    T.deepEq(placement(c.frame), before)
+  end)
+
   -- A game movie hides UIParent, closing nothing, and shows it again (UI/Blizzard_FrameXML/MovieFrame.lua:59-75).
   T.it("stays open, with no sound, while a game movie hides the UI", function()
     local c = client({ visibility = ORDERS[1] })
@@ -1136,15 +1169,13 @@ local function goAway(c)
   assert(c.ns.Away.IsAway(), "away")
 end
 
--- How many times the view is asked to open once combat ends with the player still away: a moment it opens again, unless
--- he closed it in that AFK spell (Sim/Away.lua, Machine:block and Machine:canOpen).
+-- Whether the view is open once combat ends with the player still away: a moment it opens again, unless he closed it in
+-- that AFK spell (Sim/Away.lua, Machine:block and Machine:canOpen).
 local function opensAfterCombat(c)
-  local opens = 0
-  c.ns.Away.Subscribe(function(a) if a.kind == "open" then opens = opens + 1 end end)
   c.ctl.fire("PLAYER_REGEN_DISABLED")
   c.ctl.fire("PLAYER_REGEN_ENABLED")
   assert(c.ns.Away.IsAway(), "still away")
-  return opens
+  return c.win:IsWatching()
 end
 
 -- An account save holding three fish catches, as Capture/Probe.lua records them (class 7/8, Trade Goods: Cooking;
@@ -1253,9 +1284,9 @@ T.describe("The Watch view tells ns.Away of every open and close (Adapters/Away.
     end)
   end
 
-  -- Sim/Away.lua:182-185 and Adapters/Away.lua:13: the window reports every open and close of the view, however it
-  -- happened, the machine's own reasons too (W1's next slice opens it for the AFK flag as "afk" and closes it with the
-  -- machine's reasons, such as "move").
+  -- WatchOpened and WatchClosed (Sim/Away.lua, Adapters/Away.lua): the window reports every open and close of the view,
+  -- however it happened, the machine's own reasons too: the AFK flag opens it as "afk", and the machine closes it with
+  -- its reasons, such as "move" (tests/test_keepwatch.lua).
   T.it("reports an open and a close that are not the player's too", function()
     local c = client()
     T.eq(c.win:EnterWatch("afk"), true)
@@ -1285,8 +1316,8 @@ T.describe("The Watch view tells ns.Away of every open and close (Adapters/Away.
 
   -- Every close of the player's own in an AFK spell stops the view reopening until the spell ends (Sim/Away.lua's
   -- PLAYER_CLOSE; idle-progression.md section 2.1: not "again in an AFK spell in which you closed it"). The lantern's
-  -- click is presence, which ends the spell, so tests/test_away.lua covers that close.
-  local initial = "open slash"
+  -- close during an AFK spell is covered in tests/test_keepwatch.lua.
+  local initial = "open afk"
   local reopened = { initial, "close client", "open slash", "close escape" }
   local byPlayer = {
     -- A stale movie marker suppresses the player's Escape after the UI returns.
@@ -1374,11 +1405,11 @@ T.describe("The Watch view tells ns.Away of every open and close (Adapters/Away.
       local c = keepWatch(way[3])
       local seen = reports(c)
       goAway(c)
-      c.ctl.slash("watch") -- a slash command is not presence: still away
+      T.eq(c.win:IsWatching(), true, "opened by the AFK flag")
       way[2](c)
       T.eq(c.win:IsWatching(), false, "the view closed")
       T.deepEq(seen, way[4] or { initial, "close escape" })
-      T.eq(opensAfterCombat(c), 0)
+      T.eq(opensAfterCombat(c), false)
     end)
   end
 
@@ -1452,30 +1483,28 @@ T.describe("The Watch view tells ns.Away of every open and close (Adapters/Away.
       local c = keepWatch()
       local seen = reports(c)
       goAway(c)
-      c.ctl.slash("watch")
+      T.eq(c.win:IsWatching(), true, "opened by the AFK flag")
       way[2](c)
       T.eq(c.win:IsWatching(), false, "the view closed")
       T.deepEq(seen, way[3] or { initial, "close client" }, "every close reported before combat")
-      T.eq(opensAfterCombat(c), 1)
+      T.eq(opensAfterCombat(c), true)
     end)
   end
 
   -- idle-progression.md section 2.1: the view opens "again after combat or an instance if you are still AFK". Going into
   -- one, the client closes the view itself.
   for _, first in ipairs(FIRSTS) do
-    T.it("under Keep watch, the view may open again after an instance the player went into with it open (" .. first .. ")", function()
+    T.it("under Keep watch, the view opens again after an instance the player went into with it open (" .. first .. ")", function()
       local c = keepWatch()
       -- Omitting the instance-close report loses the second entry even though combat could reset the machine.
       local seen = reports(c)
       goAway(c)
-      c.ctl.slash("watch")
+      T.eq(c.win:IsWatching(), true, "opened by the AFK flag")
       loadingScreen(c, true, first)
       T.eq(c.win:IsWatching(), false, "closed")
       T.deepEq(seen, { initial, "close client" })
-      local opens = 0
-      c.ns.Away.Subscribe(function(a) if a.kind == "open" then opens = opens + 1 end end)
       loadingScreen(c, false, first)
-      T.eq(opens, 1)
+      T.eq(c.win:IsWatching(), true)
     end)
   end
 end)

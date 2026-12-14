@@ -276,7 +276,8 @@ end)
 local function opened()
   local m = watching(0)
   m:Flag(true, 0)
-  assert(find(m:Tick(300), "open"), "the view opened")
+  assert(find(m:Tick(300), "open"), "the view was requested")
+  m:WatchOpened("afk", 300) -- the window actually opened
   return m
 end
 
@@ -416,6 +417,21 @@ T.describe("Sim/Away: the player's own opens and closes (WatchOpened, WatchClose
     m:WatchClosed("afk", 310)
     m:Combat(true, 320)
     T.truthy(find(m:Combat(false, 330), "open"))
+  end)
+
+  -- A close can be what finds the spell begun: the window may hold a close back during a loading screen (UI/TankWindow.lua),
+  -- and the timer that begins the spell may run late.
+  T.it("a close that finds an AFK spell begun asks for no open, whoever closed the view", function()
+    for _, how in ipairs({ "client", "escape", "slash" }) do
+      local m = watching(0)
+      m:Flag(true, 0)
+      m:WatchOpened("slash", 290)
+      m:Combat(true, 295) -- asks for a close, which the window holds back
+      m:Combat(false, 296)
+      local acts = m:WatchClosed(how, 301)
+      T.eq((find(acts, "away") or {}).on, true, how .. ": the spell has begun")
+      T.eq(find(acts, "open"), nil, how)
+    end
   end)
 
   T.it("a view opened by hand makes the player idle; movement closes it", function()
@@ -855,7 +871,7 @@ T.describe("Adapters/Away: subscribers", function()
   end)
 end)
 
-T.describe("Adapters/Away: Record, for the Watch view's own evidence (P35, a later W1 slice)", function()
+T.describe("Adapters/Away: Record, for the Watch view's own evidence (P35: UI/TankWindow.lua)", function()
   T.it("writes a record of any kind into capture.afk with the same sanitizer, cap and guards", function()
     local env, ctl, ns2 = client()
     ns2.Away.Record({ e = "watch", t = 1000.5, open = true, how = "afk", popup = SECRET })

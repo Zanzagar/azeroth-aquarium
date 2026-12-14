@@ -150,8 +150,8 @@ T.describe("Client checklist", function()
     T.truthy(text:find("docs/client-checklist.md", 1, true), text)
     local order = { "auto%-loot ON", "auto%-loot OFF", "pool", "mob", "/aquarium models", "/aquarium bench",
       "/aquarium commtest", "/aquarium reloadtest", "/aquarium selftest", "/aquarium render scene",
-      "/aquarium render models", "P33", "/afk, wait 6 min", "marks you AFK", "/afk while fishing", "P34", "inn",
-      "log out" }
+      "/aquarium render models", "P33", "/afk, wait 6 min", "marks you AFK", "/afk while fishing", "P35", "Keep watch",
+      "/afk", "fills the screen", "Escape", "/aquarium watch", "/camp", "countdown", "P34", "inn", "log out" }
     local at = 0
     for _, step in ipairs(order) do
       local pos = text:find(step, at + 1)
@@ -176,12 +176,13 @@ T.describe("Client checklist", function()
     T.truthy(n >= 8, "commands found: " .. n)
   end)
 
-  -- asap-plan.md section 2.6: P33 and P34 join the checklist with the slice that records them (Adapters/Away.lua).
-  T.it("the doc has the AFK steps, P33 and P34, each saying what it proves and that it lands in capture.afk", function()
+  -- asap-plan.md section 2.6: P33 and P34 joined the checklist with the slice that records them (Adapters/Away.lua), P35
+  -- with Keep watch (UI/TankWindow.lua).
+  T.it("the doc has the AFK steps, P33 to P35, each saying what it proves and that it lands in capture.afk", function()
     local f = assert(io.open("docs/client-checklist.md", "r"))
     local doc = f:read("*a")
     f:close()
-    for _, probe in ipairs({ "P33", "P34" }) do
+    for _, probe in ipairs({ "P33", "P34", "P35" }) do
       local row
       for line in doc:gmatch("[^\n]+") do
         if line:find("^| %d+ |") and line:find(probe, 1, true) then row = line end
@@ -194,6 +195,35 @@ T.describe("Client checklist", function()
       T.truthy(cells[4]:find("capture.afk", 1, true), probe .. ": it lands in capture.afk")
     end
     T.truthy(doc:find("/afk", 1, true))
+  end)
+
+  -- P35's step opens the view on the AFK flag, closes it, and has the owner look at the countdown over it. The countdown
+  -- shows only where logging out takes time, and P34's step ends the session, so it comes after.
+  T.it("the doc's P35 step has the owner choose Keep watch, go AFK, press Escape and type /camp, before P34's", function()
+    local f = assert(io.open("docs/client-checklist.md", "r"))
+    local rows = {}
+    for line in f:lines() do
+      local n, rest = line:match("^| (%d+) | (.*)$")
+      if n then
+        rows[#rows + 1] = rest
+        T.eq(tonumber(n), #rows, "the steps are numbered in order")
+      end
+    end
+    f:close()
+    local at = {}
+    for i, row in ipairs(rows) do
+      for _, probe in ipairs({ "P33", "P34", "P35" }) do if row:find("| " .. probe .. ":", 1, true) then at[probe] = i end end
+    end
+    T.truthy(at.P33 and at.P35 and at.P34, "each probe has its own row")
+    T.truthy(at.P33 < at.P35 and at.P35 < at.P34, "P33, then P35, then P34")
+    local step, pos = rows[at.P35], 0
+    for _, part in ipairs({ "Keep watch", "/afk", "Escape", "/aquarium watch", "/camp", "countdown" }) do
+      local found = step:find(part, pos + 1, true)
+      T.truthy(found, "missing or out of order: " .. part)
+      pos = found
+    end
+    T.truthy(step:find("inn", 1, true), "it says where not to do it")
+    T.truthy(step:find("`watch`", 1, true) and step:find("`camping`", 1, true), "and names the records")
   end)
 end)
 
