@@ -3194,6 +3194,127 @@ T.describe("The capture report", function()
     end)
   end
 
+  for _, part in ipairs({ "start", "stop" }) do
+    T.it("bounds the recorded " .. part .. " separately from Log at timeout", function()
+      local env, ctl, ns = setup()
+      ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+      ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", FISHING)
+      ns.Probe:OnEvent("LOOT_READY")
+      local tick = -1
+      ns.Env.now = function()
+        tick = tick + 1
+        return 1126 + tick / 1000
+      end
+      ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_" .. part:upper(), "player", "Cast-1", FISHING)
+      local w = cap(env).windows[1]
+      T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+      w.cast[part].t = w.ev[2].t
+      T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    end)
+  end
+
+  for _, first in ipairs({ "start", "stop" }) do
+    T.it("bounds the close clock by a recorded " .. first .. " before Log", function()
+      local env, ctl, ns = setup()
+      local second = first == "start" and "stop" or "start"
+      ctl.clock, ctl.loot = 100, { isFishing = false, slots = {} }
+      ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", FISHING)
+      ns.Probe:OnEvent("LOOT_READY")
+      ctl.clock = 101
+      ns.Probe:OnEvent("LOOT_CLOSED")
+      ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_" .. first:upper(), "player", "Cast-1", FISHING)
+      local w = cap(env).windows[1]
+      w.ev[3].t = 101.001
+      local tick = -1
+      ns.Env.now = function()
+        tick = tick + 1
+        return 106 + tick / 1000
+      end
+      ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_" .. second:upper(), "player", "Cast-1", FISHING)
+      T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+      w.cast[second].t = w.ev[4].t
+      T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+      w.cast[first].t = 101.001
+      T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+      -- A part inherited before the window is not this event's clock.
+      w.cast[first].t = 100
+      T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    end)
+  end
+
+  for _, key in ipairs({ "sent", "start", "stop" }) do
+    T.it("bounds the preceding close by the replacement cast's " .. key, function()
+      local function scored(at, recorded, replace)
+        local sent = { t = 100.5, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
+        local a = window("1.1", 100, { ended = "next", ev = { ready(100, false, 0), sent, closed(101, 0) } })
+        local c = { t = 100.5, spell = FISHING, name = "Fishing" }
+        local read = ready(at, false, 0)
+        if key == "sent" then
+          a.ev[4] = { t = 101.001, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
+          c.t = recorded
+        else
+          a.ev[4] = { t = 101.001, e = "UNIT_SPELLCAST_CHANNEL_" .. key:upper(), spellID = FISHING, name = "Fishing" }
+          c[key] = { t = recorded, spell = FISHING, name = "Fishing" }
+          if key == "start" then read.channelAge, read.channelSpell = at - recorded, FISHING end
+        end
+        if replace then
+          a.ev[5] = { t = 102, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
+          c = { t = 102, spell = FISHING, name = "Fishing" }
+        end
+        local b = window("1.2", at, { cast = c, ev = { read, closed(at, 0) } })
+        return hasLine(Report.lines({ schema = 1, capture = { windows = { a, b } } }), "score:")
+      end
+      T.truthy(scored(106.001, 101))
+      T.falsy(scored(106.002, 101))
+      T.truthy(scored(106.002, 101.001))
+      T.truthy(scored(106.002, 101.001, true))
+    end)
+  end
+
+  for _, part in ipairs({ "start", "stop" }) do
+    T.it("requires the last SENT clock even when the window ends by tail before a " .. part .. " snapshot", function()
+      local a = window("1.1", 100, { ev = { ready(100, false, 0), closed(101, 0),
+        { e = "UNIT_SPELLCAST_SENT", t = 101.001, spellID = FISHING, name = "Fishing" } } })
+      local at = part == "stop" and 106.002 or 106.003
+      a.ev[4] = { e = "UNIT_SPELLCAST_CHANNEL_" .. part:upper(), t = at, spellID = FISHING, name = "Fishing" }
+      local read = ready(107, false, 0)
+      if part == "start" then read.channelAge, read.channelSpell = 107 - at + 0.001, FISHING end
+      local b = window("1.2", 107, { ev = { read, closed(107, 0) } })
+      b.cast.t = 101
+      b.cast[part] = { t = at, spell = FISHING, name = "Fishing" }
+      local db = { schema = 1, capture = { windows = { a, b } } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      b.cast[part].t = at == 106.002 and 106.001 or 106.002
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      b.cast[part].t, b.cast.t = at, 101.001
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+
+    T.it("uses a " .. part .. " first gained in the opening millisecond to bound a close", function()
+      local a = window("1.1", 98, { ended = "next", ev = { ready(98, false, 0), closed(98, 0) } })
+      local b = window("1.2", 101, { ev = { ready(101, false, 0), closed(101, 0) } })
+      b.cast.t = a.cast.t
+      b.cast[part] = { t = 101, spell = FISHING, name = "Fishing" }
+      b.ev[3] = { e = "UNIT_SPELLCAST_CHANNEL_" .. part:upper(), t = 101.001, spellID = FISHING, name = "Fishing" }
+      local later = part == "start" and "stop" or "start"
+      local at = later == "stop" and 106.002 or 106.003
+      b.ev[4] = { e = "UNIT_SPELLCAST_CHANNEL_" .. later:upper(), t = at, spellID = FISHING, name = "Fishing" }
+      b.cast[later] = { t = at, spell = FISHING, name = "Fishing" }
+      local db = { schema = 1, capture = { windows = { a, b } } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      b.cast[later].t = at == 106.002 and 106.001 or 106.002
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      b.cast[later].t, b.cast[part].t = at, 101.001
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      -- The cast can also arrive by SENT during the preceding tail.
+      a.ev[3] = { e = "UNIT_SPELLCAST_SENT", t = 99, spellID = FISHING, name = "Fishing" }
+      b.cast.t = 99
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      b.cast[part].t = 101
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
   T.it("recognizes a channel stop recorded with capture off", function()
     local env, ctl, ns = setup()
     ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }

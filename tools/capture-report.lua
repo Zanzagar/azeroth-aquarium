@@ -878,7 +878,7 @@ local function channelsMatch(snapshot, first, inheritedAt, untilTime)
       if not part then return false end
       if not inheritedAt or part.t > inheritedAt then
         local event = logged.event
-        if part.t < logged.earliest or part.t > event.t
+        if part.t < logged.earliest or part.t > logged.latest
           or part.spell ~= event.spellID or part.name ~= event.name then return false end
       end
     elseif part and (not inheritedAt or part.t > inheritedAt) and part.t < untilTime then
@@ -903,13 +903,16 @@ end
 
 -- Probe snapshots the latest SENT. A replacement cast gets its
 -- channel data even though it no longer updates the old snapshot.
-local function sameCast(opening, lastSent, successor, channels, untilTime)
+local function sameCast(opening, lastSent, successor, channels, untilTime, gained)
   local nextCast, nextAt = successor.cast, successor.t0
   if lastSent then
     if nextCast and untilTime > nextAt then
       for _, key in ipairs({ "start", "stop" }) do
         local part = nextCast[key]
-        if part and part.t == nextAt and not channels[key] and not gainedAtOpening(successor, key, part) then return false end
+        if part and part.t == nextAt and not channels[key] then
+          if not gainedAtOpening(successor, key, part) then return false end
+          gained[part] = true
+        end
       end
     end
     return nextCast and nextCast.t <= lastSent.t and nextCast.spell == lastSent.spellID
@@ -923,7 +926,10 @@ local function sameCast(opening, lastSent, successor, channels, untilTime)
     local a, b = opening[part], nextCast[part]
     if a and (not b or a.t ~= b.t or a.spell ~= b.spell or a.name ~= b.name) then return false end
     if not a and b and b.t < nextAt then return false end
-    if not a and b and b.t == nextAt and not gainedAtOpening(successor, part, b) then return false end
+    if not a and b and b.t == nextAt then
+      if not gainedAtOpening(successor, part, b) then return false end
+      gained[b] = true
+    end
   end
   return true
 end
@@ -934,6 +940,21 @@ local function channelAfter(cast, at)
   return cast and ((cast.start and cast.start.t > at) or (cast.stop and cast.stop.t > at))
 end
 
+local HALF_MS, ONE_MS = 0.0005, 0.001
+
+-- Only the final SENT can supply the successor's snapshot. A later
+-- SENT during a gap may replace it. Use the same lower bound on the
+-- end of logging as sameCast. Only a close can start a five-second tail.
+local function replacementEvent(w, successor)
+  if not successor or not successor.cast then return end
+  local sent, bound = nil, w.ev[#w.ev].t
+  for _, e in ipairs(w.ev) do
+    if e.e == "UNIT_SPELLCAST_SENT" then sent = e end
+    if e.e == "LOOT_CLOSED" then bound = math.max(bound, e.t + Report.WINDOW_TAIL - HALF_MS) end
+  end
+  if w.ended == "next" or successor.cast.t < bound then return sent end
+end
+
 -- Additional Env.now() calls between dispatch and Log in Probe's handlers.
 local READS_BEFORE_LOG = {
   LOOT_READY = 1, LOOT_OPENED = 1, UNIT_SPELLCAST_SENT = 1,
@@ -942,11 +963,11 @@ local READS_BEFORE_LOG = {
 
 -- WindowFor only ends a window as "next" when it opens another one.
 -- Expire runs first. The recorded times have millisecond precision.
-local HALF_MS, ONE_MS = 0.0005, 0.001
-local function receiptPeriod(w, successor)
+local function receiptPeriod(w, successor, gained)
   local previous, deadline, lastClose = w.t0, w.t0 + Report.WINDOW_TIMEOUT
   local latest = deadline
   local seen, closed, sent = {}, false, false
+  local snapshot, replacement = w.cast, replacementEvent(w, successor)
   local openingParts, firstSent = {}
   local castAt, lastSent, channels = w.cast and w.cast.t, nil, openingParts
   for i, e in ipairs(w.ev) do
@@ -965,12 +986,25 @@ local function receiptPeriod(w, successor)
       latest = deadline + 2 * ONE_MS
     elseif e.e == "UNIT_SPELLCAST_SENT" then
       if channelAfter(w.cast, e.t) then return end
+      snapshot = e == replacement and successor.cast or nil
+      if lastClose and snapshot then latest = math.min(latest, snapshot.t + Report.WINDOW_TAIL) end
       firstSent = firstSent or e.t
       sent, lastSent, channels = true, e, {}
       castAt = math.max(previous, e.t - TICK)
     elseif CHANNEL_PART[e.e] then
       local key = CHANNEL_PART[e.e]
-      if not channels[key] then channels[key] = { event = e, earliest = math.max(previous, e.t - TICK) } end
+      if not channels[key] then
+        -- The final read is Log. CastPart has one fewer tick available.
+        channels[key] = { event = e, earliest = math.max(previous, e.t - TICK),
+          latest = math.min(e.t, latest + slack + HALF_MS) }
+        -- If CastPart filled this snapshot, the preceding close must
+        -- have finished before that read, even if Log ran a tick later.
+        local part = snapshot and snapshot[key]
+        -- sameCast can prove acquisition even at the opening tick.
+        if lastClose and part and (lastSent or part.t > w.t0 or gained[part]) then
+          latest = math.min(latest, part.t + Report.WINDOW_TAIL)
+        end
+      end
     elseif lootRead(e.e) then
       if closed then
         local limit = w.t0 + Report.SAME_WINDOW_SECONDS
@@ -1004,7 +1038,7 @@ local function receiptPeriod(w, successor)
     -- An earlier cast would already be visible in this window, including
     -- the time it continued logging after its last close.
     if w.ended == "next" or (nextCast and nextCast < untilTime) then
-      if not sameCast(w.cast, lastSent, successor, channels, untilTime) then return end
+      if not sameCast(w.cast, lastSent, successor, channels, untilTime, gained) then return end
     end
   end
   if w.ended == "next" then
@@ -1032,10 +1066,10 @@ end
 -- to earlier records still in Probe:Receipt's tail. Only the current one
 -- keeps the message itself. Receipts beyond its own messages may also
 -- arrive with no active window, so allow extra rows in the tail.
-local function receiptsComplete(ws, i)
+local function receiptsComplete(ws, i, gained)
   local w, successor = ws[i], ws[i + 1]
   if successor and session(successor) ~= session(w) then successor = nil end
-  local through = receiptPeriod(w, successor)
+  local through = receiptPeriod(w, successor, gained)
   if not through then return false end
   local nextRow = 1
   local function matched(e)
@@ -1089,8 +1123,9 @@ local function windows(out, cap, spells, indices, damaged)
     if type(w) ~= "table" or recovered[i] then damaged = true end
   end
   if not damaged then
+    local gained = {} -- channel parts first seen during an opening tick
     for i in ipairs(ws) do
-      if not receiptsComplete(ws, i) then damaged = true; break end
+      if not receiptsComplete(ws, i, gained) then damaged = true; break end
     end
   end
   if damaged or hiddenReason then
