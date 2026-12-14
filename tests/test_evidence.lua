@@ -5321,6 +5321,118 @@ T.describe("The capture report", function()
     end)
   end
 
+  T.it("a bad successor age following a post-close START leaves the records readable", function()
+    local a = window("1.1", 100, { nextAt = 104, ev = { ready(100, false, 0), closed(101, 0),
+      { t = 102, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } } })
+    local b = window("1.2", 104, { ev = { ready(104, false, 0), closed(105, 0) } })
+    a.cast, b.cast = nil, nil
+    b.ev[1].channelAge, b.ev[1].channelSpell = "bad", FISHING
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    local lines = Report.lines(db)
+    T.falsy(hasLine(lines, "score:"))
+    T.truthy(hasLine(lines, "window 1.1 at +0.000"))
+    T.truthy(hasLine(lines, "window 1.2 at +0.000"))
+    b.ev[1].channelAge = 2
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("bounds a disjoint successor by the channel age at the first rejoin", function()
+    local a = window("1.1", 100, { nextAt = 107.002, ev = {
+      ready(100, false, 1, JUNK, "C0FFEE"), closed(102, 0), ready(102, false, 0) } })
+    local b = window("1.2", 107.002, { ev = { ready(107.002, false, 1, FISH, "0BEEF1"), closed(108, 0) } })
+    a.cast, b.cast = nil, nil
+    a.ev[1].channelAge, a.ev[1].channelSpell = 6, FISHING
+    a.ev[3].channelAge, a.ev[3].channelSpell = 8, FISHING
+    b.ev[1].channelAge, b.ev[1].channelSpell = 13.001953125, FISHING
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.t0, b.ev[1].t, b.ev[1].channelAge = 107.001, 107.001, 13.00146484375
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.t0, b.ev[1].t, b.ev[1].channelAge = 107.001, 107.001, 13.0009765625
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, split in ipairs({ false, true }) do
+    T.it("limits elapsed time since START after the last loot read, split=" .. tostring(split), function()
+      local a = window("1.1", 1006, { closes = 0, ev = { ready(1006, false, 1, JUNK, "C0FFEE"),
+        { t = 1006, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } } })
+      local read = ready(split and 1126.002 or 1126.003, false, 1, FISH, split and "0BEEF1" or "C0FFEE")
+      local b = window("1.2", read.t, { ev = { read, closed(1127, 0) } })
+      a.cast, b.cast = nil, nil
+      if split then a.ended = "next" else a.ev[3], a.ended = read, "timeout" end
+      read.channelAge, read.channelSpell = 120.001953125, FISHING
+      local db = { schema = 1, capture = { windows = { a, split and b or nil } } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      b.t0, read.t, read.channelAge = 1126.001, 1126.001, 120.00146484375
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      b.t0, read.t, read.channelAge = 1126.001, 1126.001, 120.0009765625
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  for _, split in ipairs({ false, true }) do
+    T.it("a late read must precede the following dispatch, split=" .. tostring(split), function()
+      local a = window("1.1", 100, { ev = { ready(100, false, 1, JUNK, "C0FFEE"), closed(100, 0),
+        { t = 100.001, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING },
+        ready(102.002, false, 0), ready(105.001, false, 0) } })
+      local b = window("1.2", 105.001, { ev = { ready(105.001, false, 1, FISH, "0BEEF1"), closed(106, 0) } })
+      a.cast, b.cast = nil, nil
+      a.ev[4].channelAge, a.ev[4].channelSpell = 1.99951171875, FISHING
+      a.ev[5].channelAge, a.ev[5].channelSpell = 5.000244140625, FISHING
+      b.ev[1].channelAge, b.ev[1].channelSpell = a.ev[5].channelAge, FISHING
+      if split then a.ended = "next" else a.ev[6], a.closes = closed(105.001, 0), 2 end
+      local db = { schema = 1, capture = { windows = { a, split and b or nil } } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      a.ev[5].t, b.t0, b.ev[1].t = 105, 105, 105
+      a.ev[5].channelAge, b.ev[1].channelAge = 4.999267578125, 4.999267578125
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("a late rejoin Log leaves no time to dispatch another close", function()
+    local a = window("1.1", 10, { closes = 2, ev = { ready(10, false, 0), closed(12, 0),
+      ready(12, false, 0), ready(17.001, false, 0), closed(17.001, 0) } })
+    a.cast = nil
+    for i, age in pairs({ 6, nil, 8, 13.00048828125 }) do
+      a.ev[i].channelAge, a.ev[i].channelSpell = age, FISHING
+    end
+    local db = { schema = 1, capture = { windows = { a } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.ev[5], a.closes = nil, 1
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a split must stay active through the previous Log on its shared channel", function()
+    local a = window("1.1", 100, { nextAt = 220.001, closes = 0, ev = {
+      ready(100, false, 1, JUNK, "C0FFEE"), { t = 220.001, e = "BAG_UPDATE_DELAYED" } } })
+    local b = window("1.2", 220.001, { ev = { ready(220.001, false, 1, FISH, "0BEEF1"),
+      ready(220.001, false, 0), closed(221, 0) } })
+    a.cast, b.cast = nil, nil
+    a.ev[1].channelAge, a.ev[1].channelSpell = 6, FISHING
+    b.ev[1].channelAge, b.ev[1].channelSpell = 126.00048828125, FISHING
+    b.ev[2].channelAge, b.ev[2].channelSpell = 126.00146484375, FISHING
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(a.ev, 2, ready(100.001, false, 0))
+    a.ev[2].channelAge, a.ev[2].channelSpell = 6.000244140625, FISHING
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.ev[3].t = 220
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the last read and the following close can share a timestamp but not a tick of extra time", function()
+    local a = window("1.1", 10, { closes = 2, ev = { ready(10, false, 0), closed(12, 0),
+      ready(12, false, 0), ready(17, false, 0), closed(17, 0) } })
+    a.cast = nil
+    for i, age in pairs({ 6, nil, 8, 13.000244140625 }) do
+      a.ev[i].channelAge, a.ev[i].channelSpell = age, FISHING
+    end
+    local db = { schema = 1, capture = { windows = { a } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.ev[4].channelAge = 13
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do
