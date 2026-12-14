@@ -5433,6 +5433,32 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
+  -- These timestamps fit the rounded dispatch checks individually.
+  -- The elapsed age also has to fit from the read through the close
+  -- (three clock calls), the five-second tail and the next read.
+  for _, rejoin in ipairs({ false, true }) do
+    T.it("retains the channel time budget across a close, rejoin=" .. tostring(rejoin), function()
+      local t, tail, age = 1006, 1126.001, 131
+      if rejoin then t, tail, age = 100, 107.001, 18 end
+      local reads = { ready(t, false, 0) }
+      reads[1].channelAge, reads[1].channelSpell = 6, FISHING
+      if rejoin then
+        reads[2], reads[3] = closed(102, 0), ready(102, false, 0)
+        reads[3].channelAge, reads[3].channelSpell = 8, FISHING
+      end
+      reads[#reads + 1] = closed(tail, 0)
+      local at = rejoin and 112.004 or 1131.004
+      local a = window("1.1", t, { closes = rejoin and 2 or 1, nextAt = at, ev = reads })
+      local b = window("1.2", at, { ev = { ready(at, false, 0), closed(at + 1, 0) } })
+      a.cast, b.cast = nil, nil
+      b.ev[1].channelAge, b.ev[1].channelSpell = age + 0.00439453125, FISHING
+      local db = { schema = 1, capture = { windows = { a, b } } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      b.ev[1].channelAge = age + 0.00390625
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do

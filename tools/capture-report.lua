@@ -1512,6 +1512,15 @@ local function receiptPeriod(w, successor, history)
   local previous, deadline, lastClose = w.t0, w.t0 + Report.WINDOW_TIMEOUT
   local latest, closeBy, active = deadline
   local closeRead, closeClock
+  -- Before the first close the active timeout is measured from a
+  -- read. Each close can add only its own three clock calls and tail,
+  -- even if the new timestamp rounds up. Keep that elapsed bound
+  -- alongside the absolute bound until the channel changes.
+  local baseAge, span = history.expiryAge, Report.WINDOW_TIMEOUT
+  local function ageFits(age, by, prior)
+    if not age or not baseAge then return true end
+    return readInTime(baseAge, age, span, by, history.synthetic, prior)
+  end
   local seen, closed, sent = {}, false, false
   local snapshot, replacement = w.cast, replacementEvent(w, successor)
   local openingParts, firstSent, lastStart = {}
@@ -1526,6 +1535,7 @@ local function receiptPeriod(w, successor, history)
     if lastStart and not constrain(lastStart.clock, 0, by) then return false end
     local prior = history.lastRead and history.lastRead.channelAge
     if prior and lastClose then
+      if not ageFits(prior, by, true) then return false end
       if not readFitsDeadline(history, lastStart, lastClose, closeRead, prior, by, true) then return false end
       local clock = lastStart and lastStart.clock or history.clock
       local youngest = ageEndpoint(prior, -1, history.synthetic)
@@ -1574,6 +1584,8 @@ local function receiptPeriod(w, successor, history)
       -- before LOOT_CLOSED reads lastCloseAt. Allow one tick per read.
       latest = deadline + 2 * ONE_MS
       closeBy = nextTick(latestTime(e.t), 2 * ONE_MS)
+      local rounding = 4 * (adjacent(activeBy, 1) - activeBy)
+      span = span + Report.WINDOW_TAIL + 3 * ONE_MS + rounding
       closeRead, closeClock = nil, nil
       if lastStart then lastStart.afterClose = false end
       anchor = math.max(history.readAt, earliestTime(e.t))
@@ -1592,6 +1604,17 @@ local function receiptPeriod(w, successor, history)
       if key == "start" then
         local lower = previousTick(earliestTime(e.t), 2 * ONE_MS)
         lastStart = { event = e, afterClose = lastClose ~= nil, earliest = math.max(earliestTime(previous), lower) }
+        -- START resets the channel clock, not the active deadline.
+        -- Subtract the time already witnessed on the previous channel
+        -- before carrying the remainder across this and later closes.
+        local prior = history.lastRead and history.lastRead.channelAge
+        if baseAge and prior then
+          local first = adjacent(ageEndpoint(baseAge, 1, history.synthetic), 1)
+          local last = adjacent(ageEndpoint(prior, -1, history.synthetic), -1)
+          span = adjacent(span - math.max(0, last - first), 1)
+        end
+        baseAge = 0
+        if lastClose then span = math.min(span, Report.WINDOW_TAIL) end
         history.lastRead, history.expiryAge, history.joined = nil, nil, nil
       end
       if not channels[key] then
@@ -1622,6 +1645,7 @@ local function receiptPeriod(w, successor, history)
         return
       end
       if i > 1 and not repeatChannel(e, previous, lastStart, history) then return end
+      if lastClose and not ageFits(e.channelAge, activeBy) then return end
       if i > 1 and not readFitsDeadline(history, lastStart, lastClose, closeRead, e.channelAge, activeBy) then return end
       if closed then
         if not possibleRepeat(w, e, lastStart, history) then return end
@@ -1642,12 +1666,21 @@ local function receiptPeriod(w, successor, history)
           closeBy = math.min(closeBy, readBy)
           -- A later repeat can narrow the time of the first repeat
           -- after this close. Only its own clock can do that.
-          if not closeRead then closeRead, closeClock = e, clock end
+          if not closeRead then
+            closeRead, closeClock = e, clock
+            -- This read follows the close. Its tail can shorten the
+            -- inherited age limit, but can never extend that limit.
+            local age = e.channelAge
+            if age and (not baseAge or age + Report.WINDOW_TAIL < baseAge + span) then
+              baseAge, span = age, Report.WINDOW_TAIL
+            end
+          end
           if clock == closeClock then
             closeBy = latestReading(anchor, closeBy, closeRead.channelAge, clock, history.synthetic)
           end
           if lastStart and lastStart.afterClose then closeBy = math.min(closeBy, clock.upper) end
         else
+          baseAge = e.channelAge
           anchor, history.expiryAge = history.readAt, e.channelAge
           lastReadBy = math.min(readBy, nextTick(activeBy, ONE_MS))
           deadline = math.max(previous, e.t - ONE_MS) + Report.WINDOW_TIMEOUT
@@ -1684,6 +1717,7 @@ local function receiptPeriod(w, successor, history)
   end
   if w.ended == "next" then
     if not successor or previous > latest + HALF_MS or successor.t0 > latest + TICK then return end
+    if lastClose and not ageFits(successor.ev[1].channelAge, activeBy) then return end
     if not readFitsDeadline(history, lastStart, lastClose, closeRead, successor.ev[1].channelAge, activeBy) then
       return
     end
