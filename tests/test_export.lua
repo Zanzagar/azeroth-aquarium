@@ -143,7 +143,7 @@ T.describe("The export line when the export fails", function()
     { "the codec fails", function(_, ns) ns.Codec.exportLine = function() error("codec boom") end end, "codec boom" },
     { "the codec refuses a value", function(_, ns) ns.tank.capacity = 12.5 end, "cannot write the number 12.5" },
     { "the client's clock fails", function(env) env.GetServerTime = function() error("clock boom") end end, "clock boom" },
-    { "the saved count is missing", function(_, ns) ns.db.export.seq = nil end, "attempt to" },
+    { "the saved count is missing", function(_, ns) ns.db.export.seq = nil end, "missing" },
     -- AAQ 1 counts from 1, and the companion calls a line with a lower count damaged.
     { "the saved count is below 0", function(_, ns) ns.db.export.seq = -1 end, "the saved count is -1" },
   }
@@ -230,6 +230,74 @@ T.describe("The export line when the export fails", function()
     T.deepEq(env.AzerothAquariumDB.capture.catches, { [2] = catch(6291, 1) })
     T.eq(env.AzerothAquariumExport, GOLDEN.G2.line)
     T.eq(env.AzerothAquariumDB.export.seq, 41)
+  end)
+
+  -- Merging defaults before checking for missing history loses the last good pair.
+  -- Saving the synthesized empty list makes the second login replace it anyway.
+  for _, case in ipairs({
+    { "previous line", 0, GOLDEN.G2.line },
+    { "positive sequence", 41, nil },
+    -- Lua arithmetic coerces a numeric string. Ignoring it here invents an empty history.
+    { "numeric string sequence", "41", nil },
+    -- A migration that resets the only evidence of earlier exports loses it on the next login.
+    { "missing schema and numeric string sequence", "41", nil, true },
+  }) do
+    T.it("keeps missing catches missing across logins with a " .. case[1], function()
+      local db, line = saved(nil, case[2]), case[3]
+      if case[4] then db.schema = nil end
+      for _ = 1, 2 do
+        local env, ctl, ns = login(db, line)
+        ns.capture:Catch(catch(6358, 1))
+        ns.bus:Emit("CATCH_CONFIRMED", catch(6358, 1))
+        T.eq(ns.tank:Count(), 1)
+        ctl.fire("PLAYER_LOGOUT")
+        db, line = env.AzerothAquariumDB, env.AzerothAquariumExport
+        T.eq(db.export.seq, case[2])
+        T.eq(line, case[3])
+        T.eq(db.capture.catches, nil)
+        T.eq(db.capture.errors[1].where, "boot:tank")
+      end
+    end)
+  end
+
+  -- Treating all missing or empty lists as damage blocks first use or a valid empty tank.
+  T.it("initializes a first upgrade and writes an explicitly empty tank", function()
+    local old = { schema = 3, capture = {} }
+    local env, ctl = login(old)
+    ctl.fire("PLAYER_LOGOUT")
+    T.eq(env.AzerothAquariumDB.export.seq, 1)
+    local empty, ctl2 = login(saved({}, 41), GOLDEN.G2.line)
+    ctl2.fire("PLAYER_LOGOUT")
+    T.eq(empty.AzerothAquariumDB.export.seq, 42)
+    T.eq(jsonOf(empty.AzerothAquariumExport):match('"residents":(%b[])'), "[]")
+  end)
+
+  -- An and/or default erases false. Implicit arithmetic coercion accepts a text counter.
+  T.it("preserves invalid saved counter types without advancing the pair", function()
+    for _, bad in ipairs({ false, "41" }) do
+      local db = saved({ catch(6358, 1) })
+      db.export.seq = bad
+      local env, ctl = login(db, GOLDEN.G2.line)
+      ctl.fire("PLAYER_LOGOUT")
+      T.eq(env.AzerothAquariumDB.export.seq, bad)
+      T.eq(env.AzerothAquariumExport, GOLDEN.G2.line)
+      T.eq(env.AzerothAquariumDB.capture.errors[1].where, "export")
+    end
+  end)
+
+  -- Defaulting an absent saved sequence to zero can repeat the reader's last sequence.
+  T.it("does not restart a missing sequence when a previous export exists", function()
+    local db, line = saved({ catch(6358, 1) }), GOLDEN.G2.line
+    db.export.seq = nil
+    for _ = 1, 2 do
+      local env, ctl = login(db, line)
+      ctl.fire("PLAYER_LOGOUT")
+      db, line = env.AzerothAquariumDB, env.AzerothAquariumExport
+      T.eq(line, GOLDEN.G2.line)
+      T.eq(db.export.seq, nil)
+      T.eq(db.capture.errors[1].where, "export")
+      T.truthy(db.capture.errors[1].msg:find("missing", 1, true))
+    end
   end)
 
   -- Checking only one vector misses the other. Reading meta.selftest at logout trusts a later

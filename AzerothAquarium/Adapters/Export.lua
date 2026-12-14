@@ -30,6 +30,8 @@ local function write()
   if not ns.tankFilled then error("the tank never filled (boot:tank), so there is no tank to write") end
   if not (ns.SelfTest and ns.SelfTest.exportOK) then error("AAQ 1 login checks did not pass") end
   local db, tank = ns.db, ns.tank
+  if type(db.export) ~= "table" or db.export.seq == nil then error("the saved export count is missing") end
+  if type(db.export.seq) ~= "number" then error("invalid saved export count") end
   local seq = db.export.seq + 1
   if seq < 1 then error("the saved count is " .. tostring(db.export.seq) .. ", but it starts at 0") end
   local residents, leftOut = {}, 0

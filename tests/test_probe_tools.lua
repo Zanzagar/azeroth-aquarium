@@ -360,6 +360,28 @@ T.describe("Capture report: the AFK records (P33-P35)", function()
     end
   end
 
+  -- ipairs stops at the first hole. Unsorted traversal can reorder the remaining evidence.
+  T.it("reports catches beyond a gap in numeric order", function()
+    local lines = Report.lines({ schema = 4, capture = { catches = {
+      [4] = { name = "Later" }, [2] = false, [3] = { name = "Earlier" },
+    } } })
+    -- #catches reports an arbitrary boundary for a sparse array.
+    T.truthy(lines[1]:find("catches 3,", 1, true), lines[1])
+    -- The list warning alone cannot stand in for the damaged row at index 2.
+    T.truthy(table.concat(lines, "\n"):match("2 %(damaged catch%).-Earlier.-Later"))
+  end)
+
+  -- Indexing a damaged catch aborts the report. Silently skipping it hides the damage.
+  T.it("marks a non-record catch and still reports errors and AFK evidence", function()
+    local lines = Report.lines({ schema = 4, capture = { catches = { false },
+      errors = { { where = "boot:tank", msg = "invalid history", n = 1 } },
+      afk = { { e = "flag", v = true, t = 1000 } } } })
+    local report = table.concat(lines, "\n")
+    T.truthy(report:find("damaged catch", 1, true))
+    T.truthy(report:find("invalid history", 1, true))
+    T.truthy(section(lines))
+  end)
+
   T.it("lists every record, oldest first, with a count per kind; a kind it has never seen prints the same way", function()
     local db = { schema = 4, capture = { afk = {
       { e = "cvar", t = 1000, ts = 1795000000, autoClearAFK = "1" },

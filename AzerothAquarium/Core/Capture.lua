@@ -55,7 +55,11 @@ function Capture.new(store, opts)
     maxCatches = opts.maxCatches or MAX_CATCHES,
   }, Capture)
   store.events = store.events or {}
-  if store.catches == nil then store.catches = {} end
+  if opts.missingCatches then
+    store.catches = nil -- undo the defaults merge so damage survives another login
+  elseif store.catches == nil then
+    store.catches = {}
+  end
   self.damagedCatches = not Capture.ValidCatches(store.catches)
   store.meta = store.meta or {}
   store.apiPresence = store.apiPresence or {}

@@ -29,6 +29,15 @@ local function onAddonLoaded()
   elseif SavedData.IsFuture(character, SavedData.CHAR_SCHEMA) then
     account = ns.Util.deepCopy(account)
   end
+  -- Both defaults are legitimate on first use. After an export, synthesizing them
+  -- can replace the last good line or reuse its sequence, even on the next login.
+  local capture = type(account) == "table" and account.capture
+  local export = type(account) == "table" and account.export
+  local seq
+  if type(export) == "table" then seq = export.seq end
+  local hasLine = AzerothAquariumExport ~= nil
+  local hasHistory = hasLine or (tonumber(seq) or 0) > 0
+  local missingCatches = hasHistory and (type(capture) ~= "table" or capture.catches == nil)
   local db, report = SavedData.Load(account, SavedData.AccountDefaults,
     SavedData.ACCOUNT_SCHEMA, SavedData.accountMigrations)
   local cdb, creport = SavedData.Load(character, SavedData.CharDefaults,
@@ -37,10 +46,15 @@ local function onAddonLoaded()
   ns.dbReport, ns.charDBReport = report, creport
   -- Saved data from a NEWER addon version: run read-only so a downgrade never destroys it.
   ns.readOnly = report.future or creport.future
-  if not ns.readOnly then AzerothAquariumDB, AzerothAquariumCharDB = db, cdb end
+  if not ns.readOnly then
+    -- Retain evidence of an earlier export even if migration would reset a damaged counter.
+    if hasHistory and type(db.export) == "table" then db.export.seq = seq end
+    AzerothAquariumDB, AzerothAquariumCharDB = db, cdb
+  end
   ns.bus = ns.EventBus.new(function(err, event) reportError("bus:" .. tostring(event), err) end)
   local store = ns.readOnly and { enabled = false } or db.capture
-  ns.capture = ns.Capture.new(store, { isSecret = Env.isSecret, now = Env.now })
+  ns.capture = ns.Capture.new(store, { isSecret = Env.isSecret, now = Env.now,
+    missingCatches = not ns.readOnly and missingCatches })
   if not ns.readOnly then db.capture.sessions = (db.capture.sessions or 0) + 1 end
   ns.tank = ns.Tank.new(ns.Motion.newRng(math.floor(Env.call("time") or 1)))
 end

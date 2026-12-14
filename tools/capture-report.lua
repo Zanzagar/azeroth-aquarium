@@ -38,9 +38,9 @@ end
 
 -- Header, client, modules, errors, self-test, bench ---------------------------------------------
 
-local function header(out, db, cap, meta)
+local function header(out, db, cap, meta, catchCount)
   out[#out + 1] = ("schema %s, sessions %s, events %d, catches %d, windows %d, errors %d"):format(s(db.schema),
-    s(cap.sessions), #list(cap.events), #list(cap.catches), #list(cap.windows), #list(cap.errors))
+    s(cap.sessions), #list(cap.events), catchCount, #list(cap.windows), #list(cap.errors))
   local b = meta.build
   if type(b) == "table" then out[#out + 1] = ("client %s build %s toc %s"):format(s(b.version), s(b.build), s(b.toc)) end
   local f = meta.fishingSkill
@@ -646,15 +646,37 @@ end
 
 -- Catch records and the ring ------------------------------------------------------------------
 
-local function catches(out, cap)
-  for i, c in ipairs(list(cap.catches)) do
-    out[#out + 1] = ("%3d %-28s id=%-6s q=%s x%s cls=%s/%s %s/%s map=%s src=%s:%s spell=%s(%s) skill=%s lure=%s hour=%s:%s"):format(
-      i, s(c.name), s(c.itemID), s(c.quality), s(c.qty),
-      s(type(c.item) == "table" and c.item.classID), s(type(c.item) == "table" and c.item.subClassID),
-      s(c.zone), s(c.sub), s(c.map), s(c.srcKind), s(c.srcId),
-      s(c.channelName), s(c.channelSpell), s(type(c.skill) == "table" and c.skill.rank),
-      s(type(c.lure) == "table" and c.lure.enchantID), s(c.hour), s(c.minute))
-    if c.itemInfoPending then out[#out + 1] = "    (item info still pending)" end
+local function catchIndices(cap)
+  -- A damaged list may have holes. Retain the original positions of readable rows.
+  local indices, damaged = {}, cap.catches ~= nil and type(cap.catches) ~= "table"
+  for i in pairs(list(cap.catches)) do
+    if type(i) == "number" and i >= 1 and i < 2 ^ 53 and i == math.floor(i) then
+      indices[#indices + 1] = i
+    else
+      damaged = true
+    end
+  end
+  table.sort(indices)
+  return indices, damaged
+end
+
+local function catches(out, cap, indices, damaged)
+  if damaged or (#indices > 0 and indices[#indices] ~= #indices) then
+    out[#out + 1] = "  (damaged catch list)"
+  end
+  for _, i in ipairs(indices) do
+    local c = cap.catches[i]
+    if type(c) ~= "table" then
+      out[#out + 1] = ("%3d (damaged catch)"):format(i)
+    else
+      out[#out + 1] = ("%3d %-28s id=%-6s q=%s x%s cls=%s/%s %s/%s map=%s src=%s:%s spell=%s(%s) skill=%s lure=%s hour=%s:%s"):format(
+        i, s(c.name), s(c.itemID), s(c.quality), s(c.qty),
+        s(type(c.item) == "table" and c.item.classID), s(type(c.item) == "table" and c.item.subClassID),
+        s(c.zone), s(c.sub), s(c.map), s(c.srcKind), s(c.srcId),
+        s(c.channelName), s(c.channelSpell), s(type(c.skill) == "table" and c.skill.rank),
+        s(type(c.lure) == "table" and c.lure.enchantID), s(c.hour), s(c.minute))
+      if c.itemInfoPending then out[#out + 1] = "    (item info still pending)" end
+    end
   end
   local seq = {}
   for _, e in ipairs(list(cap.events)) do seq[#seq + 1] = s(e.e) end
@@ -710,7 +732,8 @@ function Report.lines(db)
   local cap = type(db.capture) == "table" and db.capture or {}
   local meta = type(cap.meta) == "table" and cap.meta or {}
   local out = {}
-  header(out, db, cap, meta)
+  local indices, damaged = catchIndices(cap)
+  header(out, db, cap, meta, #indices)
   modules(out, meta)
   errors(out, cap)
   selftest(out, meta)
@@ -718,7 +741,7 @@ function Report.lines(db)
   local spells = fishingSpells()
   local ws, all = windows(out, cap, spells)
   questions(out, ws, all, spells)
-  catches(out, cap)
+  catches(out, cap, indices, damaged)
   afk(out, cap)
   return out
 end
