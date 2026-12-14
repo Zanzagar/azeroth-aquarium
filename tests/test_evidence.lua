@@ -2805,6 +2805,11 @@ T.describe("The capture report", function()
       table.remove(w.ev, 3)
       table.remove(w.ev, 3)
     end },
+    { "missing cast time", function(ws) ws[2].cast.t = nil end },
+    { "cast after the read", function(ws)
+      ws[2].cast.start, ws[2].cast.stop, ws[2].cast.t = nil, nil, ws[2].t0 + 1
+    end },
+    { "invalid cast", function(ws) ws[1].cast = false end },
   }) do
     T.it("prints the surviving windows without scores for " .. change[1], function()
       local db = Report.load("fixtures/replay/auto-loot-on.lua")
@@ -2812,6 +2817,29 @@ T.describe("The capture report", function()
       local lines = Report.lines(db)
       T.falsy(hasLine(lines, "score:"), showLines(lines))
       T.truthy(hasLine(lines, "window 1.3 at"))
+    end)
+  end
+
+  for _, part in ipairs({ "start", "stop" }) do
+    for _, field in ipairs({ "absent", "spell", "name", "t" }) do
+      T.it("requires inherited channel " .. part .. " data, " .. field, function()
+        local db = Report.load("fixtures/replay/auto-loot-on.lua")
+        local ws = db.capture.windows
+        local a, b = ws[3].cast, ws[4].cast
+        if part == "stop" then
+          a.stop = { t = 1037, name = "Fishing", spell = FISHING }
+          b.stop = { t = 1037, name = "Fishing", spell = FISHING }
+        end
+        T.truthy(hasLine(Report.lines(db), "score:"))
+        if field == "absent" then b[part] = nil else b[part][field] = ({ spell = CRAFT, name = "Other", t = 1038 })[field] end
+        T.falsy(hasLine(Report.lines(db), "score:"))
+      end)
+    end
+
+    T.it("bounds channel " .. part .. " by the replacement cast", function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      db.capture.windows[1].cast[part] = { t = 1021, spell = FISHING }
+      T.falsy(hasLine(Report.lines(db), "score:"))
     end)
   end
 
@@ -2845,6 +2873,300 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("cannot insert a cast while the tail demonstrably continued logging", function()
+    local db = Report.load("fixtures/replay/full-bags.lua")
+    local a, b = unpack(db.capture.windows)
+    a.ev[4] = { e = "BAG_UPDATE_DELAYED", t = 1015.002 }
+    b.cast.t = 1015
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.cast.t = 1015.003
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, part in ipairs({ "start", "stop" }) do
+    T.it("cannot gain an old channel " .. part .. " while copying an unchanged cast", function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local a, b = db.capture.windows[3], db.capture.windows[4]
+      a.cast[part] = nil
+      b.cast[part] = { t = 1030, spell = FISHING, name = "Fishing" }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      b.cast[part].t = b.t0 + 0.1
+      table.insert(b.ev, 3, { e = "UNIT_SPELLCAST_CHANNEL_" .. part:upper(), t = b.t0 + 0.1,
+        spellID = FISHING, name = "Fishing" })
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+
+    T.it("requires a channel " .. part .. " recorded before its log for the current cast", function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local w = db.capture.windows[1]
+      w.cast[part] = nil
+      w.ev[4] = { e = "UNIT_SPELLCAST_CHANNEL_" .. part:upper(), t = 1011, spellID = FISHING, name = "Fishing" }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      w.cast[part] = { t = 1011.001, spell = FISHING, name = "Fishing" }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      w.cast[part].t = 1011
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      w.cast[part] = nil
+      table.insert(w.ev, 4, { e = "UNIT_SPELLCAST_SENT", t = 1010.5, spellID = FISHING, name = "Fishing" })
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  for _, field in ipairs({ "name", "spell" }) do
+    for _, place in ipairs({ "sent", "start", "stop", "event" }) do
+      T.it("checks the type of " .. field .. " on " .. place, function()
+        local db = Report.load("fixtures/replay/auto-loot-on.lua")
+        local w = db.capture.windows[2]
+        local target, key = w.cast, field
+        if place == "event" then
+          target = { e = "UNIT_SPELLCAST_SENT", t = 1022 }
+          w.ev[#w.ev + 1] = target
+          if field == "spell" then key = "spellID" end
+        elseif place ~= "sent" then
+          target = { t = w.cast.t }
+          w.cast[place] = target
+        end
+        if field == "spell" then target.name = nil else target[place == "event" and "spellID" or "spell"] = FISHING end
+        target[key] = false
+        T.falsy(hasLine(Report.lines(db), "score:"))
+        target[key] = "<secret>"
+        T.truthy(hasLine(Report.lines(db), "score:"))
+        target[key] = nil
+        T.eq(hasLine(Report.lines(db), "score:") ~= nil, field == "name")
+      end)
+    end
+  end
+
+  for _, part in ipairs({ "start", "stop" }) do
+    T.it("checks the first channel " .. part .. " after the last SENT", function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local ws = db.capture.windows
+      local ev = ws[3].ev
+      local name = "UNIT_SPELLCAST_CHANNEL_" .. part:upper()
+      ev[#ev + 1] = { e = "UNIT_SPELLCAST_SENT", t = 1040, name = "Fishing", spellID = FISHING }
+      ev[#ev + 1] = { e = name, t = 1041, name = "Fishing", spellID = FISHING }
+      ev[#ev + 1] = { e = name, t = 1042, spellID = "<secret>" }
+      local snapshot = { t = 1040, name = "Fishing", spell = FISHING }
+      ws[4].cast = snapshot
+      if part == "start" then
+        ws[4].ev[1].channelAge, ws[4].ev[1].channelSpell = 1, "<secret>"
+      end
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      snapshot[part] = { t = 1040.999, spell = FISHING, name = "Fishing" }
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      for _, field in ipairs({ "spell", "name", "t" }) do
+        local value = snapshot[part][field]
+        snapshot[part][field] = ({ spell = CRAFT, name = "Other", t = 1042 })[field]
+        T.falsy(hasLine(Report.lines(db), "score:"))
+        snapshot[part][field] = value
+      end
+      snapshot[part].t = 1040.998
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      ev[#ev + 1] = { e = "UNIT_SPELLCAST_SENT", t = 1042.5, name = "Fishing", spellID = FISHING }
+      snapshot.t, snapshot[part] = 1042.5, nil
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  for _, event in ipairs({ "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED" }) do
+    T.it("validates the recorded spell on " .. event, function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local e = { t = 1011, e = event, spellID = "<secret>" }
+      db.capture.windows[1].ev[4] = e
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      e.name = "Fishing"
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      e.spellID = FISHING
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("accepts the recorder's exact spell name truncation", function()
+    local _, _, ns = setup()
+    local db = Report.load("fixtures/replay/full-bags.lua")
+    local c = db.capture.windows[1].cast
+    local limit = string.rep("x", 300)
+    c.name = limit
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    for _, extra in ipairs({ ".", "..", "xxx", "x..." }) do
+      c.name = limit .. extra
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end
+    c.name = ns.capture:Sanitize(limit .. "x")
+    T.eq(c.name, limit .. "...")
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, fields in ipairs({
+    { "UNIT_SPELLCAST_SEN", FISHING, "Fishing" }, { "UNIT_SPELLCAST_SEN" }, { "UNIT_SPELLCAST" },
+    { "BAG_UPDATE_DELAYED", FISHING }, { "BAG_UPDATE_DELAYED", nil, "Fishing" },
+  }) do
+    T.it("rejects a disguised cast in " .. fields[1] .. " with " .. tostring(fields[2]) .. "/" .. tostring(fields[3]), function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local ev = db.capture.windows[3].ev
+      ev[#ev + 1] = { t = 1040, e = "BAG_UPDATE_DELAYED" }
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      ev[#ev] = { t = 1040, e = fields[1], spellID = fields[2], name = fields[3] }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("cannot hide a repeated READY by renaming it to SENT", function()
+    local db = Report.load("fixtures/replay/double-ready.lua")
+    local w = db.capture.windows[3]
+    local e = w.ev[#w.ev]
+    T.eq(e.e, "LOOT_READY")
+    e.e, e.spellID = "UNIT_SPELLCAST_SENT", FISHING
+    local lines = Report.lines(db)
+    T.falsy(hasLine(lines, "score:"), showLines(lines))
+  end)
+
+  for _, key in ipairs({ "n", "slots", "itemID", "isFishing" }) do
+    T.it("rejects a spell event carrying " .. key, function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local e = { t = 1011, e = "UNIT_SPELLCAST_SENT", spellID = FISHING }
+      db.capture.windows[1].ev[4] = e
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      e[key] = ({ n = 0, slots = {}, itemID = FISH, isFishing = false })[key]
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  for _, place in ipairs({ "cast", "start", "stop" }) do
+    T.it("detects a renamed spell name on " .. place, function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local c = db.capture.windows[2].cast
+      local target = c
+      if place ~= "cast" then
+        c[place] = { t = c.t, spell = FISHING, name = "Fishing" }
+        target = c[place]
+      end
+      target.nam, target.name = target.name, nil
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      target.nam = nil
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      if place ~= "cast" then
+        target.start = {}
+        T.falsy(hasLine(Report.lines(db), "score:"))
+      end
+    end)
+  end
+
+  -- Probe does not look up a name for a missing or secret spell ID.
+  for _, id in ipairs({ "missing", "<secret>" }) do
+    T.it("rejects a Fishing name without a readable spell, " .. id, function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local snapshot = db.capture.windows[2].cast
+      snapshot.spell = id
+      if id == "missing" then snapshot.spell = nil end
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  for _, part in ipairs({ "start", "stop" }) do
+    T.it("checks a channel " .. part .. " first recorded during the window", function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local w = db.capture.windows[1]
+      local name = "UNIT_SPELLCAST_CHANNEL_" .. part:upper()
+      w.ev[4] = { t = 1011, e = name, spellID = FISHING, name = "Fishing" }
+      w.ev[5] = { t = 1012, e = name, spellID = "<secret>" }
+      local c = { t = 1010.999, spell = FISHING, name = "Fishing" }
+      w.cast[part] = c
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      for _, field in ipairs({ "spell", "name", "t" }) do
+        local value = c[field]
+        c[field] = ({ spell = CRAFT, name = "Other", t = 1010.998 })[field]
+        T.falsy(hasLine(Report.lines(db), "score:"))
+        c[field] = value
+      end
+      c.t, c.spell, c.name = 1005, CRAFT, "Test Bolt of Cloth"
+      if part == "start" then
+        w.ev[1].channelAge, w.ev[1].channelSpell = 1, CRAFT
+      end
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+
+    T.it("a channel " .. part .. " after opening needs an event while logging", function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local w = db.capture.windows[1]
+      w.cast[part] = { t = 1011, spell = FISHING, name = "Fishing" }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      w.cast[part].t = 1016
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+
+    T.it("a replacement cast needs a logged channel " .. part .. " before the next window", function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local ev = db.capture.windows[3].ev
+      ev[#ev + 1] = { e = "UNIT_SPELLCAST_SENT", t = 1040, name = "Fishing", spellID = FISHING }
+      local snapshot = { t = 1040, spell = FISHING, name = "Fishing" }
+      db.capture.windows[4].cast = snapshot
+      snapshot[part] = { t = 1041, spell = FISHING, name = "Fishing" }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  for _, part in ipairs({ "start", "stop" }) do
+    T.it("a newly gained " .. part .. " at the successor opening needs an event", function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local a, b = db.capture.windows[3], db.capture.windows[4]
+      a.cast[part] = nil
+      b.cast[part] = { t = b.t0, spell = FISHING, name = "Fishing" }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      local e = { t = b.t0 + 0.001, e = "UNIT_SPELLCAST_CHANNEL_" .. part:upper(), spellID = FISHING, name = "Fishing" }
+      table.insert(b.ev, 3, e)
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      e.spellID = CRAFT
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      e.spellID, e.t = FISHING, b.t0 + 0.002
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      e.t = b.t0
+      table.insert(b.ev, 2, { e = "UNIT_SPELLCAST_SENT", t = b.t0, spellID = FISHING, name = "Fishing" })
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("rejects a cast introduced while the last tail was still logging", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    db.capture.windows[2].cast.t = 1008
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("bounds the recorded SENT by the event before it", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local ws = db.capture.windows
+    local ev = ws[3].ev
+    ev[#ev + 1] = { t = 1040, e = "BAG_UPDATE_DELAYED" }
+    ev[#ev + 1] = { t = 1040, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
+    ws[4].cast = { t = 1039.999, spell = FISHING, name = "Fishing" }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ws[4].cast.t = 1040
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, part in ipairs({ "start", "stop" }) do
+    T.it("bounds channel " .. part .. " by the next window and an intervening SENT", function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local w, successor = unpack(db.capture.windows)
+      -- Neither the five-second tail nor a replacement cast should
+      -- independently invalidate this otherwise inherited part.
+      local shared = { t = successor.t0 + 0.001, spell = "<secret>" }
+      w.cast[part], successor.cast = shared, w.cast
+      table.insert(successor.ev, 3, { e = "UNIT_SPELLCAST_CHANNEL_" .. part:upper(), t = shared.t, spellID = "<secret>" })
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      shared.t = successor.t0
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      db.capture.windows[2] = nil
+      w.ev[4] = { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
+      shared.t = 1015.001
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      shared.t = 1015
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      table.insert(w.ev, 4, { e = "UNIT_SPELLCAST_CHANNEL_" .. part:upper(), t = 1015, spellID = "<secret>" })
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
   -- In addition to dispatch and Log, SENT reads the cast clock,
   -- CHANNEL_STOP calls CastPart and CHANNEL_START also times lastChannel.
   for _, case in ipairs({
@@ -2859,12 +3181,100 @@ T.describe("The capture report", function()
         tick = tick + 1
         return 1126 + tick / 1000
       end
-      ns.Probe:OnEvent(case[1], "player", "", "Cast-1", FISHING)
+      if case[1] == "UNIT_SPELLCAST_SENT" then
+        ns.Probe:OnEvent(case[1], "player", "", "Cast-1", FISHING)
+      else
+        ns.Probe:OnEvent(case[1], "player", "Cast-1", FISHING)
+      end
       local event = cap(env).windows[1].ev[2]
       T.eq(event.t, 1126 + case[2] / 1000)
       T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
       event.t = event.t + 0.001
       T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    end)
+  end
+
+  T.it("recognizes a channel stop recorded with capture off", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", FISHING)
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.slash("capture off")
+    ctl.clock = 1007
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-1", FISHING)
+    local w = cap(env).windows[1]
+    T.eq(w.cast.stop.t, 1007)
+    T.eq(#w.ev, 1)
+    ctl.slash("capture on")
+    local lines = Report.lines(env.AzerothAquariumDB)
+    T.truthy(hasLine(lines, "CHANNEL_STOP 990100 +1.000"))
+    T.falsy(hasLine(lines, "score:"))
+  end)
+
+  -- Expire can run just before the new channel, with both times
+  -- rounding to the final log and the next opening. CastPart then
+  -- fills the replacement cast while no window is logging events.
+  T.it("allows an unlogged replacement channel in a rounded tail gap", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 100, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 100.1
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ctl.clock = 102
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", FISHING)
+    ctl.clock = 105.1
+    ns.Probe:OnEvent("BAG_UPDATE_DELAYED")
+    ctl.clock = 105.1002
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", FISHING)
+    ctl.clock = 105.1004
+    ns.Probe:OnEvent("LOOT_READY")
+    local a, b = unpack(cap(env).windows)
+    T.eq(a.ended, "tail")
+    T.eq(a.ev[#a.ev].t, b.t0)
+    T.eq(b.cast.start.t, b.t0)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("rejects an unlogged cast while the preceding window was active", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local ws = db.capture.windows
+    ws[4].cast = { t = 1040, name = "Fishing", spell = FISHING }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    local ev = ws[3].ev
+    ev[#ev + 1] = { e = "UNIT_SPELLCAST_SENT", t = 1040.001, name = "Fishing", spellID = FISHING }
+    T.truthy(hasLine(Report.lines(db), "score: MISSED 990002 (received, never confirmed)"))
+    ws[4].cast.t = 1041
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, field in ipairs({ "name", "spell" }) do
+    T.it("checks the cast " .. field .. " against the snapshot and the last SENT", function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local ws = db.capture.windows
+      ws[4].cast[field] = field == "name" and "Test Bolt of Cloth" or CRAFT
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      local ev = ws[3].ev
+      ev[#ev + 1] = { e = "UNIT_SPELLCAST_SENT", t = 1040, name = "Fishing", spellID = FISHING }
+      ws[4].cast.t = 1040
+      ws[4].cast.start, ws[4].cast.stop = nil, nil
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  for _, part in ipairs({ "start", "stop" }) do
+    T.it("checks the recorded channel " .. part .. " against its SENT", function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local w = db.capture.windows[2]
+      w.cast[part] = { t = w.t0 + 0.001, name = "Fishing", spell = FISHING }
+      table.insert(w.ev, 3, { e = "UNIT_SPELLCAST_CHANNEL_" .. part:upper(), t = w.t0 + 0.001,
+        name = "Fishing", spellID = FISHING })
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      w.cast[part].t = w.cast.t - 1
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      w.cast[part].t = nil
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      w.cast[part] = false
+      T.falsy(hasLine(Report.lines(db), "score:"))
     end)
   end
 
@@ -2889,6 +3299,19 @@ T.describe("The capture report", function()
     db.capture.windows[2] = nil
     w.ev[3].t = w.t0 + 2.001
     w.ev[4] = ready(w.ev[3].t, false, 0)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("rejects a new cast already old when the previous window opened", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    db.capture.windows[2].cast = { t = 1005, name = "Fishing", spell = FISHING }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("cannot introduce a previously absent cast before the preceding opening", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    db.capture.windows[1].cast = nil
+    db.capture.windows[2].cast.t = 1005
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
@@ -3020,7 +3443,11 @@ T.describe("The capture report", function()
       local db = Report.load("fixtures/replay/full-bags.lua")
       local ev = { ready(100, false, 0) }
       local wasClosed = case[3] == "LOOT_CLOSED"
-      if case[3] then ev[2] = { t = 100.5, e = case[3] } end
+      if wasClosed then
+        ev[2] = closed(100.5, 0)
+      elseif case[3] then
+        ev[2] = { t = 100.5, e = case[3], spellID = FISHING, name = "Fishing" }
+      end
       ev[#ev + 1] = ready(case[2], false, 0)
       db.capture.windows = { window("1.1", 100, {
         ev = ev, closes = wasClosed and 1 or 0, ended = wasClosed and "tail" or "timeout",
@@ -3099,6 +3526,26 @@ T.describe("The capture report", function()
     ev[2].slots[2] = { slotType = 2, srcKind = "GameObject", srcId = 990950, srcTag = "0B0B01", qty = 0 }
     ev[2].n = 2
     T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("cannot replay an older Fishing cast as a fresh one", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    db.capture.windows[2].cast = { t = 999, name = "Fishing", spell = FISHING }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("cannot lose an established cast in a later record of the same session", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    db.capture.windows[2].cast = nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("cannot predate the cast logged during a previous window", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local ev = db.capture.windows[1].ev
+    ev[#ev + 1] = { e = "UNIT_SPELLCAST_SENT", t = 1008, name = "Fishing", spellID = FISHING }
+    db.capture.windows[2].cast.t = 1007.5
+    T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
   -- Probe:Log mirrors each identified own-item message into a receipt.

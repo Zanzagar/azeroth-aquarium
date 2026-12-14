@@ -716,6 +716,49 @@ local function itemComplete(sl)
   return sl.qty == "<secret>" or positiveInteger(sl.qty), true
 end
 
+local CHANNEL_PART = { UNIT_SPELLCAST_CHANNEL_START = "start", UNIT_SPELLCAST_CHANNEL_STOP = "stop" }
+
+-- Probe.UNIT_EVENTS, ForeverAPI 70862 UnitDocumentation.lua. All
+-- six events require spellID. Probe stores a secret ID explicitly.
+local SPELL_EVENT = {
+  UNIT_SPELLCAST_SENT = true, UNIT_SPELLCAST_SUCCEEDED = true,
+  UNIT_SPELLCAST_FAILED = true, UNIT_SPELLCAST_INTERRUPTED = true,
+}
+
+-- Probe:Append adds only the event name and timestamp to these
+-- handlers' payloads. A renamed loot event must not lose its slots.
+local SPELL_FIELDS = { e = true, t = true, name = true, spellID = true }
+local CAST_FIELDS = { spell = true, name = true, t = true, start = true, stop = true }
+local PART_FIELDS = { spell = true, name = true, t = true }
+
+local function onlyFields(row, allowed)
+  for key in pairs(row) do
+    if not allowed[key] then return false end
+  end
+  return true
+end
+
+local function spellFields(id, name)
+  if id == "<secret>" then return name == nil end
+  -- Capture:Sanitize retains at most 300 bytes before its ellipsis.
+  if name ~= nil and (type(name) ~= "string" or (#name > 300 and (#name ~= 303 or name:sub(-3) ~= "..."))) then return false end
+  return positiveInteger(id)
+end
+
+-- CastPart may fill in channel events after the window opens, but
+-- never before the cast itself. Neither part is required.
+local function castComplete(cast, opened)
+  if cast == nil then return true end
+  if type(cast) ~= "table" or not timeRecorded(cast.t) or cast.t > opened then return false end
+  if not onlyFields(cast, CAST_FIELDS) or not spellFields(cast.spell, cast.name) then return false end
+  for _, part in ipairs({ "start", "stop" }) do
+    local event = cast[part]
+    if event ~= nil and (type(event) ~= "table" or not timeRecorded(event.t) or event.t < cast.t
+      or not onlyFields(event, PART_FIELDS) or not spellFields(event.spell, event.name)) then return false end
+  end
+  return true
+end
+
 local function recoverWindow(w)
   local hiddenReason
   local ev, badEvents = readableRows(w.ev)
@@ -723,7 +766,7 @@ local function recoverWindow(w)
   local verdicts, badVerdicts = readableRows(w.verdicts)
   -- Probe:WindowFor begins with a loot read. Missing times or quantities
   -- can change which receipts back a verdict and how much they back.
-  if not timeRecorded(w.t0) or not ev[1] or not lootRead(ev[1].e) then
+  if not timeRecorded(w.t0) or not ev[1] or not lootRead(ev[1].e) or not castComplete(w.cast, w.t0) then
     badEvents = true
   end
   for _, r in ipairs(receipts) do
@@ -737,6 +780,13 @@ local function recoverWindow(w)
   for i, e in ipairs(ev) do
     if e.e == "LOOT_CLOSED" then closes = closes + 1 end
     if not timeRecorded(e.t) or type(e.e) ~= "string" or e.e == "" then badEvents = true end
+    if SPELL_EVENT[e.e] or CHANNEL_PART[e.e] then
+      if not onlyFields(e, SPELL_FIELDS) or not spellFields(e.spellID, e.name) then badEvents = true end
+    elseif e.spellID ~= nil or e.name ~= nil or (type(e.e) == "string" and e.e:find("^UNIT_SPELLCAST")) then
+      -- No other Probe:Log payload has these fields. A lost SENT
+      -- could otherwise make the next snapshot reuse a spent cast.
+      badEvents = true
+    end
     if lootRead(e.e) or e.slots ~= nil then
       local slots, badSlots = readableRows(e.slots)
       if lootRead(e.e) and e.n ~= "<secret>" and #slots ~= e.n then badSlots = true end
@@ -818,6 +868,72 @@ local function joinSources(earlier, current)
   return assignSource(choices, {})
 end
 
+-- CastPart fills each channel field once, just before Log. Parts
+-- inherited at opening need not match a later event of the same kind.
+-- A part acquired after logging stops can also lack an event.
+local function channelsMatch(snapshot, first, inheritedAt, untilTime)
+  for _, key in ipairs({ "start", "stop" }) do
+    local part, logged = snapshot[key], first[key]
+    if logged then
+      if not part then return false end
+      if not inheritedAt or part.t > inheritedAt then
+        local event = logged.event
+        if part.t < logged.earliest or part.t > event.t
+          or part.spell ~= event.spellID or part.name ~= event.name then return false end
+      end
+    elseif part and (not inheritedAt or part.t > inheritedAt) and part.t < untilTime then
+      return false
+    end
+  end
+  return true
+end
+
+-- A part absent in the preceding snapshot can first appear at the
+-- exact opening time only via the new window's own channel event.
+local function gainedAtOpening(w, key, part)
+  local present = w.ev[1].t
+  for i = 2, #w.ev do
+    local e = w.ev[i]
+    if e.e == "UNIT_SPELLCAST_SENT" or present > w.t0 or e.t > w.t0 + TICK then return false end
+    if CHANNEL_PART[e.e] == key then return part.spell == e.spellID and part.name == e.name end
+    present = e.t
+  end
+  return false
+end
+
+-- Probe snapshots the latest SENT. A replacement cast gets its
+-- channel data even though it no longer updates the old snapshot.
+local function sameCast(opening, lastSent, successor, channels, untilTime)
+  local nextCast, nextAt = successor.cast, successor.t0
+  if lastSent then
+    if nextCast and untilTime > nextAt then
+      for _, key in ipairs({ "start", "stop" }) do
+        local part = nextCast[key]
+        if part and part.t == nextAt and not channels[key] and not gainedAtOpening(successor, key, part) then return false end
+      end
+    end
+    return nextCast and nextCast.t <= lastSent.t and nextCast.spell == lastSent.spellID
+      and nextCast.name == lastSent.name and channelsMatch(nextCast, channels, nil, math.min(untilTime, nextAt))
+  end
+  if not opening or not nextCast then return opening == nextCast end
+  if nextCast.t ~= opening.t or nextCast.spell ~= opening.spell or nextCast.name ~= opening.name then return false end
+  -- CastPart fills each part only once. A later snapshot of this cast
+  -- can gain a part, but cannot lose or change an existing one.
+  for _, part in ipairs({ "start", "stop" }) do
+    local a, b = opening[part], nextCast[part]
+    if a and (not b or a.t ~= b.t or a.spell ~= b.spell or a.name ~= b.name) then return false end
+    if not a and b and b.t < nextAt then return false end
+    if not a and b and b.t == nextAt and not gainedAtOpening(successor, part, b) then return false end
+  end
+  return true
+end
+
+-- CastPart only writes to the current window before another SENT
+-- replaces its cast. It may write after the window has stopped logging.
+local function channelAfter(cast, at)
+  return cast and ((cast.start and cast.start.t > at) or (cast.stop and cast.stop.t > at))
+end
+
 -- Additional Env.now() calls between dispatch and Log in Probe's handlers.
 local READS_BEFORE_LOG = {
   LOOT_READY = 1, LOOT_OPENED = 1, UNIT_SPELLCAST_SENT = 1,
@@ -831,6 +947,8 @@ local function receiptPeriod(w, successor)
   local previous, deadline, lastClose = w.t0, w.t0 + Report.WINDOW_TIMEOUT
   local latest = deadline
   local seen, closed, sent = {}, false, false
+  local openingParts, firstSent = {}
+  local castAt, lastSent, channels = w.cast and w.cast.t, nil, openingParts
   for i, e in ipairs(w.ev) do
     -- Dispatch checks expiry before the handler reads GetTime for Log.
     -- A previous Log beyond expiry leaves no time to dispatch another event.
@@ -846,7 +964,13 @@ local function receiptPeriod(w, successor)
       -- before LOOT_CLOSED reads lastCloseAt. Allow one tick per read.
       latest = deadline + 2 * ONE_MS
     elseif e.e == "UNIT_SPELLCAST_SENT" then
-      sent = true
+      if channelAfter(w.cast, e.t) then return end
+      firstSent = firstSent or e.t
+      sent, lastSent, channels = true, e, {}
+      castAt = math.max(previous, e.t - TICK)
+    elseif CHANNEL_PART[e.e] then
+      local key = CHANNEL_PART[e.e]
+      if not channels[key] then channels[key] = { event = e, earliest = math.max(previous, e.t - TICK) } end
     elseif lootRead(e.e) then
       if closed then
         local limit = w.t0 + Report.SAME_WINDOW_SECONDS
@@ -867,7 +991,22 @@ local function receiptPeriod(w, successor)
     end
     previous = e.t
   end
-  if successor and previous > successor.t0 then return end
+  local untilTime = math.max(previous, deadline - HALF_MS)
+  if w.ended == "next" or w.ended == nil then untilTime = math.huge end
+  local openingUntil = firstSent and firstSent + HALF_MS or untilTime
+  if w.cast and not channelsMatch(w.cast, openingParts, w.t0, openingUntil) then return end
+  if successor then
+    if previous > successor.t0 or channelAfter(w.cast, successor.t0) then return end
+    -- Only a new session can forget the last SENT or turn the clock back.
+    local nextCast = successor.cast and successor.cast.t
+    if castAt and (not nextCast or nextCast < castAt) then return end
+    if w.cast and nextCast and nextCast > w.cast.t and channelAfter(w.cast, nextCast) then return end
+    -- An earlier cast would already be visible in this window, including
+    -- the time it continued logging after its last close.
+    if w.ended == "next" or (nextCast and nextCast < untilTime) then
+      if not sameCast(w.cast, lastSent, successor, channels, untilTime) then return end
+    end
+  end
   if w.ended == "next" then
     if not successor or previous > latest + HALF_MS or successor.t0 > latest + TICK then return end
     -- Probe:SameWindow. Without a possible source change, only a
