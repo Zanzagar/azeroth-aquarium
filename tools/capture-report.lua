@@ -888,13 +888,64 @@ local function channelsMatch(snapshot, first, inheritedAt, untilTime)
   return true
 end
 
+local HALF_MS, ONE_MS = 0.0005, 0.001
+
+-- Probe rounds GetTime to milliseconds, but stores channelAge as the
+-- difference of the original readings. At half a millisecond, binary
+-- multiplication can round in either direction. Find the first double
+-- rounding to each tick using the recorder's floor(t * 1000 + 0.5).
+-- This runs only in the offline Lua 5.1 report.
+local function adjacent(t, direction)
+  local mantissa, exponent = math.frexp(t)
+  if mantissa == 0.5 and direction < 0 then exponent = exponent - 1 end
+  return t + direction * math.ldexp(1, exponent - 53)
+end
+
+local function boundary(tick)
+  if tick <= 0 then return 0 end
+  local t = (tick - 0.5) / 1000
+  if math.floor(t * 1000 + 0.5) < tick then return adjacent(t, 1) end
+  local prior = adjacent(t, -1)
+  if math.floor(prior * 1000 + 0.5) >= tick then return prior end
+  return t
+end
+
+local function earliestTime(t)
+  return boundary(math.floor(t * 1000 + 0.5))
+end
+
+local function latestTime(t)
+  return adjacent(boundary(math.floor(t * 1000 + 0.5) + 1), -1)
+end
+
+-- Each GetTime reading can round by half the distance to its next
+-- representable value towards the other reading. Their difference can
+-- therefore exceed one millisecond even for a single tick.
+local function withinTick(first, last)
+  if last <= first + ONE_MS then return true end
+  local slack = ((adjacent(first, 1) - first) + (last - adjacent(last, -1))) / 2
+  return last - first <= ONE_MS + slack
+end
+
+-- Earliest raw reading that can reach t on the next tick.
+-- Subtracting the tick can round past a valid lower endpoint.
+local function previousTick(t)
+  if t <= ONE_MS then return 0 end
+  local low, high = 0, t
+  while true do
+    local mid = low + (high - low) / 2
+    if mid == low or mid == high then return high end
+    if withinTick(mid, t) then high = mid else low = mid end
+  end
+end
+
 -- A part absent in the preceding snapshot can first appear at the
 -- exact opening time only via the new window's own channel event.
 local function gainedAtOpening(w, key, part)
   local present = w.ev[1].t
   for i = 2, #w.ev do
     local e = w.ev[i]
-    if e.e == "UNIT_SPELLCAST_SENT" or present > w.t0 or e.t > w.t0 + TICK then return false end
+    if e.e == "UNIT_SPELLCAST_SENT" or present > w.t0 or not withinTick(latestTime(w.t0), earliestTime(e.t)) then return false end
     if CHANNEL_PART[e.e] == key then return part.spell == e.spellID and part.name == e.name end
     present = e.t
   end
@@ -906,10 +957,11 @@ end
 local function sameCast(opening, lastSent, successor, channels, untilTime, gained)
   local nextCast, nextAt = successor.cast, successor.t0
   if lastSent then
-    if nextCast and untilTime > nextAt then
+    if nextCast then
       for _, key in ipairs({ "start", "stop" }) do
         local part = nextCast[key]
-        if part and part.t == nextAt and not channels[key] then
+        if part and channels[key] then gained[part] = false end
+        if part and part.t == nextAt and not channels[key] and untilTime > nextAt then
           if not gainedAtOpening(successor, key, part) then return false end
           gained[part] = true
         end
@@ -925,6 +977,7 @@ local function sameCast(opening, lastSent, successor, channels, untilTime, gaine
   for _, part in ipairs({ "start", "stop" }) do
     local a, b = opening[part], nextCast[part]
     if a and (not b or a.t ~= b.t or a.spell ~= b.spell or a.name ~= b.name) then return false end
+    if a then gained[b] = false end
     if not a and b and b.t < nextAt then return false end
     if not a and b and b.t == nextAt then
       if not gainedAtOpening(successor, part, b) then return false end
@@ -939,8 +992,6 @@ end
 local function channelAfter(cast, at)
   return cast and ((cast.start and cast.start.t > at) or (cast.stop and cast.stop.t > at))
 end
-
-local HALF_MS, ONE_MS = 0.0005, 0.001
 
 -- Only the final SENT can supply the successor's snapshot. A later
 -- SENT during a gap may replace it. Use the same lower bound on the
@@ -961,9 +1012,83 @@ local READS_BEFORE_LOG = {
   UNIT_SPELLCAST_CHANNEL_START = 2, UNIT_SPELLCAST_CHANNEL_STOP = 1,
 }
 
+
+-- Keep the intersection across continuous openings. No channel starts
+-- before GetTime zero.
+local function constrain(clock, lower, upper)
+  clock.lower = math.max(clock.lower or 0, lower)
+  clock.upper = math.min(clock.upper or math.huge, upper)
+  return clock.lower <= clock.upper
+end
+
+-- The subtraction Probe actually saved is monotone in the channel
+-- time. Inverting it can lose a bit in either direction. Bisect until
+-- the two bounds are adjacent doubles to retain valid endpoint ties.
+local function channelBound(opened, age, upper)
+  if not upper and opened <= age then return 0 end
+  if upper and age == 0 then return opened end
+  local low, high = 0, opened
+  while true do
+    local mid = low + (high - low) / 2
+    if mid == low or mid == high then return upper and low or high end
+    local elapsed = opened - mid
+    if elapsed > age or (upper and elapsed == age) then low = mid else high = mid end
+  end
+end
+
+-- SavedVariables writes channelAge with up to 16 significant digits
+-- (docs/research/curator-addon.md, Float precision). Include the raw
+-- neighbours that serialize to exactly the same saved number.
+local function ageEndpoint(age, direction)
+  if age == 0 then return 0 end
+  local value = age
+  while true do
+    local nearby = adjacent(value, direction)
+    if nearby == value or tonumber(("%.16g"):format(nearby)) ~= age then return value end
+    value = nearby
+  end
+end
+
+local function openingChannel(w, history)
+  local read, gained = w.ev[1], history.gained
+  local age, start = read.channelAge, w.cast and w.cast.start
+  local after = start and (start.t > w.t0 or
+    (start.t == w.t0 and gained[start] ~= false and gainedAtOpening(w, "start", start)))
+  if age == nil then
+    if read.channelSpell ~= nil or (start and not after) then return false end
+    if start then gained[start] = true end
+    return true
+  end
+  if not spellFields(read.channelSpell) then return false end
+  local clock = history.clock
+  local low, high = earliestTime(w.t0), latestTime(w.t0)
+  if not num(age) or not (age >= 0 and age < math.huge) then return false end
+  local youngest, oldest = ageEndpoint(age, -1), ageEndpoint(age, 1)
+  if youngest > high then return false end
+  if not constrain(clock, channelBound(low, oldest, false), channelBound(high, youngest, true)) then return false end
+  if not w.cast then return true end
+  -- Without an inherited part, the opening channel precedes SENT.
+  -- A different channel must start after the part. Only the same
+  -- START can sample lastChannel one tick before CastPart.
+  local before = (not start or after) and clock.lower <= latestTime(w.cast.t)
+  local earliest = start and earliestTime(start.t)
+  if start and read.channelSpell == start.spell then earliest = previousTick(earliest) end
+  if start then earliest = math.max(earliestTime(w.cast.t), earliest) end
+  local inherited = start and start.t <= w.t0 and not gained[start] and earliest <= clock.upper
+  if not inherited then
+    if not before then return false end
+    if start then gained[start] = true end
+    return constrain(clock, 0, latestTime(w.cast.t))
+  end
+  return before or constrain(clock, earliest, math.huge)
+end
+
 -- WindowFor only ends a window as "next" when it opens another one.
 -- Expire runs first. The recorded times have millisecond precision.
-local function receiptPeriod(w, successor, gained)
+local function receiptPeriod(w, successor, history)
+  history.clock = {}
+  local gained = history.gained
+  if not openingChannel(w, history) then return end
   local previous, deadline, lastClose = w.t0, w.t0 + Report.WINDOW_TIMEOUT
   local latest = deadline
   local seen, closed, sent = {}, false, false
@@ -1001,8 +1126,8 @@ local function receiptPeriod(w, successor, gained)
         -- have finished before that read, even if Log ran a tick later.
         local part = snapshot and snapshot[key]
         -- sameCast can prove acquisition even at the opening tick.
-        if lastClose and part and (lastSent or part.t > w.t0 or gained[part]) then
-          latest = math.min(latest, part.t + Report.WINDOW_TAIL)
+        if part and (lastSent or part.t > w.t0 or gained[part]) then
+          if lastClose then latest = math.min(latest, part.t + Report.WINDOW_TAIL) end
         end
       end
     elseif lootRead(e.e) then
@@ -1066,10 +1191,10 @@ end
 -- to earlier records still in Probe:Receipt's tail. Only the current one
 -- keeps the message itself. Receipts beyond its own messages may also
 -- arrive with no active window, so allow extra rows in the tail.
-local function receiptsComplete(ws, i, gained)
+local function receiptsComplete(ws, i, history)
   local w, successor = ws[i], ws[i + 1]
   if successor and session(successor) ~= session(w) then successor = nil end
-  local through = receiptPeriod(w, successor, gained)
+  local through = receiptPeriod(w, successor, history)
   if not through then return false end
   local nextRow = 1
   local function matched(e)
@@ -1123,9 +1248,11 @@ local function windows(out, cap, spells, indices, damaged)
     if type(w) ~= "table" or recovered[i] then damaged = true end
   end
   if not damaged then
-    local gained = {} -- channel parts first seen during an opening tick
+    -- A part can be proven new (true), inherited (false) or unknown.
+    -- Store the inference outside the captured tables.
+    local history = { gained = {}, clock = {} }
     for i in ipairs(ws) do
-      if not receiptsComplete(ws, i, gained) then damaged = true; break end
+      if not receiptsComplete(ws, i, history) then damaged = true; break end
     end
   end
   if damaged or hiddenReason then
