@@ -178,7 +178,9 @@ with `export` (§5).
 
 If the loot-window list is damaged, the offline report shows the surviving records in order and
 marks the damage. Skip scoring and fishing conclusions for that list. A missing window might have
-used a cast or claimed a receipt (owner, 2026-12-14). Keep the original evidence intact.
+used a cast or claimed a receipt. An item slot with a secret link or quantity also leaves the
+list unscored. Show the secret marker and explain why scoring was skipped. Assuming a stack
+of one could conceal a missed fish. Keep the original evidence intact (owner, 2026-12-14).
 
 ### 2.7 The pure logic (`Sim/Away`)
 

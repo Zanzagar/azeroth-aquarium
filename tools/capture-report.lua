@@ -11,6 +11,10 @@ local function s(v) return tostring(v) end
 local function list(t) return type(t) == "table" and t or {} end
 local function num(v) return type(v) == "number" and v or nil end
 
+local function positiveInteger(n)
+  return num(n) and n > 0 and n < 2 ^ 53 and n == math.floor(n)
+end
+
 -- Signed offset in seconds, to the millisecond.
 local function off(t, t0)
   if not num(t) or not num(t0) then return "?" end
@@ -146,8 +150,46 @@ end
 
 -- Windows ----------------------------------------------------------------------------------------
 
+-- Read the ID field of the link itself. An embedded "item:" is not
+-- enough, and currency links stay non-items even if the type is hidden.
+-- Return the item ID, damage flag, link kind and currency ID, if any.
+local function linkedItem(sl)
+  local link = sl.link
+  if link == nil or link == "<secret>" then return nil end
+  if type(link) ~= "string" then return nil, true end
+  local payload = link
+  local start = link:find("|H", 1, true)
+  if start then
+    if link:find("|H", start + 2, true) then return nil, true end
+    payload = link:match("^|H([^|]*)|h", start)
+    -- Capture:Sanitize truncates long link strings after 300 bytes.
+    if not payload and #link == 303 and link:sub(-3) == "..." then payload = link:sub(start + 2, -4) end
+    if not payload then return nil, true end
+  end
+  if sl.slotType == 0 and payload:match("^item::") then return nil end
+  local kind, field = payload:match("^(%a+):([^:]*)")
+  if kind ~= "item" and kind ~= "currency" then return nil, true end
+  if not field:match("^%d+$") then return nil, true end
+  local id = tonumber(field)
+  if kind == "currency" then return nil, not positiveInteger(id), kind, id end
+  return id, false, kind
+end
+
 local function slotText(sl)
-  return ("%sx%s %s:%s%s"):format(s(sl.itemID), s(sl.qty), s(sl.srcKind), s(sl.srcId), sl.srcTag and (" #" .. s(sl.srcTag)) or "")
+  local id = sl.itemID
+  local linked, invalid, _, currency = linkedItem(sl)
+  if sl.link == "<secret>" then
+    id = id == nil and "<secret>" or s(id) .. " (link <secret>)"
+  elseif sl.link == nil and id ~= nil then
+    id = s(id) .. " (missing link)"
+  elseif invalid then
+    id = s(id) .. " (invalid item link)"
+  elseif currency and id ~= nil then
+    id = s(id) .. " (currency link " .. s(currency) .. ")"
+  elseif linked and linked ~= id then
+    id = s(id) .. " (link " .. s(linked) .. ")"
+  end
+  return ("%sx%s %s:%s%s"):format(s(id), s(sl.qty), s(sl.srcKind), s(sl.srcId), sl.srcTag and (" #" .. s(sl.srcTag)) or "")
 end
 
 local function eventText(e)
@@ -582,10 +624,6 @@ local function readableRows(rows)
   return readable, damaged
 end
 
-local function positiveInteger(n)
-  return num(n) and n > 0 and n < 2 ^ 53 and n == math.floor(n)
-end
-
 local function timeRecorded(t)
   return num(t) and t >= 0 and t < math.huge
 end
@@ -636,7 +674,40 @@ local function sourcesComplete(sl)
   return sl.srcIds[1] == (sl.srcId or false) and sl.srcTags[1] == (sl.srcTag or false)
 end
 
+-- Enum.LootSlotType (docs/research/forever-api.md). Without a plain
+-- type, a secret link could be hiding an item.
+local function itemSlot(sl, linkKind)
+  if linkKind == "currency" then return false end
+  local kind = sl.slotType
+  if kind == 0 or kind == 2 or kind == 3 then return false end
+  -- ReadSlot can still identify a currency without a readable type or link.
+  if (kind == nil or kind == "<secret>") and sl.itemID == nil and positiveInteger(sl.currencyID) then return false end
+  -- A lost stack can look empty. Only definite non-items are safe to ignore.
+  return true
+end
+
+-- Probe:ReadSlot takes itemID from the link (WoWEnv.itemIDFromLink).
+-- Money and empty slots have no item ID and can have zero or no quantity.
+local function itemComplete(sl)
+  local kind = sl.slotType
+  if kind ~= nil and kind ~= "<secret>" and kind ~= 0 and kind ~= 1 and kind ~= 2 and kind ~= 3 then return false end
+  local linked, invalid, linkKind = linkedItem(sl)
+  if invalid or linked ~= sl.itemID then return false end
+  -- The recorder takes the first item ID anywhere in the link. A damaged
+  -- prefix can disagree with the hyperlink even if its payload is intact.
+  local link = sl.link
+  if link and tonumber(link:match("item:(%d+)")) ~= sl.itemID then return false end
+  if linkKind == "currency" and kind == 1 then return false end
+  -- Catch.LOOT_SLOT_ITEM is 1. An unreadable item link hides the ID
+  -- but still leaves the slot type and quantity to check.
+  if not itemSlot(sl, linkKind) then return sl.itemID == nil end
+  if kind ~= 1 and sl.link == nil and sl.qty == "<secret>" then return true, true end
+  if sl.link ~= "<secret>" and not positiveInteger(sl.itemID) then return false end
+  return sl.qty == "<secret>" or positiveInteger(sl.qty), true
+end
+
 local function recoverWindow(w)
+  local hiddenReason
   local ev, badEvents = readableRows(w.ev)
   local receipts, badReceipts = readableRows(w.receipts)
   local verdicts, badVerdicts = readableRows(w.verdicts)
@@ -658,7 +729,15 @@ local function recoverWindow(w)
       local slots, badSlots = readableRows(e.slots)
       if lootRead(e.e) and e.n ~= "<secret>" and #slots ~= e.n then badSlots = true end
       for _, sl in ipairs(slots) do
-        if not sourcesComplete(sl) then badEvents = true end
+        local complete, item = itemComplete(sl)
+        if not complete or not sourcesComplete(sl) then badEvents = true end
+        if item then
+          if sl.qty == "<secret>" then
+            hiddenReason = "secret item quantity"
+          elseif sl.link == "<secret>" then
+            hiddenReason = "secret item link"
+          end
+        end
       end
       if badSlots then
         badEvents = true
@@ -671,6 +750,7 @@ local function recoverWindow(w)
   if badEvents or badReceipts or badVerdicts then
     return setmetatable({ ev = ev, receipts = receipts, verdicts = verdicts }, { __index = w })
   end
+  return nil, hiddenReason
 end
 
 -- Probe:Log writes each identified own loot message to this window and
@@ -721,6 +801,7 @@ local function windows(out, cap, spells, indices, damaged)
   -- Probe numbers windows within a session. Evicting the oldest records
   -- can change the first number, but never leaves an internal gap.
   local recovered, lastSession, lastNumber = {}
+  local hiddenReason
   for _, i in ipairs(indices) do
     local w = ws[i]
     if type(w) == "table" then
@@ -732,7 +813,9 @@ local function windows(out, cap, spells, indices, damaged)
         damaged = true
       end
       lastSession, lastNumber = sid, n
-      recovered[i] = recoverWindow(w)
+      local hidden
+      recovered[i], hidden = recoverWindow(w)
+      hiddenReason = hiddenReason or hidden
     end
     if type(w) ~= "table" or recovered[i] then damaged = true end
   end
@@ -741,8 +824,9 @@ local function windows(out, cap, spells, indices, damaged)
       if not receiptsComplete(ws, i) then damaged = true; break end
     end
   end
-  if damaged then
-    out[#out + 1] = "  (damaged window list, scoring and open questions skipped)"
+  if damaged or hiddenReason then
+    local reason = damaged and "damaged window list" or hiddenReason
+    out[#out + 1] = "  (" .. reason .. ", scoring and open questions skipped)"
     for _, i in ipairs(indices) do
       -- Keep printing later windows if one recovered row contains unreadable details.
       local w = recovered[i] or ws[i]

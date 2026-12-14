@@ -2170,10 +2170,11 @@ T.describe("The capture report", function()
     local w = { id = id, t0 = t0, ev = {}, receipts = {}, verdicts = {}, closes = 1, ended = "tail",
       cast = { spell = FISHING, name = "Fishing", t = t0 - 6 } }
     for k, v in pairs(extra or {}) do w[k] = v end
-    -- Give hand-written reads the matching GUID tags that
+    -- Give hand-written reads the matching links and GUID tags that
     -- ReadSlot records. Damage tests change the completed rows.
     for _, e in ipairs(w.ev) do
       for _, sl in ipairs(e.slots or {}) do
+        if sl.itemID then sl.link = link(sl.itemID) end
         if sl.srcKind and sl.srcKind ~= "Player" and not sl.srcTag then
           sl.srcTag = sl.srcKind == "Creature" and "0BEEF1" or "4E2A3B"
         end
@@ -2273,6 +2274,78 @@ T.describe("The capture report", function()
     end)
   end
 
+  -- The mismatch fixture really listed two fish but confirmed only one.
+  -- Replacing a bad stack size with one hides SHORT. Non-items can have
+  -- zero or no quantity and must never suppress a valid score.
+  local function stackMismatch()
+    return Report.load("fixtures/replay/mismatch/stack-counted-as-one.lua")
+  end
+  T.it("scores a real stack mismatch alongside money and empty slots", function()
+    local db = stackMismatch()
+    local read = db.capture.windows[3].ev[1]
+    read.slots[2], read.slots[3], read.n = { slotType = 2, qty = 0 }, { slotType = 0 }, 3
+    T.truthy(hasLine(Report.lines(db), "SHORT 990001 (received 2, confirmed 1)"))
+  end)
+
+  for _, qty in ipairs({ false, "2", 0, -1, 1.5, 2 ^ 53, "absent" }) do
+    T.it("withholds scores when the stack quantity is " .. tostring(qty), function()
+      local db = stackMismatch()
+      local stackSlot = db.capture.windows[3].ev[1].slots[1]
+      stackSlot.qty = qty
+      if qty == "absent" then stackSlot.qty = nil end
+      local lines = Report.lines(db)
+      T.falsy(hasLine(lines, "score:"), showLines(lines))
+      T.truthy(hasLine(lines, "990001x" .. tostring(stackSlot.qty) .. " GameObject:990950 #0B0B03"))
+    end)
+  end
+
+  -- A legitimate secret is evidence, not a corrupt row or a known stack of one.
+  T.it("shows a secret item quantity without scoring any window or reporting damage", function()
+    local db = stackMismatch()
+    db.capture.windows[3].ev[1].slots[1].qty = "<secret>"
+    local lines = Report.lines(db)
+    T.falsy(hasLine(lines, "score:"), showLines(lines))
+    T.falsy(hasLine(lines, "open questions:"))
+    T.truthy(hasLine(lines, "secret item quantity, scoring and open questions skipped"))
+    T.falsy(hasLine(lines, "damaged window"))
+    T.truthy(hasLine(lines, "990001x<secret> GameObject:990950 #0B0B03"))
+    T.truthy(hasLine(lines, "window 1.4 at"))
+  end)
+
+  T.it("skips scoring an item with both a secret link and a secret stack size", function()
+    local db = stackMismatch()
+    local sl = db.capture.windows[3].ev[1].slots[1]
+    sl.link, sl.itemID, sl.qty = "<secret>", nil, "<secret>"
+    local lines = Report.lines(db)
+    T.falsy(hasLine(lines, "score:"), showLines(lines))
+    T.truthy(hasLine(lines, "secret item quantity"))
+  end)
+
+  for _, change in ipairs({
+    { "lost link and ID", function(sl) sl.link, sl.itemID = nil, nil end },
+    { "invalid quantity with a secret link", function(sl) sl.link, sl.itemID, sl.qty = "<secret>", nil, false end },
+    { "missing quantity with a secret link", function(sl) sl.link, sl.itemID, sl.qty = "<secret>", nil, nil end },
+  }) do
+    T.it("flags a damaged item slot with " .. change[1], function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      change[2](db.capture.windows[3].ev[1].slots[1])
+      local lines = Report.lines(db)
+      T.falsy(hasLine(lines, "score:"), showLines(lines))
+      T.truthy(hasLine(lines, "damaged window list"))
+    end)
+  end
+
+  T.it("distinguishes a hidden link with a readable stack size from a damaged item slot", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local sl = db.capture.windows[3].ev[1].slots[1]
+    sl.link, sl.itemID = "<secret>", nil
+    local lines = Report.lines(db)
+    T.falsy(hasLine(lines, "score:"), showLines(lines))
+    T.truthy(hasLine(lines, "secret item link"))
+    T.truthy(hasLine(lines, "<secret>x2 GameObject:990950 #0B0B03"))
+    T.falsy(hasLine(lines, "damaged window"))
+  end)
+
   for _, tag in ipairs({ "0B0B0", "000B0B0" }) do
     T.it("detects a malformed Item source tag of length " .. #tag, function()
       local db = Report.load("fixtures/replay/double-ready.lua")
@@ -2284,6 +2357,244 @@ T.describe("The capture report", function()
       T.truthy(hasLine(Report.lines(db), "score: ok"))
       ev[2].slots[1].srcTag = tag
       T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  -- A secret link can hide both the ID and type. Only definite
+  -- non-items are safe to ignore (forever-api.md, LootSlotType).
+  for _, kind in ipairs({ "missing", "<secret>", 0, 2, 3 }) do
+    T.it("checks a secret link with slot type " .. tostring(kind), function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local read = db.capture.windows[3].ev[1]
+      local sl = { link = "<secret>", slotType = kind, qty = 1 }
+      read.n, read.slots[2] = 2, sl
+      if kind == "missing" then sl.slotType = nil end
+      local lines = Report.lines(db)
+      T.eq(hasLine(lines, "score:") ~= nil, type(kind) == "number")
+      T.eq(hasLine(lines, "secret item link") ~= nil, type(kind) ~= "number")
+    end)
+  end
+
+  for _, kind in ipairs({ "missing", "<secret>", 0, 2, 3 }) do
+    T.it("checks a secret quantity without a link for slot type " .. tostring(kind), function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local read = db.capture.windows[3].ev[1]
+      local sl = { slotType = kind, qty = "<secret>" }
+      read.n, read.slots[2] = 2, sl
+      if kind == "missing" then sl.slotType = nil end
+      local lines = Report.lines(db)
+      T.eq(hasLine(lines, "score:") ~= nil, type(kind) == "number")
+      T.eq(hasLine(lines, "secret item quantity") ~= nil, type(kind) ~= "number")
+    end)
+  end
+
+  for _, kind in ipairs({ -1, 1.5, 4, false, "1" }) do
+    T.it("rejects an invalid recorded slot type " .. tostring(kind), function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      db.capture.windows[3].ev[1].slots[1].slotType = kind
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("preserves both a secret link marker and a contradictory recorded ID", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    db.capture.windows[3].ev[1].slots[1].link = "<secret>"
+    T.truthy(hasLine(Report.lines(db), "990001 (link <secret>)x2 GameObject:990950 #0B0B03"))
+  end)
+
+  -- The December 7 client capture has six empty slots with "item::"
+  -- in their links (windows 4.31, 6.14 and 7.23).
+  T.it("keeps the empty item field of a cleared slot scorable", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local read = db.capture.windows[3].ev[1]
+    read.n, read.slots[2] = 2, { slotType = 0, link = "|Hitem::|h[]|h" }
+    T.truthy(hasLine(Report.lines(db), "pipeline: 4 ok"))
+  end)
+
+  -- An opaque slot type gives no reason to treat a broken link as
+  -- money or currency. Show both IDs when the readable link disagrees.
+  for _, case in ipairs({
+    { "missing ID", "|Hitem:bad|h", nil, "nil (invalid item link)" },
+    { "missing colon", "|Hitem990001|h[Fish]|h", nil, "nil (invalid item link)" },
+    { "embedded item", "|Hitemitem:990001|h[Fish]|h", FISH, "990001 (invalid item link)" },
+    { "embedded bare item", "otheritem:990001", FISH, "990001 (invalid item link)" },
+    { "missing link", nil, FISH, "990001 (missing link)" },
+    { "no item header", "no item", FISH, "990001 (invalid item link)" },
+    { "unreadable header", "no item", nil, "nil (invalid item link)" },
+    { "junk after ID", "|Hitem:990001bad|h", FISH, "990001 (invalid item link)" },
+    { "wrong ID", "item:990001", JUNK, "990002 (link 990001)" },
+    { "missing recorded ID", "item:990001", nil, "nil (link 990001)" },
+    { "non-string", false, nil, "nil (invalid item link)" },
+  }) do
+    T.it("shows a damaged link in an opaque slot, " .. case[1], function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local sl = db.capture.windows[3].ev[1].slots[1]
+      sl.slotType, sl.link, sl.itemID = "<secret>", case[2], case[3]
+      local lines = Report.lines(db)
+      T.falsy(hasLine(lines, "score:"), showLines(lines))
+      T.truthy(hasLine(lines, case[4] .. "x2 GameObject:990950 #0B0B03"))
+    end)
+  end
+
+  T.it("rejects zero even when the item ID agrees with the link", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local sl = db.capture.windows[3].ev[1].slots[1]
+    sl.link, sl.itemID = "item:0", 0
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, kind in ipairs({ "missing", "<secret>" }) do
+    T.it("recognizes linkless currency with slot type " .. kind, function()
+      local db = Report.load("fixtures/replay/mob-currency-only.lua")
+      local sl = db.capture.windows[1].ev[1].slots[1]
+      sl.slotType = kind
+      if kind == "missing" then sl.slotType = nil end
+      sl.qty = "<secret>"
+      T.truthy(hasLine(Report.lines(db), "score: ok"))
+      sl.link, sl.qty = "<secret>", 1
+      T.truthy(hasLine(Report.lines(db), "score: ok"))
+      sl.currencyID = 0
+      T.truthy(hasLine(Report.lines(db), "secret item link"))
+    end)
+  end
+
+  T.it("does not let a currency ID override a plain item type or identity", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local sl = db.capture.windows[3].ev[1].slots[1]
+    sl.currencyID = Report.load("fixtures/replay/mob-currency-only.lua").capture.windows[1].ev[1].slots[1].currencyID
+    sl.slotType, sl.qty = "<secret>", "<secret>"
+    T.truthy(hasLine(Report.lines(db), "secret item quantity"))
+    sl.slotType, sl.itemID, sl.link, sl.qty = 1, nil, "<secret>", 1
+    T.truthy(hasLine(Report.lines(db), "secret item link"))
+  end)
+
+  T.it("flags a missing item link and ID even when the quantity is secret", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local sl = db.capture.windows[3].ev[1].slots[1]
+    sl.slotType, sl.itemID, sl.link, sl.qty = 1, nil, nil, "<secret>"
+    T.truthy(hasLine(Report.lines(db), "damaged window list"))
+  end)
+
+  for _, kind in ipairs({ "missing", "<secret>" }) do
+    T.it("withholds scores for an unidentified stack with slot type " .. kind, function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local sl = db.capture.windows[3].ev[1].slots[1]
+      sl.slotType, sl.itemID, sl.link = kind, nil, nil
+      if kind == "missing" then sl.slotType = nil end
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      sl.currencyID = Report.load("fixtures/replay/mob-currency-only.lua").capture.windows[1].ev[1].slots[1].currencyID
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  for _, kind in ipairs({ "missing", "<secret>" }) do
+    for _, qty in ipairs({ "missing", 0 }) do
+      T.it("needs non-item evidence for slot type " .. kind .. " and quantity " .. qty, function()
+        local db = Report.load("fixtures/replay/auto-loot-on.lua")
+        local sl = db.capture.windows[3].ev[1].slots[1]
+        sl.itemID, sl.link, sl.slotType, sl.qty = nil, nil, kind, qty
+        if kind == "missing" then sl.slotType = nil end
+        if qty == "missing" then sl.qty = nil end
+        T.falsy(hasLine(Report.lines(db), "score:"))
+      end)
+    end
+  end
+
+  T.it("rejects an unsafe integer in a currency link when the type is hidden", function()
+    local db = Report.load("fixtures/replay/mob-currency-only.lua")
+    local sl = db.capture.windows[1].ev[1].slots[1]
+    sl.slotType, sl.currencyID, sl.link = "<secret>", nil, "currency:9007199254740992"
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("rejects a second hyperlink in the same slot", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local sl = db.capture.windows[3].ev[1].slots[1]
+    sl.link = sl.link .. link(JUNK)
+    local lines = Report.lines(db)
+    T.falsy(hasLine(lines, "score:"))
+    T.truthy(hasLine(lines, FISH .. " (invalid item link)x2"))
+  end)
+
+  T.it("requires the item hyperlink to agree with the first ID read by the recorder", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local sl = db.capture.windows[3].ev[1].slots[1]
+    sl.link = "item:" .. JUNK .. sl.link
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("does not treat a currency hyperlink as a malformed item", function()
+    local db = Report.load("fixtures/replay/mob-currency-only.lua")
+    local sl = db.capture.windows[1].ev[1].slots[1]
+    sl.link = "|Hcurrency:" .. sl.currencyID .. "|h[Test Token]|h"
+    sl.currencyID = nil
+    T.truthy(hasLine(Report.lines(db), "score: ok"))
+    sl.slotType = "<secret>"
+    T.truthy(hasLine(Report.lines(db), "score: ok"))
+    sl.qty = "<secret>"
+    T.truthy(hasLine(Report.lines(db), "score: ok"))
+  end)
+
+  for _, broken in ipairs({ "|Hitem:", "|Hitem:|h[]|h", "item:" }) do
+    T.it("requires the item:: placeholder for an empty item field, " .. broken, function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local read = db.capture.windows[3].ev[1]
+      read.n, read.slots[2] = 2, { slotType = 0, link = broken }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("retains the ID in a long link shortened by Capture:Sanitize", function()
+    local _, _, ns = setup()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local sl = db.capture.windows[3].ev[1].slots[1]
+    sl.link = ns.capture:Sanitize("|Hitem:" .. FISH .. string.rep(":", 320) .. "|h[Fish]|h")
+    T.truthy(hasLine(Report.lines(db), "pipeline: 4 ok"))
+    sl.link = "|Hitem:" .. FISH
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("distinguishes a currency link from an item with a missing identity", function()
+    local db = Report.load("fixtures/replay/mob-currency-only.lua")
+    local sl = db.capture.windows[1].ev[1].slots[1]
+    sl.link, sl.slotType = "currency:" .. sl.currencyID, 1
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    sl.link, sl.slotType = "currency:0", 3
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("shows both identities when an item ID conflicts with a currency hyperlink", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local sl = db.capture.windows[3].ev[1].slots[1]
+    local currency = Report.load("fixtures/replay/mob-currency-only.lua").capture.windows[1].ev[1].slots[1].currencyID
+    sl.link = "|Hcurrency:" .. currency .. "|h[Test Token]|h"
+    local lines = Report.lines(db)
+    T.falsy(hasLine(lines, "score:"))
+    T.truthy(hasLine(lines, FISH .. " (currency link " .. currency .. ")x2"))
+  end)
+
+  T.it("rejects an unsafe integer even when the item link and ID agree", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local sl = db.capture.windows[3].ev[1].slots[1]
+    sl.itemID, sl.link = 2 ^ 53, "item:9007199254740992"
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  -- ReadSlot derives the item ID from the link. A missing or different
+  -- ID can create an OVER score for a stack that Catch got right.
+  for _, damage in ipairs({
+    { "missing ID", function(s) s.itemID = nil end },
+    { "ID disagrees with link", function(s) s.itemID = JUNK end },
+    { "zero ID", function(s) s.itemID = 0 end },
+    { "fractional ID", function(s) s.itemID = 1.5 end },
+    { "invalid ID", function(s) s.itemID = false end },
+  }) do
+    T.it("withholds scores for an item slot with " .. damage[1], function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      damage[2](db.capture.windows[3].ev[1].slots[1])
+      local lines = Report.lines(db)
+      T.falsy(hasLine(lines, "score:"), showLines(lines))
+      T.truthy(hasLine(lines, "window 1.4 at"))
     end)
   end
 
@@ -2321,6 +2632,10 @@ T.describe("The capture report", function()
   -- Probe derives both parts of a slot's identity from the raw read.
   -- Without the spawn tag a repeated stack looks like three separate fish.
   for _, change in ipairs({
+    { "missing link", function(sl) sl.link = nil end },
+    { "secret link with an ID", function(sl) sl.link = "<secret>" end },
+    { "wrong link type", function(sl) sl.link = false end },
+    { "malformed link", function(sl) sl.link = "no item" end },
     { "missing tag", function(sl) sl.srcTag = nil end },
     { "short tag", function(sl) sl.srcTag = sl.srcTag:sub(2) end },
     { "empty tag", function(sl) sl.srcTag = "" end },
@@ -2854,27 +3169,23 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score: ok (listed 990002x1; received 990002x1; confirmed 990002x1)"), showLines(lines))
   end)
 
-  T.it("keeps a slot's largest stack when a later read of it shows less", function()
-    local function stackRead(t, qty)
-      return { t = t, e = "LOOT_READY", autoLoot = true, isFishing = true, n = 1,
-        slots = { { itemID = FISH, qty = qty, srcKind = "GameObject", srcId = 990900 } } }
-    end
-    local w = window("1.1", 100, { ev = { stackRead(100, 2), stackRead(100.25, "<secret>"), closed(100.4, 0) },
-      receipts = { { t = 100.5, itemID = FISH, count = 2 } }, verdicts = { confirmedFish(100.5, 2) } })
-    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
-    T.truthy(hasLine(lines, "score: ok (listed 990001x2; received 990001x2; confirmed 990001x2)"), showLines(lines))
-  end)
-
-  T.it("keeps a slot's largest stack when a later read of it shows more", function()
-    local function stackRead(t, qty)
-      return { t = t, e = "LOOT_READY", autoLoot = true, isFishing = true, n = 1,
-        slots = { { itemID = FISH, qty = qty, srcKind = "GameObject", srcId = 990900 } } }
-    end
-    local w = window("1.1", 100, { ev = { stackRead(100, "<secret>"), stackRead(100.25, 2), closed(100.4, 0) },
-      receipts = { { t = 100.5, itemID = FISH, count = 2 } }, verdicts = { confirmedFish(100.5, 2) } })
-    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
-    T.truthy(hasLine(lines, "score: ok (listed 990001x2; received 990001x2; confirmed 990001x2)"), showLines(lines))
-  end)
+  -- A second read can change the listed stack. Take the larger of two
+  -- known quantities. A secret read leaves the maximum unknown either way.
+  for _, pair in ipairs({ { 2, 1 }, { 1, 2 }, { 2, "<secret>" }, { "<secret>", 2 } }) do
+    T.it("reports repeat reads of a stack from " .. pair[1] .. " to " .. pair[2], function()
+      local first, second = ready(100, true, 1, FISH), ready(100.25, true, 1, FISH)
+      first.slots[1].qty, second.slots[1].qty = pair[1], pair[2]
+      local w = window("1.1", 100, { ev = { first, second, closed(100.4, 0) },
+        receipts = { { t = 100.5, itemID = FISH, count = 2 } }, verdicts = { confirmedFish(100.5, 2) } })
+      local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+      if pair[1] == "<secret>" or pair[2] == "<secret>" then
+        T.falsy(hasLine(lines, "score:"), showLines(lines))
+        T.truthy(hasLine(lines, "secret item quantity"))
+      else
+        T.truthy(hasLine(lines, "score: ok (listed 990001x2; received 990001x2; confirmed 990001x2)"), showLines(lines))
+      end
+    end)
+  end
 
   -- Codex run 2, finding 4: once Catch's confirmation deadline has passed, every unit a window listed has a verdict.
   local function fishAndJunk(t)
