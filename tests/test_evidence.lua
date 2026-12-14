@@ -4718,7 +4718,8 @@ T.describe("The capture report", function()
     { "open, no new cast", 103, nil, true },
     { "open, new cast", 101, "UNIT_SPELLCAST_SENT", false },
     { "closed, last tick", 102.001, "LOOT_CLOSED", true },
-    { "closed, too late", 102.002, "LOOT_CLOSED", false },
+    { "closed, opposite rounding", 102.002, "LOOT_CLOSED", true },
+    { "closed, too late", 102.003, "LOOT_CLOSED", false },
   }) do
     T.it("checks whether a repeat could have joined, " .. case[1], function()
       local db = Report.load("fixtures/replay/full-bags.lua")
@@ -5296,6 +5297,29 @@ T.describe("The capture report", function()
     b.receipts[1] = r
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
+
+  for _, trace in ipairs({
+    { 8.0095, 10.0105, 8.009, 10.011 },
+    { 100.00049999999999, 100.00049999999999 + 2 + 0.001, 100, 102.002 },
+  }) do
+    T.it("can log a two-second repeat at " .. trace[4], function()
+      local env, ctl, ns = setup()
+      ctl.clock, ctl.loot = trace[1], { isFishing = false, slots = {} }
+      ns.Probe:OnEvent("LOOT_READY")
+      ctl.clock = trace[1] + 0.1
+      ns.Probe:OnEvent("LOOT_CLOSED")
+      local n = 0
+      ctl.api("GetTime", function()
+        n = n + 1
+        return n <= 2 and trace[1] + 2 or trace[2]
+      end)
+      ns.Probe:OnEvent("LOOT_READY")
+      local w = cap(env).windows[1]
+      T.eq(w.t0, trace[3])
+      T.eq(w.ev[3].t, trace[4])
+      T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    end)
+  end
 
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.

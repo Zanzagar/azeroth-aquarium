@@ -1572,7 +1572,8 @@ local function receiptPeriod(w, successor, history)
     elseif lootRead(e.e) then
       if closed then
         local limit = w.t0 + Report.SAME_WINDOW_SECONDS
-        if previous > limit + HALF_MS or e.t > limit + TICK then return end
+        -- repeatChannel and possibleRepeat check the raw two-second
+        -- interval. The two recorded endpoints can round apart.
         latest = math.min(latest, limit + Report.WINDOW_TAIL)
       elseif sent then
         return
