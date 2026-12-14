@@ -207,9 +207,10 @@ with `export` (§5).
   record the damage and show new catches for this session only. Keep the last good export (owner, 2026-12-13).
   Missing history counts as damage if a previous export or a positive sequence exists. First use and a
   first upgrade without either still initialize normally. An explicit empty list is valid. Preserve a
-  missing sequence when a previous export exists, since starting again at one can repeat an old sequence.
+  missing or zero sequence when a previous export exists, since starting again at one can repeat an old sequence.
   An identifiable item, loot slot or currency record remains usable if its event or time metadata is wrong.
-  Without those identifying fields, require a `LOOT_READY` or `LOOT_OPENED` record with a numeric game time
+  Zero and a secret marker supply no identity. Without a positive identifier, require a `LOOT_READY` or
+  `LOOT_OPENED` record with a numeric game time
   (owner, 2026-12-13).
 - **Payload v1:** `v`, `seq`, `savedAt` (`GetServerTime()`), `clockOffset` (`GetServerTime() - time()`), `addon` (the
   version), `tank.capacity`, and per resident `item`, `q` (quality) and `style`. Later rungs add fields without a bump:

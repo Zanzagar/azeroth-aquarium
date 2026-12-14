@@ -20,6 +20,10 @@ local function validField(value, minimum)
     and value < 2 ^ 53 and value == math.floor(value))
 end
 
+local function identified(value)
+  return type(value) == "number" and value > 0
+end
+
 -- Lua 5.1 gives no reliable length for a table with holes. Require a dense list
 -- of records before restoring fish or appending to the saved history.
 function Capture.ValidCatches(catches)
@@ -33,7 +37,10 @@ function Capture.ValidCatches(catches)
     if rec.itemID ~= nil and not validField(rec.itemID, 1) then return false end
     if rec.slotType ~= nil and not validField(rec.slotType, 0) then return false end
     if rec.currencyID ~= nil and not validField(rec.currencyID, 0) then return false end
-    if rec.itemID == nil and rec.slotType == nil and rec.currencyID == nil then
+    -- ForeverAPI LootSlotType has None (0), Item (1), Money (2) and Currency (3)
+    -- (docs/research/forever-api.md §a5). Neither None nor currencyID 0 identifies a slot.
+    if type(rec.slotType) == "number" and rec.slotType > 3 then return false end
+    if not (identified(rec.itemID) or identified(rec.slotType) or identified(rec.currencyID)) then
       if rec.via ~= "LOOT_READY" and rec.via ~= "LOOT_OPENED" then return false end
       if type(rec.gt) ~= "number" or not (rec.gt >= 0 and rec.gt < math.huge) then return false end
     end

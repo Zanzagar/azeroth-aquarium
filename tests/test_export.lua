@@ -178,6 +178,12 @@ T.describe("The export line when the export fails", function()
     { "a boolean item", { { itemID = false } } }, { "a table as slot type", { { slotType = {} } } },
     { "a text currency", { { currencyID = "bad" } } }, { "a bad clock", { { via = "LOOT_READY", gt = true } } },
     { "an unknown event", { { via = "invalid", gt = 1000 } } },
+    -- Zero is neither a currency identity nor a loot slot (ForeverAPI LootSlotType.None).
+    { "no currency", { { currencyID = 0 } } },
+    { "no slot", { { slotType = 0 } } },
+    -- A secret marker alone carries no usable ID. Real redacted slots still have via and gt.
+    { "only a secret marker", { { currencyID = "<secret>" } } },
+    { "unknown slot type", { { slotType = 4 } } },
     { "a fractional ID", { { itemID = 1.5 } } }, { "a zero ID", { { itemID = 0 } } },
   }) do
     T.it("preserves the export and damaged catches with " .. case[1], function()
@@ -208,7 +214,8 @@ T.describe("The export line when the export fails", function()
 
   -- Requiring an item ID discards legitimate non-item slots from Probe:RecordCatch.
   T.it("restores fish alongside a loot slot with no item ID", function()
-    local env, ctl, ns = login(saved({ catch(6291, 1), { slotType = 2 },
+    local env, ctl, ns = login(saved({ catch(6291, 1), { slotType = 2, currencyID = 0 },
+      { slotType = 0, currencyID = 0, via = "LOOT_READY", gt = 1000 },
       { via = "LOOT_READY", gt = 1000 }, { via = "LOOT_OPENED", gt = 1001 } }, 41))
     T.eq(ns.tank:Count(), 1)
     ctl.fire("PLAYER_LOGOUT")
@@ -288,6 +295,15 @@ T.describe("The export line when the export fails", function()
     ctl2.fire("PLAYER_LOGOUT")
     T.eq(empty.AzerothAquariumDB.export.seq, 42)
     T.eq(jsonOf(empty.AzerothAquariumExport):match('"residents":(%b[])'), "[]")
+  end)
+
+  -- Incrementing a corrupt zero counter repeats sequence 1, which DC1 ignores.
+  T.it("preserves an existing export when the counter was reset to zero", function()
+    local env, ctl = login(saved({ catch(6358, 1) }, 0), GOLDEN.G1.line)
+    ctl.fire("PLAYER_LOGOUT")
+    T.eq(env.AzerothAquariumExport, GOLDEN.G1.line)
+    T.eq(env.AzerothAquariumDB.export.seq, 0)
+    T.eq(env.AzerothAquariumDB.capture.errors[1].where, "export")
   end)
 
   -- An and/or default erases false. Implicit arithmetic coercion accepts a text counter.
@@ -410,7 +426,9 @@ T.describe("The export line and an odd swimmer", function()
 
   -- The capture keeps 50 distinct errors (Capture/Probe.lua), and an odd fish stays in the tank from login to login.
   T.it("counts the same odd swimmer's later exports on one record, however full the tank is by then", function()
-    local env, ctl, ns = login(saved({ catch(6291, 1), catch("<secret>", 1) }))
+    local hidden = catch("<secret>", 1)
+    hidden.via, hidden.gt = "LOOT_READY", 1000 -- the event and game time survive redaction
+    local env, ctl, ns = login(saved({ catch(6291, 1), hidden }))
     ctl.fire("PLAYER_LOGOUT")
     ns.bus:Emit("CATCH_CONFIRMED", { itemID = 6358, qty = 1, quality = 1 })
     ctl.fire("PLAYER_LOGOUT")
