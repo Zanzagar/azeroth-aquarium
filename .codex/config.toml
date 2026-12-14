@@ -23,6 +23,8 @@ extends = ":workspace"                  # read everything; write the workspace r
 "~/projects/azeroth-aquarium-wt" = "write"                 # the build worktrees
 "~/.cache/azeroth-aquarium-scratch" = "write"              # scratch, evidence, the shared heavy.lock
 "/mnt/c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns" = "write"   # make deploy
+"/mnt/c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/FlightMinigames" = "read"   # other addons stay
+"/mnt/c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/PeggulReloaded" = "read"    # read-only here
 # The credentials .claude/settings.json denies, and the agents' own logins (network is on).
 "~/.ssh" = "deny"
 "~/.aws" = "deny"

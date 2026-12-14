@@ -41,7 +41,8 @@ project's worktrees live in `~/projects/azeroth-aquarium-wt/`.
 **A. Sandboxed, the project profile:** `cd ~/projects/azeroth-aquarium && codex`. It gets `.codex/config.toml`:
 
 - writable: the repo with its `.git` (commits and pushes run inside the sandbox), `~/projects/azeroth-aquarium-wt`,
-  `~/.cache/azeroth-aquarium-scratch`, the WoW `Interface/AddOns` folder, and /tmp; network on;
+  `~/.cache/azeroth-aquarium-scratch`, the WoW `Interface/AddOns` folder (but not the other projects' `FlightMinigames` and
+  `PeggulReloaded` folders, which stay read-only), and /tmp; network on;
 - denied: `~/.ssh`, `~/.aws`, `.env`, `*.pem`, `*.key`, `credentials*`, `~/.codex/auth.json`, Claude's credentials;
 - read-only: `.git/config`, `.git/hooks`, `.githooks`, the commit-gate workflow, `.claude`, `.codex`, `.agents`;
 - approvals `on-request`: the owner approves each command that must leave the sandbox;
@@ -197,6 +198,7 @@ deliberately, as with any dependency.
 - A nested `codex exec` cannot run inside the sandbox (it must write `~/.codex`).
 - `ultra` sends `xhigh` plus delegation; `-c` overrides are deprecated but work; there is no flag for effort.
 - About half a second after start, the account's plugins add their skills (pages, sites and others) to the list.
+- A writable entry in a permission profile must be a folder: a file path there crashes the sandbox for every command.
 
 ## Claude and Codex on one project
 
