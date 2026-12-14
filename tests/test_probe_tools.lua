@@ -380,6 +380,17 @@ T.describe("Capture report: the AFK records (P33-P35)", function()
     T.truthy(table.concat(lines, "\n"):match("2 %(damaged catch%).-Earlier.-Later"))
   end)
 
+  -- Both # and ipairs can hide evidence behind a gap.
+  T.it("flags sparse AFK evidence and reports every remaining row in order", function()
+    local lines = Report.lines({ schema = 4, capture = { afk = {
+      [4] = { e = "watch", t = 1300 }, [2] = { e = "flag", t = 1000 },
+    } } })
+    local report = table.concat(lines, "\n")
+    T.truthy(report:find("damaged AFK list", 1, true))
+    T.truthy(report:find("2 records: flag x1, watch x1", 1, true))
+    T.truthy(report:match("1000%.000 flag.-1300%.000 watch"))
+  end)
+
   -- Indexing a damaged catch aborts the report. Silently skipping it hides the damage.
   T.it("marks a non-record catch and still reports errors and AFK evidence", function()
     local lines = Report.lines({ schema = 4, capture = { catches = { false },

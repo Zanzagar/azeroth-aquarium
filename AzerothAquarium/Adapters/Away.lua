@@ -132,10 +132,14 @@ local function schedule(at)
     Away.timerDue = nil
     -- A fallback wake can outlive its deadline. It cannot confirm an open
     -- that is waiting for a player flag change, combat end or world entry.
-    if not machine:NextDeadline(Env.now()) then return end
+    local t = Env.now()
+    local due = machine:NextDeadline(t)
+    if not due then return end
+    -- Presence moved the trusted deadline. An early sample could cancel the actual check.
+    if machine:Mode() == "trusted" and due > t then return schedule(due) end
     -- The flag may have cleared in chat lockdown without another event once readable.
     -- Flag evaluates the deadline too, including the fallback when there is no plain answer.
-    local ok, err = pcall(readFlag, Env.now(), "timer")
+    local ok, err = pcall(readFlag, t, "timer")
     if not ok then
       if ns.Probe then ns.Probe.RecordError("Away:tick", err) end
       geterrorhandler()(err)
@@ -303,7 +307,7 @@ function Away.WatchOpened(a, b)
   if not machine then return end
   viewUp = true
   local now = Env.now()
-  if deadlineDue(now) then machine:RefreshFlag(sampleFlag(now, "open")) end
+  if deadlineDue(now) then machine:RefreshFlag(sampleFlag(now, "open"), now) end
   feed(machine:WatchOpened(arg(a, b), now), now)
 end
 
@@ -313,7 +317,7 @@ function Away.WatchClosed(a, b)
   local now = Env.now()
   -- Blizzard can close the window before PLAYER_ENTERING_WORLD. Let WatchClosed
   -- evaluate the fresh answer with the automatic open inhibited.
-  if deadlineDue(now) then machine:RefreshFlag(sampleFlag(now, "close")) end
+  if deadlineDue(now) then machine:RefreshFlag(sampleFlag(now, "close"), now) end
   feed(machine:WatchClosed(arg(a, b), now), now)
 end
 

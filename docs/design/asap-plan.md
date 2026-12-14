@@ -106,7 +106,8 @@ Why this order:
 - The flag is `UnitIsAFK("player")`, read at login and on each `PLAYER_FLAGS_CHANGED` whose unit is `"player"`; the
   event fires for other units too. `IsChatAFK()` is recorded beside it. Both exist in the client dump
   (`tools/forever_globals.lua:45521,23986` [V]). A secret read keeps the last plain answer (idle-progression.md §2.1).
-- Recheck the flag at the idle deadline. If it is still secret, use the last plain answer to pause. Wait for
+- Recheck the flag at the idle deadline, including a secret transition after a plain false.
+  If it is still secret, use the last plain answer to pause. Wait for
   plain AFK confirmation on the next player flag change, combat end or world entry before opening the view.
   There is no retry timer (owner, 2026-12-13).
 - **Presence wins.** A cast (`UNIT_SPELLCAST_SENT` for player), a catch (`CATCH_CONFIRMED`), movement
@@ -212,8 +213,8 @@ with `export` (§5).
   missing or zero sequence when a previous export exists, since starting again at one can repeat an old sequence.
   An identifiable item, loot slot or currency record remains usable if its event or time metadata is wrong.
   Zero and a secret marker supply no identity. Without a positive identifier, require a `LOOT_READY` or
-  `LOOT_OPENED` record with a numeric game time
-  (owner, 2026-12-13).
+  `LOOT_OPENED` record with a numeric game time. Preserve such records as evidence. Restore swimmers
+  only for positive numeric item IDs (owner, 2026-12-13).
 - **Payload v1:** `v`, `seq`, `savedAt` (`GetServerTime()`), `clockOffset` (`GetServerTime() - time()`), `addon` (the
   version), `tank.capacity`, and per resident `item`, `q` (quality) and `style`. Later rungs add fields without a bump:
   grade, weight and name in R1, for example. No capture data, character or realm names, chat or icons.

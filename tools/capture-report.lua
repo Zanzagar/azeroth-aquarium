@@ -646,10 +646,10 @@ end
 
 -- Catch records and the ring ------------------------------------------------------------------
 
-local function catchIndices(cap)
+local function recordIndices(rows)
   -- A damaged list may have holes. Retain the original positions of readable rows.
-  local indices, damaged = {}, cap.catches ~= nil and type(cap.catches) ~= "table"
-  for i in pairs(list(cap.catches)) do
+  local indices, damaged = {}, rows ~= nil and type(rows) ~= "table"
+  for i in pairs(list(rows)) do
     if type(i) == "number" and i >= 1 and i < 2 ^ 53 and i == math.floor(i) then
       indices[#indices + 1] = i
     else
@@ -657,11 +657,11 @@ local function catchIndices(cap)
     end
   end
   table.sort(indices)
-  return indices, damaged
+  return indices, damaged or (#indices > 0 and indices[#indices] ~= #indices)
 end
 
 local function catches(out, cap, indices, damaged)
-  if damaged or (#indices > 0 and indices[#indices] ~= #indices) then
+  if damaged then
     out[#out + 1] = "  (damaged catch list)"
   end
   for _, i in ipairs(indices) do
@@ -698,7 +698,10 @@ end
 -- Every record, oldest first, each kind printed alike: its GetTime, its kind, then its other fields sorted by name.
 -- P33 reads the flag and away records, P34 the camping and logout ones, P35 the Watch view's.
 local function afk(out, cap)
-  local recs = list(cap.afk)
+  local indices, damaged = recordIndices(cap.afk)
+  if damaged then out[#out + 1] = "  (damaged AFK list)" end
+  local recs = {}
+  for _, i in ipairs(indices) do recs[#recs + 1] = cap.afk[i] end
   if #recs == 0 then
     out[#out + 1] = "AFK (P33-P35): none recorded"
     return
@@ -732,7 +735,7 @@ function Report.lines(db)
   local cap = type(db.capture) == "table" and db.capture or {}
   local meta = type(cap.meta) == "table" and cap.meta or {}
   local out = {}
-  local indices, damaged = catchIndices(cap)
+  local indices, damaged = recordIndices(cap.catches)
   header(out, db, cap, meta, #indices)
   modules(out, meta)
   errors(out, cap)

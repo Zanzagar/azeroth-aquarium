@@ -205,6 +205,43 @@ local function loadingScreen(c, instance, first)
 end
 
 T.describe("Keep watch: a flag change hidden by chat lockdown", function()
+  -- A secret transition after a plain false needs one deadline even though pause stays off.
+  T.it("checks a hidden AFK transition once at the moved deadline", function()
+    local c = client()
+    setFlag(c, SECRET)
+    c.ctl.advance(10)
+    c.ctl.fire("PLAYER_STARTED_MOVING")
+    c.st.afk = false -- sampling at the obsolete deadline would eat the real one
+    local before = #c.ns.db.capture.afk
+    c.ctl.advance(299)
+    T.eq(#c.ns.db.capture.afk, before, "no early read")
+    T.eq(c.win:IsWatching(), false)
+    c.st.afk = true
+    c.ctl.advance(1)
+    T.eq(c.win:IsWatching(), true)
+  end)
+
+  -- Rescheduling a spent deadline would poll or spin.
+  T.it("a still hidden transition after a plain false waits for the next event", function()
+    local c = client()
+    local reads = 0
+    c.ctl.api("UnitIsAFK", function()
+      reads = reads + 1
+      if reads > 3 then error("unexpected poll") end
+      return c.st.afk
+    end)
+    setFlag(c, SECRET)
+    c.ctl.advance(300)
+    T.eq(reads, 2)
+    T.eq(c.ns.Away.IsAway(), false)
+    c.st.afk = true
+    c.ctl.advance(600)
+    T.eq(reads, 2)
+    T.eq(c.win:IsWatching(), false)
+    setFlag(c, true)
+    T.eq(c.win:IsWatching(), true)
+  end)
+
   -- Replacing the timer read with Tick keeps the stale true and opens over an active player.
   T.it("checks the flag again at the deadline even without another flag event", function()
     local c = client()

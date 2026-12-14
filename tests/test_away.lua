@@ -934,9 +934,11 @@ T.describe("Adapters/Away: reads that must not count", function()
     secretTrue = true
     flagsChanged(ctl, st, true)
     T.eq(records(env, "flag")[2].v, "<secret>")
-    secretTrue = false
-    ctl.advance(400)
+    ctl.advance(299)
     T.eq(ns2.Away.IsAway(), false, "the secret true never counted")
+    secretTrue = false
+    ctl.advance(1)
+    T.eq(ns2.Away.IsAway(), true, "only the plain confirmation at 300 counts")
   end)
 
   T.it("a UNIT_SPELLCAST_SENT for another unit is not presence, even if the unit filter is missing", function()
@@ -996,6 +998,31 @@ T.describe("Adapters/Away: Codex pass 1", function()
       T.truthy(#ctl.timers <= 1, name .. ": after the timer fired")
     end
   end)
+
+  -- Subtracting 1000.1 from the rounded deadline loses a fraction of a second.
+  -- Bound the broken timer loop so the regression fails without hanging a replay.
+  for _, delay in ipairs({ 300, 900 }) do
+    T.it("a fractional start reaches the exact " .. delay .. " second deadline once", function()
+      local env, ctl = W.new()
+      ctl.clock = 1000.1
+      local active = false
+      if delay == 300 then ctl.api("UnitIsAFK", function() return active end) end
+      local ns2 = W.boot(env)
+      local after, zeros = env.C_Timer.After, 0
+      env.C_Timer.After = function(seconds, fn)
+        if seconds <= 0 then zeros = zeros + 1; return end
+        after(seconds, fn)
+      end
+      if delay == 300 then
+        active = true
+        ctl.fire("PLAYER_FLAGS_CHANGED", "player")
+      end
+      ctl.advance(delay)
+      T.eq(zeros, 0, "no immediate reschedule")
+      T.eq(ns2.Away.IsAway(), true)
+      T.eq(#records(env, "away"), 1)
+    end)
+  end
 
   -- The early wake-up above must never fall due in the past: a whole session in the fallback (no flag API at all) wakes
   -- every 300 s at most (Codex pass 2), at 300, 600 and 900 s, and never spins. C_Timer.After is the stub's own

@@ -14,7 +14,7 @@ local MAX_DEPTH = 3
 local MAX_STRING = 300
 
 -- Capture sanitizes secret values to a marker. Ordinary IDs and slot types are
--- whole numbers, with zero possible for the currency field of a non-currency slot.
+-- whole numbers. Zero can be a placeholder but supplies no identity.
 local function validField(value, minimum)
   return value == "<secret>" or (type(value) == "number" and value >= minimum
     and value < 2 ^ 53 and value == math.floor(value))
@@ -34,7 +34,7 @@ function Capture.ValidCatches(catches)
     if type(key) ~= "number" or key < 1 or key ~= math.floor(key) or type(rec) ~= "table" then return false end
     -- Probe:RecordCatch records non-item slots too. They can lack itemID but still
     -- carry the slot type, currency or the loot event and its time.
-    if rec.itemID ~= nil and not validField(rec.itemID, 1) then return false end
+    if rec.itemID ~= nil and not validField(rec.itemID, 0) then return false end
     if rec.slotType ~= nil and not validField(rec.slotType, 0) then return false end
     if rec.currencyID ~= nil and not validField(rec.currencyID, 0) then return false end
     -- ForeverAPI LootSlotType has None (0), Item (1), Money (2) and Currency (3)

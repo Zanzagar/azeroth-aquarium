@@ -96,7 +96,8 @@ local function startTank()
   for i = #catches, 1, -1 do
     if #picked >= tank.capacity then break end -- each record is at least one fish
     local rec = catches[i]
-    if type(rec) == "table" and rec.itemID then
+    -- A zero or redacted identifier can be valid evidence without identifying a swimmer.
+    if type(rec) == "table" and type(rec.itemID) == "number" and rec.itemID > 0 then
       local kind, details = classify(rec)
       if ns.Tank.IsResident(kind, details) then table.insert(picked, 1, { rec = rec, kind = kind, details = details }) end
     end

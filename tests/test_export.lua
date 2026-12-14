@@ -212,6 +212,24 @@ T.describe("The export line when the export fails", function()
     T.deepEq(env.AzerothAquariumDB, saved({ catch(6291, 1), "broken" }, 41))
   end)
 
+  -- Rejecting zero at field validation loses the whole list. Letting a zero or a marker
+  -- into the tank displaces a real fish and causes an avoidable export error.
+  for _, missing in ipairs({ 0, "<secret>" }) do
+    T.it("keeps a valid event with item ID " .. tostring(missing) .. " as evidence only", function()
+      local hidden = catch(missing, 1)
+      hidden.via, hidden.gt = "LOOT_READY", 1000
+      local env, ctl, ns = login(saved({ catch(6291, 1), hidden }, 41), GOLDEN.G2.line)
+      T.eq(ns.tank:Count(), 1)
+      ns.capture:Catch(catch(6358, 1))
+      T.eq(#env.AzerothAquariumDB.capture.catches, 3)
+      T.eq(env.AzerothAquariumDB.capture.catches[2].itemID, missing)
+      ctl.fire("PLAYER_LOGOUT")
+      T.eq(env.AzerothAquariumDB.export.seq, 42)
+      T.eq(jsonOf(env.AzerothAquariumExport):match('"residents":(%b[])'), '[{"item":6291,"q":1,"style":"midwater"}]')
+      T.deepEq(env.AzerothAquariumDB.capture.errors, {})
+    end)
+  end
+
   -- Requiring an item ID discards legitimate non-item slots from Probe:RecordCatch.
   T.it("restores fish alongside a loot slot with no item ID", function()
     local env, ctl, ns = login(saved({ catch(6291, 1), { slotType = 2, currencyID = 0 },
@@ -426,9 +444,8 @@ T.describe("The export line and an odd swimmer", function()
 
   -- The capture keeps 50 distinct errors (Capture/Probe.lua), and an odd fish stays in the tank from login to login.
   T.it("counts the same odd swimmer's later exports on one record, however full the tank is by then", function()
-    local hidden = catch("<secret>", 1)
-    hidden.via, hidden.gt = "LOOT_READY", 1000 -- the event and game time survive redaction
-    local env, ctl, ns = login(saved({ catch(6291, 1), hidden }))
+    local env, ctl, ns = login(saved({ catch(6291, 1), catch(6303, 1) }))
+    ns.tank.swimmers[2].itemID = "<secret>" -- damage after restoration still tests the export guard
     ctl.fire("PLAYER_LOGOUT")
     ns.bus:Emit("CATCH_CONFIRMED", { itemID = 6358, qty = 1, quality = 1 })
     ctl.fire("PLAYER_LOGOUT")

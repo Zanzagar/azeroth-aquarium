@@ -58,9 +58,10 @@ end
 
 -- Away at time t: trusted, the flag on and PRESENCE_WINDOW without presence; fallback, FALLBACK_IDLE without it.
 function Machine:IsAway(t)
-  local idle = t - self.lastPresence
-  if self:Mode() == "trusted" then return self.flag == true and idle >= Away.PRESENCE_WINDOW end
-  return idle >= Away.FALLBACK_IDLE
+  -- Compare the same absolute times as NextDeadline. Subtraction can round a
+  -- fractional start down just enough to schedule the same deadline forever.
+  if self:Mode() == "trusted" then return self.flag == true and t >= self.lastPresence + Away.PRESENCE_WINDOW end
+  return t >= self.lastPresence + Away.FALLBACK_IDLE
 end
 
 -- Idle at time t: away, or the Watch view up (idle-progression.md section 2.1: "You are idle ... while the Watch view
@@ -69,13 +70,14 @@ function Machine:IsIdle(t)
   return self:IsAway(t) or self.viewOpen
 end
 
--- When the state can next change with no event: the moment away begins if no presence comes first, or nil (the
--- flag is off in trusted mode, or the player is already away). It can be at or before t; Tick(t) then catches up.
+-- The next idle deadline, possibly overdue. An unreadable transition after a plain false
+-- also needs one sample at the deadline. Once sampled, wait for an event, never poll.
 function Machine:NextDeadline(_t)
   if self.away then return nil end
   if self:Mode() == "trusted" then
-    if self.flag ~= true then return nil end
-    return self.lastPresence + Away.PRESENCE_WINDOW
+    local due = self.lastPresence + Away.PRESENCE_WINDOW
+    if self.flag == true or (self.unreadable and self.sampledAt < due) then return due end
+    return nil
   end
   return self.lastPresence + Away.FALLBACK_IDLE
 end
@@ -144,7 +146,8 @@ end
 
 -- Save a read without evaluating the deadline yet. An overdue window report must
 -- apply its own shown state before evaluation, or a close can request a new open.
-function Machine:RefreshFlag(v)
+function Machine:RefreshFlag(v, t)
+  self.sampledAt = t
   local cleared, changed = false, false
   self.unreadable = v ~= true and v ~= false
   if not self.unreadable then
@@ -168,7 +171,7 @@ function Machine:Flag(v, t, entering)
     self[entering] = true
     self:close(entering, out)
   end
-  local cleared, changed = self:RefreshFlag(v)
+  local cleared, changed = self:RefreshFlag(v, t)
   self:evaluate(t, changed and "flag" or nil, out)
   if cleared then self:close("flag", out) end
   -- The window can still be waiting for a loading screen to end. Cancel that request on
