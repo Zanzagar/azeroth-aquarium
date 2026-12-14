@@ -2450,9 +2450,9 @@ T.describe("The capture report", function()
       sl.slotType = kind
       if kind == "missing" then sl.slotType = nil end
       sl.qty = "<secret>"
-      T.truthy(hasLine(Report.lines(db), "score: ok"))
+      T.truthy(hasLine(Report.lines(db), "score: ok (not fishing loot)"))
       sl.link, sl.qty = "<secret>", 1
-      T.truthy(hasLine(Report.lines(db), "score: ok"))
+      T.truthy(hasLine(Report.lines(db), "score: ok (not fishing loot)"))
       sl.currencyID = 0
       T.truthy(hasLine(Report.lines(db), "secret item link"))
     end)
@@ -2528,11 +2528,11 @@ T.describe("The capture report", function()
     local sl = db.capture.windows[1].ev[1].slots[1]
     sl.link = "|Hcurrency:" .. sl.currencyID .. "|h[Test Token]|h"
     sl.currencyID = nil
-    T.truthy(hasLine(Report.lines(db), "score: ok"))
+    T.truthy(hasLine(Report.lines(db), "score: ok (not fishing loot)"))
     sl.slotType = "<secret>"
-    T.truthy(hasLine(Report.lines(db), "score: ok"))
+    T.truthy(hasLine(Report.lines(db), "score: ok (not fishing loot)"))
     sl.qty = "<secret>"
-    T.truthy(hasLine(Report.lines(db), "score: ok"))
+    T.truthy(hasLine(Report.lines(db), "score: ok (not fishing loot)"))
   end)
 
   for _, broken in ipairs({ "|Hitem:", "|Hitem:|h[]|h", "item:" }) do
@@ -2562,6 +2562,21 @@ T.describe("The capture report", function()
     sl.link, sl.slotType = "currency:0", 3
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
+
+  for _, kind in ipairs({ 3, "<secret>", "missing" }) do
+    T.it("checks currency identity for slot type " .. tostring(kind), function()
+      local db = Report.load("fixtures/replay/mob-currency-only.lua")
+      local sl = db.capture.windows[1].ev[1].slots[1]
+      local id = sl.currencyID
+      sl.slotType, sl.link = kind, "|Hcurrency:" .. id .. "|h[Test Token]|h"
+      if kind == "missing" then sl.slotType = nil end
+      T.truthy(hasLine(Report.lines(db), "score: ok (not fishing loot)"))
+      sl.currencyID = id + 1
+      local lines = Report.lines(db)
+      T.falsy(hasLine(lines, "score:"))
+      T.truthy(hasLine(lines, "currency " .. sl.currencyID .. " (currency link " .. id .. ")x1"))
+    end)
+  end
 
   T.it("shows both identities when an item ID conflicts with a currency hyperlink", function()
     local db = Report.load("fixtures/replay/auto-loot-on.lua")

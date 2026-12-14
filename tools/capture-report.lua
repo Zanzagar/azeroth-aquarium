@@ -175,6 +175,12 @@ local function linkedItem(sl)
   return id, false, kind
 end
 
+-- GetLootSlotInfo and GetLootSlotLink can identify the same currency
+-- independently. A secret or missing ID cannot contradict the link.
+local function currencyMismatch(sl, currency)
+  return currency and positiveInteger(sl.currencyID) and sl.currencyID ~= currency
+end
+
 local function slotText(sl)
   local id = sl.itemID
   local linked, invalid, _, currency = linkedItem(sl)
@@ -184,6 +190,9 @@ local function slotText(sl)
     id = s(id) .. " (missing link)"
   elseif invalid then
     id = s(id) .. " (invalid item link)"
+  elseif currencyMismatch(sl, currency) then
+    local item = id ~= nil and s(id) .. ", " or ""
+    id = item .. "currency " .. s(sl.currencyID) .. " (currency link " .. s(currency) .. ")"
   elseif currency and id ~= nil then
     id = s(id) .. " (currency link " .. s(currency) .. ")"
   elseif linked and linked ~= id then
@@ -691,8 +700,8 @@ end
 local function itemComplete(sl)
   local kind = sl.slotType
   if kind ~= nil and kind ~= "<secret>" and kind ~= 0 and kind ~= 1 and kind ~= 2 and kind ~= 3 then return false end
-  local linked, invalid, linkKind = linkedItem(sl)
-  if invalid or linked ~= sl.itemID then return false end
+  local linked, invalid, linkKind, currency = linkedItem(sl)
+  if invalid or linked ~= sl.itemID or currencyMismatch(sl, currency) then return false end
   -- The recorder takes the first item ID anywhere in the link. A damaged
   -- prefix can disagree with the hyperlink even if its payload is intact.
   local link = sl.link
