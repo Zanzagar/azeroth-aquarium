@@ -389,18 +389,73 @@ function TankWindow:Create(tank)
   self.pausedText = paused
 
   f:SetScript("OnUpdate", function(_, elapsed) self:OnUpdate(elapsed) end)
-  -- The close sound plays however the window closes (/aquarium, Escape, the close button), as Blizzard's panels play it
-  -- in their OnHide; the open sound plays where the window opens (TankWindow:Show, EnterWatch). Set after the Hide above,
-  -- so logging in plays nothing.
-  f:SetScript("OnHide", function()
-    -- Hidden windows hold no models (docs/design/gdd.md §7: "models clear on hide").
-    if self.renderer then self.renderer:ReleaseAll() end
-    -- OnHide also runs when only UIParent hides (Alt-Z), with the window itself still shown: nothing closed.
-    if f:IsShown() then return end
-    -- Escape hides every shown frame in UISpecialFrames (UIParentPanelManager.lua:1106-1116): while watching, that
-    -- closes the view.
-    if self.watching then self:ExitWatch("escape") end
-    playSound(SOUND_CLOSE)
+  -- Hidden windows hold no models (docs/design/gdd.md §7: "models clear on hide"), hidden with the whole UI too.
+  f:SetScript("OnHide", function() if self.renderer then self.renderer:ReleaseAll() end end)
+  -- The window closes when its own shown state goes, whoever hides it: our code, or the client, which hides every shown
+  -- frame in UISpecialFrames at Escape and on its own (UIParentPanelManager.lua:1106-1116). OnHide cannot tell that: it
+  -- follows visibility, so it also runs when only UIParent hides (Alt-Z: UI/Blizzard_ChatFrameBase/Mainline/
+  -- FloatingChatFrame.lua:119), it can come late (UI/Blizzard_SharedXML/HelpTip.lua:415), and [I] it does not run at all
+  -- for a window hidden while the whole UI already is. So the shown state is checked after each call that can change it:
+  -- Show, Hide and SetShown are all the client has (ForeverAPI docs/widgets/Frame.md:111,210,219).
+  local shown = f:IsShown()
+  local function checkShown()
+    if f:IsShown() == shown then return end
+    shown = not shown
+    if not shown then self:OnClosed() end
+  end
+  for _, method in ipairs({ "Show", "Hide", "SetShown" }) do hooksecurefunc(f, method, checkShown) end
+  -- A loading screen is up from PLAYER_LEAVING_WORLD to PLAYER_ENTERING_WORLD, where the client closes every window
+  -- itself. Whether its own frame hears that event before this window or after it is not known here, so loading, which
+  -- hiddenBy asks, lasts until the next frame, or through another loading screen that begins before it.
+  local screens = 0
+  -- MovieFrame's OnHide shows UIParent and closes windows before our post-hook runs
+  -- (UI/Blizzard_FrameXML/MovieFrame.lua:59-75, UI/Blizzard_Game/Shared/Game.lua:91-93).
+  -- A movie can take over before CinematicStopped (MovieFrame.lua:77-83). Wait for
+  -- both to finish so the second UIParent:Show cannot close the restored tank.
+  local function restoreTank()
+    if self.restoreShown and not self.cinematic and not self.movie then
+      self.restoreShown = nil
+      f:Show()
+    end
+  end
+  local movie = ns.Env.resolve("MovieFrame")
+  if movie and movie.HookScript then
+    movie:HookScript("OnShow", function() self.movie = true end)
+    movie:HookScript("OnHide", function()
+      self.movie = false
+      restoreTank()
+    end)
+  end
+  -- The full-screen cinematic closes windows before hiding UIParent. The start notification
+  -- precedes ShowUIPanel (Blizzard_FrameXML/Shared/CinematicFrame.lua:84-89,107).
+  local registry = ns.Env.resolve("EventRegistry")
+  if registry and registry.RegisterCallback then
+    registry:RegisterCallback("CinematicFrame.CinematicStarting", function() self.cinematic = true end, self)
+    registry:RegisterCallback("CinematicFrame.CinematicStopped", function()
+      self.cinematic = false
+      restoreTank()
+    end, self)
+  end
+  -- If the view opened while dead or without control, only a new death or loss is a client close.
+  -- ForeverAPI d7ba56e docs/systems/DeathInfo.md:111 and LossOfControl.md:96.
+  f:RegisterEvent("PLAYER_ALIVE")
+  f:RegisterEvent("PLAYER_CONTROL_GAINED")
+  f:RegisterEvent("PLAYER_LEAVING_WORLD")
+  f:RegisterEvent("PLAYER_ENTERING_WORLD")
+  f:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_ALIVE" then
+      self.alreadyDead = false
+    elseif event == "PLAYER_CONTROL_GAINED" then
+      self.controlLost = false
+    elseif event == "PLAYER_LEAVING_WORLD" then
+      screens, self.loading, self.loadClosed = screens + 1, true, false
+    else
+      -- With no view to close at world entry, a manual open and Escape before the timer
+      -- are both the player's, even if this crossing never called OnClosed.
+      if not self.watching then self.loadClosed = true end
+      local this = screens
+      C_Timer.After(0, function() if this == screens then self.loading = false end end)
+    end
   end)
   self:ApplyRenderMode()
   return f
@@ -459,19 +514,13 @@ function TankWindow:IsWatching() return self.watching == true end
 -- Every value of a call, nils included.
 local function pack(...) return { n = select("#", ...), ... } end
 
--- Hides the window. Its OnHide plays the close sound, but the client runs no OnHide for a window that is already
--- invisible: while only UIParent is hidden (Alt-Z), the sound is played here.
-local function hideWindow(f)
-  if f:IsShown() and not UIParent:IsShown() then playSound(SOUND_CLOSE) end
-  f:Hide()
-end
-
 -- The player's own opens of the view: only a refused one prints why (asap-plan.md section 2.4: "a refused manual open
 -- prints one line saying why").
 local MANUAL = { lantern = true, slash = true }
 
--- A plain true answer from the client; a secret never counts, as in Adapters/Away.lua.
+-- A plain true (or false) answer from the client; a secret never counts, as in Adapters/Away.lua.
 local function plainTrue(v) return not ns.Env.isSecret(v) and v == true end
+local function plainFalse(v) return not ns.Env.isSecret(v) and v == false end
 
 -- Why the view cannot open now, or nil: it opens only out of combat and outside instances (ui-style.md row 36).
 -- InCombatLockdown is undocumented (ForeverAPI docs/globals-undocumented.md:962); IsInInstance's first value says
@@ -483,9 +532,9 @@ end
 
 -- how: "lantern" or "slash" for the player's own opens. Returns true when the view opened. The window's anchors, size,
 -- strata and shown state are kept, so leaving gives back exactly the window as it was. Every open and close is told to
--- ns.Away (WatchOpened, WatchClosed: Adapters/Away.lua), as Sim/Away expects (Sim/Away.lua:182-185): a close by
--- "escape", the "lantern" or the "close" button keeps the view shut for the rest of an AFK spell; one by "slash" does
--- not (Sim/Away.lua:19-20).
+-- ns.Away (WatchOpened, WatchClosed: Adapters/Away.lua), as Sim/Away expects (Sim/Away.lua:182-185): a close of the
+-- player's own ("escape", "lantern", "close" or "slash": Sim/Away.lua:19-20) keeps the view shut for the rest of an AFK
+-- spell; any other, such as the client's, does not.
 function TankWindow:EnterWatch(how)
   local f = self.frame
   if not f or self.watching then return false end
@@ -502,7 +551,10 @@ function TankWindow:EnterWatch(how)
   local points = {}
   for i = 1, f:GetNumPoints() do points[i] = pack(f:GetPoint(i)) end
   local w, h = f:GetSize()
-  self.stash = { points = points, w = w, h = h, strata = f:GetFrameStrata(), shown = f:IsShown() }
+  self.controlLost = plainFalse(ns.Env.call("HasFullControl"))
+  self.alreadyDead = plainTrue(ns.Env.call("UnitIsDead", "player"))
+  self.stash = { points = points, w = w, h = h, strata = f:GetFrameStrata(), shown = self.restoreShown or f:IsShown() }
+  self.restoreShown = nil
   self.watching = true
   -- The window's own resize cap reaches at least the screen while the view fills it: whether the client applies resize
   -- bounds to the size anchors give a frame is not known here, and a screen can be larger than the cap in UI units.
@@ -519,7 +571,8 @@ function TankWindow:EnterWatch(how)
   return true
 end
 
--- how: "lantern", "slash", "escape" or "close" for the player's own closes. Returns true when the view closed.
+-- how: "lantern", "slash", "escape" or "close" for the player's own closes, "client" for the client's (hiddenBy), or the
+-- reason Sim/Away gave. Returns true when the view closed.
 function TankWindow:ExitWatch(how)
   local f = self.frame
   if not f or not self.watching then return false end
@@ -532,16 +585,49 @@ function TankWindow:ExitWatch(how)
   f:SetFrameStrata(stash.strata)
   self.grip:Show()
   tintWater(self.water, DAY_SHADE)
-  -- 840 as the view closes: OnHide plays it when the window hides; one that stays open gets no OnHide.
+  -- 840 as the view closes: OnClosed plays it when the window hides; one that stays open never hides.
   if not stash.shown then
-    hideWindow(f)
+    f:Hide()
   elseif f:IsShown() then
     playSound(SOUND_CLOSE)
+  elseif self.cinematic then
+    -- UIParent:Show closes windows again before CinematicStopped. Restore after that sweep,
+    -- silently, since OnClosed already owns the one close sound.
+    self.restoreShown = true
   else
-    f:Show() -- Escape hid it, and its OnHide, which called us, plays 840: the window comes back as it was
+    f:Show() -- it was hidden, and OnClosed, which called us, plays 840: the window comes back as it was
   end
   ns.Away.WatchClosed(how)
   return true
+end
+
+-- Who hid the window while the Watch view was up, for ns.Away: "escape" for the player's own key, or "client" for the
+-- client closing every window by itself, as it does (files under UI/Blizzard_Game/):
+--   * as a loading screen ends (Shared/EventImplementation.lua:306-307), so the view may open again after an instance
+--     (idle-progression.md section 2.1);
+--   * when the player loses control of his character off a flight path, to a fear or a charm
+--     (Shared/EventImplementation.lua:168-174; [I] HasFullControl is false by then);
+--   * at any time while the UI is hidden, for Escape then only shows the UI (Shared/Game.lua:29-37).
+--   * when a movie ends (Shared/Game.lua:91-93), or the player dies (Hardcore/EventImplementation.lua:33-36).
+-- In doubt use "escape", which keeps the view shut for the rest of the AFK spell.
+local function hiddenBy()
+  -- A loading screen closes windows once. A second close before the next frame can be Escape.
+  if TankWindow.loading and not TankWindow.loadClosed then
+    TankWindow.loadClosed = true
+    return "client"
+  end
+  if TankWindow.movie or TankWindow.cinematic or not UIParent:IsShown() then return "client" end
+  if not TankWindow.alreadyDead and plainTrue(ns.Env.call("UnitIsDead", "player")) then return "client" end
+  local lost = not TankWindow.controlLost and plainFalse(ns.Env.call("HasFullControl"))
+    and plainFalse(ns.Env.call("UnitOnTaxi", "player"))
+  return lost and "client" or "escape"
+end
+
+-- The window closed, whoever hid it: the Watch view closes with it, and the close sound plays (ui-style.md row 1), as
+-- Blizzard's panels play theirs. The open sound plays where the window opens (TankWindow:Show, EnterWatch).
+function TankWindow:OnClosed()
+  if self.watching then self:ExitWatch(hiddenBy()) end
+  playSound(SOUND_CLOSE)
 end
 
 function TankWindow:ToggleWatch(how)
@@ -553,12 +639,13 @@ end
 -- closes the view, and the window goes back to how it was.
 function TankWindow:Hide()
   if self.watching then return self:ExitWatch("close") end
-  if self.frame then hideWindow(self.frame) end
+  if self.frame then self.frame:Hide() end
 end
 
 -- A plain Show with the open sound (ui-style.md row 1: 839, behind the Sounds setting).
 function TankWindow:Show()
   if not self.frame then return end
+  self.restoreShown = nil
   self.frame:Show()
   playSound(SOUND_OPEN)
 end

@@ -48,12 +48,12 @@ local TEMPLATE_METHODS = {
 local TEMPLATE_CHILDREN = {
   ButtonFrameTemplate = function(frame, name, make, env)
     -- PortraitFrameBaseTemplate (SUPT:566-622): the portrait container (frameLevel 400) and its 62 px portrait
-    -- texture (:573-579), the title container (frameLevel 510) and its GameFontNormal title text (:597-610).
+    -- texture (:574-586), the title container (frameLevel 510) and its GameFontNormal title text (:597-610).
     frame.PortraitContainer = make("Frame", nil, frame, 400)
     frame.PortraitContainer.portrait = make("Texture", nil, frame.PortraitContainer)
     frame.TitleContainer = make("Frame", nil, frame, 510)
     frame.TitleContainer.TitleText = make("FontString", nil, frame.TitleContainer)
-    -- ButtonFrameBaseTemplate (SUPT:693-710): "$parentCloseButton", inheriting UIPanelCloseButtonDefaultAnchors and
+    -- ButtonFrameBaseTemplate (SUPT:687-709): "$parentCloseButton", inheriting UIPanelCloseButtonDefaultAnchors and
     -- UIPanelCloseButton (:148-157; frameLevel 510 from UIPanelCloseButtonNoScripts, :134), whose OnClick is
     -- UIPanelCloseButton_OnClick (UI/Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.lua:152-164): it hides the
     -- parent through HideUIPanel.
@@ -81,8 +81,8 @@ local TEMPLATE_CHILDREN = {
     -- UIButtonTemplate.lua:12-18): it plays onClickSoundKit, else SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON (856:
     -- UI/Blizzard_SharedXML/Mainline/SoundKitConstants.lua:48), with no mute, then calls onClickHandler.
     frame:SetScript("OnClick", function(self, ...)
-      if env.PlaySound then env.PlaySound(self.onClickSoundKit or 856) end
-      if self.onClickHandler then self.onClickHandler(self, ...) end
+      if env.PlaySound then env.PlaySound(rawget(self, "onClickSoundKit") or 856) end
+      if rawget(self, "onClickHandler") then rawget(self, "onClickHandler")(self, ...) end
     end)
   end,
 }
@@ -268,10 +268,10 @@ function M.new()
   function impl.GetTexture(self) return self.__texture end
   function impl.SetFrameStrata(self, s) self.__strata = s end
   function impl.GetFrameStrata(self) return self.__strata or "MEDIUM" end
-  -- Frame levels (ForeverAPI docs/widgets/Frame.md: GetFrameLevel, SetFrameLevel). A new frame sits one level above
-  -- its parent: Blizzard's code relies on that when it lifts an overlay to its target's level + 2, clear of the
-  -- target's children (UI/Blizzard_SharedXML/Shared/Scroll/ScrollBox.lua:46), and the XML attribute useParentLevel
-  -- opts out of it (SUPT:389). SetFrameLevel here moves only the frame itself, not its children.
+  -- Frame levels (ForeverAPI docs/widgets/Frame.md: GetFrameLevel, SetFrameLevel). [I] A new frame sits one level above
+  -- its parent: inferred, no source read here says so. Blizzard's code fits it: an overlay lifted to its target's level
+  -- + 2, clear of the target's children (UI/Blizzard_SharedXML/Shared/Scroll/ScrollBox.lua:46), and an XML attribute,
+  -- useParentLevel (SUPT:389), that opts out of it. SetFrameLevel here moves only the frame itself, not its children.
   function impl.GetFrameLevel(self) return self.__level end
   function impl.SetFrameLevel(self, level) self.__level = level end
   function impl.CreateTexture(self, name) return newWidget("Texture", name, self) end

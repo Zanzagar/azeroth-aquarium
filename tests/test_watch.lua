@@ -116,10 +116,56 @@ local function modelGetPoint(frame)
   end)
 end
 
+-- CloseSpecialWindows: the client's CloseAllWindows ends by hiding every shown frame named in UISpecialFrames
+-- (UI/Blizzard_UIParentPanelManager/Shared/UIParentPanelManager.lua:1106-1116,1168,1175-1183).
+local function closeSpecialWindows(env)
+  for _, name in pairs(env.UISpecialFrames) do
+    local frame = env[name]
+    if frame and frame:IsShown() then frame:Hide() end
+  end
+end
+
+-- The client runs a frame's OnShow and OnHide as the frame's visibility changes, through its own Show and Hide or its
+-- parent's: "If the top-level parent is hidden (Alt-Z), OnHide is called, but self:IsShown() is still true"
+-- (UI/Blizzard_ChatFrameBase/Mainline/FloatingChatFrame.lua:119). [I] So a frame hidden while it is already invisible
+-- gets no OnHide. The stub runs them on the frame's own Show and Hide, visible or not (tests/stubs/wow_env.lua, impl.Show
+-- and impl.Hide). This model gives the tank window f and UIParent, its only ancestor, the client's rule, beneath
+-- whatever the addon hooks on f.
+-- As UIParent shows again, its own OnShow closes every window (UI/Blizzard_UIParent/UIParent.lua:5-7;
+-- UI/Blizzard_Game/Shared/Game.lua:91-93). Whether f is visible again by then is not known here, so order says.
+local ORDERS = { "the window is visible again first", "UIParent's OnShow runs first" }
+local function modelVisibility(env, f, order)
+  local ui = env.UIParent
+  local uiVisible, visible = true, true -- a new frame is shown, and so is UIParent
+  local function settle()
+    local now = uiVisible and rawget(f, "__shown")
+    if now == visible then return end
+    visible = now
+    local script = f:GetScript(now and "OnShow" or "OnHide")
+    if script then script(f) end
+  end
+  local function set(shown) rawset(f, "__shown", shown); settle() end
+  rawset(f, "IsVisible", function() return visible end)
+  rawset(f, "Show", function() set(true) end)
+  rawset(f, "Hide", function() set(false) end)
+  rawset(f, "SetShown", function(_, shown) set(shown == true) end)
+  rawset(ui, "Hide", function() rawset(ui, "__shown", false); uiVisible = false; settle() end)
+  rawset(ui, "Show", function()
+    if rawget(ui, "__shown") then return end
+    rawset(ui, "__shown", true)
+    if order == ORDERS[2] then closeSpecialWindows(env) end
+    uiVisible = true
+    settle()
+    if order ~= ORDERS[2] then closeSpecialWindows(env) end
+  end)
+end
+
 -- A logged-in client. opts.account and opts.char are the saved variables (by default a schema-4 account save with Pause
 -- and Sounds on); opts.settings = false leaves the Settings API out; opts.stubs(ctl, st) adds stubs before the addon
--- loads; opts.account = false is a first login. st holds what the client reports: the AFK flag, combat and instances. Every PlaySound call lands in ctl.sounds,
--- every CreateFrame call in `made`, and every font string made on the window itself in `fonts`.
+-- loads; opts.account = false is a first login; opts.visibility, one of ORDERS, gives the tank window the client's
+-- visibility rules (modelVisibility). st holds what the client reports: the AFK flag, combat, instances, and whether the
+-- player controls his character or rides a flight path. Every PlaySound call lands in ctl.sounds, every CreateFrame call
+-- in `made`, and every font string made on the window itself in `fonts`.
 local function client(opts)
   opts = opts or {}
   local env, ctl = W.new()
@@ -139,10 +185,11 @@ local function client(opts)
         fonts[#fonts + 1] = { layer = layer, template = ftemplate, region = region }
         return region
       end)
+      if opts.visibility then modelVisibility(env, frame, opts.visibility) end
     end
     return frame
   end
-  local st = { afk = false, combat = false, instance = false }
+  local st = { afk = false, combat = false, instance = false, control = true, taxi = false }
   ctl.sounds = {}
   ctl.api("PlaySound", function(kit) ctl.sounds[#ctl.sounds + 1] = kit; return true end)
   ctl.api("UnitIsAFK", function(unit) if unit == "player" then return st.afk end return false end)
@@ -150,6 +197,26 @@ local function client(opts)
   -- (docs/systems/Instance.md:135-142).
   ctl.api("InCombatLockdown", function() return st.combat end)
   ctl.api("IsInInstance", function() return st.instance, st.instance and "party" or "none" end)
+  -- HasFullControl() -> bool (docs/systems/PlayerScript.md:1259-1266); UnitOnTaxi(unit) -> bool, as the client's own
+  -- GameEvent.HandlePlayerControlLost reads it (UI/Blizzard_Game/Shared/EventImplementation.lua:169).
+  ctl.api("HasFullControl", function() return st.control end)
+  -- UnitIsDead(unit) -> bool (ForeverAPI d7ba56e docs/systems/Unit.md:1440).
+  ctl.api("UnitIsDead", function(unit) return unit == "player" and st.dead == true end)
+  -- Model the movie's UIParent hide/show inside its own scripts (UI/Blizzard_FrameXML/MovieFrame.lua:59-75).
+  env.MovieFrame = env.CreateFrame("Frame")
+  env.MovieFrame:Hide()
+  env.MovieFrame:SetScript("OnShow", function(f)
+    f.topLevelParentShown = env.UIParent:IsShown()
+    env.UIParent:Hide()
+  end)
+  env.MovieFrame:SetScript("OnHide", function(f) if f.topLevelParentShown then env.UIParent:Show() end end)
+  ctl.api("UnitOnTaxi", function(unit) return unit == "player" and st.taxi end)
+  -- EventRegistry callbacks (ForeverAPI dump EventRegistry, Blizzard_RuneforgeFrame.lua:70-71).
+  local callbacks = {}
+  env.EventRegistry = {
+    RegisterCallback = function(_, event, fn, owner) callbacks[event] = function() fn(owner) end end,
+    TriggerEvent = function(_, event) if callbacks[event] then callbacks[event]() end end,
+  }
   if opts.settings ~= false then fakeSettings(ctl) end
   if opts.stubs then opts.stubs(ctl, st) end
   local account = opts.account
@@ -328,14 +395,8 @@ T.describe("Options: when nothing is registered", function()
   end)
 end)
 
--- The client's Escape key hides every shown frame named in UISpecialFrames
--- (CloseSpecialWindows: UI/Blizzard_UIParentPanelManager/Shared/UIParentPanelManager.lua:1106-1116).
-local function pressEscape(env)
-  for _, name in pairs(env.UISpecialFrames) do
-    local frame = env[name]
-    if frame and frame:IsShown() then frame:Hide() end
-  end
-end
+-- The client's Escape key, with the UI shown: CloseAllWindows (UIParentPanelManager.lua:1190).
+local pressEscape = closeSpecialWindows
 
 -- The client runs a button's OnClick script when it is clicked.
 local function click(button) button:GetScript("OnClick")(button, "LeftButton", false) end
@@ -394,98 +455,140 @@ T.describe("The Watch view (ui-style.md row 36; asap-plan.md section 2.4)", func
   end)
 end)
 
-T.describe("The Watch view and UIParent's visibility", function()
-  -- [I] The client runs a frame's OnShow and OnHide when the frame's visibility changes: by its own Show or Hide, or
-  -- when an ancestor hides or shows, and never for a frame that is already invisible. The stub runs them on the frame's
-  -- own Show and Hide, visible or not (tests/stubs/wow_env.lua, impl.Show and impl.Hide). This model gives the tank
-  -- window and UIParent the client's rule.
-  local function modelVisibility(c)
-    local f, ui = c.frame, c.env.UIParent
-    -- The window's only ancestor is UIParent (the stub's own IsVisible cannot walk past UIParent, which has no parent).
-    local function visible() return rawget(f, "__shown") == true and rawget(ui, "__shown") == true end
-    rawset(f, "IsVisible", visible)
-    local function changed(was)
-      local now = visible()
-      local script = was and not now and f:GetScript("OnHide") or (not was and now and f:GetScript("OnShow"))
-      if script then script(f) end
-    end
-    rawset(f, "Show", function(self) local was = visible(); self.__shown = true; changed(was) end)
-    rawset(f, "Hide", function(self) local was = visible(); self.__shown = false; changed(was) end)
-    rawset(ui, "Show", function(self) local was = visible(); self.__shown = true; changed(was) end)
-    rawset(ui, "Hide", function(self) local was = visible(); self.__shown = false; changed(was) end)
-  end
-
-  -- The Alt-Z key, TOGGLEUI (UI/Blizzard_FrameXML/Bindings_Camelot.xml:1310-1317): CloseAllWindows first, whose
-  -- CloseWindows ends in CloseSpecialWindows (UI/Blizzard_UIParentPanelManager/Shared/UIParentPanelManager.lua:1168,
-  -- 1175-1177), then the UI hides; pressed again, the UI shows.
-  local function altZ(c)
-    if c.env.UIParent:IsShown() then
-      pressEscape(c.env) -- CloseSpecialWindows
-      c.env.UIParent:Hide()
-    else
-      c.env.UIParent:Show()
-    end
-  end
-
-  -- The Escape key (ToggleGameMenu: UI/Blizzard_GameMenuEsc/Blizzard_GameMenuEsc.lua:109-113) tries handlers by priority
-  -- (:6-60). With the UI hidden, a Framework handler (priority 6) shows it and takes the key
-  -- (UI/Blizzard_Game/Shared/Game.lua:29-37), before CloseAllWindows (priority 9: UIParentPanelManager.lua:1190).
-  local function escapeKey(c)
-    if not c.env.UIParent:IsShown() then c.env.UIParent:Show(); return end
-    pressEscape(c.env)
-  end
-
-  -- A game movie hides UIParent and shows it again, closing nothing (UI/Blizzard_FrameXML/MovieFrame.lua:59-75).
-  T.it("stays open, with no sound, while a game movie hides the UI", function()
-    local c = client()
-    modelVisibility(c)
-    c.ctl.slash("watch")
+-- The Alt-Z key, TOGGLEUI (UI/Blizzard_FrameXML/Bindings_Camelot.xml:1310-1317): CloseAllWindows first, then the UI hides;
+-- pressed again, the UI shows.
+local function altZ(c)
+  if c.env.UIParent:IsShown() then
+    closeSpecialWindows(c.env)
     c.env.UIParent:Hide()
+  else
+    c.env.UIParent:Show()
+  end
+end
+
+-- The Escape key, whatever the UI's state (ToggleGameMenu: UI/Blizzard_GameMenuEsc/Blizzard_GameMenuEsc.lua:109-113)
+-- tries handlers by priority (:6-61). With the UI hidden, a Framework handler (priority 6) shows it and takes the key
+-- (UI/Blizzard_Game/Shared/Game.lua:29-37), before CloseAllWindows (priority 9: UIParentPanelManager.lua:1190).
+local function escapeKey(c)
+  if not c.env.UIParent:IsShown() then c.env.UIParent:Show(); return end
+  pressEscape(c.env)
+end
+
+T.describe("The Watch view and UIParent's visibility", function()
+  -- Without a deferred restore the second close sweep hides the tank again and plays 840 twice.
+  for _, order in ipairs(ORDERS) do
+    T.it("restores the original tank once, after the cinematic (" .. order .. ")", function()
+      for _, wasOpen in ipairs({ true, false }) do
+        local c = client({ visibility = order })
+        local before = wasOpen and openElsewhere(c) or placement(c.frame)
+        c.ctl.sounds = {}
+        c.ctl.slash("watch")
+        c.env.EventRegistry:TriggerEvent("CinematicFrame.CinematicStarting")
+        closeSpecialWindows(c.env)
+        c.env.UIParent:Hide()
+        c.env.UIParent:Show()
+        c.env.EventRegistry:TriggerEvent("CinematicFrame.CinematicStopped")
+        T.deepEq(placement(c.frame), before)
+        T.deepEq(c.ctl.sounds, { OPEN, CLOSE })
+      end
+    end)
+  end
+
+  -- Without the movie check the first stop restores too soon. Without the movie stop hook
+  -- the second stop loses the tank. Restoring on both sweeps plays an extra close sound.
+  T.it("restores the tank once after a movie overlaps the cinematic", function()
+    local c = client({ visibility = ORDERS[1] })
+    local before = openElsewhere(c)
+    c.ctl.sounds = {}
+    c.ctl.slash("watch")
+    c.env.EventRegistry:TriggerEvent("CinematicFrame.CinematicStarting")
+    closeSpecialWindows(c.env)
+    c.env.UIParent:Hide()
+    c.env.MovieFrame:Show()
+    c.env.UIParent:Show()
+    -- MovieFrame:OnCinematicStopped runs first (MovieFrame.lua:77-83, Shared/CinematicFrame.lua:106).
+    c.env.MovieFrame.topLevelParentShown = true
+    c.env.UIParent:Hide()
+    c.env.EventRegistry:TriggerEvent("CinematicFrame.CinematicStopped")
+    T.eq(c.frame:IsShown(), false)
+    c.env.MovieFrame:Hide()
+    T.deepEq(placement(c.frame), before)
+    T.deepEq(c.ctl.sounds, { OPEN, CLOSE })
+  end)
+
+  -- Always showing UIParent on movie exit would close the view through the client's OnShow sweep.
+  T.it("a movie that began with the UI hidden leaves it hidden", function()
+    local c = client({ visibility = ORDERS[1] })
+    c.env.UIParent:Hide()
+    c.ctl.slash("watch")
+    c.env.MovieFrame:Show()
+    c.env.MovieFrame:Hide()
+    T.eq(c.env.UIParent:IsShown(), false)
+    T.eq(c.win:IsWatching(), true)
+  end)
+
+  -- A game movie hides UIParent, closing nothing, and shows it again (UI/Blizzard_FrameXML/MovieFrame.lua:59-75).
+  T.it("stays open, with no sound, while a game movie hides the UI", function()
+    local c = client({ visibility = ORDERS[1] })
+    c.ctl.slash("watch")
+    c.env.MovieFrame:Show()
     T.eq(c.win:IsWatching(), true)
     T.truthy(fills(c.frame, c.env.UIParent))
     T.eq(c.ns.Away.IsIdle(), true, "still up, as far as ns.Away knows")
-    c.env.UIParent:Show()
-    T.eq(c.win:IsWatching(), true)
     T.deepEq(c.ctl.sounds, { OPEN }, "only the view's own open sound")
+    c.env.MovieFrame:Hide()
+    T.eq(c.win:IsWatching(), false, "the client closes it on movie exit")
   end)
 
-  -- Codex pass 1 (minor, reproduced red first): the UI hiding and showing played 840 and 839 for one view.
-  T.it("plays nothing when the UI hides and shows again: one open and one close sound for the view", function()
-    local c = client()
-    modelVisibility(c)
-    c.ctl.slash("watch")
-    c.env.UIParent:Hide()
-    c.env.UIParent:Show()
-    c.ctl.slash("watch")
-    T.deepEq(c.ctl.sounds, { OPEN, CLOSE }, "the view")
-    c.ctl.sounds = {}
-    c.ctl.slash("")
-    c.env.UIParent:Hide()
-    c.env.UIParent:Show()
-    c.ctl.slash("")
-    T.deepEq(c.ctl.sounds, { OPEN, CLOSE }, "the window")
-  end)
+  for _, order in ipairs(ORDERS) do
+    T.it("closes as the UI comes back, for the client closes every window then, and the window is back as it was (" .. order .. ")", function()
+      for _, wasOpen in ipairs({ false, true }) do
+        local c = client({ visibility = order })
+        local before = wasOpen and openElsewhere(c) or placement(c.frame)
+        c.ctl.slash("watch")
+        c.env.UIParent:Hide()
+        c.ctl.sounds = {}
+        c.env.UIParent:Show()
+        local case = wasOpen and "over an open window" or "over a hidden window"
+        T.eq(c.win:IsWatching(), false, case)
+        T.eq(c.ns.Away.IsIdle(), false, case)
+        T.deepEq(placement(c.frame), before, case)
+        T.deepEq(c.ctl.sounds, { CLOSE }, case)
+        T.eq(#c.ctl.errors, 0)
+      end
+    end)
 
-  -- Codex pass 3 (minor, accepted): Alt-Z closes windows before it hides the UI, so it closes the view.
+    -- Codex pass 1 of slice 3 (minor, reproduced red first): the UI hiding and showing played 840 and 839 again.
+    T.it("the window itself plays one open and one close sound while the UI hides and comes back (" .. order .. ")", function()
+      local c = client({ visibility = order })
+      c.ctl.slash("")
+      c.env.UIParent:Hide()
+      T.deepEq(c.ctl.sounds, { OPEN }, "nothing as the UI hides")
+      c.env.UIParent:Show()
+      T.eq(c.frame:IsShown(), false, "the client closed it")
+      T.deepEq(c.ctl.sounds, { OPEN, CLOSE })
+    end)
+  end
+
+  -- Codex pass 3 of slice 3 (minor, accepted): Alt-Z closes windows before it hides the UI, so it closes the view.
   T.it("closes on Alt-Z, as Alt-Z closes windows first: one close sound, and the window back as it was", function()
-    local c = client()
-    modelVisibility(c)
+    local c = client({ visibility = ORDERS[1] })
     local open = openElsewhere(c)
     c.ctl.slash("watch")
     altZ(c)
     T.eq(c.win:IsWatching(), false, "the view closed")
     T.eq(c.ns.Away.IsIdle(), false)
+    T.deepEq(placement(c.frame), open, "the window at its own place, under the hidden UI")
     T.deepEq(c.ctl.sounds, { OPEN, OPEN, CLOSE })
+    -- Owner, 2026-12-13. Re-showing the restored window in OnClosed would defeat Blizzard's second close.
     altZ(c)
-    T.deepEq(placement(c.frame), open, "the window, open again at its own place, when the UI comes back")
-    T.deepEq(c.ctl.sounds, { OPEN, OPEN, CLOSE }, "and nothing more")
+    T.eq(c.frame:IsShown(), false, "the second Alt-Z closes the ordinary window")
+    T.deepEq(c.ctl.sounds, { OPEN, OPEN, CLOSE, CLOSE })
   end)
 
-  -- Codex pass 2 (minor, reproduced red first): a close while the UI was hidden played no 840, because a Hide of an
-  -- invisible window runs no OnHide.
+  -- Codex pass 2 of slice 3 (minor, reproduced red first): a close while the UI was hidden played no 840.
   T.it("opens and closes with its sounds while the UI is hidden (key-bound commands after Alt-Z)", function()
-    local c = client()
-    modelVisibility(c)
+    local c = client({ visibility = ORDERS[1] })
     altZ(c)
     c.ctl.slash("watch")
     c.ctl.slash("watch")
@@ -499,24 +602,111 @@ T.describe("The Watch view and UIParent's visibility", function()
     T.deepEq(c.ctl.sounds, { OPEN, CLOSE }, "nothing more when the UI comes back")
   end)
 
-  -- Codex pass 3 (major, narrowed by this evidence): it read Escape under a hidden UI as CloseSpecialWindows hiding an
-  -- invisible window. Forever's Escape shows the UI first, so the next Escape hides a visible window. Another route is
-  -- left: a loss of control (PLAYER_CONTROL_LOST, off a taxi) runs CloseAllWindows_WithExceptions
-  -- (UI/Blizzard_Game/Shared/EventImplementation.lua:168-174; UIParentPanelManager.lua:1186-1188) whatever the UI's
-  -- state, and a Hide of an invisible window runs no OnHide. That case is not handled in this slice.
-  T.it("Escape while the UI is hidden first shows the UI; the next Escape closes the view", function()
-    local c = client()
-    modelVisibility(c)
-    altZ(c)
-    c.ctl.slash("watch") -- a key-bound /aquarium watch while the UI is hidden
-    escapeKey(c)
-    T.eq(c.env.UIParent:IsShown(), true, "the UI is back")
-    T.eq(c.win:IsWatching(), true, "and the view with it")
-    T.truthy(fills(c.frame, c.env.UIParent))
-    escapeKey(c)
-    T.eq(c.win:IsWatching(), false, "closed")
-    T.eq(c.ns.Away.IsIdle(), false)
-    T.eq(c.frame:IsShown(), false, "the window hidden, as it was")
+  -- Codex pass 3 of slice 3 read Escape under a hidden UI as hiding an invisible window. Escape shows the UI instead, and
+  -- the client closes the view as it comes back.
+  T.it("Escape while the UI is hidden shows the UI, and the view closes as it comes back", function()
+    for _, order in ipairs(ORDERS) do
+      local c = client({ visibility = order })
+      altZ(c)
+      c.ctl.slash("watch") -- a key-bound /aquarium watch while the UI is hidden
+      escapeKey(c)
+      T.eq(c.env.UIParent:IsShown(), true, "the UI is back")
+      T.eq(c.win:IsWatching(), false, "the view closed: " .. order)
+      T.eq(c.ns.Away.IsIdle(), false, order)
+      T.eq(c.frame:IsShown(), false, "the window hidden, as it was")
+      T.deepEq(c.ctl.sounds, { OPEN, CLOSE }, order)
+    end
+  end)
+end)
+
+-- The player loses control of his character: a fear, a charm or a flight path. The client then closes every window, unless
+-- he is on a flight path (GameEvent.HandlePlayerControlLost: UI/Blizzard_Game/Shared/EventImplementation.lua:168-174;
+-- UIParentPanelManager.lua:1186-1188), whether or not the UI is hidden. [I] HasFullControl answers false by then.
+local function loseControl(c)
+  c.st.control = false
+  if not c.st.taxi then closeSpecialWindows(c.env) end
+  c.ctl.fire("PLAYER_CONTROL_LOST")
+end
+
+-- A loading screen, into an instance or out to the world: as it ends the client closes every window
+-- (GameEvent.HandlePlayerEnteringWorld: UI/Blizzard_Game/Shared/EventImplementation.lua:306-307). Whether its own frame
+-- hears that event before the addon's frames or after them is not known here, so first says.
+local FIRSTS = { "the client hears it end first", "the addon hears it end first" }
+local function leaveWorld(c) c.ctl.fire("PLAYER_LEAVING_WORLD") end
+local function enterWorld(c, instance, first)
+  c.st.instance = instance
+  if first == FIRSTS[1] then closeSpecialWindows(c.env) end
+  c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
+  if first == FIRSTS[2] then closeSpecialWindows(c.env) end
+end
+local function nextFrame(c) c.ctl.advance(0) end -- the timers due by then run
+local function loadingScreen(c, instance, first)
+  leaveWorld(c)
+  enterWorld(c, instance, first)
+  nextFrame(c)
+end
+
+T.describe("The Watch view: the client closes every window by itself", function()
+  -- Codex pass 3 of slice 3 (major, reproduced red first): hidden while the whole UI is, the window gets no OnHide, so the
+  -- view stayed open as far as the addon knew: no window given back, no close sound, and the player idle.
+  for _, ui in ipairs({ "hidden", "shown" }) do
+    T.it("as the player loses control with the UI " .. ui .. ": the view closes, and the window is back as it was", function()
+      for _, wasOpen in ipairs({ false, true }) do
+        local c = client({ visibility = ORDERS[1] })
+        local before = wasOpen and openElsewhere(c) or placement(c.frame)
+        if ui == "hidden" then c.env.UIParent:Hide() end
+        c.ctl.sounds = {}
+        c.ctl.slash("watch") -- key-bound, while the UI is hidden
+        T.eq(c.win:IsWatching(), true)
+        c.frame:SetSize(1920, 1080) -- a missing SetSize on client close must leave the wrong size
+        loseControl(c)
+        local case = wasOpen and "over an open window" or "over a hidden window"
+        T.eq(c.win:IsWatching(), false, case)
+        T.eq(c.ns.Away.IsIdle(), false, case)
+        T.deepEq(placement(c.frame), before, case)
+        T.deepEq(c.ctl.sounds, { OPEN, CLOSE }, case)
+        T.eq(#c.ctl.errors, 0)
+      end
+    end)
+  end
+
+  -- Codex pass 2 of this fix (major, reproduced red first): closing the view as the loading screen began gave an open
+  -- window back too early, so the client closed that too, with a second 840.
+  for _, first in ipairs(FIRSTS) do
+    T.it("at a loading screen: the view closes, once, and the window is back as it was (" .. first .. ")", function()
+      for _, wasOpen in ipairs({ false, true }) do
+        local c = client({ visibility = ORDERS[1] })
+        local before = wasOpen and openElsewhere(c) or placement(c.frame)
+        c.ctl.sounds = {}
+        c.ctl.slash("watch")
+        c.frame:SetSize(1920, 1080)
+        loadingScreen(c, false, first)
+        local case = wasOpen and "over an open window" or "over a hidden window"
+        T.eq(c.win:IsWatching(), false, case)
+        T.eq(c.ns.Away.IsIdle(), false, case)
+        T.deepEq(placement(c.frame), before, case)
+        T.deepEq(c.ctl.sounds, { OPEN, CLOSE }, case)
+        T.eq(#c.ctl.errors, 0)
+      end
+    end)
+  end
+
+  -- A frame's shown state also goes with SetShown(false), which in the client never calls the frame's Hide.
+  T.it("closes by SetShown(false) too, while the UI is hidden", function()
+    local c = client({ visibility = ORDERS[1] })
+    c.env.UIParent:Hide()
+    c.ctl.slash("watch")
+    c.frame:SetShown(false)
+    T.eq(c.win:IsWatching(), false)
+    T.deepEq(c.ctl.sounds, { OPEN, CLOSE })
+  end)
+
+  T.it("the window itself plays its close sound then too, though the UI is hidden (ui-style.md row 1)", function()
+    local c = client({ visibility = ORDERS[1] })
+    c.env.UIParent:Hide()
+    c.ctl.slash("") -- a key-bound /aquarium while the UI is hidden
+    loseControl(c)
+    T.eq(c.frame:IsShown(), false, "the client closed it")
     T.deepEq(c.ctl.sounds, { OPEN, CLOSE })
   end)
 end)
@@ -829,6 +1019,25 @@ T.describe("The lantern (ui-style.md row 36)", function()
     T.deepEq(quiet.ctl.sounds, {}, "nothing with Sounds off")
     for _, kit in ipairs(c.ctl.sounds) do T.truthy(kit ~= TEMPLATE_CLICK, "no 856") end
   end)
+
+  -- So the test above can fail: a button that keeps the template's own OnClick, UIButtonMixin's, does play 856, or its
+  -- onClickSoundKit, and then calls its onClickHandler (UIButtonTemplate.lua:12-18).
+  T.it("(in the stub, the template's own OnClick plays its sound, then calls its handler, as UIButtonMixin's does)", function()
+    local c = client()
+    local button = c.env.CreateFrame("Button", nil, c.env.UIParent, "SquareIconButtonTemplate")
+    click(button)
+    T.deepEq(c.ctl.sounds, { TEMPLATE_CLICK }, "the default sound, and no handler needed")
+    local got
+    button.onClickSoundKit = OPEN
+    button.onClickHandler = function(...) got = { n = #c.ctl.sounds, ... } end
+    click(button)
+    T.deepEq(c.ctl.sounds, { TEMPLATE_CLICK, OPEN }, "its own kit")
+    T.truthy(got, "the handler ran")
+    T.eq(got.n, 2, "after the sound")
+    T.eq(got[1], button)
+    T.eq(got[2], "LeftButton")
+    T.eq(got[3], false)
+  end)
 end)
 
 -- Blizzard's tooltip helpers (ui-style.md row 13: UI/Blizzard_SharedXML/SharedTooltipTemplates.lua:128-166), recorded
@@ -925,6 +1134,17 @@ local function goAway(c)
   c.ctl.fire("PLAYER_FLAGS_CHANGED", "player")
   c.ctl.advance(300)
   assert(c.ns.Away.IsAway(), "away")
+end
+
+-- How many times the view is asked to open once combat ends with the player still away: a moment it opens again, unless
+-- he closed it in that AFK spell (Sim/Away.lua, Machine:block and Machine:canOpen).
+local function opensAfterCombat(c)
+  local opens = 0
+  c.ns.Away.Subscribe(function(a) if a.kind == "open" then opens = opens + 1 end end)
+  c.ctl.fire("PLAYER_REGEN_DISABLED")
+  c.ctl.fire("PLAYER_REGEN_ENABLED")
+  assert(c.ns.Away.IsAway(), "still away")
+  return opens
 end
 
 -- An account save holding three fish catches, as Capture/Probe.lua records them (class 7/8, Trade Goods: Cooking;
@@ -1044,27 +1264,218 @@ T.describe("The Watch view tells ns.Away of every open and close (Adapters/Away.
     T.eq(c.ns.Away.IsIdle(), false)
   end)
 
-  -- Sim/Away.lua:20: a close by "escape", the "lantern" or the "close" button in an AFK spell stops the view reopening
-  -- until the spell ends. Combat ending while the player is still away is a moment it would reopen (Sim/Away.lua:157-170).
-  local spells = {
-    { "Escape", function(c) pressEscape(c.env) end, 0 },
-    { "the close button", function(c) click(c.frame.CloseButton) end, 0 },
-    { "/aquarium watch", function(c) c.ctl.slash("watch") end, 1 },
-    { "/aquarium", function(c) c.ctl.slash("") end, 1 },
+  -- Observe the messages the window sends before combat itself can reset the open state.
+  local function reports(c)
+    local away, seen = c.ns.Away, {}
+    local opened, closed = away.WatchOpened, away.WatchClosed
+    away.WatchOpened = function(how) seen[#seen + 1] = "open " .. tostring(how); opened(how) end
+    away.WatchClosed = function(how) seen[#seen + 1] = "close " .. tostring(how); closed(how) end
+    return seen
+  end
+
+  -- Dropping a manual open during AFK, or reporting a slash close as Escape, loses this sequence.
+  T.it("reports both slash transitions during an AFK spell", function()
+    local c = client()
+    goAway(c) -- the default choice is Pause
+    local seen = reports(c)
+    c.ctl.slash("watch")
+    c.ctl.slash("")
+    T.deepEq(seen, { "open slash", "close slash" })
+  end)
+
+  -- Every close of the player's own in an AFK spell stops the view reopening until the spell ends (Sim/Away.lua's
+  -- PLAYER_CLOSE; idle-progression.md section 2.1: not "again in an AFK spell in which you closed it"). The lantern's
+  -- click is presence, which ends the spell, so tests/test_away.lua covers that close.
+  local initial = "open slash"
+  local reopened = { initial, "close client", "open slash", "close escape" }
+  local byPlayer = {
+    -- A stale movie marker suppresses the player's Escape after the UI returns.
+    { "Escape after a movie ends", function(c)
+      c.env.MovieFrame:Show()
+      c.env.MovieFrame:Hide()
+      c.ctl.slash("watch")
+      pressEscape(c.env)
+    end, nil, reopened },
+    -- Dropping CinematicStopped would label the player's next Escape a client close.
+    { "Escape after a cinematic ends", function(c)
+      c.env.EventRegistry:TriggerEvent("CinematicFrame.CinematicStarting")
+      closeSpecialWindows(c.env)
+      c.env.EventRegistry:TriggerEvent("CinematicFrame.CinematicStopped")
+      c.ctl.slash("watch")
+      pressEscape(c.env)
+    end, nil, reopened },
+    -- Leaving the loading marker active after its close misidentifies a second, manual close.
+    { "Escape after the loading close in the same frame", function(c)
+      leaveWorld(c)
+      enterWorld(c, false, FIRSTS[1])
+      c.ctl.slash("watch")
+      pressEscape(c.env)
+      nextFrame(c)
+    end, nil, reopened },
+    -- Ignoring the state at open mistakes the second close for a second loss of control or death.
+    { "Escape after reopening while control is lost", function(c)
+      loseControl(c)
+      c.ctl.slash("watch")
+      pressEscape(c.env)
+    end, nil, reopened },
+    { "Escape after reopening while dead", function(c)
+      c.st.dead = true
+      closeSpecialWindows(c.env)
+      c.ctl.slash("watch")
+      pressEscape(c.env)
+    end, nil, reopened },
+    { "Escape", function(c) pressEscape(c.env) end },
+    { "the close button", function(c) click(c.frame.CloseButton) end, nil, { initial, "close close" } },
+    { "/aquarium watch", function(c) c.ctl.slash("watch") end, nil, { initial, "close slash" } },
+    { "/aquarium", function(c) c.ctl.slash("") end, nil, { initial, "close slash" } },
+    { "Escape on a flight path", function(c)
+      c.st.taxi = true
+      loseControl(c)
+      T.eq(c.win:IsWatching(), true, "the client closes nothing on a flight path")
+      pressEscape(c.env)
+    end },
+    -- Without a plain answer the window cannot tell whose close it was, and takes it as the player's.
+    { "Escape while the client's answers are secret", function(c)
+      c.st.control = false
+      c.env.issecretvalue = function(v) return v == false end
+      pressEscape(c.env)
+      c.env.issecretvalue = function() return false end
+    end },
+    { "Escape on a client without HasFullControl or UnitOnTaxi", function(c)
+      c.env.HasFullControl, c.env.UnitOnTaxi = nil, nil
+      pressEscape(c.env)
+    end },
   }
-  for _, way in ipairs(spells) do
-    T.it("under Keep watch, a close with " .. way[1] .. ((way[3] == 0) and " keeps it shut for the rest of the AFK spell"
-      or " does not keep it shut"), function()
-      local c = client({ account = { schema = 4, settings = { afk = "watch", sound = true } } })
+  for _, first in ipairs(FIRSTS) do
+    for _, timing in ipairs({ "before", "after" }) do
+      -- A stale marker from a crossing without a view must not consume a subsequent Escape.
+      byPlayer[#byPlayer + 1] = { "Escape " .. timing .. " the next frame (" .. first .. ")", function(c)
+        loadingScreen(c, false, first) -- the client closes the view
+        leaveWorld(c)
+        enterWorld(c, false, first) -- this time there was no view to close
+        if timing == "after" then nextFrame(c) end
+        c.ctl.slash("watch")
+        pressEscape(c.env)
+        nextFrame(c)
+      end, nil, reopened }
+    end
+  end
+  for _, order in ipairs(ORDERS) do
+    byPlayer[#byPlayer + 1] = { "Escape while the UI is hidden (" .. order .. ")", function(c)
+      c.env.UIParent:Hide()
+      escapeKey(c)
+    end, order }
+  end
+  local function keepWatch(order)
+    return client({ account = { schema = 4, settings = { afk = "watch", sound = true } }, visibility = order or ORDERS[1] })
+  end
+  for _, way in ipairs(byPlayer) do
+    T.it("under Keep watch, a close with " .. way[1] .. " keeps it shut for the rest of the AFK spell", function()
+      local c = keepWatch(way[3])
+      local seen = reports(c)
       goAway(c)
       c.ctl.slash("watch") -- a slash command is not presence: still away
       way[2](c)
+      T.eq(c.win:IsWatching(), false, "the view closed")
+      T.deepEq(seen, way[4] or { initial, "close escape" })
+      T.eq(opensAfterCombat(c), 0)
+    end)
+  end
+
+  -- The player did not close it, so the view may open again in that AFK spell: the client closed every window by itself.
+  local byClient = {
+    -- CINEMATIC_START opens the full-screen CinematicFrame, which closes all windows first
+    -- (Blizzard_FrameXML/Shared/CinematicFrame.lua:89, UIParentPanelManager.lua:282).
+    -- Ignoring CinematicStarting misidentifies this as Escape even before InCinematic is readable.
+    { "at the start of a cinematic", function(c)
+      c.env.EventRegistry:TriggerEvent("CinematicFrame.CinematicStarting")
+      closeSpecialWindows(c.env)
+      c.env.EventRegistry:TriggerEvent("CinematicFrame.CinematicStopped")
+    end },
+    -- Omitting either recovery event would mask the next death or loss of control.
+    { "on a second loss of control", function(c)
+      loseControl(c)
+      c.ctl.slash("watch")
+      c.st.control = true
+      c.ctl.fire("PLAYER_CONTROL_GAINED")
+      loseControl(c)
+    end, { initial, "close client", "open slash", "close client" } },
+    { "on a second death", function(c)
+      c.st.dead = true
+      closeSpecialWindows(c.env)
+      c.ctl.slash("watch")
+      c.st.dead = false
+      c.ctl.fire("PLAYER_ALIVE")
+      c.st.dead = true
+      closeSpecialWindows(c.env)
+    end, { initial, "close client", "open slash", "close client" } },
+    -- Removing the movie marker or death check falsely suppresses the next automatic open.
+    { "when a movie ends", function(c)
+      c.env.MovieFrame:Show()
+      c.env.MovieFrame:Hide()
+    end },
+    { "as the player dies with the UI shown", function(c)
+      c.st.dead = true
+      closeSpecialWindows(c.env)
+      c.ctl.fire("PLAYER_DEAD")
+    end },
+    { "as the player loses control", loseControl },
+    { "as the player loses control while the UI is hidden", function(c)
+      c.env.UIParent:Hide()
+      loseControl(c)
+    end },
+    -- The client closes every window at his death too (GameEvent.HandlePlayerDead: UI/Blizzard_Game/Hardcore/
+    -- EventImplementation.lua:33-36, loaded after Camelot's: Blizzard_Game.toc:18,26). Control stays his here, so only the
+    -- hidden UI tells whose close it was.
+    { "as the player dies while the UI is hidden", function(c)
+      c.env.UIParent:Hide()
+      closeSpecialWindows(c.env)
+      c.ctl.fire("PLAYER_DEAD")
+    end },
+  }
+  for _, first in ipairs(FIRSTS) do
+    byClient[#byClient + 1] = { "at a loading screen (" .. first .. ")", function(c) loadingScreen(c, false, first) end }
+    -- Codex pass 3 of this fix (minor, reproduced red first): the timer that ends one loading screen ended the next too.
+    byClient[#byClient + 1] = { "at a loading screen that began before the frame after another (" .. first .. ")", function(c)
+      leaveWorld(c)
+      enterWorld(c, false, first)
+      c.ctl.slash("watch") -- the view opens again at once
+      leaveWorld(c)
+      nextFrame(c)
+      enterWorld(c, false, first)
+      nextFrame(c)
+    end, { initial, "close client", "open slash", "close client" } }
+  end
+  -- Skipping WatchClosed("client") during AFK used to survive because combat clears the open state itself.
+  for _, way in ipairs(byClient) do
+    T.it("under Keep watch, a close by the client " .. way[1] .. " does not keep it shut", function()
+      local c = keepWatch()
+      local seen = reports(c)
+      goAway(c)
+      c.ctl.slash("watch")
+      way[2](c)
+      T.eq(c.win:IsWatching(), false, "the view closed")
+      T.deepEq(seen, way[3] or { initial, "close client" }, "every close reported before combat")
+      T.eq(opensAfterCombat(c), 1)
+    end)
+  end
+
+  -- idle-progression.md section 2.1: the view opens "again after combat or an instance if you are still AFK". Going into
+  -- one, the client closes the view itself.
+  for _, first in ipairs(FIRSTS) do
+    T.it("under Keep watch, the view may open again after an instance the player went into with it open (" .. first .. ")", function()
+      local c = keepWatch()
+      -- Omitting the instance-close report loses the second entry even though combat could reset the machine.
+      local seen = reports(c)
+      goAway(c)
+      c.ctl.slash("watch")
+      loadingScreen(c, true, first)
+      T.eq(c.win:IsWatching(), false, "closed")
+      T.deepEq(seen, { initial, "close client" })
       local opens = 0
       c.ns.Away.Subscribe(function(a) if a.kind == "open" then opens = opens + 1 end end)
-      c.ctl.fire("PLAYER_REGEN_DISABLED")
-      c.ctl.fire("PLAYER_REGEN_ENABLED")
-      T.eq(c.ns.Away.IsAway(), true, "still away")
-      T.eq(opens, way[3], "opens asked for after combat")
+      loadingScreen(c, false, first)
+      T.eq(opens, 1)
     end)
   end
 end)

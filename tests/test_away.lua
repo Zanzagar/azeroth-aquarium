@@ -397,7 +397,7 @@ T.describe("Sim/Away: the AFK choice", function()
 end)
 
 T.describe("Sim/Away: the player's own opens and closes (WatchOpened, WatchClosed)", function()
-  for _, how in ipairs({ "escape", "lantern", "close" }) do
+  for _, how in ipairs({ "escape", "lantern", "close", "slash" }) do
     T.it("a close by " .. how .. " in an AFK spell stops the view reopening until the spell ends", function()
       local m = opened()
       m:WatchClosed(how, 310)

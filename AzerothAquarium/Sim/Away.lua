@@ -17,7 +17,7 @@ Away.PRESENCE = { cast = true, catch = true, move = true, click = true }
 -- The presence that also closes the Watch view (ui-style.md row 36): a tank click is presence but leaves it open.
 local CLOSING = { cast = true, catch = true, move = true }
 -- The player's own closes: one of these in an AFK spell stops the view reopening until the spell ends.
-local PLAYER_CLOSE = { escape = true, lantern = true, close = true }
+local PLAYER_CLOSE = { escape = true, lantern = true, close = true, slash = true }
 
 local Machine = {}
 Machine.__index = Machine
@@ -180,9 +180,9 @@ function Machine:SetChoice(c)
 end
 
 -- WatchOpened(how, t) and WatchClosed(how, t): the window reports every open and close of the view, however it
--- happened ("lantern", "slash", "escape", "close", or the reason this machine gave). A close by "escape", the
--- "lantern" or its "close" button in an AFK spell stops the view reopening until the spell ends (a spell's start
--- and end clear it, so such a close while present stops nothing).
+-- happened ("lantern", "slash", "escape", "close", "client" for a close the client made by itself, or the reason this
+-- machine gave). A close of the player's own (PLAYER_CLOSE) in an AFK spell stops the view reopening until the spell
+-- ends (a spell's start and end clear it, so such a close while present stops nothing).
 function Machine:WatchOpened(_how, t)
   self.viewOpen = true
   return self:finish(t, self:evaluate(t, nil, {}))
