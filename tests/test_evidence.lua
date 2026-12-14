@@ -5961,6 +5961,29 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("a duplicated final read cannot shift equal reads across a different event kind", function()
+    local a = window("1.1", 99, { closes = 0, ended = "timeout", ev = {
+      ready(99, false, 0), ready(100, false, 0), ready(100, false, 0) } })
+    a.ev[1].e = "LOOT_OPENED"
+    local ring = { a.ev[1], a.ev[2], ready(100.001, false, 0), ready(100.001, false, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[2], ring[4] = ready(100.001, false, 0), nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 1)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an extra compatible read at the oldest boundary makes the run ambiguous", function()
+    local a = window("1.1", 100, { closes = 0, ended = "timeout", ev = {
+      ready(100, false, 0), ready(100, false, 0) } })
+    local events = { a.ev[1], ready(100.001, false, 0), ready(100.001, false, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = events } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    events[1] = ready(90, false, 0)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
   T.it("a secret count cannot legitimize an extra read with recorded slots", function()
     local a = window("1.1", 100, { closes = 0, ended = "timeout", ev = {
       ready(100, false, 0), ready(100, false, 0) } })
@@ -5970,6 +5993,47 @@ T.describe("The capture report", function()
     local db = { schema = 1, capture = { windows = { a }, events = events } }
     T.truthy(hasLine(Report.lines(db), "score:"))
     extra.slots = {}
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  -- The default cast in each synthetic window would require an
+  -- additional SENT, evicting the very prefix under test.
+  local function fillReadLog(ws, ring)
+    for _, w in ipairs(ws) do w.cast = nil end
+    local first = tonumber(ws[#ws].id:match("%.(%d+)$")) - #ws
+    for i = #ws + 1, 400 do
+      local t = 200 * i
+      ws[i] = window("2." .. (i + first), t, { ended = "timeout", closes = 0, ev = { ready(t, false, 0) } })
+      ws[i].cast = nil
+      ring[#ring + 1] = ws[i].ev[1]
+    end
+    local needed = #ring
+    for _, w in ipairs(ws) do
+      if w.cast then needed = needed + 1 end
+    end
+    T.truthy(needed <= 600, "retaining the prefix needs " .. needed .. " events")
+  end
+
+  T.it("an older compatible read cannot displace the next distinct read in a full buffer", function()
+    local ws, ring = {}, { ready(100, false, 0) }
+    local a = window("2.1", 100, { ended = "timeout", closes = 0, ev = {
+      ready(100, false, 0), ready(101, false, 0), { t = 101, e = "BAG_UPDATE_DELAYED" } } })
+    ws[1] = a
+    ring[2], ring[3], ring[4] = a.ev[1], ready(101.001, false, 0), a.ev[3]
+    fillReadLog(ws, ring)
+    local db = { schema = 1, capture = { windows = ws, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[3].t = 101
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a duplicated final read can hide the oldest read's eviction", function()
+    local a = window("1.1", 99, { closes = 0, ended = "timeout", ev = {
+      ready(99, false, 0), ready(100, false, 0), ready(100, false, 0) } })
+    local ring = { ready(100, false, 0), ready(100.001, false, 0), ready(100.001, false, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 1)
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
@@ -5985,6 +6049,28 @@ T.describe("The capture report", function()
     end
   end)
 
+  T.it("a close separates the evicted read from the first retained timestamp", function()
+    local ws = { window("2.1", 100, { ended = "timeout", closes = 0,
+      ev = { ready(100, false, 0), { t = 100, e = "BAG_UPDATE_DELAYED" } } }) }
+    local ring = { ready(100, false, 0), closed(100, 0), ready(100.001, false, 0), ws[1].ev[2] }
+    fillReadLog(ws, ring)
+    local db = { schema = 1, capture = { windows = ws, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 2, ws[1].ev[2])
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 2)
+    local latestWindow, latestRead = ws[400], ring[#ring]
+    ws[400], ring[#ring] = nil, nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ws[400], ring[#ring + 1] = latestWindow, latestRead
+    -- With no duplicate, a compatible read can simply be evicted.
+    ring[2] = { t = 100, e = "CATCH_CONFIRMED", how = "none" }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    -- Without eviction, that same extra read is ambiguous.
+    ws[400], ring[#ring] = nil, nil
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
   T.it("a split cannot borrow a read followed by an extra SENT", function()
     local sent = { t = 100, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
     local a = window("2.1", 100, { ended = "next", closes = 0, ev = { ready(100, false, 0), sent } })
@@ -5998,6 +6084,17 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("a repeated read and bag pair cannot shift the previous read", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = {
+      ready(100, false, 0), { t = 100, e = "BAG_UPDATE_DELAYED" },
+      ready(100.001, false, 0), { t = 100.001, e = "BAG_UPDATE_DELAYED" } } })
+    local ring = { a.ev[1], a.ev[2], a.ev[3], a.ev[4], a.ev[3], a.ev[4] }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[2] = closed(100, 0)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
   T.it("an evicted read with a different bag cannot stand in for a lost read", function()
     local a = window("2.1", 100, { ended = "timeout", closes = 0, ev = {
       ready(100, false, 0), { t = 100, e = "ITEM_PUSH", bag = 1 } } })
@@ -6005,6 +6102,110 @@ T.describe("The capture report", function()
     local db = { schema = 1, capture = { windows = { a }, events = ring } }
     T.truthy(hasLine(Report.lines(db), "score:"))
     ring[2].bag = 1
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a duplicated READY and OPENED pair cannot shift an earlier pair", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = {
+      ready(100, false, 0), ready(100, false, 0), ready(100.001, false, 0), ready(100.001, false, 0) } })
+    a.ev[2].e, a.ev[4].e = "LOOT_OPENED", "LOOT_OPENED"
+    local ring = { a.ev[1], a.ev[2], a.ev[3], a.ev[4], a.ev[3], a.ev[4] }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[1] = ready(90, false, 0)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an equal first timestamp can precede a shifted second sample", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = {
+      ready(100, false, 0), ready(100, false, 0), { t = 100, e = "BAG_UPDATE_DELAYED" } } })
+    local extra = ready(100.001, false, 0)
+    a.ev[2].e, extra.e = "LOOT_OPENED", "LOOT_OPENED"
+    local ring = { a.ev[1], a.ev[2], a.ev[1], extra, a.ev[3] }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[1] = ready(90, false, 0)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an evicted prefix with a different second read cannot shift a full log", function()
+    local ws = { window("2.1", 100, { ended = "timeout", closes = 0,
+      ev = { ready(100, false, 0), { t = 100, e = "BAG_UPDATE_DELAYED" } } }) }
+    local ring = { ready(100, false, 0), ready(101, false, 0), closed(101, 0), ready(100.001, false, 0), ws[1].ev[2] }
+    ring[2].e = "LOOT_OPENED"
+    fillReadLog(ws, ring)
+    local db = { schema = 1, capture = { windows = ws, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ws[400], ring[#ring] = nil, nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[4].t = 100
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("activity after timeout does not rule out a duplicate in the next session", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = {
+      ready(100, false, 0), { t = 100, e = "BAG_UPDATE_DELAYED" } } })
+    local b = window("2.1", 100.001, { ended = "timeout", closes = 0, ev = {
+      ready(100.001, false, 0), { t = 100.001, e = "BAG_UPDATE_DELAYED" } } })
+    b.cast = nil
+    local ring = { a.ev[1], a.ev[2], { t = 230, e = "ZONE_CHANGED" }, b.ev[1], b.ev[2], b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[3].t = 220.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    -- At capacity the older prefix may instead have been evicted.
+    -- Do not use it to forgive a contradictory timestamp.
+    fillReadLog(db.capture.windows, ring)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    db.capture.windows[400], ring[#ring] = nil, nil
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[3].t = 101
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the suffix guard stops at a renamed read that retained its slot list", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0,
+      ev = { ready(100, false, 0), { t = 100, e = "BAG_UPDATE_DELAYED" } } })
+    local renamed = ready(100.001, false, 0)
+    renamed.e = "ZONE_CHANGED"
+    local ring = { ready(100.001, false, 0), a.ev[2], renamed }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[3] = nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an evicted READY cannot displace a retained READY followed by OPENED", function()
+    local a = window("2.1", 101, { ended = "timeout", closes = 0, ev = {
+      ready(101, false, 0), ready(101.001, false, 0) } })
+    a.ev[2].e = "LOOT_OPENED"
+    local r = { t = 226, itemID = FISH, count = 1 }
+    local b = window("2.2", 222, { ev = { ready(222, false, 0), chat(r), closed(227, 0) }, receipts = { r } })
+    local ws, ring = { a, b }, { ready(101, false, 0), ready(101.001, false, 0), a.ev[2], b.ev[1], b.ev[2], b.ev[3] }
+    fillReadLog(ws, ring)
+    local db = { schema = 1, capture = { windows = ws, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.ev[2].e = "LOOT_READY"
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.ev[2].e = "LOOT_OPENED"
+    local older = ready(101.002, false, 0)
+    older.e = "LOOT_OPENED"
+    table.insert(ring, 2, older)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1] = r
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the next login can record SENT before duplicating a read on a reset clock", function()
+    local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = {
+      ready(100, false, 0), { t = 100, e = "BAG_UPDATE_DELAYED" } } })
+    local b = window("2.1", 100.001, { ended = "timeout", closes = 0, ev = {
+      ready(100.001, false, 0), { t = 100.001, e = "BAG_UPDATE_DELAYED" } } })
+    local sent = { t = b.cast.t, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
+    local ring = { a.ev[1], a.ev[2], sent, b.ev[1], b.ev[2], b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[3].t = 101
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 

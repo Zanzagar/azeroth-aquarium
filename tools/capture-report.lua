@@ -1543,17 +1543,41 @@ local function skipVerdicts(ring, at, finish)
   return at
 end
 
+-- An alternative match is possible if the extra event could have
+-- arrived after expiry. Dispatch can coincide with its ring entry.
+local function outsideWindow(w, j, row, following)
+  if not timeRecorded(row.t) then return false end
+  -- The general log also spans logins. On a reset clock a new
+  -- session can log events before its first retained window.
+  if following and session(w) ~= session(following.w) and row.t <= following.w.t0 then return true end
+  if w.ended == "timeout" then
+    local read = j == 1 and earliestTime(w.t0) or previousTick(earliestTime(w.ev[j].t))
+    return latestTime(row.t) > read + Report.WINDOW_TIMEOUT
+  elseif w.ended == "tail" then
+    for i = #w.ev, 1, -1 do
+      if w.ev[i].e == "LOOT_CLOSED" then
+        return latestTime(row.t) > earliestTime(w.ev[i].t) + Report.WINDOW_TAIL
+      end
+    end
+  end
+  return false
+end
+
 -- Any other intervening event also belongs in the window. After
 -- its last event the ring can include activity outside the window.
-local function loggedInterval(w, j, last, ring, at, finish)
+local function loggedInterval(w, j, last, ring, at, finish, shifted, following)
   for k = j + 1, last do
     at = skipVerdicts(ring, at, finish)
-    if at > finish or not samePayload(w.ev[k], ring[at], 0) then return false end
+    -- A duplicate can include the read alone or a prefix of
+    -- the following events. An unrelated event rules it out.
+    if at > finish then return shifted or false end
+    if not samePayload(w.ev[k], ring[at], 0) then return false end
     at = at + 1
   end
   -- A split hands the active window directly to the next read.
-  if last == #w.ev and w.ended ~= "next" then return true end
-  return skipVerdicts(ring, at, finish) > finish
+  if not shifted and last == #w.ev and w.ended ~= "next" then return true end
+  at = skipVerdicts(ring, at, finish)
+  return at > finish or (last == #w.ev and outsideWindow(w, j, ring[at], following))
 end
 
 -- Each loot read goes into both logs. Mismatched kinds break
@@ -1562,6 +1586,53 @@ end
 local function ringSamples(ws, events)
   local ring = eventSuffix(events)
   local sample, at = {}, #ring
+  local run = {}
+  -- An extra block can contain multiple reads (READY and OPENED,
+  -- for example). Try each earlier alignment of the surviving run.
+  -- Only timestamps that differ between compatible prefixes are
+  -- uncertain. The recorder keeps at most 600 general events.
+  local function discardShifted()
+    -- At Probe.MAX_WINDOWS, extra older rows can be genuine.
+    -- Even exact repeats can share a millisecond. Do not weaken
+    -- a fully aligned timestamp check on that evidence alone.
+    if #run == 0 or #ws >= 400 then return end
+    for start = at, 1, -1 do
+      if lootRead(ring[start].e) then
+        local index, uncertain = start, {}
+        for i = #run, 1, -1 do
+          local pair, candidate = run[i], ring[index]
+          if not paired(pair.read, candidate) then break end
+          local nextRead = index + 1
+          while nextRead <= #ring and not lootRead(ring[nextRead].e) do nextRead = nextRead + 1 end
+          if not loggedInterval(pair.w, pair.j, pair.last, ring, index + 1, nextRead - 1, true, run[i - 1]) then
+            break
+          end
+          if candidate.t ~= pair.row.t then uncertain[#uncertain + 1] = pair.read end
+          index = nextRead
+        end
+        -- A shorter match that ends before the retained run cannot
+        -- account for the intervening reads in the evicted prefix.
+        if index > at then
+          for _, e in ipairs(uncertain) do sample[e] = nil end
+        end
+      end
+    end
+  end
+  local function aligned(w, j, last, finish)
+    local e, row = w.ev[j], ring[at]
+    if row.e ~= e.e or not loggedInterval(w, j, last, ring, at + 1, finish) then
+      discardShifted()
+      return false
+    end
+    if not paired(e, row) then
+      discardShifted()
+      run = {}
+    else
+      sample[e] = row.t
+      run[#run + 1] = { read = e, row = row, w = w, j = j, last = last }
+    end
+    return true
+  end
   for i = #ws, 1, -1 do
     local w = ws[i]
     local last, finish = #w.ev, at
@@ -1570,14 +1641,14 @@ local function ringSamples(ws, events)
       if lootRead(e.e) then
         while at > 0 and not lootRead(ring[at].e) do at = at - 1 end
         if at == 0 then return sample end
-        local row = ring[at]
-        if row.e ~= e.e or not loggedInterval(w, j, last, ring, at + 1, finish) then return sample end
-        if paired(e, row) then sample[e] = row.t end
+        if not aligned(w, j, last, finish) then return sample end
         last, finish = j - 1, at - 1
         at = at - 1
       end
     end
   end
+  while at > 0 and not lootRead(ring[at].e) do at = at - 1 end
+  if at > 0 then discardShifted() end
   return sample
 end
 
