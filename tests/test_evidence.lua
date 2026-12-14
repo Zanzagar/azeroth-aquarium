@@ -2179,6 +2179,150 @@ T.describe("The capture report", function()
   end
   local function closed(t, n) return { t = t, e = "LOOT_CLOSED", n = n, isFishing = false } end
 
+  -- Missing is not false. Scoring a verdict without its decision blames the
+  -- pipeline for a missed catch. Losing the event name can invent a non-fishing read.
+  for _, missing in ipairs({ "e", "confirmed" }) do
+    T.it("skips fishing conclusions when the window record loses " .. missing, function()
+      local w = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+        receipts = { { t = 100.3, itemID = FISH, count = 1 } },
+        verdicts = { { t = 100.3, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
+      local row = missing == "e" and w.ev[1] or w.verdicts[1]
+      row[missing] = nil
+      local lines = Report.lines({ schema = 4, capture = { windows = { w } } })
+      T.falsy(hasLine(lines, "score:"), showLines(lines))
+      T.falsy(hasLine(lines, "open questions:"), showLines(lines))
+      T.truthy(hasLine(lines, "damaged window list"), showLines(lines))
+      if missing == "confirmed" then T.truthy(hasLine(lines, "UNKNOWN 990001x1"), showLines(lines)) end
+      -- Losing the event name must not hide the slot evidence.
+      if missing == "e" then T.truthy(hasLine(lines, "990001x1 GameObject:990900"), showLines(lines)) end
+    end)
+  end
+
+  -- BeginWindow initializes all three lists. Treating a missing one as
+  -- empty invents a missed catch, an unbacked verdict or a non-fishing read.
+  for _, missing in ipairs({ "ev", "receipts", "verdicts" }) do
+    T.it("leaves a window without " .. missing .. " unscored", function()
+      local w = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+        receipts = { { t = 100.3, itemID = FISH, count = 1 } },
+        verdicts = { { t = 100.3, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
+      w[missing] = nil
+      local lines = Report.lines({ schema = 4, capture = { windows = { w } } })
+      T.falsy(hasLine(lines, "score:"), showLines(lines))
+      T.truthy(hasLine(lines, "damaged window list"), showLines(lines))
+    end)
+  end
+
+  -- Counting only the remaining slot keys misses a removed tail or whole list.
+  for _, name in ipairs({ "LOOT_READY", "LOOT_OPENED" }) do
+    for _, keep in ipairs({ true, false }) do
+      T.it("detects a truncated " .. name .. " read, first slot kept " .. tostring(keep), function()
+        local e = ready(100, true, 2, FISH, "4E2A3B")
+        e.e = name
+        if not keep then e.slots = nil end
+        local w = window("1.1", 100, { ev = { e, closed(100.1, 0) } })
+        local lines = Report.lines({ capture = { windows = { w } } })
+        T.falsy(hasLine(lines, "score:"), showLines(lines))
+        T.truthy(hasLine(lines, name), showLines(lines))
+      end)
+    end
+  end
+
+  -- SavedData creates windows at account schema 2. An older capture
+  -- never had it. An empty table is still a valid zero-window session.
+  for _, schema in ipairs({ 1, 2, 3, 4 }) do
+    T.it("distinguishes absent and empty window lists for schema " .. schema, function()
+      local lines = Report.lines({ schema = schema, capture = {} })
+      T.eq(hasLine(lines, "damaged window list") ~= nil, schema >= 2)
+      T.eq(hasLine(lines, "open questions:") ~= nil, schema == 1)
+      local empty = Report.lines({ schema = schema, capture = { windows = {} } })
+      T.truthy(hasLine(empty, "open questions:"))
+    end)
+  end
+
+  -- Start from a complete replay trace. A lost receipt field can fabricate
+  -- an UNBACKED verdict. Losing the opening read also invalidates scoring.
+  for _, change in ipairs({
+    { "empty event list", function(w) w.ev = {} end },
+    { "only a close", function(w) w.ev = { closed(w.t0, 0) } end },
+    { "missing start time", function(w) w.t0 = nil end },
+    { "missing event time", function(w) w.ev[1].t = nil end },
+    { "missing read count", function(w) w.ev[1].n = nil end },
+    { "missing receipt item", function(w) w.receipts[1].itemID = nil end },
+    { "missing receipt count", function(w) w.receipts[1].count = nil end },
+    { "missing receipt time", function(w) w.receipts[1].t = nil end },
+    { "missing verdict item", function(w) w.verdicts[1].itemID = nil end },
+    { "missing verdict quantity", function(w) w.verdicts[1].qty = nil end },
+    { "missing verdict time", function(w) w.verdicts[1].t = nil end },
+  }) do
+    T.it("withholds scores for " .. change[1], function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      T.truthy(hasLine(Report.lines(db), "score: ok"), "clean trace")
+      change[2](db.capture.windows[1])
+      local lines = Report.lines(db)
+      T.falsy(hasLine(lines, "score:"), showLines(lines))
+      T.truthy(hasLine(lines, "window 1.2 at"), "later window remains visible")
+    end)
+  end
+
+  -- An incomplete trace can still be dense. The writer records each close
+  -- separately and flags any events or verdicts dropped at the cap.
+  for _, change in ipairs({
+    { "lost last close", function(w) table.remove(w.ev) end },
+    { "lost close counter", function(w) w.closes = nil end },
+    { "dropped events", function(w) w.dropped = 1 end },
+    { "dropped verdicts", function(w) w.verdictsDropped = 1 end },
+  }) do
+    T.it("prints but does not score a trace with " .. change[1], function()
+      local w = window("4.15", 100, { ev = { ready(100, false, 0), closed(100.1, 0), closed(100.2, 0) }, closes = 2 })
+      local db = { schema = 3, capture = { windows = { w } } }
+      T.truthy(hasLine(Report.lines(db), "score: ok"))
+      change[2](w)
+      local lines = Report.lines(db)
+      T.falsy(hasLine(lines, "score:"), showLines(lines))
+      T.truthy(hasLine(lines, "LOOT_CLOSED"))
+    end)
+  end
+
+  -- A Creature lost from a mixed source slot can turn mob loot into a
+  -- fishing catch. Schema 2 wrote only kinds, retained through migration.
+  for _, change in ipairs({
+    { "legacy", function(sl) sl.srcIds, sl.srcTags = nil, nil end, true },
+    { "complete", function() end, true },
+    { "missing kind", function(sl) sl.srcKinds[2] = nil end },
+    { "missing ID", function(sl) sl.srcIds[2] = nil end },
+    { "missing tag", function(sl) sl.srcTags[1] = nil end },
+    { "missing kinds", function(sl) sl.srcKinds = nil end },
+    { "missing tags", function(sl) sl.srcTags = nil end },
+    { "same size gap", function(sl) sl.srcKinds[3], sl.srcKinds[2] = sl.srcKinds[2], nil end },
+    { "lost tail", function(sl) sl.srcKinds[2], sl.srcIds[2], sl.srcTags[2] = nil, nil, nil end },
+    { "empty sources", function(sl) sl.srcKinds, sl.srcIds, sl.srcTags = nil, nil, nil end },
+  }) do
+    T.it("checks merged source lists before scoring, " .. change[1], function()
+      local e = ready(100, false, 1, FISH, "4E2A3B")
+      local sl = e.slots[1]
+      sl.nSources, sl.srcKinds = 2, { "GameObject", "Creature" }
+      sl.srcIds, sl.srcTags = { 990900, 990800 }, { "4E2A3B", "0000AB" }
+      change[2](sl)
+      local w = window("1.1", 100, { ev = { e, closed(100.1, 0) },
+        receipts = { { t = 100.3, itemID = FISH, count = 1 } } })
+      local lines = Report.lines({ schema = 4, capture = { windows = { w } } })
+      T.eq(hasLine(lines, "score:") ~= nil, change[3] == true, showLines(lines))
+    end)
+  end
+
+  -- The buffer can evict the prefix. An internal gap, duplicate or invalid
+  -- ID could otherwise pair a later window with the missing one's receipt.
+  for _, pair in ipairs({ { "1.8", "1.9", true }, { "1.8", "2.1", true },
+    { "1.8", "5.1", true }, { "5.1", "6.2", false }, { "5.1", "4.1", false },
+    { "1.8", "1.10", false }, { "1.8", "1.8", false }, { "1.8", "bad", false } }) do
+    T.it("checks window continuity from " .. pair[1] .. " to " .. pair[2], function()
+      local a = window(pair[1], 100, { ev = { ready(100, false, 0), closed(100.1, 0) } })
+      local b = window(pair[2], 103, { ev = { ready(103, false, 0), closed(103.1, 0) } })
+      local lines = Report.lines({ capture = { windows = { a, b } } })
+      T.eq(hasLine(lines, "score:") ~= nil, pair[3], showLines(lines))
+    end)
+  end
+
   T.it("flags a fishing window whose fish was received but never judged", function()
     local w = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
       receipts = { { t = 100.3, itemID = FISH, count = 1 } } })
@@ -3119,14 +3263,14 @@ T.describe("The capture report", function()
         receipts = { { t = 108, itemID = FISH, count = 1 } } }),
       window("1.2", 107, { ev = { ready(107, true, 1, FISH, "4E2A3B") }, closes = 0, ended = "timeout",
         cast = { spell = 7620, name = "Fishing", t = 101 } }),
-      window("1.3", 115, { ev = { ready(115, true, 0) } }), -- zero slots, never repeated
+      window("1.3", 115, { ev = { ready(115, true, 0), closed(115.1, 0) } }), -- zero slots, never repeated
     }
     local lines = Report.lines({ schema = 1, capture = { windows = windows } })
     local text = showLines(lines)
     T.truthy(hasLine(lines, "READY listing zero slots before a repeat: 1 window(s): 1.1"), text)
     T.truthy(hasLine(lines, "windows that never saw LOOT_CLOSED: 1: 1.2 (timeout)"), text)
     T.truthy(hasLine(lines, "receipts after the next window's READY: 1: 1.1 990001 at +1.000"), text)
-    T.truthy(hasLine(lines, "GetNumLootItems() at LOOT_CLOSED: 0 read 0, 1 read more"), text)
+    T.truthy(hasLine(lines, "GetNumLootItems() at LOOT_CLOSED: 1 read 0, 1 read more"), text)
     T.truthy(hasLine(lines, "IsFishingLoot() false at the first READY of a fishing window: 1: 1.1"), text)
     T.truthy(hasLine(lines, "fishing loot sources: GameObject:990900 x2"), text)
     T.truthy(hasLine(lines, "source tags seen in more than one window: #4E2A3B in 1.1 1.2"), text)

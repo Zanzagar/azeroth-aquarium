@@ -170,11 +170,15 @@ Every record goes into `capture.afk` (new in account schema 4, capped at 200), n
 |---|---|---|
 | P33 AFK flag | each flag read (its source, including `PLAYER_FLAGS_CHANGED` or the timer, plain value or "<secret>", `IsChatAFK()`, combat, seconds since presence and its kind); each away change and why; the `autoClearAFK` CVar at login | confirm AFK is off before each trial, type `/afk`, wait 6 minutes, then move; later stand still until the client marks you AFK, test chat alone after `/afk`, then type `/afk` while fishing |
 | P34 AFK logout | the AFK spell's age, resting state and zone at `PLAYER_CAMPING` and `PLAYER_LOGOUT` | optional: stay AFK in an inn until the client logs you out |
-| P35 Watch view | each open and close: how, strata, its size against UIParent's, the keyboard flag, whether any popup was up (`StaticPopup_IsAnyDialogShown`); at a `PLAYER_CAMPING` while open, whether the logout countdown (`StaticPopupDialogs["CAMP"]`) is showing | choose Keep watch, go AFK, wait for the view; press Escape; type `/camp` while it is open and say whether the countdown shows over it |
-| P36 export | the self-test's `codec.aaq1` and `codec.aaq1.g3` results; the export line itself | log out once; the main session runs `node companion/src/cli/read-export.js` on the pulled file |
+| P35 Watch view | each open and close: how, strata, its size against UIParent's, the keyboard flag, whether any popup was up (`StaticPopup_IsAnyDialogShown`); at a `PLAYER_CAMPING` while open, whether the logout countdown (`StaticPopupDialogs["CAMP"]`) is showing | choose Keep watch and move just before `/afk` in each trial. Report whether Escape closed the first automatic view before clearing AFK. Close the second by moving. Open Watch by hand and report whether `/camp` shows the countdown above it |
+| P36 export | the self-test's `codec.aaq1` and `codec.aaq1.g3` results; the export line itself | log out once; the main session runs `tools/capped.sh node companion/src/cli/read-export.js` on the pulled file |
 
 Each step joins the checklist in the slice that builds what it tests: P33-P34 with `away`, P35 with `keepwatch`, P36
 with `export` (§5).
+
+If the loot-window list is damaged, the offline report shows the surviving records in order and
+marks the damage. Skip scoring and fishing conclusions for that list. A missing window might have
+used a cast or claimed a receipt (owner, 2026-12-14). Keep the original evidence intact.
 
 ### 2.7 The pure logic (`Sim/Away`)
 

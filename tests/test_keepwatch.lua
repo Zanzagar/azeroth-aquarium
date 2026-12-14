@@ -1035,6 +1035,33 @@ T.describe("Keep watch: when the view cannot open at once", function()
     end)
   end
 
+  for _, first in ipairs(FIRSTS) do
+    -- Checking only known instances misses an entry that first becomes
+    -- readable at a flag event, so there is no recorded instance to leave.
+    T.it("remembers an instance first confirmed by a player flag, " .. first, function()
+      local c = client()
+      goAfk(c)
+      loadingScreen(c, SECRET, first)
+      c.st.instance = true
+      setFlag(c, true)
+      T.eq(c.win:IsWatching(), false)
+      loadingScreen(c, false, first)
+      T.eq(c.win:IsWatching(), true)
+    end)
+
+    -- Tying the combat retry to the visible window loses it when Blizzard
+    -- closes the view just before the addon's world-entry sample.
+    T.it("remembers combat sampled at an outdoor crossing, " .. first, function()
+      local c = client()
+      goAfk(c)
+      c.st.combat = true
+      loadingScreen(c, false, first)
+      T.eq(c.win:IsWatching(), false)
+      leaveCombat(c)
+      T.eq(c.win:IsWatching(), true)
+    end)
+  end
+
   -- An unknown destination can close the view, but cannot invent an instance
   -- exit later, even if a manual attempt was refused while still unknown.
   for _, first in ipairs(FIRSTS) do

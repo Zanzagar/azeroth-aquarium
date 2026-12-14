@@ -128,9 +128,14 @@ local function sampleFlag(t, source)
 end
 
 local function readFlag(t, source, entering)
-  -- An unreadable world entry can leave a previous instance blocker set. Confirm an
-  -- exit on a later plain read, after refreshing the flag so a stale spell cannot open.
-  local exited = source ~= "PLAYER_ENTERING_WORLD" and machine.instance and inInstance() == false
+  -- A later sample can establish the first known instance after a crossing.
+  -- Apply entry before the flag, but release an old blocker only after it.
+  local exited = false
+  if source ~= "PLAYER_ENTERING_WORLD" and source ~= "PLAYER_LOGIN" and (destinationUnknown or machine.instance) then
+    local inside = inInstance()
+    if inside then machine:RefreshInstance(true) end
+    exited = inside == false and machine.instance
+  end
   local flag, combatNow = sampleFlag(t, source)
   -- A lockdown sample can close an existing view before the combat event.
   -- Keep it separate from the event, which requires a matching combat end.
@@ -141,6 +146,7 @@ local function readFlag(t, source, entering)
   -- alone must never retry a refused open (W1 travel limit).
   local combatCleared = source == "PLAYER_FLAGS_CHANGED" and combatNow == false
   feed(machine:Flag(flag, t, entering, blockNow, combatCleared), t)
+  if combatNow then machine:ObserveLockdown() end
   if exited then feed(machine:Instance(false, t), t) end
 end
 

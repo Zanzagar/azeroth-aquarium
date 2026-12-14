@@ -165,6 +165,12 @@ function Machine:RefreshFlag(v, t)
   return cleared, changed
 end
 
+-- The client can hide Watch before the first combat sample. Remember
+-- the blocker for combat end even when there is no longer a view to close.
+function Machine:ObserveLockdown()
+  if self:canOpen() then self.retryCombat = true end
+end
+
 function Machine:closeForCombat(out)
   -- Combat can end before the window acknowledges a deferred close.
   self.retryCombat = self.away

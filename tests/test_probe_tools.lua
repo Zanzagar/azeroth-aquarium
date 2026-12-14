@@ -142,6 +142,20 @@ T.describe("Client checklist", function()
     return table.concat(out, "\n")
   end
 
+  -- # and ipairs miss records beyond a gap. Counting every key includes stray metadata.
+  T.it("capture status counts sparse catches and AFK rows by positive integer keys", function()
+    local db = { schema = 4, capture = { enabled = false,
+      catches = { [2] = { itemID = 990001 }, [0] = {}, note = "damaged" },
+      afk = { [3] = { e = "earlier" }, [300] = { e = "later" }, [1.5] = {}, [2 ^ 53] = {} },
+    } }
+    local _, ctl = boot({ AzerothAquariumDB = db })
+    local from = #ctl.printed
+    ctl.slash("capture")
+    local status = printedSince(ctl, from)
+    T.truthy(status:find(", 1 catches,", 1, true), status)
+    T.truthy(status:find(", 2 AFK records,", 1, true), status)
+  end)
+
   -- A temporary store cannot write the evidence the checklist promises.
   T.it("capture status warns when a damaged or read-only save cannot persist the trials", function()
     for _, db in ipairs({ { schema = 4, capture = "broken" }, { schema = 999 } }) do
@@ -156,7 +170,10 @@ T.describe("Client checklist", function()
     end
   end)
 
-  -- Without a clear flag, /afk after fishing can toggle it off. Both checklists must prevent this.
+  -- Without a clear flag, /afk after fishing can toggle it off. Without moving
+  -- first, time in Settings counts toward five minutes. Omitting the second
+  -- /afk leaves no automatic Watch closed by movement (asap-plan 2.10).
+  -- Clearing the flag before checking Escape can hide a failed close.
   T.it("/aquarium checklist prints the next session in order and points to docs/client-checklist.md", function()
     local _, ctl = boot()
     local from = #ctl.printed
@@ -168,7 +185,9 @@ T.describe("Client checklist", function()
       "/aquarium render models", "P33", "AFK is off", "report any manual reset", "/afk, wait 6 min", "AFK is off",
       "marks you AFK", "AFK is off", "/afk", "confirm AFK is on", "chat message without moving",
       "AFK is off", "/afk while fishing", "P35", "Keep watch", "clear the AFK flag",
-      "/afk", "fills the screen", "Escape", "/aquarium watch", "/camp", "countdown", "P34", "inn", "P36", "log out once",
+      "Move", "/afk", "5 min", "fills the screen", "Escape", "Report whether Escape closed Watch",
+      "AFK is off", "Move", "/afk", "5 min", "move to close",
+      "/aquarium watch", "/camp", "countdown", "P34", "inn", "P36", "log out once",
       "export line" }
     local at = 0
     for _, step in ipairs(order) do
@@ -245,7 +264,8 @@ T.describe("Client checklist", function()
     T.truthy(at.P33 < at.P35 and at.P35 < at.P34, "P33, then P35, then P34")
     T.eq(at.P36, #rows, "P36 comes last: its logout ends the session")
     local step, pos = rows[at.P35], 0
-    for _, part in ipairs({ "Keep watch", "clear the AFK flag", "/afk", "Escape", "/aquarium watch", "/camp", "countdown" }) do
+    for _, part in ipairs({ "Keep watch", "clear the AFK flag", "Move", "/afk", "5 min", "Escape",
+      "Report whether Escape closed Watch", "AFK is off", "Move", "/afk", "5 min", "move to close", "/aquarium watch", "/camp", "countdown" }) do
       local found = step:find(part, pos + 1, true)
       T.truthy(found, "missing or out of order: " .. part)
       pos = found
@@ -372,6 +392,93 @@ T.describe("Inferred fishing windows", function()
     loot(ctl, "GameObject-0-1-2-3-990900-00AB")
     ctl.fire("LOOT_READY", true)
     T.eq(#env.AzerothAquariumDB.capture.catches, 0)
+  end)
+end)
+
+T.describe("Capture report: sparse lists", function()
+  local Report = assert(loadfile("tools/capture-report.lua"))()
+
+  -- # and ipairs lose rows after a hole. A non-record must not hide the rows that follow.
+  T.it("counts and prints the remaining events and errors in order without filling gaps", function()
+    local function capture()
+      return {
+        events = { [9] = { e = "END" }, [5] = false, [2] = { e = "START" }, [0] = {} },
+        errors = { [8] = { msg = "Later" }, [4] = true, [2] = { msg = "Earlier" }, note = "damage" },
+      }
+    end
+    local cap = capture()
+    local lines = Report.lines({ capture = cap })
+    T.truthy(lines[1]:find("events 3, catches 0, windows 0, errors 3", 1, true), lines[1])
+    local text = table.concat(lines, "\n")
+    T.truthy(text:find("last events: START > (damaged event) > END", 1, true))
+    T.truthy(text:match("errors: 3.-Earlier.-%(damaged error%).-Later"))
+    T.deepEq(cap, capture())
+  end)
+
+  -- Two complete, consecutive synthetic windows. Each test changes only the named evidence.
+  local function windows()
+    local rows = Report.load("fixtures/replay/auto-loot-on.lua").capture.windows
+    return { rows[1], rows[2] }
+  end
+
+  -- Rejecting all windows would also suppress every score in the damaged cases below.
+  T.it("scores the same windows before any damage", function()
+    local text = table.concat(Report.lines({ capture = { windows = windows() } }), "\n")
+    T.truthy(text:find("pipeline: 2 ok, 0 missed, 0 other problems", 1, true), text)
+  end)
+
+  -- Compacting windows across a gap would let one window use another's cast or receipt.
+  T.it("shows sparse windows without scoring incomplete evidence", function()
+    local pair = windows()
+    local rows = { [7] = pair[2], [2] = pair[1] }
+    local lines = Report.lines({ capture = { windows = rows } })
+    local text = table.concat(lines, "\n")
+    T.truthy(lines[1]:find("windows 2,", 1, true), lines[1])
+    T.truthy(text:match("windows: 2.-damaged window list.-window 1%.1 .-window 1%.2 .-LOOT_CLOSED"))
+    T.falsy(text:find("score:", 1, true))
+    T.falsy(text:find("open questions:", 1, true))
+  end)
+
+  -- Printing a previously hidden window must not let a broken event abort the report.
+  T.it("keeps later windows visible when a window beyond a gap cannot be printed", function()
+    local pair = windows()
+    -- A non-table row is filtered earlier. Force a real formatting failure
+    -- after recovery so removing the per-window pcall aborts this test.
+    pair[1].ev[1].slots[1].qty = setmetatable({}, { __tostring = function() error("bad display value") end })
+    local rows = { [3] = pair[1], [5] = pair[2] }
+    local text = table.concat(Report.lines({ capture = { windows = rows } }), "\n")
+    T.truthy(text:match("3 %(damaged window%).-window 1%.2 "))
+  end)
+
+  -- Keep n and the actual number of slots equal so only the missing index reveals the gap.
+  local function gap(list)
+    list[2], list[1] = list[1], nil
+  end
+
+  -- Dropping the damage flag from readableRows would score the prefix or hide later evidence.
+  for _, row in ipairs({
+    { "invalid event", function(w) w.ev[2] = false end, "LOOT_CLOSED" },
+    { "missing event", function(w) w.ev[2] = nil end, "LOOT_CLOSED" },
+    { "missing receipt", function(w) gap(w.receipts) end, "receipt " },
+    { "missing verdict", function(w) gap(w.verdicts) end, "CONFIRMED" },
+    { "missing slot", function(w) gap(w.ev[1].slots) end, "GameObject" },
+  }) do
+    T.it("reports surviving details without scoring after this damage: " .. row[1], function()
+      local rows = windows()
+      row[2](rows[1])
+      local text = table.concat(Report.lines({ capture = { windows = rows } }), "\n")
+      T.truthy(text:match("damaged window list.-" .. row[3] .. ".-window 1%.2 "), text)
+      T.falsy(text:find("score:", 1, true))
+    end)
+  end
+
+  -- A non-table row also breaks continuity, even without gaps between keys.
+  T.it("marks invalid windows and keeps later records visible", function()
+    for _, index in ipairs({ 1, 5 }) do
+      local rows = { [index] = false, [index + 1] = windows()[2] }
+      local text = table.concat(Report.lines({ capture = { windows = rows } }), "\n")
+      T.truthy(text:match("windows: 2.-%(damaged window%).-window 1%.2 "))
+    end
   end)
 end)
 

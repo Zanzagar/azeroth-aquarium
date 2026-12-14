@@ -38,9 +38,9 @@ end
 
 -- Header, client, modules, errors, self-test, bench ---------------------------------------------
 
-local function header(out, db, cap, meta, catchCount)
+local function header(out, db, cap, meta, indices)
   out[#out + 1] = ("schema %s, sessions %s, events %d, catches %d, windows %d, errors %d"):format(s(db.schema),
-    s(cap.sessions), #list(cap.events), catchCount, #list(cap.windows), #list(cap.errors))
+    s(cap.sessions), #indices.events, #indices.catches, #indices.windows, #indices.errors)
   local b = meta.build
   if type(b) == "table" then out[#out + 1] = ("client %s build %s toc %s"):format(s(b.version), s(b.build), s(b.toc)) end
   local f = meta.fishingSkill
@@ -96,11 +96,16 @@ local function modules(out, meta)
   out[#out + 1] = "  loaded " .. table.concat(list(m.loaded), " ")
 end
 
-local function errors(out, cap)
-  local e = list(cap.errors)
-  out[#out + 1] = ("errors: %d distinct"):format(#e)
-  for _, x in ipairs(e) do
-    out[#out + 1] = ("  %sx %s: %s (first %s, last %s)"):format(s(x.n), s(x.where), s(x.msg), s(x.first), s(x.last))
+local function errors(out, cap, indices, damaged)
+  out[#out + 1] = ("errors: %d distinct"):format(#indices)
+  if damaged then out[#out + 1] = "  (damaged error list)" end
+  for _, i in ipairs(indices) do
+    local x = cap.errors[i]
+    if type(x) == "table" then
+      out[#out + 1] = ("  %sx %s: %s (first %s, last %s)"):format(s(x.n), s(x.where), s(x.msg), s(x.first), s(x.last))
+    else
+      out[#out + 1] = ("%3d (damaged error)"):format(i)
+    end
   end
 end
 
@@ -146,8 +151,8 @@ local function slotText(sl)
 end
 
 local function eventText(e)
-  local name = s(e.e)
-  if name == "LOOT_READY" or name == "LOOT_OPENED" then
+  local name = type(e.e) == "string" and e.e ~= "" and e.e or "UNKNOWN"
+  if name == "LOOT_READY" or name == "LOOT_OPENED" or (name == "UNKNOWN" and e.slots) then
     local slots = {}
     for _, sl in ipairs(list(e.slots)) do slots[#slots + 1] = slotText(sl) end
     return ("%s auto=%s fishing=%s n=%s [%s]"):format(name, s(e.autoLoot), s(e.isFishing), s(e.n), table.concat(slots, ", "))
@@ -524,9 +529,164 @@ local function score(w, f, spells, used)
   return problems
 end
 
-local function windows(out, cap, spells)
+local function windowDetails(out, w)
+  out[#out + 1] = ("window %s at +0.000 (GetTime %s, time %s, map %s): %s, %s close(s)%s"):format(s(w.id), s(w.t0),
+    s(w.at), s(w.map), s(w.ended or "open"), s(w.closes), w.dropped and (", " .. s(w.dropped) .. " events dropped") or "")
+  local c = w.cast
+  if type(c) == "table" then
+    local parts = { ("cast: SENT %s %s %s"):format(s(c.spell), s(c.name), off(c.t, w.t0)) }
+    if type(c.start) == "table" then parts[#parts + 1] = ("CHANNEL_START %s %s"):format(s(c.start.spell), off(c.start.t, w.t0)) end
+    if type(c.stop) == "table" then parts[#parts + 1] = ("CHANNEL_STOP %s %s"):format(s(c.stop.spell), off(c.stop.t, w.t0)) end
+    out[#out + 1] = "  " .. table.concat(parts, ", ")
+  end
+  for _, e in ipairs(list(w.ev)) do out[#out + 1] = ("  %s %s"):format(off(e.t, w.t0), eventText(e)) end
+  for _, r in ipairs(list(w.receipts)) do
+    out[#out + 1] = ("  receipt %s %sx%s"):format(off(r.t, w.t0), s(r.itemID), s(r.count))
+  end
+  for _, v in ipairs(list(w.verdicts)) do
+    local decision = v.confirmed == true and "CONFIRMED" or v.confirmed == false and "UNCONFIRMED" or "UNKNOWN"
+    out[#out + 1] = ("  verdict %s %s %sx%s %s %s%s%s"):format(off(v.t, w.t0), decision,
+      s(v.itemID), s(v.qty), s(v.kind), s(v.how), v.reason and (" " .. s(v.reason)) or "", v.inferred and " inferred" or "")
+  end
+end
+
+local function recordIndices(rows)
+  -- A damaged list may have holes. Retain the original positions of readable rows.
+  local indices, damaged = {}, rows ~= nil and type(rows) ~= "table"
+  for i in pairs(list(rows)) do
+    if type(i) == "number" and i >= 1 and i < 2 ^ 53 and i == math.floor(i) then
+      indices[#indices + 1] = i
+    else
+      damaged = true
+    end
+  end
+  table.sort(indices)
+  return indices, damaged or (#indices > 0 and indices[#indices] ~= #indices)
+end
+
+-- A damaged event, slot, receipt or verdict list also breaks continuity.
+-- Build a display-only copy in numeric order, never feed repaired data to scoring.
+local function readableRows(rows)
+  local indices, damaged = recordIndices(rows)
+  -- Probe:BeginWindow initializes ev, receipts and verdicts even when empty.
+  if rows == nil then damaged = true end
+  local readable = {}
+  for _, i in ipairs(indices) do
+    if type(rows[i]) == "table" then
+      readable[#readable + 1] = rows[i]
+    else
+      damaged = true
+    end
+  end
+  return readable, damaged
+end
+
+local function positiveInteger(n)
+  return num(n) and n > 0 and n < 2 ^ 53 and n == math.floor(n)
+end
+
+local function timeRecorded(t)
+  return num(t) and t >= 0 and t < math.huge
+end
+
+local function lootRead(name)
+  return name == "LOOT_READY" or name == "LOOT_OPENED"
+end
+
+-- Probe:ReadSlot keeps a single source inline. Merged sources have
+-- parallel lists, except that schema 2 recorded kinds alone. A false
+-- ID or tag is a real placeholder and must count toward the length.
+local function sourceCount(rows)
+  local indices, damaged = recordIndices(rows)
+  if not damaged then return #indices end
+end
+
+local function sourcesComplete(sl)
+  local n = sourceCount(sl.srcKinds)
+  if not n then return false end
+  if n == 0 then
+    return sl.srcKinds == nil and sl.srcIds == nil and sl.srcTags == nil
+      and (not num(sl.nSources) or sl.nSources <= 1)
+  end
+  if n < 2 or (sl.nSources ~= nil and sl.nSources ~= n) then return false end
+  for _, kind in ipairs(sl.srcKinds) do
+    if type(kind) ~= "string" or kind == "" then return false end
+  end
+  if sl.srcIds == nil and sl.srcTags == nil then return true end
+  return sourceCount(sl.srcIds) == n and sourceCount(sl.srcTags) == n
+end
+
+local function recoverWindow(w)
+  local ev, badEvents = readableRows(w.ev)
+  local receipts, badReceipts = readableRows(w.receipts)
+  local verdicts, badVerdicts = readableRows(w.verdicts)
+  -- Probe:WindowFor begins with a loot read. Missing times or quantities
+  -- can change which receipts back a verdict and how much they back.
+  if not timeRecorded(w.t0) or not ev[1] or not lootRead(ev[1].e) then badEvents = true end
+  for _, r in ipairs(receipts) do
+    if not timeRecorded(r.t) or not positiveInteger(r.itemID) or not positiveInteger(r.count) then badReceipts = true end
+  end
+  for _, v in ipairs(verdicts) do
+    if type(v.confirmed) ~= "boolean" or not timeRecorded(v.t)
+      or not positiveInteger(v.itemID) or not positiveInteger(v.qty) then badVerdicts = true end
+  end
+  local closes = 0
+  for i, e in ipairs(ev) do
+    if e.e == "LOOT_CLOSED" then closes = closes + 1 end
+    if not timeRecorded(e.t) or type(e.e) ~= "string" or e.e == "" then badEvents = true end
+    if lootRead(e.e) or e.slots ~= nil then
+      local slots, badSlots = readableRows(e.slots)
+      if lootRead(e.e) and e.n ~= "<secret>" and #slots ~= e.n then badSlots = true end
+      for _, sl in ipairs(slots) do
+        if not sourcesComplete(sl) then badEvents = true end
+      end
+      if badSlots then
+        badEvents = true
+        ev[i] = setmetatable({ slots = slots }, { __index = e })
+      end
+    end
+  end
+  if closes ~= w.closes or (num(w.dropped) or 0) > 0 then badEvents = true end
+  if (num(w.verdictsDropped) or 0) > 0 then badVerdicts = true end
+  if badEvents or badReceipts or badVerdicts then
+    return setmetatable({ ev = ev, receipts = receipts, verdicts = verdicts }, { __index = w })
+  end
+end
+
+local function windows(out, cap, spells, indices, damaged)
   local ws = list(cap.windows)
-  out[#out + 1] = ("windows: %d"):format(#ws)
+  out[#out + 1] = ("windows: %d"):format(#indices)
+  -- A missing window could have used a cast or claimed a receipt. Show the evidence
+  -- in its original order but make no pipeline or fishing claims across a gap.
+  -- Probe numbers windows within a session. Evicting the oldest records
+  -- can change the first number, but never leaves an internal gap.
+  local recovered, lastSession, lastNumber = {}
+  for _, i in ipairs(indices) do
+    local w = ws[i]
+    if type(w) == "table" then
+      local sessionID, ordinal = s(w.id):match("^(%d+)%.([1-9]%d*)$")
+      local sid, n = tonumber(sessionID), tonumber(ordinal)
+      if not positiveInteger(n) or not sid or sid >= 2 ^ 53 or tostring(sid) ~= sessionID then
+        damaged = true
+      elseif lastSession and (sid < lastSession or n ~= (sid == lastSession and lastNumber + 1 or 1)) then
+        damaged = true
+      end
+      lastSession, lastNumber = sid, n
+      recovered[i] = recoverWindow(w)
+    end
+    if type(w) ~= "table" or recovered[i] then damaged = true end
+  end
+  if damaged then
+    out[#out + 1] = "  (damaged window list, scoring and open questions skipped)"
+    for _, i in ipairs(indices) do
+      -- Keep printing later windows if one recovered row contains unreadable details.
+      local w = recovered[i] or ws[i]
+      if type(w) ~= "table" or not pcall(windowDetails, out, w) or recovered[i] then
+        out[#out + 1] = ("%3d (damaged window)"):format(i)
+      end
+    end
+    return
+  end
   local tally = { ok = 0, missed = 0, other = 0 }
   local all = {}
   for i, w in ipairs(ws) do
@@ -540,23 +700,7 @@ local function windows(out, cap, spells)
   local used = {} -- casts a window already used (one cast vouches for one window)
   for i, w in ipairs(ws) do
     local f = all[i]
-    out[#out + 1] = ("window %s at +0.000 (GetTime %s, time %s, map %s): %s, %s close(s)%s"):format(s(w.id), s(w.t0),
-      s(w.at), s(w.map), s(w.ended or "open"), s(w.closes), w.dropped and (", " .. s(w.dropped) .. " events dropped") or "")
-    local c = w.cast
-    if type(c) == "table" then
-      local parts = { ("cast: SENT %s %s %s"):format(s(c.spell), s(c.name), off(c.t, w.t0)) }
-      if type(c.start) == "table" then parts[#parts + 1] = ("CHANNEL_START %s %s"):format(s(c.start.spell), off(c.start.t, w.t0)) end
-      if type(c.stop) == "table" then parts[#parts + 1] = ("CHANNEL_STOP %s %s"):format(s(c.stop.spell), off(c.stop.t, w.t0)) end
-      out[#out + 1] = "  " .. table.concat(parts, ", ")
-    end
-    for _, e in ipairs(list(w.ev)) do out[#out + 1] = ("  %s %s"):format(off(e.t, w.t0), eventText(e)) end
-    for _, r in ipairs(list(w.receipts)) do
-      out[#out + 1] = ("  receipt %s %sx%s"):format(off(r.t, w.t0), s(r.itemID), s(r.count))
-    end
-    for _, v in ipairs(list(w.verdicts)) do
-      out[#out + 1] = ("  verdict %s %s %sx%s %s %s%s%s"):format(off(v.t, w.t0), v.confirmed and "CONFIRMED" or "UNCONFIRMED",
-        s(v.itemID), s(v.qty), s(v.kind), s(v.how), v.reason and (" " .. s(v.reason)) or "", v.inferred and " inferred" or "")
-    end
+    windowDetails(out, w)
     local problems = score(w, f, spells, used)
     if #problems == 0 then
       tally.ok = tally.ok + 1
@@ -646,20 +790,6 @@ end
 
 -- Catch records and the ring ------------------------------------------------------------------
 
-local function recordIndices(rows)
-  -- A damaged list may have holes. Retain the original positions of readable rows.
-  local indices, damaged = {}, rows ~= nil and type(rows) ~= "table"
-  for i in pairs(list(rows)) do
-    if type(i) == "number" and i >= 1 and i < 2 ^ 53 and i == math.floor(i) then
-      indices[#indices + 1] = i
-    else
-      damaged = true
-    end
-  end
-  table.sort(indices)
-  return indices, damaged or (#indices > 0 and indices[#indices] ~= #indices)
-end
-
 local function catches(out, cap, indices, damaged)
   if damaged then
     out[#out + 1] = "  (damaged catch list)"
@@ -678,8 +808,15 @@ local function catches(out, cap, indices, damaged)
       if c.itemInfoPending then out[#out + 1] = "    (item info still pending)" end
     end
   end
+end
+
+local function lastEvents(out, cap, indices, damaged)
+  if damaged then out[#out + 1] = "  (damaged event list)" end
   local seq = {}
-  for _, e in ipairs(list(cap.events)) do seq[#seq + 1] = s(e.e) end
+  for _, i in ipairs(indices) do
+    local e = cap.events[i]
+    seq[#seq + 1] = type(e) == "table" and s(e.e) or "(damaged event)"
+  end
   out[#out + 1] = "last events: " .. table.concat(seq, " > ", math.max(1, #seq - 40))
 end
 
@@ -735,16 +872,22 @@ function Report.lines(db)
   local cap = type(db.capture) == "table" and db.capture or {}
   local meta = type(cap.meta) == "table" and cap.meta or {}
   local out = {}
-  local indices, damaged = recordIndices(cap.catches)
-  header(out, db, cap, meta, #indices)
+  local indices, damaged = {}, {}
+  for _, name in ipairs({ "events", "catches", "windows", "errors" }) do
+    indices[name], damaged[name] = recordIndices(cap[name])
+  end
+  -- Account schema 1 predates loot windows. From schema 2 the list exists even if empty.
+  if cap.windows == nil and (tonumber(db.schema) or 0) >= 2 then damaged.windows = true end
+  header(out, db, cap, meta, indices)
   modules(out, meta)
-  errors(out, cap)
+  errors(out, cap, indices.errors, damaged.errors)
   selftest(out, meta)
   bench(out, meta)
   local spells = fishingSpells()
-  local ws, all = windows(out, cap, spells)
-  questions(out, ws, all, spells)
-  catches(out, cap, indices, damaged)
+  local ws, all = windows(out, cap, spells, indices.windows, damaged.windows)
+  if ws then questions(out, ws, all, spells) end
+  catches(out, cap, indices.catches, damaged.catches)
+  lastEvents(out, cap, indices.events, damaged.events)
   afk(out, cap)
   return out
 end

@@ -224,7 +224,15 @@ function commands.capture(arg)
     Env.print("This session cannot save captures. Saved data is damaged or read-only.")
     return
   end
-  local function count(t) return type(t) == "table" and #t or 0 end
+  -- A damaged list can have holes. Count the same numeric rows as tools/capture-report.lua.
+  local function count(t)
+    if type(t) ~= "table" then return 0 end
+    local n = 0
+    for i in pairs(t) do
+      if type(i) == "number" and i >= 1 and i < 2 ^ 53 and i == math.floor(i) then n = n + 1 end
+    end
+    return n
+  end
   Env.print(("capture %s: %d events, %d catches, %d windows, %d errors, %d AFK records, %d sessions. /reload writes them to disk.")
     :format(store.enabled == false and "OFF" or "ON", count(store.events), count(store.catches),
       count(store.windows), count(store.errors), count(store.afk), store.sessions or 0))
@@ -305,9 +313,12 @@ local CHECKLIST = {
   "   Check AFK is off. Type /afk, confirm AFK is on, then send a chat message without moving. Say if it clears AFK.",
   "   Check AFK is off. Type /afk while fishing, and keep fishing a few minutes.",
   "9) Watch view (P35), outside inns and cities: in Options > AddOns > Azeroth Aquarium set When AFK to Keep watch.",
-  "   First clear the AFK flag if it is set. Then type /afk and stand still. After 5 min the tank fills the screen.",
-  "   Press Escape, then move. Type /aquarium watch,",
-  "   then /camp: does the logout countdown show over the tank? Press Escape to stay, then move: the tank closes.",
+  "   First clear the AFK flag if set. Move a step, type /afk and stand still for 5 min.",
+  "   When the tank fills the screen, press Escape. Report whether Escape closed Watch.",
+  "   Check AFK is off and clear it if needed.",
+  "   Move a step, type /afk and wait another 5 min. When Watch opens, move to close it.",
+  "   Type /aquarium watch, then /camp. Does the logout countdown show over the tank?",
+  "   Press Escape to stay logged in, then move to close Watch.",
   "10) Optional, AFK logout (P34): stay AFK in an inn until the client logs you out (that writes the capture too).",
   "11) Export line (P36): log out once, unless step 10 did. That writes the capture and the tank's export line to disk.",
 }
