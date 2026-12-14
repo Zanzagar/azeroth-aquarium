@@ -935,14 +935,16 @@ end
 -- Compare both endpoints once. Two successive comparisons could
 -- allow the middle reading to round in both directions.
 -- Subtracting the tick can round past a valid lower endpoint.
-local function previousTick(t, span)
+-- Expire compares a computed deadline directly. Only intervals
+-- between clock samples allow opposite endpoint rounding.
+local function previousTick(t, span, deadline)
   span = span or ONE_MS
   if t <= span then return 0 end
   local low, high = 0, t
   while true do
     local mid = low + (high - low) / 2
     if mid == low or mid == high then return high end
-    if withinTicks(mid, t, span) then high = mid else low = mid end
+    if mid + span >= t or (not deadline and withinTicks(mid, t, span)) then high = mid else low = mid end
   end
 end
 
@@ -1109,7 +1111,7 @@ local function spansStep(first, oldest)
 end
 
 local function openingChannel(w, history)
-  local low, high = firstOpening(w, history.clock), latestTime(w.t0)
+  local low, high = firstOpening(w, history.clock), history.openBy
   if low > high then return false end
   local read, gained = w.ev[1], history.gained
   local age, start = read.channelAge, w.cast and w.cast.start
@@ -1245,7 +1247,7 @@ end
 -- A repeat samples the age in WindowFor before its Log timestamp.
 -- Keep the age and intersect its possible channel times with earlier
 -- reads until a fresh START replaces the clock.
-local function repeatChannel(e, previous, lastStart, history)
+local function repeatChannel(e, previous, lastStart, history, readBy)
   local prior, age = history.lastRead, e.channelAge
   local spell = prior and prior.channelSpell
   if not prior then spell = lastStart.event.spellID end
@@ -1256,7 +1258,10 @@ local function repeatChannel(e, previous, lastStart, history)
   history.readAt = first
   if not spell then return age == nil end
   if not num(age) or not (age >= 0 and age < math.huge) or (prior and age < prior.channelAge) then return false end
-  local last = latestTime(e.t)
+  -- Save the dispatch constraint on this channel. A future age can
+  -- narrow the possible START but cannot move this read past it.
+  local last = math.min(latestTime(e.t), readBy)
+  if first > last then return false end
   local clock = lastStart and lastStart.clock or history.clock
   local youngest, oldest = ageEndpoint(age, -1, history.synthetic), ageEndpoint(age, 1, history.synthetic)
   if youngest > last or not spansStep(first, oldest) then return false end
@@ -1284,7 +1289,7 @@ local function latestReading(low, high, age, clock, synthetic)
 end
 
 local function latestOpening(w, history)
-  return latestReading(firstOpening(w, history.clock), latestTime(w.t0), w.ev[1].channelAge,
+  return latestReading(firstOpening(w, history.clock), history.openBy, w.ev[1].channelAge,
     history.clock, history.synthetic)
 end
 
@@ -1504,19 +1509,21 @@ end
 -- Expire runs first. The recorded times have millisecond precision.
 local function receiptPeriod(w, successor, history)
   local gained = history.gained
+  history.openBy, history.nextBy = history.nextBy or latestTime(w.t0), nil
   if not openingChannel(w, history) then return end
   history.lastRead, history.joined, history.joinedAt = w.ev[1], nil, nil
   history.readAt = earliestOpening(w, history)
   history.expiryAge = w.ev[1].channelAge
   local anchor, lastReadBy = history.readAt, latestOpening(w, history)
   local previous, deadline, lastClose = w.t0, w.t0 + Report.WINDOW_TIMEOUT
-  local latest, closeBy, active = deadline
-  local closeRead, closeClock
+  local closeBy, active
+  local closeRead, closeClock, finalRead
   -- Before the first close the active timeout is measured from a
   -- read. Each close can add only its own three clock calls and tail,
   -- even if the new timestamp rounds up. Keep that elapsed bound
   -- alongside the absolute bound until the channel changes.
   local baseAge, span = history.expiryAge, Report.WINDOW_TIMEOUT
+  local startLimit, extensions = span, 0
   local function ageFits(age, by, prior)
     if not age or not baseAge then return true end
     return readInTime(baseAge, age, span, by, history.synthetic, prior)
@@ -1530,6 +1537,22 @@ local function receiptPeriod(w, successor, history)
   -- between dispatch and WindowFor. Retain both channel bounds.
   local function canDispatch(at, by)
     if at > by then return false end
+    if lastClose and baseAge then
+      -- A later age can narrow this channel even after several closes.
+      -- Keep the earliest START that still allows this dispatch.
+      local clock = lastStart and lastStart.clock or history.clock
+      local oldest = ageEndpoint(baseAge, 1, history.synthetic)
+      -- Walk backwards through the actual additions. Each close
+      -- has three clock reads, then Expire adds its tail directly.
+      local anchorAt = at
+      for _ = 1, extensions do
+        anchorAt = previousTick(previousTick(anchorAt, Report.WINDOW_TAIL, true), 3 * ONE_MS)
+        if anchorAt == 0 then break end
+      end
+      anchorAt = previousTick(anchorAt, startLimit, true)
+      local first = channelBound(math.max(anchorAt, previousTick(at, span)), oldest, false)
+      if not constrain(clock, first, math.huge) then return false end
+    end
     -- A START handler sampled its clock before this dispatch, even
     -- when the channel has not appeared on a loot read yet.
     if lastStart and not constrain(lastStart.clock, 0, by) then return false end
@@ -1544,22 +1567,29 @@ local function receiptPeriod(w, successor, history)
     -- A START after the close is at least as late as the close,
     -- even if the first rejoin had no channel to measure.
     if lastStart and lastStart.afterClose then
-      if not constrain(lastStart.clock, previousTick(at, Report.WINDOW_TAIL), math.huge) then return false end
+      if not constrain(lastStart.clock, previousTick(at, Report.WINDOW_TAIL, true), math.huge) then return false end
     end
     local age = lastClose and closeRead and closeRead.channelAge
     if not lastClose then
       -- Until the first read after START, expiry still depends on
       -- the previous read. START can be no earlier than that read.
       if lastStart and not history.lastRead then
-        return constrain(lastStart.clock, previousTick(at, Report.WINDOW_TIMEOUT), math.huge)
+        return constrain(lastStart.clock, previousTick(at, Report.WINDOW_TIMEOUT, true), math.huge)
       end
       age = history.expiryAge
     end
     if not age then return true end
     local duration = lastClose and Report.WINDOW_TAIL or Report.WINDOW_TIMEOUT
     local clock = lastClose and closeClock or (lastStart and lastStart.clock or history.clock)
-    local earliest = channelBound(previousTick(at, duration), ageEndpoint(age, 1, history.synthetic), false)
-    return constrain(clock, earliest, math.huge)
+    local earliest = channelBound(previousTick(at, duration, true), ageEndpoint(age, 1, history.synthetic), false)
+    if not constrain(clock, earliest, math.huge) then return false end
+    if lastClose and lastStart and lastStart.afterClose and closeClock ~= lastStart.clock then
+      -- Tightening the clock of the first rejoin can also move the
+      -- last repeat on that channel. The next START follows both.
+      local first = earliestReading(0, latestTime(finalRead.t), finalRead.channelAge, closeClock, history.synthetic)
+      return constrain(lastStart.clock, first, math.huge)
+    end
+    return true
   end
   for i, e in ipairs(w.ev) do
     -- Dispatch checks expiry before the handler reads GetTime for Log.
@@ -1567,33 +1597,35 @@ local function receiptPeriod(w, successor, history)
     -- OnLoot reads the clock between dispatch and Log. A repeat may
     -- therefore be logged two ticks after the last possible dispatch.
     local slack = (READS_BEFORE_LOG[e.e] or 0) * ONE_MS
-    if previous > latest + HALF_MS or e.t < previous or e.t > latest + TICK + slack then return end
+    if e.t < previous then return end
     -- A close or repeat resets the deadline. Check the dispatch
     -- against the old deadline before the handler can replace it.
+    -- dispatchAt uses the earliest raw time of the previous sample.
+    -- Rounding the deadline itself can lose a dispatch at equality.
     local activeBy = lastClose and closeBy + Report.WINDOW_TAIL or lastReadBy + Report.WINDOW_TIMEOUT
     if e.e == "UNIT_SPELLCAST_SENT" then snapshot = e == replacement and successor.cast or nil end
     active = math.max(history.readAt, dispatchAt(e, previous, snapshot))
     if not canDispatch(active, activeBy) then return end
     if lastClose then
-      latest = math.min(latest, e.t + Report.WINDOW_TAIL)
       closeBy = math.min(closeBy, latestTime(e.t))
     end
     if e.e == "LOOT_CLOSED" then
       closed, lastClose, deadline = true, e.t, e.t + Report.WINDOW_TAIL
       -- After the window Log, Capture:Event timestamps the general ring
       -- before LOOT_CLOSED reads lastCloseAt. Allow one tick per read.
-      latest = deadline + 2 * ONE_MS
-      closeBy = nextTick(latestTime(e.t), 2 * ONE_MS)
+      -- Bound all three calls from dispatch as well as the two from
+      -- Log. A rounded Log cannot grant a second rounding allowance.
+      closeBy = math.min(nextTick(activeBy, 3 * ONE_MS), nextTick(latestTime(e.t), 2 * ONE_MS))
+      extensions = extensions + 1
       local rounding = 4 * (adjacent(activeBy, 1) - activeBy)
       span = span + Report.WINDOW_TAIL + 3 * ONE_MS + rounding
-      closeRead, closeClock = nil, nil
+      closeRead, closeClock, finalRead = nil, nil, nil
       if lastStart then lastStart.afterClose = false end
       anchor = math.max(history.readAt, earliestTime(e.t))
       history.expiryAge = history.lastRead and history.lastRead.channelAge
     elseif e.e == "UNIT_SPELLCAST_SENT" then
       if channelAfter(w.cast, e.t) then return end
       if lastClose and snapshot then
-        latest = math.min(latest, snapshot.t + Report.WINDOW_TAIL)
         closeBy = math.min(closeBy, latestTime(snapshot.t))
       end
       firstSent = firstSent or e.t
@@ -1614,37 +1646,37 @@ local function receiptPeriod(w, successor, history)
           span = adjacent(span - math.max(0, last - first), 1)
         end
         baseAge = 0
+        startLimit, extensions = lastClose and Report.WINDOW_TAIL or Report.WINDOW_TIMEOUT, 0
         if lastClose then span = math.min(span, Report.WINDOW_TAIL) end
         history.lastRead, history.expiryAge, history.joined = nil, nil, nil
       end
       if not channels[key] then
         -- The final read is Log. CastPart has one fewer tick available.
-        channels[key] = { event = e, earliest = math.max(previous, firstSample(e.t)),
-          latest = math.min(e.t, latest + slack + HALF_MS) }
+        local latest = math.floor(nextTick(activeBy, slack) * 1000 + 0.5) / 1000
+        channels[key] = { event = e, earliest = math.max(previous, firstSample(e.t)), latest = math.min(e.t, latest) }
         -- If CastPart filled this snapshot, the preceding close must
         -- have finished before that read, even if Log ran a tick later.
         local part = snapshot and snapshot[key]
         -- sameCast can prove acquisition even at the opening tick.
         if part and (lastSent or part.t > w.t0 or gained[part]) then
           if lastClose then
-            latest = math.min(latest, part.t + Report.WINDOW_TAIL)
             closeBy = math.min(closeBy, latestTime(part.t))
           end
           -- SENT replaces the cast but does not reset lastChannel.
           if key == "start" then lastStart.part = part end
         end
       end
-      if key == "start" then lastStart.clock = startClock(lastStart, history) end
-    elseif lootRead(e.e) then
-      if closed then
-        local limit = w.t0 + Report.SAME_WINDOW_SECONDS
-        -- repeatChannel and possibleRepeat check the raw two-second
-        -- interval. The two recorded endpoints can round apart.
-        latest = math.min(latest, limit + Report.WINDOW_TAIL)
-      elseif sent then
-        return
+      if key == "start" then
+        lastStart.clock = startClock(lastStart, history)
+        -- The first GetTime in the handler records lastChannel.
+        if not constrain(lastStart.clock, 0, nextTick(activeBy, ONE_MS)) then return end
       end
-      if i > 1 and not repeatChannel(e, previous, lastStart, history) then return end
+    elseif lootRead(e.e) then
+      if sent and not closed then return end
+      local latestRead = nextTick(activeBy, ONE_MS)
+      if closed then latestRead = math.min(latestRead, repeatDeadline(latestOpening(w, history), Report.SAME_WINDOW_SECONDS)) end
+      if i > 1 and not repeatChannel(e, previous, lastStart, history, latestRead) then return end
+      if i > 1 and history.readAt > latestRead then return end
       if lastClose and not ageFits(e.channelAge, activeBy) then return end
       if i > 1 and not readFitsDeadline(history, lastStart, lastClose, closeRead, e.channelAge, activeBy) then return end
       if closed then
@@ -1673,18 +1705,19 @@ local function receiptPeriod(w, successor, history)
             local age = e.channelAge
             if age and (not baseAge or age + Report.WINDOW_TAIL < baseAge + span) then
               baseAge, span = age, Report.WINDOW_TAIL
+              startLimit, extensions = span, 0
             end
           end
           if clock == closeClock then
+            finalRead = e
             closeBy = latestReading(anchor, closeBy, closeRead.channelAge, clock, history.synthetic)
           end
           if lastStart and lastStart.afterClose then closeBy = math.min(closeBy, clock.upper) end
         else
           baseAge = e.channelAge
           anchor, history.expiryAge = history.readAt, e.channelAge
-          lastReadBy = math.min(readBy, nextTick(activeBy, ONE_MS))
+          lastReadBy = math.min(readBy, latestRead)
           deadline = math.max(previous, e.t - ONE_MS) + Report.WINDOW_TIMEOUT
-          latest = math.min(e.t, latest + ONE_MS) + Report.WINDOW_TIMEOUT
         end
       end
     end
@@ -1716,13 +1749,18 @@ local function receiptPeriod(w, successor, history)
     end
   end
   if w.ended == "next" then
-    if not successor or previous > latest + HALF_MS or successor.t0 > latest + TICK then return end
     if lastClose and not ageFits(successor.ev[1].channelAge, activeBy) then return end
     if not readFitsDeadline(history, lastStart, lastClose, closeRead, successor.ev[1].channelAge, activeBy) then
       return
     end
     local earlier = earliestOpening(w, history)
     if not channelContinues(w, successor, lastStart, history) then return end
+    -- WindowFor follows dispatch by at most one clock read. Keep
+    -- this bound for repeats, receipts and expiry of the next window.
+    history.nextBy = math.min(latestTime(successor.t0), nextTick(activeBy, ONE_MS))
+    -- A later START may push WindowFor past the last permitted
+    -- tick even when the rounded Log and elapsed age each fit.
+    if earliestOpening(successor, history) > history.nextBy then return end
     -- Probe:SameWindow. Without a possible source change, only a
     -- cast while open or the two-second rule after a close can split.
     if #seen == 0 or #readSources(successor.ev[1]) == 0 then
@@ -1735,7 +1773,8 @@ local function receiptPeriod(w, successor, history)
       closeBy = math.min(closeBy, latestTime(successor.t0))
       return anchor + Report.RECEIPT_TAIL, nil, closeBy + Report.RECEIPT_TAIL
     end
-    return firstOpening(successor, history.clock) + Report.RECEIPT_TAIL, nil, latestTime(successor.t0) + Report.RECEIPT_TAIL
+    local first = firstOpening(successor, history.clock)
+    return first + Report.RECEIPT_TAIL, nil, history.nextBy + Report.RECEIPT_TAIL
   end
   if successor then
     local duration = lastClose and Report.WINDOW_TAIL or Report.WINDOW_TIMEOUT
