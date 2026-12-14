@@ -447,6 +447,7 @@ Report.SWEEP_SLACK = 0.5
 -- Capture/Probe.lua ends a record at its first event WINDOW_TAIL seconds after its last LOOT_CLOSED ("tail"), or
 -- WINDOW_TIMEOUT seconds after its last read ("timeout"): its session went on at least that long.
 Report.WINDOW_TAIL, Report.WINDOW_TIMEOUT = 5, 120
+Report.RECEIPT_TAIL = 5 -- Probe:Receipt keeps recording until this long after EndWindow
 
 -- The latest GetTime a record shows its session reached: its own events, receipts and verdicts, and the time its tail
 -- or timeout took when the probe ended it so.
@@ -653,6 +654,46 @@ local function recoverWindow(w)
   end
 end
 
+-- Probe:Log writes each identified own loot message to this window and
+-- to earlier records still in Probe:Receipt's tail. Only the current one
+-- keeps the message itself. Receipts beyond its own messages may also
+-- arrive with no active window, so allow extra rows in the tail.
+local function receiptsComplete(ws, i)
+  local w = ws[i]
+  local nextRow, lastClose, lastRead = 1
+  local function matched(e)
+    local r = w.receipts[nextRow]
+    return r and r.t == e.t and r.itemID == e.itemID and r.count == e.count
+  end
+  for _, e in ipairs(w.ev) do
+    if e.e == "LOOT_CLOSED" then lastClose = e.t end
+    if lootRead(e.e) then lastRead = e.t end
+    if e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID then
+      if not matched(e) then return false end
+      nextRow = nextRow + 1
+    end
+  end
+  if not ws[i + 1] then return true end
+  -- EndWindow uses the last close, else the timeout or next window's
+  -- opening time. Times are rounded to milliseconds in the capture.
+  local ended = lastClose or (w.ended == "timeout" and lastRead + Report.WINDOW_TIMEOUT or ws[i + 1].t0)
+  -- Probe includes the endpoint. Treat equal recorded milliseconds as
+  -- in range even if floating point addition rounded the limit down.
+  local through = ended + Report.RECEIPT_TAIL + 0.0005
+  for j = i + 1, #ws do
+    local later = ws[j]
+    if session(later) ~= session(w) or later.t0 > through then break end
+    for _, e in ipairs(later.ev) do
+      if e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID and e.t <= through then
+        while w.receipts[nextRow] and not matched(e) do nextRow = nextRow + 1 end
+        if not matched(e) then return false end
+        nextRow = nextRow + 1
+      end
+    end
+  end
+  return true
+end
+
 local function windows(out, cap, spells, indices, damaged)
   local ws = list(cap.windows)
   out[#out + 1] = ("windows: %d"):format(#indices)
@@ -675,6 +716,11 @@ local function windows(out, cap, spells, indices, damaged)
       recovered[i] = recoverWindow(w)
     end
     if type(w) ~= "table" or recovered[i] then damaged = true end
+  end
+  if not damaged then
+    for i in ipairs(ws) do
+      if not receiptsComplete(ws, i) then damaged = true; break end
+    end
   end
   if damaged then
     out[#out + 1] = "  (damaged window list, scoring and open questions skipped)"

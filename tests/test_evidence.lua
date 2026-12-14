@@ -2264,6 +2264,78 @@ T.describe("The capture report", function()
     end)
   end
 
+  -- Probe:Log mirrors each identified own-item message into a receipt.
+  -- Losing the last receipt leaves no gap and can invent an UNBACKED catch.
+  -- A later window's messages may also reach this window during its tail.
+  for _, damage in ipairs({
+    { "absent", function(w) w.receipts[1] = nil end },
+    { "wrong item", function(w) w.receipts[1].itemID = JUNK end },
+    { "wrong count", function(w) w.receipts[1].count = 2 end },
+    { "wrong time", function(w) w.receipts[1].t = w.receipts[1].t + 1 end },
+    { "one receipt used twice", function(w) w.ev[#w.ev + 1] = w.ev[#w.ev] end },
+    { "receipt cap reached", function(w)
+      local msg = w.ev[#w.ev]
+      for i = 2, 31 do
+        w.ev[#w.ev + 1] = msg
+        if i <= 30 then w.receipts[i] = w.receipts[1] end
+      end
+    end },
+  }) do
+    T.it("skips scores when the matching receipt is " .. damage[1], function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      local windows = db.capture.windows
+      T.truthy(#windows[3].receipts > 1 and hasLine(Report.lines(db), "score: ok"), "extra tail receipt is valid")
+      damage[2](windows[1])
+      local lines = Report.lines(db)
+      T.falsy(hasLine(lines, "score:"), showLines(lines))
+      -- Another window also has a loot message. Require this window's.
+      local first = showLines(lines):match("window 1%.1 at(.-)window 1%.2 at")
+      T.truthy(first and first:find("CHAT_MSG_LOOT mine", 1, true), "show the affected window's message")
+    end)
+  end
+
+  -- Other players' messages and unreadable links have no matching receipt.
+  T.it("does not demand a receipt for a message without an identified own item", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local ev = db.capture.windows[1].ev
+    ev[#ev + 1] = { e = "CHAT_MSG_LOOT", t = 1007.5, mine = false }
+    ev[#ev + 1] = { e = "CHAT_MSG_LOOT", t = 1007.6, mine = true }
+    T.truthy(hasLine(Report.lines(db), "score: ok"))
+  end)
+
+  -- A delayed fish receipt appears in the next window's events. The
+  -- earlier record also kept it unless the receipt buffer was full.
+  for _, case in ipairs({
+    { "full buffer", 30, 101.2, "1.2", false, false },
+    { "missing tail", 0, 101.2, "1.2", false, false },
+    { "last receipt fits", 29, 101.2, "1.2", true, true },
+    { "last instant of tail", 30, 105.1, "1.2", false, false },
+    { "after tail", 30, 105.2, "1.2", false, true },
+    { "new session", 30, 101.2, "2.1", false, true },
+  }) do
+    T.it("checks receipts across windows, " .. case[1], function()
+      local _, n, at, id, copied, score = unpack(case)
+      local a = window("1.1", 100, { ended = "next", ev = { ready(100, true, 1, FISH, "4E2A3B") } })
+      for i = 1, n do
+        a.ev[#a.ev + 1] = { t = 100.05, e = "CHAT_MSG_LOOT", mine = true, itemID = JUNK, count = 1 }
+        a.receipts[i] = { t = 100.05, itemID = JUNK, count = 1 }
+      end
+      a.ev[#a.ev + 1] = closed(100.1, 0)
+      local r = { t = at, itemID = FISH, count = 1 }
+      if copied then a.receipts[n + 1] = r end
+      if at == 101.2 and id == "1.2" then
+        a.verdicts[1] = { t = at, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" }
+      end
+      local mob = ready(101, false, 1, JUNK, "0000AB")
+      mob.slots[1].srcKind, mob.slots[1].srcId = "Creature", 990800
+      local b = window(id, 101, { ev = { mob,
+        { t = at, e = "CHAT_MSG_LOOT", mine = true, itemID = FISH, count = 1 }, closed(at + 0.1, 0) },
+        receipts = { r } })
+      local lines = Report.lines({ schema = 4, capture = { windows = { a, b } } })
+      T.eq(hasLine(lines, "score:") ~= nil, score, showLines(lines))
+    end)
+  end
+
   -- An incomplete trace can still be dense. The writer records each close
   -- separately and flags any events or verdicts dropped at the cap.
   for _, change in ipairs({
@@ -2836,6 +2908,7 @@ T.describe("The capture report", function()
   T.it("knows how long the probe's tail and timeout ran when it ended a record so", function()
     local _, _, ns = setup()
     T.eq(Report.WINDOW_TAIL, ns.Probe.WINDOW_TAIL)
+    T.eq(Report.RECEIPT_TAIL, ns.Probe.RECEIPT_TAIL)
     T.eq(Report.WINDOW_TIMEOUT, ns.Probe.WINDOW_TIMEOUT)
   end)
 
