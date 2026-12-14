@@ -634,7 +634,8 @@ local function readableRows(rows)
 end
 
 local function timeRecorded(t)
-  return num(t) and t >= 0 and t < math.huge
+  -- Probe stores Util.round(t, 3) for all loot-window timestamps.
+  return num(t) and t >= 0 and t < math.huge and t == math.floor(t * 1000 + 0.5) / 1000
 end
 
 local function lootRead(name)
@@ -722,7 +723,9 @@ local function recoverWindow(w)
   local verdicts, badVerdicts = readableRows(w.verdicts)
   -- Probe:WindowFor begins with a loot read. Missing times or quantities
   -- can change which receipts back a verdict and how much they back.
-  if not timeRecorded(w.t0) or not ev[1] or not lootRead(ev[1].e) then badEvents = true end
+  if not timeRecorded(w.t0) or not ev[1] or not lootRead(ev[1].e) then
+    badEvents = true
+  end
   for _, r in ipairs(receipts) do
     if not timeRecorded(r.t) or not positiveInteger(r.itemID) or not positiveInteger(r.count) then badReceipts = true end
   end
@@ -762,37 +765,155 @@ local function recoverWindow(w)
   return nil, hiddenReason
 end
 
+-- Probe compares full GUIDs. A suffix cannot prove equality, but two
+-- disjoint sets of readable sources would have opened separate windows.
+-- Include money and currency. Older captures lack some merged tags, so
+-- only compare the kind for sources recorded without an ID and tag.
+local function readSources(read)
+  local keys = {}
+  for _, sl in ipairs(read.slots) do
+    if sl.srcKind then
+      for i, kind in ipairs(sl.srcKinds or { sl.srcKind }) do
+        local id, tag
+        if sl.srcTags then
+          id, tag = sl.srcIds[i], sl.srcTags[i]
+        elseif i == 1 then
+          id, tag = sl.srcId, sl.srcTag
+        end
+        keys[#keys + 1] = { kind = kind, id = id or nil, tag = tag or nil }
+      end
+    end
+  end
+  return keys
+end
+
+-- Each join without a known overlap uses one unknown tag. A later
+-- read can force an earlier join to use a different candidate. Find
+-- an augmenting path among these temporary keys, never edit the save.
+local function assignSource(choices, visited)
+  for key in pairs(choices) do
+    if not visited[key] then
+      visited[key] = true
+      if not key.usedBy or assignSource(key.usedBy, visited) then
+        key.usedBy = choices
+        return true
+      end
+    end
+  end
+  return false
+end
+
+local function joinSources(earlier, current)
+  if #current == 0 or #earlier == 0 then return true end
+  local choices = {}
+  for _, a in ipairs(earlier) do
+    for _, b in ipairs(current) do
+      if a.kind == b.kind then
+        if not a.tag then choices[a] = true end
+        if not b.tag then choices[b] = true end
+        if a.tag and a.tag == b.tag and a.id == b.id then return true end
+      end
+    end
+  end
+  return assignSource(choices, {})
+end
+
+-- Additional Env.now() calls between dispatch and Log in Probe's handlers.
+local READS_BEFORE_LOG = {
+  LOOT_READY = 1, LOOT_OPENED = 1, UNIT_SPELLCAST_SENT = 1,
+  UNIT_SPELLCAST_CHANNEL_START = 2, UNIT_SPELLCAST_CHANNEL_STOP = 1,
+}
+
+-- WindowFor only ends a window as "next" when it opens another one.
+-- Expire runs first. The recorded times have millisecond precision.
+local HALF_MS, ONE_MS = 0.0005, 0.001
+local function receiptPeriod(w, successor)
+  local previous, deadline, lastClose = w.t0, w.t0 + Report.WINDOW_TIMEOUT
+  local latest = deadline
+  local seen, closed, sent = {}, false, false
+  for i, e in ipairs(w.ev) do
+    -- Dispatch checks expiry before the handler reads GetTime for Log.
+    -- A previous Log beyond expiry leaves no time to dispatch another event.
+    -- OnLoot reads the clock between dispatch and Log. A repeat may
+    -- therefore be logged two ticks after the last possible dispatch.
+    local slack = (READS_BEFORE_LOG[e.e] or 0) * ONE_MS
+    if previous > latest + HALF_MS or e.t < previous or e.t > latest + TICK + slack then return end
+    if i == 1 and e.t > w.t0 + TICK then return end
+    if lastClose then latest = math.min(latest, e.t + Report.WINDOW_TAIL) end
+    if e.e == "LOOT_CLOSED" then
+      closed, lastClose, deadline = true, e.t, e.t + Report.WINDOW_TAIL
+      -- After the window Log, Capture:Event timestamps the general ring
+      -- before LOOT_CLOSED reads lastCloseAt. Allow one tick per read.
+      latest = deadline + 2 * ONE_MS
+    elseif e.e == "UNIT_SPELLCAST_SENT" then
+      sent = true
+    elseif lootRead(e.e) then
+      if closed then
+        local limit = w.t0 + Report.SAME_WINDOW_SECONDS
+        if previous > limit + HALF_MS or e.t > limit + TICK then return end
+        latest = math.min(latest, limit + Report.WINDOW_TAIL)
+      elseif sent then
+        return
+      end
+      local current = readSources(e)
+      if not joinSources(seen, current) then return end
+      for _, key in ipairs(current) do seen[#seen + 1] = key end
+      closed, sent = false, false
+      -- The opening read uses WindowFor's time, not the later Log time.
+      if i > 1 and not lastClose then
+        deadline = math.max(previous, e.t - ONE_MS) + Report.WINDOW_TIMEOUT
+        latest = math.min(e.t, latest + ONE_MS) + Report.WINDOW_TIMEOUT
+      end
+    end
+    previous = e.t
+  end
+  if successor and previous > successor.t0 then return end
+  if w.ended == "next" then
+    if not successor or previous > latest + HALF_MS or successor.t0 > latest + TICK then return end
+    -- Probe:SameWindow. Without a possible source change, only a
+    -- cast while open or the two-second rule after a close can split.
+    if #seen == 0 or #readSources(successor.ev[1]) == 0 then
+      if closed and successor.t0 < w.t0 + Report.SAME_WINDOW_SECONDS - HALF_MS then return end
+      if not closed and not sent then return end
+    end
+    return (lastClose or successor.t0) + Report.RECEIPT_TAIL
+  end
+  -- An open window would have ended as "next" on the following read.
+  -- A tail or timeout must already have expired by then.
+  if successor and (w.ended == nil or successor.t0 < deadline - HALF_MS) then return end
+  if w.ended == "timeout" and not lastClose then
+    -- The receipt list can still grow after event logging stopped.
+    return latest + Report.RECEIPT_TAIL, deadline
+  end
+  if w.ended == "tail" and lastClose then return lastClose + Report.RECEIPT_TAIL end
+  if w.ended == nil then return deadline end -- still active at the save
+end
+
 -- Probe:Log writes each identified own loot message to this window and
 -- to earlier records still in Probe:Receipt's tail. Only the current one
 -- keeps the message itself. Receipts beyond its own messages may also
 -- arrive with no active window, so allow extra rows in the tail.
 local function receiptsComplete(ws, i)
-  local w = ws[i]
-  local nextRow, lastClose, lastRead = 1
+  local w, successor = ws[i], ws[i + 1]
+  if successor and session(successor) ~= session(w) then successor = nil end
+  local through = receiptPeriod(w, successor)
+  if not through then return false end
+  local nextRow = 1
   local function matched(e)
     local r = w.receipts[nextRow]
     return r and r.t == e.t and r.itemID == e.itemID and r.count == e.count
   end
   for _, e in ipairs(w.ev) do
-    if e.e == "LOOT_CLOSED" then lastClose = e.t end
-    if lootRead(e.e) then lastRead = e.t end
     if e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID then
       if not matched(e) then return false end
       nextRow = nextRow + 1
     end
   end
-  if not ws[i + 1] then return true end
-  -- EndWindow uses the last close, else the timeout or next window's
-  -- opening time. Times are rounded to milliseconds in the capture.
-  local ended = lastClose or (w.ended == "timeout" and lastRead + Report.WINDOW_TIMEOUT or ws[i + 1].t0)
-  -- Probe includes the endpoint. Treat equal recorded milliseconds as
-  -- in range even if floating point addition rounded the limit down.
-  local through = ended + Report.RECEIPT_TAIL + 0.0005
   for j = i + 1, #ws do
     local later = ws[j]
-    if session(later) ~= session(w) or later.t0 > through then break end
+    if session(later) ~= session(w) or later.t0 > through + HALF_MS then break end
     for _, e in ipairs(later.ev) do
-      if e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID and e.t <= through then
+      if e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID and e.t <= through + HALF_MS then
         while w.receipts[nextRow] and not matched(e) do nextRow = nextRow + 1 end
         if not matched(e) then return false end
         nextRow = nextRow + 1

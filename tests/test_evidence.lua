@@ -2166,17 +2166,36 @@ T.describe("The capture report", function()
 
   -- A window as the probe records it, written out by hand: a fishing window whose fish was received but
   -- never confirmed, the trace a broken pipeline leaves.
+  local function chat(r)
+    return { t = r.t, e = "CHAT_MSG_LOOT", mine = true, itemID = r.itemID, count = r.count }
+  end
+
   local function window(id, t0, extra)
     local w = { id = id, t0 = t0, ev = {}, receipts = {}, verdicts = {}, closes = 1, ended = "tail",
       cast = { spell = FISHING, name = "Fishing", t = t0 - 6 } }
     for k, v in pairs(extra or {}) do w[k] = v end
     -- Give hand-written reads the matching links and GUID tags that
     -- ReadSlot records. Damage tests change the completed rows.
+    local hasChat = false
     for _, e in ipairs(w.ev) do
+      if e.e == "CHAT_MSG_LOOT" then hasChat = true end
       for _, sl in ipairs(e.slots or {}) do
         if sl.itemID then sl.link = link(sl.itemID) end
         if sl.srcKind and sl.srcKind ~= "Player" and not sl.srcTag then
           sl.srcTag = sl.srcKind == "Creature" and "0BEEF1" or "4E2A3B"
+        end
+      end
+    end
+    -- A copied receipt has no second chat event. For overlapping
+    -- windows, nextAt marks the first read of the next window.
+    local nextAt = w.nextAt
+    if nextAt then w.ended, w.nextAt = "next", nil end
+    if not hasChat then
+      for _, r in ipairs(w.receipts) do
+        if not nextAt or r.t < nextAt then
+          local at = #w.ev + 1
+          while at > 1 and w.ev[at - 1].t > r.t do at = at - 1 end
+          table.insert(w.ev, at, chat(r))
         end
       end
     end
@@ -2346,6 +2365,15 @@ T.describe("The capture report", function()
     T.falsy(hasLine(lines, "damaged window"))
   end)
 
+  -- Keep a valid overlapping source even when only the repeat's item
+  -- source is damaged. Neither the first read nor a disjoint GUID
+  -- should mask a missing validation on the repeated slot.
+  local function overlappingMoney(ev)
+    local source = ev[1].slots[1]
+    ev[2].n = 2
+    ev[2].slots[2] = { slotType = 2, qty = 0, srcKind = source.srcKind, srcId = source.srcId, srcTag = source.srcTag }
+  end
+
   for _, tag in ipairs({ "0B0B0", "000B0B0" }) do
     T.it("detects a malformed Item source tag of length " .. #tag, function()
       local db = Report.load("fixtures/replay/double-ready.lua")
@@ -2354,6 +2382,7 @@ T.describe("The capture report", function()
         local sl = ev[i].slots[1]
         sl.srcKind, sl.srcId = "Item", nil
       end
+      overlappingMoney(ev)
       T.truthy(hasLine(Report.lines(db), "score: ok"))
       ev[2].slots[1].srcTag = tag
       T.falsy(hasLine(Report.lines(db), "score:"))
@@ -2661,8 +2690,10 @@ T.describe("The capture report", function()
   }) do
     T.it("does not score a repeated slot with " .. change[1], function()
       local db = Report.load("fixtures/replay/double-ready.lua")
+      local ev = db.capture.windows[1].ev
+      overlappingMoney(ev)
       T.truthy(hasLine(Report.lines(db), "score: ok"))
-      change[2](db.capture.windows[1].ev[2].slots[1])
+      change[2](ev[2].slots[1])
       local lines = Report.lines(db)
       T.falsy(hasLine(lines, "score:"), showLines(lines))
       T.truthy(hasLine(lines, "damaged window list"))
@@ -2680,6 +2711,395 @@ T.describe("The capture report", function()
       T.truthy(hasLine(Report.lines(db), "score: ok"))
     end)
   end
+
+  -- Only receipt recording survives the event timeout. Neither a chat
+  -- message nor a read or close can restart an expired record.
+  for _, case in ipairs({
+    { "chat at expiry", 1126, "CHAT_MSG_LOOT", true },
+    { "chat after expiry", 1129, "CHAT_MSG_LOOT", false },
+    { "new read after expiry", 1126.003, "LOOT_READY", false },
+    { "late close", 1126.002, "LOOT_CLOSED", false },
+    { "event before previous", 1006.01, "CHAT_MSG_LOOT", false },
+  }) do
+    T.it("checks active window timing, " .. case[1], function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local w, at, name = db.capture.windows[1], case[2], case[3]
+      db.capture.windows[2] = nil
+      w.closes, w.ended = 0, "timeout"
+      if name == "LOOT_READY" then
+        w.ev[3] = ready(at, false, 0)
+      elseif name == "LOOT_CLOSED" then
+        w.closes, w.ended, w.ev[3] = 1, "tail", closed(at, 0)
+      else
+        w.receipts[1] = { t = at, itemID = FISH, count = 1 }
+        w.ev[3] = chat(w.receipts[1])
+      end
+      T.eq(hasLine(Report.lines(db), "score:") ~= nil, case[4])
+    end)
+  end
+
+  T.it("withholds scoring if events continue past the successor's opening", function()
+    local db = Report.load("fixtures/replay/auto-loot-on.lua")
+    local ws = db.capture.windows
+    local ev = ws[3].ev
+    ev[#ev + 1] = { t = ws[4].t0 + 0.001, e = "LOOT_SLOT_CLEARED", slot = 1 }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  -- Probe compares the live doubles before rounding the results. Even
+  -- whole-millisecond inputs can cross the boundary by a fraction of a
+  -- tick in binary arithmetic. Do not discard these recorded splits.
+  for _, case in ipairs({ { 2.001, 4.001, "next" }, { 0.238, 5.238, "tail" }, { 2.058, 122.058, "timeout" } }) do
+    T.it("keeps a recorder trace at the displayed boundary for " .. case[3], function()
+      local env, ctl, ns = setup()
+      ctl.clock, ctl.loot = case[1], { isFishing = false, slots = {} }
+      ns.Probe:OnEvent("LOOT_READY")
+      if case[3] ~= "timeout" then ns.Probe:OnEvent("LOOT_CLOSED") end
+      ctl.clock = case[2]
+      ns.Probe:OnEvent("LOOT_READY")
+      local ws = cap(env).windows
+      T.eq(ws[1].ended, case[3])
+      T.eq(ws[2].t0, case[2])
+      T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    end)
+  end
+
+  -- Probe:SameWindow joins a repeat when a source change is impossible.
+  -- A cast after the last read can split an open window. A closed one
+  -- needs the two seconds from its first read to have elapsed.
+  for _, case in ipairs({
+    { "closed, empty successor", true, false, 101, 1, 0, false },
+    { "closed, empty predecessor", true, false, 101, 0, 1, false },
+    { "closed, new cast", true, true, 101, 1, 0, false },
+    { "closed, later", true, false, 102.001, 1, 0, true },
+    { "open, later", false, false, 103, 1, 0, false },
+    { "open, new cast", false, true, 101, 1, 0, true },
+    { "open, different sources", false, false, 101, 1, 1, true },
+  }) do
+    T.it("checks whether a window could have split, " .. case[1], function()
+      local _, close, sent, at, n, m, valid = unpack(case)
+      local ev = { ready(100, false, n, FISH, "4E2A3B") }
+      if close then ev[#ev + 1] = closed(100.1, 0) end
+      if sent then ev[#ev + 1] = { e = "UNIT_SPELLCAST_SENT", t = 100.2, spellID = FISHING, name = "Fishing" } end
+      local a = window("1.1", 100, { ev = ev, ended = "next", closes = close and 1 or 0 })
+      local b = window("1.2", at, { ev = { ready(at, false, m, JUNK, "C0FFEE"), closed(at + 0.1, 0) } })
+      b.cast = sent and { t = 100.2, spell = FISHING, name = "Fishing" } or a.cast
+      local lines = Report.lines({ schema = 4, capture = { windows = { a, b } } })
+      T.eq(hasLine(lines, "score:") ~= nil, valid, showLines(lines))
+    end)
+  end
+
+  -- A dense list can still have lost its last window. Probe:WindowFor
+  -- ends a record as "next" only when opening a new one in this session.
+  for _, change in ipairs({
+    { "no successor", function(ws) ws[4] = nil end },
+    -- Remove the overlap copy as well, so no unmatched receipt can
+    -- independently mask the missing successor in the first session.
+    { "no successor or overlap", function(ws) ws[4], ws[3].receipts[2] = nil, nil end },
+    { "successor in a new session", function(ws) ws[4].id, ws[3].receipts[2] = "2.1", nil end },
+    { "lost end reason", function(ws) ws[3].ended = nil end },
+    { "premature tail", function(ws) ws[3].ended = "tail" end },
+    { "premature timeout", function(ws)
+      local w = ws[3]
+      w.closes, w.ended = 0, "timeout"
+      table.remove(w.ev, 3)
+      table.remove(w.ev, 3)
+    end },
+  }) do
+    T.it("prints the surviving windows without scores for " .. change[1], function()
+      local db = Report.load("fixtures/replay/auto-loot-on.lua")
+      change[2](db.capture.windows)
+      local lines = Report.lines(db)
+      T.falsy(hasLine(lines, "score:"), showLines(lines))
+      T.truthy(hasLine(lines, "window 1.3 at"))
+    end)
+  end
+
+  T.it("allows a tick in the general ring before lastCloseAt", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    local readings, i = { 1010, 1010, 1010.001, 1010.002, 1015.002, 1015.003 }, 0
+    ctl.api("GetTime", function()
+      i = i + 1
+      return readings[i] or 1015.003
+    end)
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local ring = cap(env).events
+    T.eq(ring[#ring].t, 1010.001)
+    ns.Probe:OnEvent("LOOT_READY")
+    local ws = cap(env).windows
+    T.eq(ws[1].ev[2].t, 1010)
+    T.eq(ws[1].ended, "next")
+    T.eq(ws[2].t0, 1015.003)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("caps lastCloseAt at the next logged event", function()
+    local db = Report.load("fixtures/replay/full-bags.lua")
+    local w = db.capture.windows[1]
+    w.ended = "next"
+    w.ev[4] = { t = 1010, e = "BAG_UPDATE_DELAYED" }
+    db.capture.windows[2] = window("1.2", 1015.002, { cast = w.cast, ev = {
+      ready(1015.002, false, 0), closed(1015.1, 0) } })
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  -- In addition to dispatch and Log, SENT reads the cast clock,
+  -- CHANNEL_STOP calls CastPart and CHANNEL_START also times lastChannel.
+  for _, case in ipairs({
+    { "UNIT_SPELLCAST_SENT", 2 }, { "UNIT_SPELLCAST_CHANNEL_START", 3 }, { "UNIT_SPELLCAST_CHANNEL_STOP", 2 },
+  }) do
+    T.it("uses the recorder's clock reads for " .. case[1] .. " at expiry", function()
+      local env, ctl, ns = setup()
+      ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+      ns.Probe:OnEvent("LOOT_READY")
+      local tick = -1
+      ns.Env.now = function()
+        tick = tick + 1
+        return 1126 + tick / 1000
+      end
+      ns.Probe:OnEvent(case[1], "player", "", "Cast-1", FISHING)
+      local event = cap(env).windows[1].ev[2]
+      T.eq(event.t, 1126 + case[2] / 1000)
+      T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+      event.t = event.t + 0.001
+      T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    end)
+  end
+
+  T.it("accepts a repeat with a tick before WindowFor and another before Log", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    local readings, i = { 1126, 1126.001, 1126.002 }, 0
+    ns.Env.now = function()
+      i = i + 1
+      return readings[i]
+    end
+    ns.Probe:OnEvent("LOOT_READY")
+    local w = cap(env).windows[1]
+    T.eq(w.ev[2].t, 1126.002)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("a repeat cannot be read before a close already past the join deadline", function()
+    local db = Report.load("fixtures/replay/full-bags.lua")
+    local w = db.capture.windows[1]
+    db.capture.windows[2] = nil
+    w.ev[3].t = w.t0 + 2.001
+    w.ev[4] = ready(w.ev[3].t, false, 0)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("cannot dispatch a second event after a late Log at expiry", function()
+    local db = Report.load("fixtures/replay/full-bags.lua")
+    local w = db.capture.windows[1]
+    db.capture.windows[2] = nil
+    w.ev[2].t, w.ev[3].t = 1126.001, 1126.001
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("requires the opening read to be logged within one tick", function()
+    local db = Report.load("fixtures/replay/full-bags.lua")
+    local w = db.capture.windows[1]
+    db.capture.windows[2] = nil
+    w.closes, w.ended, w.ev[3], w.ev[2] = 0, "timeout", nil, nil
+    w.ev[1].t = w.t0 + 0.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    w.ev[1].t = w.t0 + 40
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("accounts for separate ticks after logging a close and before WindowFor", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    local readings, i = { 1010, 1010, 1010.001, 1015.001, 1015.002, 1015.002 }, 0
+    ns.Env.now = function()
+      i = i + 1
+      return readings[i]
+    end
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ns.Probe:OnEvent("LOOT_READY")
+    local ws = cap(env).windows
+    T.eq(ws[1].ev[2].t, 1010)
+    T.eq(ws[1].ended, "next")
+    T.eq(ws[2].t0, 1015.002)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  -- A dispatch at expiry can reach WindowFor on the next tick.
+  for _, afterClose in ipairs({ true, false }) do
+    T.it("accepts one tick before WindowFor, after close " .. tostring(afterClose), function()
+      local env, ctl, ns = setup()
+      ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+      ns.Probe:OnEvent("LOOT_READY")
+      ctl.clock = 1010
+      if afterClose then
+        ns.Probe:OnEvent("LOOT_CLOSED")
+      else
+        ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", FISHING)
+      end
+      local reads, deadline = 0, afterClose and 1015 or 1126
+      ns.Env.now = function()
+        reads = reads + 1
+        return reads == 1 and deadline or deadline + 0.001
+      end
+      ns.Probe:OnEvent("LOOT_READY")
+      local ws = cap(env).windows
+      T.eq(ws[1].ended, "next")
+      T.eq(ws[2].t0, deadline + 0.001)
+      T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    end)
+  end
+
+  for _, case in ipairs({
+    { 1015, true, true }, { 1015.004, true, false }, { 1126, false, true }, { 1126.002, false, false },
+  }) do
+    T.it("checks the latest possible successor at " .. case[1], function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local w, at = db.capture.windows[1], case[1]
+      w.ended = "next"
+      if not case[2] then w.closes, w.ev[3] = 0, nil end
+      db.capture.windows[2] = window("1.2", at, { cast = w.cast, ev = { ready(at, false, 1, JUNK, "C0FFEE"), closed(at, 0) } })
+      T.eq(hasLine(Report.lines(db), "score:") ~= nil, case[3])
+    end)
+  end
+
+  -- Probe:Expire and Probe:Log read the clock separately. A message
+  -- dispatched at expiry can reach Log on the following tick.
+  T.it("scores a real probe trace with one tick between Expire and Log", function()
+    local env, ctl, ns = setup()
+    ctl.clock = 1006
+    ctl.loot = { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    local reads = 0
+    ns.Env.now = function()
+      reads = reads + 1
+      return reads == 1 and 1126 or 1126.001
+    end
+    ns.Probe:OnEvent("CHAT_MSG_LOOT", "You receive loot: " .. link(FISH) .. ".",
+      "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+    ns.Probe:Expire(1127)
+    local w = cap(env).windows[1]
+    T.eq(w.ended, "timeout")
+    T.eq(w.receipts[1].t, 1126.001)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score: ok"))
+  end)
+
+  -- A closed repeat has to reach WindowFor before the two-second
+  -- boundary. Its later Log cannot move the first close beyond that.
+  for _, case in ipairs({ { 107.001, true }, { 107.002, false } }) do
+    T.it("bounds a second close following a repeat logged one tick late, " .. case[1], function()
+      local w = window("1.1", 100, { closes = 2, ev = {
+        ready(100, false, 0), closed(102, 0), ready(102.001, false, 0), closed(case[1], 0),
+      } })
+      local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+      T.eq(hasLine(lines, "score:") ~= nil, case[2])
+    end)
+  end
+
+  T.it("requires millisecond timestamps as recorded by Probe", function()
+    local w = window("1.1", 1006, { ev = {
+      ready(1006, false, 0), closed(1008.00025, 0), ready(1008.00125, false, 0),
+    } })
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.falsy(hasLine(lines, "score:"))
+  end)
+
+  -- SameWindow cannot add a repeat after another cast while open,
+  -- or after two seconds when closed. Allow one tick before Log.
+  for _, case in ipairs({
+    { "open, no new cast", 103, nil, true },
+    { "open, new cast", 101, "UNIT_SPELLCAST_SENT", false },
+    { "closed, last tick", 102.001, "LOOT_CLOSED", true },
+    { "closed, too late", 102.002, "LOOT_CLOSED", false },
+  }) do
+    T.it("checks whether a repeat could have joined, " .. case[1], function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local ev = { ready(100, false, 0) }
+      local wasClosed = case[3] == "LOOT_CLOSED"
+      if case[3] then ev[2] = { t = 100.5, e = case[3] } end
+      ev[#ev + 1] = ready(case[2], false, 0)
+      db.capture.windows = { window("1.1", 100, {
+        ev = ev, closes = wasClosed and 1 or 0, ended = wasClosed and "tail" or "timeout",
+      }) }
+      T.eq(hasLine(Report.lines(db), "score:") ~= nil, case[4])
+    end)
+  end
+
+  -- A repeat can introduce a source alongside a known one. If it
+  -- has none in common with any earlier read, Probe starts a new window.
+  for _, change in ipairs({
+    { "new object", function(sl) sl.srcId = 990900 end },
+    { "new spawn", function(sl) sl.srcTag = "0B0B02" end },
+    { "new kind", function(sl) sl.srcKind = "Creature" end },
+  }) do
+    T.it("detects a repeated read with a disjoint source, " .. change[1], function()
+      local db = Report.load("fixtures/replay/double-ready.lua")
+      change[2](db.capture.windows[1].ev[2].slots[1])
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  -- The second read can join via either of two unknown sources. The
+  -- third forces one choice, leaving no free tag for the fourth read.
+  for _, creatureFirst in ipairs({ true, false }) do
+    T.it("limits ambiguous legacy overlaps, Creature first " .. tostring(creatureFirst), function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local function source(t, creature, tag)
+        local e = ready(t, false, 1, FISH, tag)
+        if creature then e.slots[1].srcKind, e.slots[1].srcId = "Creature", 990800 end
+        return e
+      end
+      local a, b = source(100, false, "0B0B01"), source(101, false, "0B0B02")
+      a.slots[2], a.n = source(100, true, "0BEEF1").slots[1], 2
+      b.slots[1].srcKinds = { "GameObject", "Creature", "GameObject" }
+      local ev = { a, b, source(102, creatureFirst, "0B0B03") }
+      db.capture.windows = { window("1.1", 100, { ev = ev, closes = 0, ended = "timeout" }) }
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      ev[4] = source(103, not creatureFirst, "C0FFEE")
+      ev[4].slots[1].link = link(FISH)
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  -- A missing tag from an old merged source can explain one overlap,
+  -- but it cannot take a different value on the next read.
+  for _, index in ipairs({ 1, 2 }) do
+    T.it("uses an unknown legacy tag only once from read " .. index, function()
+      local db = Report.load("fixtures/replay/double-ready.lua")
+      local ev = db.capture.windows[1].ev
+      local sl = ev[index].slots[1]
+      sl.nSources, sl.srcKinds = 2, { sl.srcKind, sl.srcKind }
+      ev[2].slots[1].srcTag = "0B0B02"
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      ev[3].slots[1].srcTag = "0B0B03"
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      sl.nSources, sl.srcKinds[3] = 3, sl.srcKind
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("keeps an overlapping source that was added during a repeated read", function()
+    local db = Report.load("fixtures/replay/double-ready.lua")
+    local ev = db.capture.windows[1].ev
+    local sl = ev[2].slots[1]
+    sl.nSources = 2
+    sl.srcKinds, sl.srcIds, sl.srcTags = { sl.srcKind, sl.srcKind }, { sl.srcId, sl.srcId }, { sl.srcTag, "0B0B02" }
+    ev[3].slots[1].srcTag = "0B0B02"
+    T.truthy(hasLine(Report.lines(db), "score: ok"))
+  end)
+
+  T.it("checks all readable sources including non-item slots", function()
+    local db = Report.load("fixtures/replay/double-ready.lua")
+    local ev = db.capture.windows[1].ev
+    ev[2].slots[1].srcTag = "0B0B02"
+    ev[2].slots[2] = { slotType = 2, srcKind = "GameObject", srcId = 990950, srcTag = "0B0B01", qty = 0 }
+    ev[2].n = 2
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
 
   -- Probe:Log mirrors each identified own-item message into a receipt.
   -- Losing the last receipt leaves no gap and can invent an UNBACKED catch.
@@ -2733,6 +3153,7 @@ T.describe("The capture report", function()
     T.it("checks receipts across windows, " .. case[1], function()
       local _, n, at, id, copied, score = unpack(case)
       local a = window("1.1", 100, { ended = "next", ev = { ready(100, true, 1, FISH, "4E2A3B") } })
+      if id == "2.1" then a.ended = "tail" end -- no successor in the first session
       for i = 1, n do
         a.ev[#a.ev + 1] = { t = 100.05, e = "CHAT_MSG_LOOT", mine = true, itemID = JUNK, count = 1 }
         a.receipts[i] = { t = 100.05, itemID = JUNK, count = 1 }
@@ -2745,7 +3166,7 @@ T.describe("The capture report", function()
       end
       local mob = ready(101, false, 1, JUNK, "0000AB")
       mob.slots[1].srcKind, mob.slots[1].srcId = "Creature", 990800
-      local b = window(id, 101, { ev = { mob,
+      local b = window(id, 101, { cast = a.cast, ev = { mob,
         { t = at, e = "CHAT_MSG_LOOT", mine = true, itemID = FISH, count = 1 }, closed(at + 0.1, 0) },
         receipts = { r } })
       local lines = Report.lines({ schema = 4, capture = { windows = { a, b } } })
@@ -2815,7 +3236,7 @@ T.describe("The capture report", function()
     { "1.8", "1.10", false }, { "1.8", "1.8", false }, { "1.8", "bad", false } }) do
     T.it("checks window continuity from " .. pair[1] .. " to " .. pair[2], function()
       local a = window(pair[1], 100, { ev = { ready(100, false, 0), closed(100.1, 0) } })
-      local b = window(pair[2], 103, { ev = { ready(103, false, 0), closed(103.1, 0) } })
+      local b = window(pair[2], 106, { cast = a.cast, ev = { ready(106, false, 0), closed(106.1, 0) } })
       local lines = Report.lines({ capture = { windows = { a, b } } })
       T.eq(hasLine(lines, "score:") ~= nil, pair[3], showLines(lines))
     end)
@@ -2849,15 +3270,25 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score: SHORT 990001 (received 2, confirmed 1)"), showLines(lines))
   end)
 
+  -- Two catches three seconds apart. Probe would have logged the second
+  -- cast in the first window before taking the next snapshot.
+  local function successiveCasts(first, second)
+    local at = second.t0 - 1
+    first.ev[#first.ev + 1] = { e = "UNIT_SPELLCAST_SENT", t = at, spellID = FISHING, name = "Fishing" }
+    second.cast.t = at
+    return { first, second }
+  end
+
   T.it("scores back-to-back windows of the same fish ok when the second one's receipt lands in the first's tail", function()
     local function catchAt(id, t0, receipts, vt)
-      return window(id, t0, { ev = { ready(t0, true, 1, FISH, "4E2A3B"), closed(t0 + 0.1, 0) }, receipts = receipts,
+      return window(id, t0, { nextAt = id == "1.1" and 103 or nil,
+        ev = { ready(t0, true, 1, FISH, "4E2A3B"), closed(t0 + 0.1, 0) }, receipts = receipts,
         verdicts = { { t = vt, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
     end
     local shared = { t = 103.5, itemID = FISH, count = 1 } -- after the second READY, inside the first's tail
     local first = catchAt("1.1", 100, { { t = 100.3, itemID = FISH, count = 1 }, shared }, 100.3)
     local second = catchAt("1.2", 103, { shared }, 103.5)
-    local lines = Report.lines({ schema = 1, capture = { windows = { first, second } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = successiveCasts(first, second) } })
     T.truthy(hasLine(lines, "pipeline: 2 ok, 0 missed, 0 other problems"), showLines(lines))
   end)
 
@@ -2870,35 +3301,36 @@ T.describe("The capture report", function()
   end)
 
   T.it("does not charge an earlier window with the next window's receipt for the same fish", function()
-    local left = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+    local left = window("1.1", 100, { nextAt = 103, ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
       receipts = { { t = 103.5, itemID = FISH, count = 1 } }, -- the second window's fish, inside this one's tail
       verdicts = { { t = 103.15, confirmed = false, itemID = FISH, qty = 1, kind = "fish", how = "fifo", reason = "leftInWindow" } } })
     local taken = window("1.2", 103, { ev = { ready(103, true, 1, FISH, "4E2A3B"), closed(103.1, 0) },
       receipts = { { t = 103.5, itemID = FISH, count = 1 } },
       verdicts = { { t = 103.5, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
-    local lines = Report.lines({ schema = 1, capture = { windows = { left, taken } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = successiveCasts(left, taken) } })
     T.truthy(hasLine(lines, "pipeline: 2 ok, 0 missed, 0 other problems"), showLines(lines))
   end)
 
   -- Codex pass 2, finding 2: a receipt that backs a confirmation in one window is not another's to miss.
   T.it("does not charge the next window with a receipt that backed the earlier window's confirmation", function()
     local late = { t = 103.5, itemID = FISH, count = 1 } -- the first window's own, after the second READY
-    local first = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+    local first = window("1.1", 100, { nextAt = 103, ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
       receipts = { late }, verdicts = { { t = 103.5, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
     local second = window("1.2", 103, { ev = { ready(103, true, 1, FISH, "4E2A3B"), closed(103.1, 0) },
       receipts = { late }, verdicts = { { t = 106.15, confirmed = false, itemID = FISH, qty = 1, kind = "fish", how = "fifo",
         reason = "leftInWindow" } } })
-    local lines = Report.lines({ schema = 1, capture = { windows = { first, second } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = successiveCasts(first, second) } })
     T.truthy(hasLine(lines, "pipeline: 2 ok, 0 missed, 0 other problems"), showLines(lines))
   end)
 
   T.it("scores a receipt no confirmation used, held by two windows of its fish, for neither, and says so", function()
     local stray = { t = 103.5, itemID = FISH, count = 1 }
     local function unconfirmed(id, t0, vt)
-      return window(id, t0, { ev = { ready(t0, true, 1, FISH, "4E2A3B"), closed(t0 + 0.1, 0) }, receipts = { stray },
+      return window(id, t0, { nextAt = id == "1.1" and 103 or nil,
+        ev = { ready(t0, true, 1, FISH, "4E2A3B"), closed(t0 + 0.1, 0) }, receipts = { stray },
         verdicts = { { t = vt, confirmed = false, itemID = FISH, qty = 1, kind = "fish", how = "fifo", reason = "noReceipt" } } })
     end
-    local lines = Report.lines({ schema = 1, capture = { windows = { unconfirmed("1.1", 100, 103.15), unconfirmed("1.2", 103, 106.15) } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = successiveCasts(unconfirmed("1.1", 100, 103.15), unconfirmed("1.2", 103, 106.15)) } })
     T.truthy(hasLine(lines, "pipeline: 2 ok, 0 missed, 0 other problems"), showLines(lines))
     T.truthy(hasLine(lines, "ambiguous receipts 990001x1"), showLines(lines))
   end)
@@ -2935,8 +3367,8 @@ T.describe("The capture report", function()
 
   -- Codex pass 3, finding 3: one Fishing cast vouches for one window (Catch consumes it).
   T.it("does not infer a second GameObject window from a cast the first window already used", function()
-    local first = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
-      receipts = { { t = 100.3, itemID = FISH, count = 1 } },
+    local first = window("1.1", 100, { nextAt = 103, ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+      receipts = { { t = 100.3, itemID = FISH, count = 1 }, { t = 103.3, itemID = JUNK, count = 1 } },
       verdicts = { { t = 100.3, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
     local object = { t = 103, e = "LOOT_READY", autoLoot = true, isFishing = false, n = 1,
       slots = { { itemID = JUNK, qty = 1, srcKind = "GameObject", srcId = 990950 } } }
@@ -2995,10 +3427,11 @@ T.describe("The capture report", function()
   T.it("counts a receipt that two windows hold once, so two confirmations cannot both use it", function()
     local shared = { t = 103.5, itemID = FISH, count = 1 } -- in the first window's tail and the second's own period
     local function confirmedAt(id, t0)
-      return window(id, t0, { ev = { ready(t0, true, 1, FISH, "4E2A3B"), closed(t0 + 0.1, 0) }, receipts = { shared },
+      return window(id, t0, { nextAt = id == "1.1" and 103 or nil,
+        ev = { ready(t0, true, 1, FISH, "4E2A3B"), closed(t0 + 0.1, 0) }, receipts = { shared },
         verdicts = { confirmedFish(103.5) } })
     end
-    local lines = Report.lines({ schema = 1, capture = { windows = { confirmedAt("1.1", 100), confirmedAt("1.2", 103) } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = successiveCasts(confirmedAt("1.1", 100), confirmedAt("1.2", 103)) } })
     T.truthy(hasLine(lines, "score: UNBACKED 990001 (confirmed x1, receipts back x0)"), showLines(lines))
     T.truthy(hasLine(lines, "pipeline: 1 ok, 0 missed, 1 other problems"), showLines(lines))
   end)
@@ -3006,10 +3439,11 @@ T.describe("The capture report", function()
   T.it("lets one receipt of two back one confirmation in each of two windows", function()
     local shared = { t = 103.5, itemID = FISH, count = 2 } -- Catch's Confirm spends one receipt's count over windows
     local function confirmedAt(id, t0)
-      return window(id, t0, { ev = { ready(t0, true, 1, FISH, "4E2A3B"), closed(t0 + 0.1, 0) }, receipts = { shared },
+      return window(id, t0, { nextAt = id == "1.1" and 103 or nil,
+        ev = { ready(t0, true, 1, FISH, "4E2A3B"), closed(t0 + 0.1, 0) }, receipts = { shared },
         verdicts = { confirmedFish(103.5) } })
     end
-    local lines = Report.lines({ schema = 1, capture = { windows = { confirmedAt("1.1", 100), confirmedAt("1.2", 103) } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = successiveCasts(confirmedAt("1.1", 100), confirmedAt("1.2", 103)) } })
     T.truthy(hasLine(lines, "pipeline: 2 ok, 0 missed, 0 other problems"), showLines(lines))
   end)
 
@@ -3155,7 +3589,8 @@ T.describe("The capture report", function()
   T.it("never backs a confirmation with an earlier receipt from another Catch window's record", function()
     local first = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 1) },
       receipts = { { t = 100.3, itemID = FISH, count = 1 } } })
-    local second = window("1.2", 110, { ev = { ready(110, true, 1, FISH, "C0FFEE"), closed(110.1, 0) },
+    local second = window("1.2", 110, { cast = { spell = FISHING, name = "Fishing", t = 106 },
+      ev = { ready(110, true, 1, FISH, "C0FFEE"), closed(110.1, 0) },
       verdicts = { confirmedFish(110) } })
     local lines = Report.lines({ schema = 1, capture = { windows = { first, second } } })
     T.truthy(hasLine(lines, "score: UNBACKED 990001 (confirmed x1, receipts back x0)"), showLines(lines))
@@ -3223,7 +3658,14 @@ T.describe("The capture report", function()
     w.ended = ended
     return w
   end
-  local function reportOf(...) return Report.lines({ schema = 1, capture = { windows = { ... } } }) end
+  local function reportOf(...)
+    local rows = { ... }
+    if rows[1].ended == "next" then
+      rows[2].cast = rows[1].cast
+      for _, r in ipairs(rows[2].receipts) do table.insert(rows[1].receipts, r) end
+    end
+    return Report.lines({ schema = 1, capture = { windows = rows } })
+  end
 
   T.it("flags a listed item with no verdict once Catch's deadline has passed, though another item was judged", function()
     local lines = reportOf(junkUnjudged(100, "tail"))
@@ -3708,6 +4150,8 @@ T.describe("The capture report", function()
     for i = 1, 5 do five[i] = confirmedFish(130.3) end
     local unbacked = window("1.4", 130, { ev = { ready(130, true, 1, FISH, "4E2A3B"), closed(130.1, 0) },
       receipts = { { t = 130.3, itemID = FISH, count = 1 } }, verdicts = five })
+    -- Start each cast after the preceding five-second tail has expired.
+    partial.cast.t, short.cast.t, unbacked.cast.t = 106, 116, 126
     return { schema = 3, capture = { windows = { missed, partial, short, unbacked } } }
   end
 
@@ -3743,23 +4187,26 @@ T.describe("The capture report", function()
 
   -- Codex pass 3, finding 5: the late-receipt tally counts only receipts that belong to the window.
   T.it("tallies as late only a window's own receipts, not the next window's copied into its tail", function()
-    local first = window("1.1", 100, { ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
+    local first = window("1.1", 100, { nextAt = 103, ev = { ready(100, true, 1, FISH, "4E2A3B"), closed(100.1, 0) },
       receipts = { { t = 100.3, itemID = FISH, count = 1 }, { t = 103.4, itemID = JUNK, count = 1 } },
       verdicts = { { t = 100.3, confirmed = true, itemID = FISH, qty = 1, kind = "fish", how = "fifo" } } })
     local second = window("1.2", 103, { ev = { ready(103, true, 1, JUNK, "4E2A3B"), closed(103.1, 0) },
       receipts = { { t = 103.4, itemID = JUNK, count = 1 } },
       verdicts = { { t = 103.4, confirmed = true, itemID = JUNK, qty = 1, kind = "junk", how = "fifo" } } })
-    local lines = Report.lines({ schema = 1, capture = { windows = { first, second } } })
+    local lines = Report.lines({ schema = 1, capture = { windows = successiveCasts(first, second) } })
     T.truthy(hasLine(lines, "receipts after the next window's READY: 0"), showLines(lines))
   end)
 
   T.it("tallies the open questions across all windows", function()
+    local late = { t = 108, itemID = FISH, count = 1 }
     local windows = {
-      window("1.1", 100, { ev = { ready(100, false, 0), ready(100.25, true, 1, FISH, "4E2A3B"), closed(100.4, 1) },
-        receipts = { { t = 108, itemID = FISH, count = 1 } } }),
-      window("1.2", 107, { ev = { ready(107, true, 1, FISH, "4E2A3B") }, closes = 0, ended = "timeout",
-        cast = { spell = 7620, name = "Fishing", t = 101 } }),
-      window("1.3", 115, { ev = { ready(115, true, 0), closed(115.1, 0) } }), -- zero slots, never repeated
+      window("1.1", 100, { ev = { ready(100, false, 0), ready(100.25, true, 1, FISH, "4E2A3B"), closed(103.5, 1),
+        { e = "UNIT_SPELLCAST_SENT", t = 105, spellID = 7620, name = "Fishing" } },
+        nextAt = 107, receipts = { late } }),
+      window("1.2", 107, { ev = { ready(107, true, 1, FISH2, "4E2A3B"),
+        { e = "CHAT_MSG_LOOT", mine = true, t = 108, itemID = FISH, count = 1 } },
+        receipts = { late }, closes = 0, ended = "timeout", cast = { spell = 7620, name = "Fishing", t = 105 } }),
+      window("1.3", 235, { ev = { ready(235, true, 0), closed(235.1, 0) } }), -- zero slots, never repeated
     }
     local lines = Report.lines({ schema = 1, capture = { windows = windows } })
     local text = showLines(lines)
