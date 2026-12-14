@@ -5,13 +5,16 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Agents (2026-12-13):** development continues in Codex (GPT-6.3 Astra) for now; Claude and Codex may both work here
   (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first. Both agents
   have the `wow-addon-dev` plugin and the `wow` MCP server (`codex.md`, WoW tools).
-- **Built, not merged (2026-12-11):** W1 Keep watch is complete in its worktree; DC1's screensaver slice never finished its
-  report. Both trees are uncommitted and verified, with five W1 defects and four DC1 defects to settle before the merge
-  gates: `docs/handoffs/2026-12-13-codex-takeover.md`.
-- **Open tasks, in order (2026-12-13; details in that handoff):**
-  1. Codex setup (`docs/agents/codex.md`; done on Atman): `tools/codex-probe.sh` and `tools/check-codex-guards.sh` pass.
-  2. W1: snapshot; fix defects 1, 2, 3 and 5 test-first; write limit 4 into asap-plan §2.4 and idle-progression §2.1;
-     commit the three slices; merge gate; `make deploy`; the owner restarts WoW (the TOC changes).
+- **W1 checkpoint (2026-12-14)** on `side/w1-lantern` at `f2da864` on GitHub. The snapshot, four
+  test-first takeover fixes, outdoor loading limit in both designs and three slice commits are complete.
+  W1 is stub-verified only. The branch is unmerged and the installed build remains `8b905a8`.
+  DC1 remains uncommitted with a missing screensaver report and four open findings.
+- **Open tasks in order** (W1 details in `docs/handoffs/2026-12-14-w1-keep-watch.md`,
+  other tasks in `docs/handoffs/2026-12-13-codex-takeover.md`)
+  1. Codex setup passed on Atman. The full-access probe was WSL-verified and all 83 guard cases were stub-verified.
+  2. Finish the report slices and resolve four decisions about capture pauses, evicted windows and ambiguous receipts.
+     Fix the reproduced cases test-first. Repeat the complete W1 gate, merge, deploy and push.
+     Ask the owner to restart WoW after deployment for the new TOC.
   3. DC1: delete the three `mirror/` symlinks; write the screensaver report; fix the idle edge and the two untested lines;
      decide `install.js:128`; rebase onto W1; fix the palette test; merge gate; rebuild the zip; then asap-plan §5.
   4. Cards U1-U12: rebuild from the corrections and publish the page (the route is the owner's call: codex.md, Pages).
@@ -22,7 +25,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Phase (2026-12-07):** the DEPLOYED build is 8b905a8 (755 tests then; `main` has since gained docs, tools and tests, and
   its addon differs from the deployed one only by a comment in `Data/Constants.lua`): the hardened probe, verdicts filed by the read that
   listed each unit, account schema 3, the replay (`make replay FILE=...`), the capture-report fixes and the K1-K70
-  constants synced to the decided GDD. Catch is unchanged since 08a1a0c. The owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
+  constants synced to the decided GDD. Catch is unchanged since `7f9dbc9`. The owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
   - Two mob-loot captures so far, and no fishing yet. See Evidence. Their facts are pinned in
     `tests/test_client_fixtures.lua`.
   - Open evidence work, all stub-verified:
@@ -42,8 +45,6 @@ One page, current truth. Correct a line where it stands; history lives in git.
       answers and 4 approvals await their design rework, behind W1.
     - The Curator standalone-client study is in `docs/research/curator-standalone-client.md` (8b905a8).
   - Open before R3: Comm message ids reuse after 46 h 39 m uptime.
-  - Next: fix and merge W1, deploy it, then DC1 rebased onto it, each through its merge gate (the 2026-12-13 handoff);
-    R1 after the fishing capture, at account schema 5
 - **Repository:** PUBLIC at github.com/Zanzagar/azeroth-aquarium (MIT), fresh history since 2026-12-01. The
   private `azeroth-aquarium-archive` holds the earlier history. Commit as the GitHub no-reply address.
 - **Design:** `docs/design/gdd.md`, spine Living Tank (Glimmer, 5 chambers, Keeper ranks, Tidemarks, Codex with
