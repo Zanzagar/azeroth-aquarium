@@ -1261,6 +1261,30 @@ T.describe("Keep watch: when the view cannot open at once", function()
     c.ctl.fire("PLAYER_ENTERING_WORLD", false, false)
   end
 
+  -- The world-entry sample goes stale before the deferred open. Reusing
+  -- that sample can cover an active player or open on a secret flag.
+  for _, current in ipairs({ false, SECRET, true }) do
+    local label = current == SECRET and "secret" or tostring(current)
+    T.it("rechecks AFK on the first frame outside the instance, flag " .. label, function()
+      local c = client({ instance = true })
+      goAfk(c)
+      c.ctl.fire("PLAYER_LEAVING_WORLD")
+      endsWith(c, false)
+      c.st.afk = current -- no intervening PLAYER_FLAGS_CHANGED
+      c.ctl.advance(0)
+      T.eq(c.win:IsWatching(), current == true)
+      T.eq(c.ns.Away.IsAway(), current ~= false)
+      T.deepEq(c.ctl.sounds, current == true and { OPEN } or {})
+      if current == SECRET then
+        c.st.afk = true
+        c.ctl.advance(600)
+        T.eq(c.win:IsWatching(), false, "no polling")
+        setFlag(c, true)
+        T.eq(c.win:IsWatching(), true, "plain confirmation")
+      end
+    end)
+  end
+
   -- Discarding the close action lets an old request through even after a round trip to Pause.
   T.it("switching back to Keep watch cannot revive a canceled opening", function()
     local c = client()

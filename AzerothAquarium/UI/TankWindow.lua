@@ -488,6 +488,7 @@ function TankWindow:Create(tank)
         ns.Away.loading = false
         local action = self.waiting
         self.waiting = nil
+        if action and action.kind == "open" and not ns.Away.ConfirmPendingWatch() then return end
         if action then self:OnAwayAction(action) end
       end))
     end

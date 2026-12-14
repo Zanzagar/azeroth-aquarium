@@ -300,6 +300,14 @@ end
 
 -- Public -----------------------------------------------------------------------------------------------------------
 
+-- World entry and the first visible frame can disagree. A false read
+-- ends the spell. A secret one cancels the request until confirmation.
+function Away.ConfirmPendingWatch()
+  if not machine or not machine.opening then return false end
+  readFlag(Env.now(), "deferred")
+  return machine.opening
+end
+
 -- The event can precede lockdown. A fresh read can also catch a blocker before its event.
 function Away.WatchBlocker()
   if machine and machine.combat then return "combat" end
