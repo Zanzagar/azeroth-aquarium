@@ -1619,7 +1619,7 @@ local function loggedInterval(w, j, last, ring, at, finish, shifted, following)
     if not samePayload(w.ev[k], ring[at], 0) then
       if shifted then return false end
       mismatch = true
-    elseif w.ev[k].e == "LOOT_CLOSED" and paired(w.ev[k], ring[at]) then
+    elseif paired(w.ev[k], ring[at]) then
       closes = closes or {}
       closes[w.ev[k]] = ring[at].t
     end
@@ -1643,21 +1643,28 @@ end
 -- further into the ring. Only a time compatible with a recorded
 -- event establishes that this position was still active.
 local function activeSample(w, read, msg, cutoff)
-  if not timeRecorded(msg.t) or latestTime(msg.t) > cutoff then return false end
+  -- Anything logged before the last window event also predates
+  -- expiry, even if the final dispatch happened at the deadline.
+  if not timeRecorded(msg.t) or (msg.t >= w.ev[#w.ev].t and latestTime(msg.t) > cutoff) then return false end
   for j = #w.ev, read + 1, -1 do
     if w.ev[j].e == msg.e and paired(w.ev[j], msg) then return true end
   end
   return false
 end
 
--- Events after expiry can include more closes. Every matched event
--- before the earliest possible expiry belongs to the active suffix.
--- Try all possible endpoints of that suffix (at most 600 entries).
+-- A read can rejoin after the close without renewing the tail.
+local function expiryFloor(w, last)
+  while last > 1 and w.ev[last].e ~= "LOOT_CLOSED" do last = last - 1 end
+  if last > 1 then return last, earliestTime(w.ev[last].t) + Report.WINDOW_TAIL end
+end
+
+-- After expiry, identical events can still occur. Match the
+-- surviving prefix of the ring against each possible active length.
 -- The unfiled verdicts occur only in the ring, sometimes delayed.
-local function tailClose(w, read, last, ring, finish)
-  while last > read and w.ev[last].e ~= "LOOT_CLOSED" do last = last - 1 end
-  if last == read then return end
-  local cutoff = earliestTime(w.ev[last].t) + Report.WINDOW_TAIL
+local function activeEnd(w, read, last, ring, finish)
+  local cutoff
+  last, cutoff = expiryFloor(w, last)
+  if not last then return end
   local rows, required = {}, 0
   for i = 1, finish do
     local msg = ring[i]
@@ -1669,21 +1676,24 @@ local function tailClose(w, read, last, ring, finish)
   if required == 0 then return end
   local after = #w.ev - last
   local found
-  for n = math.max(required, after + 1), math.min(#rows, #w.ev - read) do
+  for n = required, math.min(#rows, #w.ev - read) do
     local at = n - after
-    if rows[at].event.e == "LOOT_CLOSED" and tailMatch(w, #w.ev - n, rows, n) then
+    if (at <= 0 or rows[at].event.e == "LOOT_CLOSED") and tailMatch(w, #w.ev - n, rows, n) then
       if found then return end
-      found = rows[at].index
+      found = rows[n].index
     end
   end
-  if found then return last, found end
+  if found then return #w.ev, found end
 end
 
 -- The first retained event can be a close. Match the surviving
 -- interval backwards from the next read or the end of the window.
 local function remainingCloses(w, read, last, ring, finish, sample)
+  -- Identical messages can straddle timeout. That interval
+  -- does not have a known endpoint for reverse matching.
+  if last == #w.ev and w.ended == "timeout" then return end
   if last == #w.ev and w.ended == "tail" then
-    last, finish = tailClose(w, read, last, ring, finish)
+    last, finish = activeEnd(w, read, last, ring, finish)
     if not last then return end
   end
   local pending = {}
@@ -1691,7 +1701,7 @@ local function remainingCloses(w, read, last, ring, finish, sample)
     local msg = ring[i]
     if msg.e ~= "CATCH_CONFIRMED" and msg.e ~= "CATCH_UNCONFIRMED" then
       if last <= read or w.ev[last].e ~= msg.e then return end
-      if msg.e == "LOOT_CLOSED" and paired(w.ev[last], msg) then pending[w.ev[last]] = msg.t end
+      if paired(w.ev[last], msg) then pending[w.ev[last]] = msg.t end
       last = last - 1
     end
   end
@@ -1779,6 +1789,20 @@ local function ringSamples(ws, events, sessions)
         if at == 0 then
           if last == #w.ev and w.ended ~= "next" then
             endAt = sessionEnd(w, ws[i + 1], sessions, ring, endAt)
+            -- Even if the close has left the ring, no paired event
+            -- in this interval can follow the next opening in the
+            -- same session. A shorter match cannot undo this.
+            local nextWindow = ws[i + 1]
+            if nextWindow and session(nextWindow) == session(w) then
+              for k = 1, endAt do
+                local msg = ring[k]
+                if timeRecorded(msg.t) and msg.t > nextWindow.t0 then
+                  for pos = j + 1, last do
+                    if paired(w.ev[pos], msg) then return { outOfOrder = true } end
+                  end
+                end
+              end
+            end
           end
           remainingCloses(w, j, last, ring, endAt, sample)
           return sample
@@ -1814,6 +1838,7 @@ end
 -- WindowFor only ends a window as "next" when it opens another one.
 -- Expire runs first. The recorded times have millisecond precision.
 local function receiptPeriod(w, successor, history)
+  if history.sample.outOfOrder then return end
   local gained = history.gained
   history.openBy, history.nextBy = history.nextBy or latestTime(w.t0), nil
   if not openingChannel(w, history) then return end

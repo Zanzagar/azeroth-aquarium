@@ -6761,6 +6761,63 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
   end)
 
+  T.it("the remaining bag cannot be logged later than the next zone change", function()
+    local a = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0),
+      { t = 1011, e = "BAG_UPDATE_DELAYED" }, { t = 1011, e = "ZONE_CHANGED" } } })
+    local ring = { { t = 1011.001, e = "BAG_UPDATE_DELAYED" }, a.ev[4] }
+    local db = { schema = 1, capture = { windows = { a }, sessions = 1, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1011
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an evicted opening still orders the final bag against the next window", function()
+    local a = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0),
+      { t = 1015, e = "BAG_UPDATE_DELAYED" } } })
+    local b = window("1.2", 1015, { cast = a.cast, ev = { ready(1015, false, 0), closed(1016, 0) } })
+    local ring = { closed(1010, 0), { t = 1015.001, e = "BAG_UPDATE_DELAYED" }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    local lines = Report.lines(db)
+    T.falsy(hasLine(lines, "score:"))
+    T.truthy(hasLine(lines, "window 1.1"))
+    T.truthy(hasLine(lines, "window 1.2"))
+    table.remove(ring, 1)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1015
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, kept in ipairs({ true, false }) do
+    T.it("bag order survives a rejoin with opening retained=" .. tostring(kept), function()
+      local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0), ready(1010, false, 0),
+        { t = 1011, e = "BAG_UPDATE_DELAYED" }, { t = 1011, e = "ZONE_CHANGED" } } })
+      local ring = { { t = 1011.001, e = "BAG_UPDATE_DELAYED" }, a.ev[5] }
+      if kept then
+        for j = 3, 1, -1 do table.insert(ring, 1, a.ev[j]) end
+      end
+      local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 1 } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      ring[#ring - 1].t = 1011
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("no paired event can be later than the following opening after eviction", function()
+    local a = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0),
+      { t = 1015, e = "BAG_UPDATE_DELAYED" }, { t = 1015, e = "ZONE_CHANGED" } } })
+    local b = window("1.2", 1015, { cast = a.cast, ev = { ready(1015, false, 0), closed(1016, 0) } })
+    local ring = { { t = 1015.001, e = "BAG_UPDATE_DELAYED" }, { t = 1015.001, e = "ZONE_CHANGED" },
+      b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 1015
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 2)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1015
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do
