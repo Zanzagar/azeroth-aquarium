@@ -21,13 +21,23 @@ of the game.
 
 ## Progress
 
-Updated 2026-12-10. There is no release date yet. The game arrives in milestones, and v1.0 is
-milestones 1 to 7. The design is still being tightened, so what lands in each milestone may shift.
+**December 14, 2026 · Keep watch is in review.** The tank can now fill the screen on the
+[development branch](https://github.com/Zanzagar/azeroth-aquarium/tree/side/w1-lantern).
+You can open it with the lantern, or opt in to have it open while you’re AFK. The default is still
+**Pause the tank**. Watching gives no idle rewards.
+
+The [latest tested checkpoint](https://github.com/Zanzagar/azeroth-aquarium/commit/a16a7144c766d73ba30aacdcffa1a96ba8744890)
+passed 1,836 automated tests outside WoW. We’re checking how the test log handles missing or
+conflicting loot records before trying Keep watch in Forever.
+
+**Living Barrel** will be the first playable milestone. Milestones 1 to 7 make up v1.0.
+There’s no release date yet.
 
 | # | Milestone | What it adds | Status |
 |---|---|---|---|
-| 0 | Evidence | A test build that records how the game reports fishing and loot and how well it draws 3D fish, plus a basic tank window that shows your recent catches as icons | **Built, partly confirmed:** today's build runs cleanly in the game; its first fishing session is next |
-| 1 | Living Barrel | **First playable.** Your catches live in a small tank that grows from a rain barrel to a cask. Every fish rolls its own grade, weight and rarity. Feeding and care, with happy fish making the currency you spend on the tank. Keeper levels 1 to 10 and a starter fish journal. | **Next**, once the developer's first fishing session has been checked. Some of its parts are built (below); none is confirmed in the game yet |
+| 0 | Evidence | A test build that records how the game reports fishing and loot and how well it draws 3D fish, plus a basic tank window that shows your recent catches as icons | **Partly confirmed in Forever.** The December 10 log showed no false catches across 400 loot windows. The first fishing session is still ahead. |
+| W1 | Keep watch | A full-screen tank outside combat and instances. With Keep watch enabled, a new AFK period can open it after five minutes of inactivity. | **In review.** Tested outside WoW. Still needs an in-game check. |
+| 1 | Living Barrel | **First playable.** Your catches live in a small tank that grows from a rain barrel to a cask. Every fish rolls its own grade, weight and rarity. Feeding and care, with happy fish making the currency you spend on the tank. Keeper levels 1 to 10 and a starter fish journal. | **Planned.** Some parts have passed automated tests. The first fishing session will help us check catch detection. |
 | 2 | Keeper's Ledger | A fish journal for every zone, junk as decor, a coin hoard and a trophy wall, a rested bonus, weekly orders, achievements and talents | Planned |
 | 3 | Guild Waters | See which guildmates keep a tank and how far they've got, weekly guild leaderboards, guild fishing derbies, an opt-in feed of rare catches, and fish you can share in chat | Planned |
 | 4 | Bodies | Fish as real 3D creature models | Planned |
@@ -38,17 +48,19 @@ milestones 1 to 7. The design is still being tightened, so what lands in each mi
 
 ### What's built so far
 
-**Confirmed in the game** (logs from 39 sessions of real Forever 1.60.1 play since the first test
-build: crafting, fighting mobs and opening chests; no fishing yet):
-- Today's build loads and runs: no addon errors in the log, and its built-in self-check passes in
-  the game.
+**Confirmed in the game** across 39 sessions of Forever 1.60.1. These covered crafting, fighting
+mobs and opening chests. We still need a fishing session.
+
+- The build tested on December 10 logged no addon errors and passed its built-in self-check.
 - It never mistook mob loot for a catch: 743 loot windows from mobs and objects, none counted as a fish.
 - The 85 game functions, 22 events and 3D model widgets the earlier build checked for all exist.
 - It recognises your own loot messages and reads your Fishing skill.
 
-**Built and tested, but not yet confirmed in the game.** These pass hundreds of automated tests run
-outside the game. Those tests only check the code against how we expect the game to behave, so each
-item counts as working only once it is seen working in the real game.
+**Built and tested outside the game.** These features pass automated tests that simulate the game.
+They still need to be checked in Forever.
+
+- On the development branch, the full-screen tank, its AFK setting and a snapshot of your fish
+  saved at logout for the future Windows viewer.
 - Catch detection for fishing itself: spotting your own catches and sorting them into fish, junk,
   coins, treasure and the rest. (Ignoring mob loot is already confirmed, above.)
 - A fair rarity-roll engine whose results other players' addons can re-check. Grades, weights and
@@ -61,8 +73,8 @@ item counts as working only once it is seen working in the real game.
 - A replay tool that turns the developer's fishing sessions into automatic tests (the first session
   is still to come).
 
-**Next up:** the developer's first fishing session with the test build, then milestone 1, the first
-playable version. The design for it is settled.
+**Next up** are the in-game Keep watch checks and the first fishing session. A desktop tank and
+screensaver for Windows are also in development.
 
 ## What it will do
 
