@@ -7287,6 +7287,14 @@ T.describe("The capture report", function()
     ring[4].t = 1015.002
     table.insert(ring, 4, later)
     T.falsy(hasLine(Report.lines(db), "score:")) -- the STOP sample would predate the verdict
+    local middle = { t = 1015.001, e = "CATCH_UNCONFIRMED", confirmed = false, itemID = FISH,
+      catchWindow = 3, catchAt = 1007, how = "none" }
+    table.insert(ring, 2, middle)
+    T.falsy(hasLine(Report.lines(db), "score:")) -- the evicted SENT still needs a consistent STOP
+    b.cast.stop.t = 1015.002
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    b.cast.stop.t = 1015.001
+    table.remove(ring, 2)
     later.t = 1015.001
     T.truthy(hasLine(Report.lines(db), "score:"))
     later.t = 1015
@@ -7303,6 +7311,9 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
     b.cast.stop.t, b.cast.t = 1015.001, 1015.001
     T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 2, middle)
+    T.falsy(hasLine(Report.lines(db), "score:")) -- SENT must have preceded the first verdict too
+    table.remove(ring, 2)
     verdict.catchUnitAt = verdict.t -- delayed insertion is possible
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
@@ -7327,8 +7338,210 @@ T.describe("The capture report", function()
       verdict.catchUnitAt = nil
       verdict.t = 1015
       T.truthy(hasLine(Report.lines(db), "score:"))
+      b.cast.t = 1014.999
+      T.falsy(hasLine(Report.lines(db), "score:")) -- even a later verdict cannot move this Fishing SENT
+      b.cast = nil
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      b.cast = { t = 1015, spell = 7620 }
+      a.ev[4].t = 1015 -- the two window entries now fit the ring times alone
+      b.cast.t = 1014.999 -- no independent replacement explains this log
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = verdict.t
+      T.truthy(hasLine(Report.lines(db), "score:"))
     end)
   end
+
+  for _, opening in ipairs({ false, true }) do
+    T.it("a verdict precedes both samples of an active close, retained read=" .. tostring(opening), function()
+      local a = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+      a.ended = nil
+      local verdict = { t = 1010.001, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+      local ring = { verdict, closed(1010.001, 0) }
+      if opening then table.insert(ring, 1, a.ev[1]) end
+      local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 1 } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = verdict.t
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt, verdict.t = nil, 1010
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("an immediate verdict precedes both copies of a retained window event", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1014.999, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, { t = 1014.999, e = "ZONE_CHANGED" },
+      { t = 1014.999, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, { t = 1014.999, e = "ZONE_CHANGED" } } })
+    local b = window("1.2", 1016, { cast = { t = 1015, spell = 7620 },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local verdict = { t = 1015, e = "CATCH_UNCONFIRMED", confirmed = false, itemID = FISH,
+      catchWindow = 1, catchAt = 1005, how = "none" }
+    local ring = { a.ev[3], verdict, { t = 1015, e = "ZONE_CHANGED" }, { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 },
+      { t = 1015, e = "ZONE_CHANGED" }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt = verdict.t
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    verdict.t, verdict.catchUnitAt = 1014.999, nil
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    a.ev[6].t, b.cast.t, verdict.t = 1015, 1015.5, 1015
+    table.insert(ring, 6, { t = 1015.5, e = "UNIT_SPELLCAST_SENT", spellID = 7620 })
+    T.falsy(hasLine(Report.lines(db), "score:")) -- a shorter match cannot erase the first contradiction
+    ring[3].t, verdict.t = 1014.999, 1014.999
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a verdict after the last window log independently places both repeats", function()
+    local env, ctl, ns = setup()
+    ns.capture.maxEvents = 3
+    ctl.spells[7620] = "Fishing"
+    ctl.clock, ctl.loot = 1009, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1010
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ctl.clock = 1015
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", 7620)
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ctl.clock = 1015.001
+    ns.bus:Emit("CATCH_UNCONFIRMED", { itemID = FISH, qty = 1, kind = "fish", reason = "noReceipt",
+      windowID = 1, windowAt = 1005 })
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-2", 7620)
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    local first = cap(env).events[1]
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    first.t = 1015
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    first.t, ns.capture.maxEvents = 1015.001, 6
+    ctl.clock = 1015.5
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-3", 7620)
+    ctl.clock = 1016
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1017
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local ring = cap(env).events
+    T.eq(ring[1].e, "CATCH_UNCONFIRMED")
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    ring[1].t = 1015
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("a verdict after a Fishing SENT cannot discard that cast on an unmatched prefix", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, { t = 1015, e = "ZONE_CHANGED" } } })
+    a.cast = nil
+    local b = window("1.2", 1016, { cast = { t = 1014.999, spell = 7620 },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local verdict = { t = 1015.001, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    local ring = { a.ev[3], verdict, { t = 1015.001, e = "ZONE_CHANGED" }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt = verdict.t
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt = nil
+    b.cast.t = 1015.5
+    table.insert(ring, 4, { t = 1015.5, e = "UNIT_SPELLCAST_SENT", spellID = 7620 })
+    T.falsy(hasLine(Report.lines(db), "score:")) -- the later cast proves nothing about this earlier pair
+  end)
+
+  T.it("a late judgment separates a required Fishing SENT from its repeat", function()
+    local env, ctl, ns = setup()
+    ns.capture.maxEvents = 3
+    ctl.spells[7620] = "Fishing"
+    ctl.clock, ctl.loot = 1009, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1010
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ctl.clock = 1014.999
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", 7620)
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-2", 7620)
+    ctl.clock = 1015.0001
+    ns.bus:Emit("CATCH_UNCONFIRMED", { itemID = FISH, qty = 1, kind = "fish", reason = "noReceipt",
+      windowID = 1, windowAt = 1005 })
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-3", 7620)
+    local store = cap(env)
+    T.eq(store.windows[1].ended, "tail")
+    T.eq(#store.windows[1].ev, 4)
+    T.eq(store.events[2].e, "CATCH_UNCONFIRMED")
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    ns.capture.maxEvents = 5
+    ctl.clock = 1016
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1017
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    store.windows[2].cast.t = 1014.999
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("a later verdict can separate the final window event from a repeat", function()
+    local env, ctl, ns = setup()
+    ns.capture.maxEvents = 3
+    ctl.clock, ctl.loot = 1009, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1010
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ctl.clock = 1015
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ctl.clock = 1015.001
+    ns.bus:Emit("CATCH_UNCONFIRMED", { itemID = FISH, qty = 1, kind = "fish", reason = "noReceipt",
+      windowID = 1, windowAt = 1005 })
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    cap(env).events[2].t = 1015
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:")) -- both copies can follow a tied verdict
+    cap(env).events[2].t, ns.capture.maxEvents = 1015.001, 5
+    ctl.clock = 1016
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1017
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:")) -- a zone change needs no second cast
+  end)
+
+  T.it("an active prefix cannot reuse a window copy preceding an immediate verdict", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1014.998, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, { t = 1014.999, e = "ZONE_CHANGED" } } })
+    local b = window("1.2", 1016, { cast = { t = 1015.5, spell = 7620 },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local verdict = { t = 1015, e = "CATCH_UNCONFIRMED", confirmed = false, itemID = FISH,
+      catchWindow = 1, catchAt = 1005, how = "none" }
+    local ring = { a.ev[3], verdict, { t = 1015, e = "ZONE_CHANGED" },
+      { t = 1015.5, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    local lines = Report.lines(db)
+    T.falsy(hasLine(lines, "score:"))
+    T.truthy(hasLine(lines, "window 1.1"))
+    table.insert(ring, 3, { t = 1014.999, e = "CATCH_CONFIRMED", confirmed = true, itemID = FISH,
+      catchWindow = 1, catchAt = 1005, how = "none" })
+    T.falsy(hasLine(Report.lines(db), "score:")) -- the second verdict cannot erase the first
+    table.remove(ring, 3)
+    verdict.catchUnitAt = verdict.t
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt, verdict.t = nil, 1014.999
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[2], ring[3] = ring[3], ring[2]
+    T.falsy(hasLine(Report.lines(db), "score:")) -- an immediate verdict follows the preceding general copy
+    verdict.catchUnitAt = verdict.t
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt, verdict.t = nil, 1015
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a verdict tied with the last window event cannot place the whole sequence after it", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1014.999, e = "UNIT_SPELLCAST_SENT", spellID = 7620 },
+      { t = 1014.999, e = "ZONE_CHANGED" }, { t = 1015, e = "ZONE_CHANGED_NEW_AREA" } } })
+    local b = window("1.2", 1016, { cast = { t = 1015.5, spell = 7620 },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local verdict = { t = 1015, e = "CATCH_UNCONFIRMED", confirmed = false, itemID = FISH,
+      catchWindow = 1, catchAt = 1005, how = "none" }
+    local ring = { { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, verdict,
+      { t = 1015, e = "ZONE_CHANGED" }, { t = 1015, e = "ZONE_CHANGED_NEW_AREA" },
+      { t = 1015.5, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t, a.ev[4].t = 1014.999, 1015
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
 
   for _, confirmed in ipairs({ false, true }) do
     T.it("the inherited Fishing cast follows the judgment before its SENT, confirmed=" .. tostring(confirmed), function()

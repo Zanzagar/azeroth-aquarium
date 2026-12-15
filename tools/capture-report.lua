@@ -1721,6 +1721,30 @@ local function retainedCast(cast, rows, index, cutoff, ctx)
   return seen
 end
 
+-- A verdict strictly after the last window sample places
+-- only the events following it outside that window. A tie
+-- cannot justify discarding an earlier contradictory match.
+local function verdictLimit(w, ctx, rows, limit, read)
+  local last, original = latestTime(w.ev[#w.ev].t), limit
+  for i, at in pairs(ctx.before) do
+    if at > last then limit = math.min(limit, i - 1) end
+  end
+  -- A verdict proves nothing about the rows before it. Keep
+  -- the original match if that entire prefix cannot be placed.
+  if limit == original then return original end
+  if limit > 0 and (limit > #w.ev - read or not tailMatch(w, #w.ev - limit, rows, limit)) then return original end
+  -- A judgment cannot override a rejected replacement. Even
+  -- an evicted SENT must agree with the next cast and its parts.
+  if original == #rows and ctx.successor and session(w) == session(ctx.successor) then
+    local cast = ctx.successor.cast
+    if cast and cast.t >= w.ev[#w.ev].t and replacedCast(w, cast) then return original end
+    for i = limit + 1, original do
+      if rows[i].event.e == "UNIT_SPELLCAST_SENT" then return original end
+    end
+  end
+  return limit
+end
+
 -- For a cast without a channel clock, the final retained
 -- SENT or a matching channel part can establish replacement.
 local function beforeReplacement(w, ctx, rows, required, cutoff, read)
@@ -1791,7 +1815,7 @@ local function activeEnd(w, read, last, ring, finish, ctx)
       rows[#rows + 1] = { event = msg, index = i }
       if activeSample(w, read, msg, cutoff) then required = #rows end
     elseif immediate then
-      ctx.before[#rows + 1] = earliestTime(msg.t)
+      ctx.before[#rows + 1] = math.max(ctx.before[#rows + 1] or 0, earliestTime(msg.t))
       -- Verdicts occupy ring positions but never window rows.
       -- Earlier events cannot be evicted past a surviving one.
       ctx.evictedBy = math.min(ctx.evictedBy or math.huge, latestTime(msg.t))
@@ -1814,7 +1838,15 @@ local function activeEnd(w, read, last, ring, finish, ctx)
   end
   -- Prefer the complete alignment. The possibility of an
   -- identical later sequence alone cannot excuse a contradiction.
-  local limit = ctx.disordered and #rows or beforeReplacement(w, ctx, rows, math.max(required, ctx.active or 0), cutoff, read)
+  local limit = #rows
+  if not ctx.disordered then
+    local minimum = math.max(required, ctx.active or 0)
+    limit = beforeReplacement(w, ctx, rows, minimum, cutoff, read)
+    -- A later judgment can place repeats even on the final
+    -- window, but cannot remove a known active event.
+    local earlier = verdictLimit(w, ctx, rows, limit, read)
+    if earlier >= minimum then limit = earlier end
+  end
   for n = math.min(limit, #w.ev - read), math.max(1, required), -1 do
     if tailMatch(w, #w.ev - n, rows, n) then return #w.ev, rows[n].index end
   end
@@ -2114,9 +2146,9 @@ local function receiptPeriod(w, successor, history)
     -- OnLoot reads the clock between dispatch and Log. A repeat may
     -- therefore be logged two ticks after the last possible dispatch.
     local slack = (READS_BEFORE_LOG[e.e] or 0) * ONE_MS
-    -- The inherited cast is sampled before both copies of
-    -- SENT. It must still follow the preceding judgment.
-    if e.e == "UNIT_SPELLCAST_SENT" then previous = math.max(previous, history.sample.before[e] or 0) end
+    -- Dispatch and any cast samples precede both copies of
+    -- the event. All must follow the preceding judgment.
+    previous = math.max(previous, history.sample.before[e] or 0)
     if e.t < previous then return end
     -- A close or repeat resets the deadline. Check the dispatch
     -- against the old deadline before the handler can replace it.
