@@ -961,6 +961,11 @@ local function firstSample(logged)
   return math.floor(previousTick(earliestTime(logged)) * 1000 + 0.5) / 1000
 end
 
+local function needsFishing(ctx, msg)
+  return msg.e == "BAG_UPDATE_DELAYED" or msg.e == "ITEM_PUSH"
+    or (msg.e:sub(1, 15) == "UNIT_SPELLCAST_" and not ctx.spells[msg.spellID])
+end
+
 -- A part absent in the preceding snapshot can first appear at the
 -- exact opening time only via the new window's own channel event.
 local function gainedAtOpening(w, key, part, samples)
@@ -2030,6 +2035,39 @@ local function placeCast(w, ring, at, spells, sameLogin, order, sample)
       if lootRead(msg.e) then break end
     end
   end
+  local earliest = {}
+  -- Between this last cast and the opening there is no way
+  -- to renew Fishing context. A filtered event recorded strictly
+  -- after SENT proves SENT itself could not have been filtered.
+  local loggedCast = spells[cast.spell]
+  do
+    local ctx, lower = { spells = spells }, -math.huge
+    for i = first, at - 1 do
+      local msg = ring[i]
+      local timed = timeRecorded(msg.t)
+      -- Even a judgment filed late bounds the next handler.
+      earliest[i] = timed and msg.t or lower
+      if needsFishing(ctx, msg) then
+        if earliest[i] > cast.t then loggedCast = true end
+      end
+      if timed then lower = math.max(lower, msg.t) end
+    end
+  end
+  -- An older retained handler rules out eviction of SENT.
+  -- Capture may have been off for that cast, so a channel
+  -- event tied with it can belong to the preceding cast.
+  if not sent and loggedCast then
+    for i = first, at - 1 do
+      local msg = ring[i]
+      local judgment = msg.e == "CATCH_CONFIRMED" or msg.e == "CATCH_UNCONFIRMED"
+      if not judgment or immediateVerdict(msg) then
+        -- A different SENT is independently earlier, even on a tie.
+        if msg.e == "UNIT_SPELLCAST_SENT" and msg.spellID ~= cast.spell then loggedCast = false end
+        if timeRecorded(msg.t) and msg.t < cast.t then loggedCast = false end
+        if timeRecorded(msg.t) then break end
+      end
+    end
+  end
   local function compatible(part, msg, i)
     -- A missing time cannot make this handler later than
     -- the next timed handler. Deferred judgments are the
@@ -2057,32 +2095,35 @@ local function placeCast(w, ring, at, spells, sameLogin, order, sample)
     -- A surviving earlier SENT (even at the same timestamp)
     -- precedes all channel parts of the replacement cast.
     local retained = ring[first].e == "UNIT_SPELLCAST_SENT"
-    local pastCast = false
+    local later = false
     for i = first, at - 1 do
       local msg = ring[i]
       local timed = timeRecorded(msg.t)
-      -- A previous event, even a judgment filed late, can
-      -- place an untimed channel event strictly after SENT.
-      if timed and msg.t > cast.t then pastCast = true end
       local judgment = msg.e == "CATCH_CONFIRMED" or msg.e == "CATCH_UNCONFIRMED"
       if part and (not judgment or immediateVerdict(msg))
         and timed and msg.t < part.t then retained = true end
       if CHANNEL_PART[msg.e] == key then
-        -- Only the first part fills the snapshot. An event tied
-        -- with a filtered SENT might belong to the preceding cast.
-        local follows = timed and msg.t > cast.t
-        if not timed and pastCast then follows = true end
+        -- A tied STOP or START can precede an unrecorded cast.
+        -- Use it as proof of a repeat only if that first part
+        -- was itself already sampled on the same tick.
+        local tied = loggedCast and part and part.t == cast.t and earliest[i] == cast.t
+        local follows = tied or earliest[i] > cast.t
         local matches = compatible(part, msg, i)
         local required = visible or not spells[msg.spellID] or (timed and part and part.t > msg.t)
         if follows and (not part or part.t > w.t0 or (retained and required and not matches)) then
           sample.outOfOrder = true
         end
         if matches or follows then
-          if matches and retained then place(i, part) end
+          -- A possible eviction alone cannot establish that a
+          -- compatible first event in this login was a repeat.
+          if matches and (retained or not later) then place(i, part) end
           retained = false
           break
         end
       end
+      -- A separate earlier handler logged strictly after the part
+      -- proves that the surviving channel event is a repeat.
+      if not judgment and timed and part and msg.t > part.t then later = true end
     end
     -- If its Log was required and absent, only acquisition
     -- in the new window can account for this part.

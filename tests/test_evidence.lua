@@ -6033,7 +6033,15 @@ T.describe("The capture report", function()
       verdict.t = 103.5
       T.truthy(hasLine(Report.lines(db), "score:"))
       if key == "stop" then
+        verdict.t = 103.501
+        ring[1].t = 103.5 -- a possible eviction alone cannot establish a repeat
+        T.falsy(hasLine(Report.lines(db), "score:"))
+        ring[1].t = 103.501 -- the retained zone event itself postdates the saved STOP
+        T.truthy(hasLine(Report.lines(db), "score:"))
+        ring[1].t = 103.5
         ring[3].t = 103.6 -- too late to have logged the first STOP
+        T.truthy(hasLine(Report.lines(db), "score:"))
+        ring[1].t = 103.25 -- this earlier row rules out eviction again
         T.falsy(hasLine(Report.lines(db), "score:"))
       end
     end)
@@ -6255,6 +6263,72 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
     table.insert(ring, 2, { t = 103.501, e = "ZONE_CHANGED" })
     T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a STOP tied with an evicted Fishing SENT proves a repeat before the judgment", function()
+    local env, ctl, ns = setup()
+    local hidden = {}
+    env.issecretvalue = function(value) return value == hidden end
+    ns.capture.maxEvents = 5
+    ctl.spells[7620] = "Fishing"
+    ctl.clock = 103
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", 7620)
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-1", 7620)
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-1", hidden)
+    ctl.clock = 103.001
+    ns.Probe:OnVerdict(false, { unitAt = ctl.clock, itemID = FISH })
+    ns.Probe:SettleEarly()
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-1", 7620)
+    ctl.clock, ctl.loot = 104, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 105
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local w, ring = cap(env).windows[1], cap(env).events
+    T.eq(w.cast.stop.t, 103)
+    T.eq(ring[1].spellID, "<secret>")
+    T.eq(ring[2].catchUnitAt, 103.001)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    ring[1].t = nil
+    table.insert(ring, 1, { t = 103, catchUnitAt = 103, e = "CATCH_UNCONFIRMED",
+      how = "none", confirmed = false, itemID = FISH })
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:")) -- at least 103 even without a time
+    ring[1].t, ring[1].catchUnitAt = 102, 102
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:")) -- the bound no longer reaches SENT
+    table.remove(ring, 1)
+    table.remove(ring, 1) -- no surviving proof of a second STOP
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("a secret repeat after the judgment proves the crafting SENT was logged", function()
+    local env, ctl, ns = setup()
+    local hidden = {}
+    env.issecretvalue = function(value) return value == hidden end
+    ns.capture.maxEvents = 5
+    ctl.clock = 100
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", 7620)
+    ctl.clock = 103
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-2", CRAFT)
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-2", hidden)
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-2", 7620)
+    ctl.clock = 103.001
+    ns.Probe:OnVerdict(false, { unitAt = ctl.clock, itemID = FISH })
+    ns.Probe:SettleEarly()
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-2", hidden)
+    ctl.clock, ctl.loot = 104, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 105
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local w, ring = cap(env).windows[1], cap(env).events
+    T.eq(w.cast.spell, CRAFT)
+    T.eq(w.cast.stop.t, 103)
+    T.eq(ring[1].spellID, 7620)
+    T.eq(ring[2].catchUnitAt, 103.001)
+    T.eq(ring[3].spellID, "<secret>")
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    ring[3].t = nil -- the preceding judgment still places the secret STOP after SENT
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    table.remove(ring, 1)
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
   end)
 
   for _, prior in ipairs({ "older", "zone", "cast", "tie" }) do
