@@ -8164,6 +8164,9 @@ T.describe("The capture report", function()
     local ring = { closed(1010.001, 0), closed(1010.001, 0), b.ev[1], b.ev[2] }
     local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
     T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1010 -- this first general sample can precede the second close
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1010.001
     b.id = "3.1" -- the intervening session could have supplied either close
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
@@ -8382,6 +8385,129 @@ T.describe("The capture report", function()
       T.falsy(hasLine(Report.lines(db), "score:"))
     end)
   end
+
+  for _, retained in ipairs({ false, true }) do
+    T.it("an excess clock reset cannot hide the old closes, retained=" .. tostring(retained), function()
+      local a = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1010, 0), closed(1010, 0) } })
+      a.ended = nil
+      local ring = { closed(1010.001, 0), closed(1010.001, 0), closed(9, 0), closed(8, 0) }
+      if retained then table.insert(ring, 1, a.ev[1]) end
+      local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 2 } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      T.truthy(hasLine(Report.lines(db), "window 1.1"))
+      a.ev[2].t, a.ev[3].t = 1010.001, 1010.001
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      db.capture.sessions = 3
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("a reset before a surviving read can belong to the preceding login", function()
+    local a = window("2.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+    a.ended = nil
+    local ring = { closed(3000, 0), a.ev[1], a.ev[2], closed(9, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 3 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the opening read also establishes a reset before orphan closes", function()
+    local a = window("1.1", 1006, { closes = 0, ev = { ready(1006, false, 0) } })
+    a.cast, a.ended = nil, nil
+    local ring = { a.ev[1], closed(9, 0), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    db.capture.sessions = 3
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, marker in ipairs({ "evicted", "untimed", "earlier" }) do
+    T.it("the window read bounds a reset when the general read is " .. marker, function()
+      local a = window("1.1", 1006, { closes = 0, ev = { ready(1006, false, 0) } })
+      a.cast, a.ended = nil, nil
+      local ring = { closed(9, 0), closed(8, 0) }
+      if marker ~= "evicted" then table.insert(ring, 1, ready(marker == "earlier" and 9 or nil, false, 0)) end
+      local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 2 } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      db.capture.sessions = 3
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      db.capture.sessions = 2
+      -- An unfiled judgment can appear in the ring alone.
+      ring[#ring - 1] = { t = 1006, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("the general read can establish a later lower bound than its window", function()
+    local a = window("1.1", 1006, { closes = 0, ev = { ready(1006, false, 0) } })
+    a.cast, a.ended = nil, nil
+    local verdict = { t = 1006, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    local ring = { ready(1006.001, false, 0), verdict, closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 1006.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the clock of the general opening also bounds orphan closes", function()
+    local w = window("1.1", 1006, { closes = 0, ev = { ready(1006, false, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { ready(1006.001, false, 0), closed(1006, 0), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    db.capture.sessions = 3
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a changed opening kind cannot hide extra clock resets", function()
+    local w = window("1.1", 1006, { closes = 0, ev = { ready(1006, false, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { ready(1006, false, 0), closed(9, 0), closed(8, 0) }
+    ring[1].e = "LOOT_OPENED"
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    db.capture.sessions = 3
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a changed opening cannot hide resets in earlier logins", function()
+    local function login(id, t)
+      local w = window(id, t, { closes = 0, ev = { ready(t, false, 0) } })
+      w.cast, w.ended = nil, nil
+      return w
+    end
+    local a, b = login("1.1", 1006), login("2.1", 8)
+    local ring = { a.ev[1], closed(9, 0), ready(8, false, 0) }
+    ring[3].e = "LOOT_OPENED"
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 1) -- even the evicted read still bounds its login
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.id, db.capture.sessions = "3.1", 3
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 1, a.ev[1])
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a mismatched read does not assign preceding rows to its login", function()
+    local w = window("1.1", 1006, { closes = 0, ev = { ready(1006, false, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { closed(3000, 0), ready(1006, false, 0) }
+    ring[2].e = "LOOT_OPENED"
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 1 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[2].e = "LOOT_READY"
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the last read bounds a reset when both general readings are gone", function()
+    local w = window("1.1", 1005, { closes = 0, ev = { ready(1005, false, 0), ready(1006, false, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { closed(1005.5, 0), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    db.capture.sessions = 3
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
 
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.

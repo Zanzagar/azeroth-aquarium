@@ -1991,27 +1991,35 @@ local function prefixClocksFit(w, ring, finish)
 end
 
 -- A login need not open a window. Count backward jumps.
-local function sessionEnd(w, successor, sessions, ring, finish)
+local function sessionEnd(w, successor, sessions, ring, finish, readAt)
   local nextSession = successor and session(successor) or tostring(sessions)
   if session(w) == nextSession then return finish end
   local jumps = (tonumber(nextSession) or 0) - tonumber(session(w))
   local bound = successor and successor.t0 or math.huge
+  local endAt = 0
   for i = finish, 1, -1 do
     local row = ring[i]
     local timed = timeRecorded(row.t)
     local reset = timed and row.t > bound
     if reset then
       jumps = jumps - 1
-      if jumps == 0 then return i end
+      if endAt > 0 then return nil end -- more resets than intervening logins
+      if jumps == 0 then endAt = i end
       bound = math.huge
     end
-    if lootRead(row.e) then break end -- earlier rows may predate this login
+    -- The opening itself can establish the last jump. Older
+    -- events may predate the window's login.
+    if lootRead(row.e) then break end
     -- Unfiled verdicts can be written on another frame. They
     -- predate the next event but need not follow the previous one.
     local judgment = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
     if timed and (not judgment or immediateVerdict(row)) then bound = row.t end
   end
-  return 0
+  -- The window timestamps the read before its general copy.
+  -- Even if that copy is gone or damaged, the following handlers
+  -- cannot predate the read without one more reset.
+  if endAt > 0 and readAt > bound then return nil end
+  return endAt
 end
 
 -- Fishing events are never filtered. A missing SENT can still
@@ -2203,7 +2211,7 @@ local function ringSamples(ws, events, sessions, spells)
     local rows, j, floor = pair.w.ev, pair.j, 0
     local successor = following and following.w
     local through = finish
-    if pair.last == #rows then through = sessionEnd(pair.w, successor, sessions, ring, finish) or 0 end
+    if pair.last == #rows then through = sessionEnd(pair.w, successor, sessions, ring, finish, rows[pair.j].t) or 0 end
     for i = index, finish do
       local msg = ring[i]
       if msg.e == "CATCH_CONFIRMED" or msg.e == "CATCH_UNCONFIRMED" then
@@ -2263,6 +2271,9 @@ local function ringSamples(ws, events, sessions, spells)
     -- A changed payload disqualifies this timestamp but leaves the
     -- positions of earlier independent intervals intact.
     local fits, mismatch, closes = loggedInterval(w, j, last, ring, at + 1, finish)
+    local through = finish
+    if last == #w.ev then through = sessionEnd(w, successor, sessions, ring, finish, w.ev[j].t) end
+    if not through then sample.outOfOrder = true; return false end
     if row.e ~= e.e or not fits then
       discardShifted()
       return false
@@ -2290,14 +2301,15 @@ local function ringSamples(ws, events, sessions, spells)
         placeCast(w, ring, at, spells, sameLogin, order, sample)
       end
     end
-    local through = finish
-    if last == #w.ev then through = sessionEnd(w, successor, sessions, ring, finish) end
     placeSamples(w, j, last, ring, at, finish, through, order)
     -- Keep the position even without a usable timestamp. A
     -- duplicated prefix can still match across this read.
     run[#run + 1] = { read = e, row = row, w = w, j = j, last = last, index = at }
     return true
   end
+  -- A mismatched opening stops sample attribution. Its position
+  -- still separates the preceding intervals in the general log.
+  local detached = false
   for i = #ws, 1, -1 do
     local w = ws[i]
     local last, endAt = #w.ev, at
@@ -2306,7 +2318,8 @@ local function ringSamples(ws, events, sessions, spells)
         while at > 0 and not lootRead(ring[at].e) do at = at - 1 end
         if at == 0 then
           if last == #w.ev and w.ended ~= "next" then
-            endAt = sessionEnd(w, ws[i + 1], sessions, ring, endAt)
+            endAt = sessionEnd(w, ws[i + 1], sessions, ring, endAt, w.ev[j].t)
+            if not endAt then return { outOfOrder = true } end
             -- Even if the close has left the ring, no paired event
             -- in this interval can follow the next opening in the
             -- same session. A shorter match cannot undo this.
@@ -2322,6 +2335,7 @@ local function ringSamples(ws, events, sessions, spells)
               end
             end
           end
+          if detached then return checkJudgments(sample, order, #ring) end
           local ctx = { successor = ws[i + 1], samples = sample, spells = spells }
           ctx.order = order
           -- A judgment can remain after the entire window has
@@ -2330,12 +2344,19 @@ local function ringSamples(ws, events, sessions, spells)
           remainingCloses(w, j, last, ring, endAt, sample, ctx)
           return checkJudgments(sample, order, #ring)
         end
-        if not aligned(w, j, last, endAt, ws[i + 1], ws[i - 1]) then return checkJudgments(sample, order, #ring) end
+        if detached then
+          if last == #w.ev and not sessionEnd(w, ws[i + 1], sessions, ring, endAt, w.ev[j].t) then
+            return { outOfOrder = true }
+          end
+        elseif not aligned(w, j, last, endAt, ws[i + 1], ws[i - 1]) then
+          detached = true
+        end
         last, endAt = j - 1, at - 1
         at = at - 1
       end
     end
   end
+  if detached then return checkJudgments(sample, order, #ring) end
   -- Before the first saved window a judgment can belong to
   -- an earlier login, unless this is the first login itself.
   if ws[1] and session(ws[1]) == "1" then
