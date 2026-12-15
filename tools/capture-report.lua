@@ -1652,6 +1652,100 @@ local function activeSample(w, read, msg, cutoff)
   return false
 end
 
+-- Probe records the first START and STOP of the final cast.
+-- A timestamp later than the corresponding Log proves replacement
+-- even when both SENTs rounded to the same millisecond.
+local function replacedCast(w, cast)
+  local parts = {}
+  for j = #w.ev, 1, -1 do
+    local e = w.ev[j]
+    if e.e == "UNIT_SPELLCAST_SENT" then
+      if cast.t > e.t or cast.spell ~= e.spellID or cast.name ~= e.name then return true end
+      for key, event in pairs(parts) do
+        local part = cast[key]
+        if not part or part.t > event.t or part.spell ~= event.spellID or part.name ~= event.name then return true end
+      end
+      return false
+    end
+    local key = CHANNEL_PART[e.e]
+    if key then parts[key] = e end
+  end
+  return not w.cast or cast.t > w.cast.t
+end
+
+-- The replacement must follow the preceding general event and
+-- agree with the first channel parts that follow it. Both SENT and
+-- CastPart sample two clock calls before the general timestamp.
+local function retainedCast(cast, rows, index, cutoff, ctx)
+  local seen = {}
+  local previous, prior = nil, adjacent(cutoff, 1)
+  if index == 0 then
+    if latestTime(cast.t) < prior then return false end
+    prior = math.max(prior, earliestTime(cast.t))
+    -- A Fishing SENT always reaches the ring. Its eviction
+    -- places every surviving row after it. The first START
+    -- and STOP may have left with it, leaving only repeats.
+    for _, key in ipairs({ "start", "stop" }) do
+      local part = cast[key]
+      if part and part.t <= rows[1].event.t then seen[key] = 0 end
+    end
+  end
+  for i = 1, #rows do
+    local msg = rows[i].event
+    if not timeRecorded(msg.t) or msg.t > ctx.successor.t0 or (previous and msg.t < previous) then return false end
+    previous = msg.t
+    if i > index and latestTime(msg.t) < prior then return false end
+    local key = CHANNEL_PART[msg.e]
+    if i == index or (i > index and key and not seen[key]) then
+      local part = i == index and cast or cast[key]
+      if not part or msg.spellID ~= part.spell or msg.name ~= part.name
+        or latestTime(part.t) < prior or msg.t < part.t
+        or not withinTicks(latestTime(part.t), earliestTime(msg.t), 2 * ONE_MS) then return false end
+      seen[key or "sent"] = i
+    end
+    prior = math.max(prior, earliestTime(msg.t))
+  end
+  -- Require the retained sequence to cover the snapshot. A
+  -- hypothetical noise filter or earlier Fishing cast is not
+  -- independent evidence for a missing part.
+  -- A part at the opening can belong to the new window,
+  -- but only when its log records the corresponding event.
+  for _, key in ipairs({ "start", "stop" }) do
+    local part = cast[key]
+    if part and part.t <= ctx.successor.t0 and not seen[key] and (index > 0 or part.t > rows[1].event.t)
+      and not (part.t == ctx.successor.t0 and gainedAtOpening(ctx.successor, key, part, ctx.samples)) then
+      return false
+    end
+  end
+  return seen
+end
+
+-- For a cast without a channel clock, the final retained
+-- SENT or a matching channel part can establish replacement.
+local function beforeReplacement(w, ctx, rows, required, cutoff, read)
+  local successor = ctx.successor
+  if #rows == 0 or not successor or session(w) ~= session(successor) or successor.ev[1].channelAge then return #rows end
+  local cast = successor.cast
+  if not cast or not ctx.spells[cast.spell] or cast.t < w.ev[#w.ev].t or not replacedCast(w, cast) then return #rows end
+  local sent
+  for i = #rows, required + 1, -1 do
+    local msg = rows[i].event
+    -- Only use events that always enter the general ring.
+    if msg.e == "UNIT_SPELLCAST_CHANNEL_START" or msg.e == "ITEM_PUSH" or msg.e == "BAG_UPDATE_DELAYED"
+      or (msg.e:sub(1, 15) == "UNIT_SPELLCAST_" and not ctx.spells[msg.spellID]) then return #rows end
+    if msg.e == "UNIT_SPELLCAST_SENT" and not sent then sent = i end
+  end
+  if not sent and (required > 0 or not timeRecorded(rows[1].event.t) or cast.t > rows[1].event.t) then return #rows end
+  local seen = retainedCast(cast, rows, sent or 0, cutoff, ctx)
+  if not seen then return #rows end
+  local limit = sent and sent - 1 or 0
+  if required == 0 then return limit end
+  for n = math.min(limit, #w.ev - read), required, -1 do
+    if tailMatch(w, #w.ev - n, rows, n) then return n end
+  end
+  return #rows
+end
+
 -- A read can rejoin after the close without renewing the tail.
 local function expiryFloor(w, last)
   while last > 1 and w.ev[last].e ~= "LOOT_CLOSED" do last = last - 1 end
@@ -1661,7 +1755,7 @@ end
 -- After expiry, identical events can still occur. Match the
 -- surviving prefix of the ring against each possible active length.
 -- The unfiled verdicts occur only in the ring, sometimes delayed.
-local function activeEnd(w, read, last, ring, finish)
+local function activeEnd(w, read, last, ring, finish, ctx)
   local cutoff
   last, cutoff = expiryFloor(w, last)
   if not last then return end
@@ -1675,19 +1769,20 @@ local function activeEnd(w, read, last, ring, finish)
   end
   -- Prefer the complete alignment. The possibility of an
   -- identical later sequence alone cannot excuse a contradiction.
-  for n = math.min(#rows, #w.ev - read), math.max(1, required), -1 do
+  local limit = beforeReplacement(w, ctx, rows, required, cutoff, read)
+  for n = math.min(limit, #w.ev - read), math.max(1, required), -1 do
     if tailMatch(w, #w.ev - n, rows, n) then return #w.ev, rows[n].index end
   end
 end
 
 -- The first retained event can be a close. Match the surviving
 -- interval backwards from the next read or the end of the window.
-local function remainingCloses(w, read, last, ring, finish, sample)
+local function remainingCloses(w, read, last, ring, finish, sample, ctx)
   -- Identical messages can straddle timeout. That interval
   -- does not have a known endpoint for reverse matching.
   if last == #w.ev and w.ended == "timeout" then return end
   if last == #w.ev and w.ended == "tail" then
-    last, finish = activeEnd(w, read, last, ring, finish)
+    last, finish = activeEnd(w, read, last, ring, finish, ctx)
     if not last then return end
   end
   local pending = {}
@@ -1713,7 +1808,7 @@ end
 -- surviving suffix backwards by reads, never by timestamp alone.
 -- Closes between reads in a window appear in both logs. A "next"
 -- window is also still logging at the following opening.
-local function ringSamples(ws, events, sessions)
+local function ringSamples(ws, events, sessions, spells)
   local ring = eventSuffix(events)
   local sample, at = {}, #ring
   local run = {}
@@ -1798,7 +1893,8 @@ local function ringSamples(ws, events, sessions)
               end
             end
           end
-          remainingCloses(w, j, last, ring, endAt, sample)
+          local ctx = { successor = ws[i + 1], samples = sample, spells = spells }
+          remainingCloses(w, j, last, ring, endAt, sample, ctx)
           return sample
         end
         if not aligned(w, j, last, endAt) then return sample end
@@ -2301,7 +2397,7 @@ local function windows(out, cap, spells, indices, damaged)
     -- A part can be proven new (true), inherited (false) or unknown.
     -- Store the inference outside the captured tables.
     local history = { gained = {}, clock = {}, synthetic = type(list(cap.meta).synthetic) == "string" }
-    history.sample = ringSamples(ws, cap.events, cap.sessions)
+    history.sample = ringSamples(ws, cap.events, cap.sessions, spells)
     for i in ipairs(ws) do
       if not receiptsComplete(ws, i, history) then damaged = true; break end
     end

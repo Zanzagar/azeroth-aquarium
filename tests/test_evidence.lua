@@ -7034,6 +7034,193 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("an independently timed replacement cast places the second SENT after expiry", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1014.999, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, { t = 1014.999, e = "ZONE_CHANGED" } } })
+    local b = window("1.2", 1016, { cast = { t = 1015, spell = 7620 },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, { t = 1015, e = "ZONE_CHANGED" },
+      b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    b.cast.stop = { t = 1015.5, spell = 7620 }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.cast.stop.t = 1016 -- could be acquired at the opening only with a matching event
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(b.ev, 2, { t = 1016, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 })
+    table.insert(ring, 4, b.ev[2])
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 4)
+    table.remove(b.ev, 2)
+    b.cast.stop.t = 1015.5
+    table.insert(ring, 3, { t = 1015.5, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 })
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    b.cast.stop.t, ring[3].t, b.ev[1].t = 1015.999, 1016.001, 1016.001
+    T.falsy(hasLine(Report.lines(db), "score:")) -- STOP completes before the opening
+    ring[3].t = 1016
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    b.ev[1].t = 1016
+    table.remove(ring, 3)
+    b.cast.stop = nil
+    table.insert(ring, 1, a.ev[2]) -- the retained close needs both following events
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 1)
+    table.insert(ring, 3, { t = 1015.5, e = "UNIT_SPELLCAST_SENT", spellID = CRAFT })
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 3)
+    b.cast.t = 1014.999
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a later channel part independently places a replacement cast in the same millisecond", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 },
+      { t = 1015, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 } } })
+    local b = window("1.2", 1016, { cast = { t = 1015, spell = 7620, stop = { t = 1015.001, spell = 7620 } },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015.001, e = "UNIT_SPELLCAST_SENT", spellID = 7620 },
+      { t = 1015.001, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    b.cast.stop.t = 1015
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, prior in ipairs({ true, false }) do
+    T.it("a replacement needs compatible surrounding samples, late zone=" .. tostring(prior), function()
+      local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+        { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 },
+        { t = 1015, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 } } })
+      local b = window("1.2", 1016, { cast = { t = 1015, spell = 7620, stop = { t = 1015.001, spell = 7620 } },
+        ev = { ready(1016, false, 0), closed(1017, 0) } })
+      local ring = { { t = 1015.001, e = "UNIT_SPELLCAST_SENT", spellID = 7620 },
+        { t = 1015.001, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 }, b.ev[1], b.ev[2] }
+      if prior then
+        table.insert(a.ev, 3, { t = 1015, e = "ZONE_CHANGED" })
+        table.insert(ring, 1, { t = 1015.001, e = "ZONE_CHANGED" })
+      else
+        b.cast.stop.t = 1015.5
+      end
+      local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      ring[1].t, b.cast.stop.t = 1015, 1015.001
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("a replacement sequence cannot run backwards after the first channel part", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 },
+      { t = 1015, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 }, { t = 1015, e = "ZONE_CHANGED" } } })
+    local b = window("1.2", 1016, { cast = { t = 1015, spell = 7620, stop = { t = 1015.001, spell = 7620 } },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015.001, e = "UNIT_SPELLCAST_SENT", spellID = 7620 },
+      { t = 1015.001, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 }, { t = 1015, e = "ZONE_CHANGED" },
+      b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[3].t = 1015.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("identical SENT and STOP snapshots do not establish two sets of zone changes", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 },
+      { t = 1015, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 },
+      { t = 1015, e = "ZONE_CHANGED" }, { t = 1015, e = "ZONE_CHANGED_NEW_AREA" } } })
+    local b = window("1.2", 1016, { cast = { t = 1015, spell = 7620, stop = { t = 1015, spell = 7620 } },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { a.ev[3], a.ev[4], { t = 1015.001, e = "ZONE_CHANGED" }, { t = 1015.001, e = "ZONE_CHANGED_NEW_AREA" },
+      b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a replacement SENT cannot erase reversed times in the preceding events", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1015, e = "ZONE_CHANGED" }, { t = 1015, e = "ZONE_CHANGED_NEW_AREA" },
+      { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 } } })
+    local b = window("1.2", 1016, { cast = { t = 1015.001, spell = 7620 },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015.001, e = "ZONE_CHANGED" }, { t = 1015, e = "ZONE_CHANGED_NEW_AREA" },
+      { t = 1015.001, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 1015.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a repeated STOP can outlive both the replacement SENT and its first STOP", function()
+    local env, ctl, ns = setup()
+    ns.capture.maxEvents = 4
+    ctl.spells[7620] = "Fishing"
+    ctl.clock, ctl.loot = 1009, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1010
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ctl.clock = 1014
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", 7620)
+    ctl.clock = 1015
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-1", 7620)
+    ctl.clock = 1015.0001
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-2", 7620)
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-2", 7620)
+    ctl.clock = 1015.001
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-2", 7620)
+    ctl.clock = 1016
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1017
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local windows, ring = cap(env).windows, cap(env).events
+    T.eq(windows[2].cast.stop.t, 1015)
+    T.eq(ring[2].t, 1015.001)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    windows[2].cast.stop = nil
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("an evicted Fishing SENT places both surviving zone events after it", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1014.999, e = "ZONE_CHANGED" }, { t = 1014.999, e = "ZONE_CHANGED_NEW_AREA" } } })
+    local b = window("1.2", 1016, { cast = { t = 1015, spell = 7620 },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015, e = "ZONE_CHANGED" }, { t = 1015, e = "ZONE_CHANGED_NEW_AREA" }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    b.cast.t = 1015.5
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an earlier STOP cannot disappear from an inherited cast", function()
+    local env, ctl, ns = setup()
+    ns.capture.maxEvents = 4
+    ctl.spells[7620] = "Fishing"
+    ctl.clock, ctl.loot = 1009, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1010
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ctl.clock = 1015
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", 7620)
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-1", 7620)
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ns.Probe:OnEvent("ZONE_CHANGED_NEW_AREA")
+    ctl.clock = 1015.0001
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-2", 7620)
+    ctl.clock = 1015.001
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ns.Probe:OnEvent("ZONE_CHANGED_NEW_AREA")
+    ctl.clock = 1016
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1017
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local windows = cap(env).windows
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    windows[2].cast.stop = { t = 1015, spell = 7620, name = "Fishing" }
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do
