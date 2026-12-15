@@ -581,15 +581,19 @@ local function score(w, f, spells, used)
   return problems
 end
 
-local function windowDetails(out, w)
+local function castText(c, t0)
+  local parts = { ("cast: SENT %s %s %s"):format(s(c.spell), s(c.name), off(c.t, t0)) }
+  if type(c.start) == "table" then parts[#parts + 1] = ("CHANNEL_START %s %s"):format(s(c.start.spell), off(c.start.t, t0)) end
+  if type(c.stop) == "table" then parts[#parts + 1] = ("CHANNEL_STOP %s %s"):format(s(c.stop.spell), off(c.stop.t, t0)) end
+  return table.concat(parts, ", ")
+end
+
+local function windowDetails(out, w, recovered)
   out[#out + 1] = ("window %s at +0.000 (GetTime %s, time %s, map %s): %s, %s close(s)%s"):format(s(w.id), s(w.t0),
     s(w.at), s(w.map), s(w.ended or "open"), s(w.closes), w.dropped and (", " .. s(w.dropped) .. " events dropped") or "")
-  local c = w.cast
-  if type(c) == "table" then
-    local parts = { ("cast: SENT %s %s %s"):format(s(c.spell), s(c.name), off(c.t, w.t0)) }
-    if type(c.start) == "table" then parts[#parts + 1] = ("CHANNEL_START %s %s"):format(s(c.start.spell), off(c.start.t, w.t0)) end
-    if type(c.stop) == "table" then parts[#parts + 1] = ("CHANNEL_STOP %s %s"):format(s(c.stop.spell), off(c.stop.t, w.t0)) end
-    out[#out + 1] = "  " .. table.concat(parts, ", ")
+  if type(w.cast) == "table" then out[#out + 1] = "  " .. castText(w.cast, w.t0) end
+  if recovered then
+    for _, line in ipairs(recovered.misplaced) do out[#out + 1] = "  misplaced " .. line end
   end
   for _, e in ipairs(list(w.ev)) do out[#out + 1] = ("  %s %s"):format(off(e.t, w.t0), eventText(e)) end
   for _, r in ipairs(list(w.receipts)) do
@@ -762,6 +766,14 @@ end
 local function recoverWindow(w)
   local hiddenReason
   local ev, badEvents = readableRows(w.ev)
+  -- BeginWindow may omit cast entirely. No other window field
+  -- contains a SENT snapshot. Avoid treating a renamed cast as absent.
+  local misplaced = {}
+  for key, value in pairs(w) do
+    if key ~= "cast" and type(value) == "table" and value.spell ~= nil then
+      misplaced[#misplaced + 1] = castText(value, w.t0)
+    end
+  end
   local receipts, badReceipts = readableRows(w.receipts)
   local verdicts, badVerdicts = readableRows(w.verdicts)
   -- Probe:WindowFor begins with a loot read. Missing times or quantities
@@ -812,8 +824,9 @@ local function recoverWindow(w)
   end
   if closes ~= w.closes or (num(w.dropped) or 0) > 0 then badEvents = true end
   if (num(w.verdictsDropped) or 0) > 0 then badVerdicts = true end
-  if badEvents or badReceipts or badVerdicts then
-    return setmetatable({ ev = ev, receipts = receipts, verdicts = verdicts }, { __index = w })
+  if badEvents or badReceipts or badVerdicts or #misplaced > 0 then
+    table.sort(misplaced)
+    return setmetatable({ ev = ev, receipts = receipts, verdicts = verdicts, misplaced = misplaced }, { __index = w })
   end
   return nil, hiddenReason
 end
@@ -2781,7 +2794,7 @@ local function windows(out, cap, spells, indices, damaged)
     for _, i in ipairs(indices) do
       -- Keep printing later windows if one recovered row contains unreadable details.
       local w = recovered[i] or ws[i]
-      if type(w) ~= "table" or not pcall(windowDetails, out, w) or recovered[i] then
+      if type(w) ~= "table" or not pcall(windowDetails, out, w, recovered[i]) or recovered[i] then
         out[#out + 1] = ("%3d (damaged window)"):format(i)
       end
     end

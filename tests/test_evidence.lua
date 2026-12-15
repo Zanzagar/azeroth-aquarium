@@ -3060,6 +3060,20 @@ T.describe("The capture report", function()
     end)
   end
 
+  for _, key in ipairs({ "Cast", "sent" }) do
+    T.it("a cast snapshot cannot be hidden under " .. key, function()
+      local db = Report.load("fixtures/replay/full-bags.lua")
+      local w = db.capture.windows[1]
+      w.cast.stop = { spell = w.cast.spell, t = w.t0 }
+      w[key], w.cast = w.cast, nil
+      local lines = Report.lines(db)
+      T.falsy(hasLine(lines, "score:"))
+      T.truthy(hasLine(lines, "misplaced cast: SENT 990100 Fishing -6.000, CHANNEL_START 990100 -6.000, CHANNEL_STOP 990100 +0.000"))
+      w[key] = nil
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
   -- Probe does not look up a name for a missing or secret spell ID.
   for _, id in ipairs({ "missing", "<secret>" }) do
     T.it("rejects a Fishing name without a readable spell, " .. id, function()
