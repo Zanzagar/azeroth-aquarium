@@ -5,7 +5,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Agents (2026-12-13):** development continues in Codex (GPT-6.3 Astra) for now; Claude and Codex may both work here
   (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first. Both agents
   have the `wow-addon-dev` plugin and the `wow` MCP server (`codex.md`, WoW tools).
-- **W1 checkpoint (2026-12-15)** on `side/w1-lantern` at `25787fe` on GitHub. The snapshot, four
+- **W1 checkpoint (2026-12-15)** on `side/w1-lantern` at `14413d9` on GitHub. The snapshot, four
   test-first takeover fixes, outdoor loading limit in both designs and three slice commits are complete.
   W1 is stub-verified only. The branch is unmerged and the installed build remains `8b905a8`.
   The Windows companion has a reader and animated tank on `side/dc1-spyglass`. The desktop shell
@@ -13,8 +13,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Open tasks in order** (W1 details in `docs/handoffs/2026-12-14-w1-keep-watch.md`,
   other tasks in `docs/handoffs/2026-12-13-codex-takeover.md`)
   1. Codex setup passed on Atman. The full-access probe was WSL-verified and all 83 guard cases were stub-verified.
-  2. Finish the report slices starting with `crafttie` in Lantern. The four December 14 decisions are recorded
-     in the W1 handoff. The current question concerns a replacement Fishing cast during a pause on the same tick.
+  2. Finish the report slices in Lantern. The W1 handoff records the current order and the
+     owner decisions on capture gaps, saved cast history and loot that disappears before identification.
      Fix the reproduced cases test-first. Repeat the complete W1 gate, merge, deploy and push.
      Ask the owner to restart WoW after deployment for the new TOC.
   3. DC1: delete the three `mirror/` symlinks; write the screensaver report; fix the idle edge and the two untested lines;

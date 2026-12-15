@@ -26,9 +26,13 @@ of the game.
 You can open it with the lantern, or opt in to have it open while you’re AFK. The default is still
 **Pause the tank**. Watching gives no idle rewards.
 
-The [December 15 checkpoint](https://github.com/Zanzagar/azeroth-aquarium/commit/25787fe1a608a4f65719a492b4458b22fbce12ff)
-passed 1,916 automated tests outside WoW. We’re checking how the test log handles missing or
-conflicting loot records before trying Keep watch in Forever.
+The [December 15 checkpoint](https://github.com/Zanzagar/azeroth-aquarium/commit/14413d950ce0731de7e6abeab34166cb6abf2459)
+passed 1,927 automated tests outside WoW. The offline report can now tell when a clock
+reset separates two logins. We’re checking how it handles duplicate and missing loot
+records before testing Keep watch in Forever.
+
+The [Windows tank and screensaver](#a-windows-tank-and-screensaver) are also in development.
+The snapshot reader and fish animation have passed headless tests on Linux. Windows testing is still ahead.
 
 **Living Barrel** will be the first playable milestone. Milestones 1 to 7 make up v1.0.
 There’s no release date yet.

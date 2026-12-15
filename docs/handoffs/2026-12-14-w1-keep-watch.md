@@ -4,7 +4,7 @@ Codex (GPT-6), 2026-12-13 to 2026-12-15, session `01a271bf-7cc8-7163-a3a6-d98ae3
 
 ## Start here
 
-At this checkpoint GitHub has `25787fe` on `side/w1-lantern` in `~/projects/azeroth-aquarium-wt/lantern`.
+At this checkpoint GitHub has `14413d9` on `side/w1-lantern` in `~/projects/azeroth-aquarium-wt/lantern`.
 The owner asked us to fix every reproduced case and repeat the full gate. The deployed build remains
 `8b905a8`. W1 has no client verification. Wait for deployment before asking for a restart.
 
@@ -15,13 +15,15 @@ decision. Explain why and put **(recommended)** beside the suggested option.
 ## Continue W1
 
 1. Check both trees, the current branch head and the latest cumulative snapshot in session scratch.
-   The current report slice at this checkpoint is `crafttie`. Compare any edits with its
+   The next planned report slice at this checkpoint is `excess`. Compare any edits with its
    `-only.diff` and check the last verdict in its `.review` before continuing. Preserve changes
    before touching either file. The two files are `tests/test_evidence.lua` and `tools/capture-report.lua`.
-2. Finish the offline report work. In scratch, the remaining order after `crafttie` is `sibling`,
-   `inherited`, `aftercast`, `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `timeout`,
-   `uncertain`, `loginbound`, `suffix`, `agecopy`, `equalcopy`, `scoring`, `backing`, `fork`, `spent`,
-   `resume` and `outer`. Recheck each diff and base before using a prepared change.
+2. Finish the offline report work. Follow this order in scratch.
+   `excess`, `closegap`, `replylog`, `loginspell`, `newlogin`, `aftercast`, `brokenfloor`, `filtertime`,
+   `missingcast`, `channelproof`, `timeout`, `uncertain`, `suffix`, `agecopy`, `equalcopy`, `listed`,
+   `stacksize`, `jointiming`, `backing`, `fork`, `spent`, `vanished`, `resume`, `crafttie`, `sibling`,
+   `inherited`.
+   Check each base and test first.
    The owner asked to split at the five-pass review limit and keep every gate. Reproduce each
    claim test-first. Run named mutations, tests, lint, saved reports, a fresh pinned review and
    write-nothing verifiers. Use main's `tools/capped.sh` for every suite, mutation, Node, Electron,
@@ -35,9 +37,9 @@ decision. Explain why and put **(recommended)** beside the suggested option.
    installed files, scan and push. Ask the owner for a full restart for the TOC additions.
    Update this handoff, the map and `STATE.md`. P33–P36 and fishing remain client checks.
 
-## Report decisions and current question
+## Report decisions
 
-The owner settled the December 14 questions. Keep all surviving evidence visible.
+Keep all surviving evidence visible. These decisions were made on December 14 and 15.
 
 - Withhold the affected list’s scores and fishing conclusions for a missing required channel
   event, a discarded window that might have used the cast, or a catch that contradicts it.
@@ -50,12 +52,23 @@ The owner settled the December 14 questions. Keep all surviving evidence visible
   evidence before inferring a second sequence. A delayed judgment’s time bounds events after
   its insertion in the same login. Earlier rows can have later times.
 
-**Open at this checkpoint.** A tied Fishing STOP before a pause can belong to a previous cast.
-In one stub run, the player cast again during the pause. In a second run, there was no new
-cast. The test deliberately removed the second run’s saved STOP field to simulate damage.
-The two saves then matched, including the planned resume marker. See `pair-claim-logged` and
-`crafttie-b.review`. The owner was asked whether to require
-separate evidence of a replacement. The recorder and report changes in scratch have not shipped.
+The owner settled four further cases on December 15.
+
+- A pause marker does not establish that the player cast again. Require independent
+  evidence of a replacement before scoring. In two stub runs the recorder produced
+  identical saves after a missing STOP was simulated in one of them. Only the other
+  run included a replacement cast. See `pair-claim-logged` in scratch.
+- Keep an expired window scored if the only gap is a later channel stop while
+  capture was off. The saved cast can still acquire that stop.
+- Save only the interruption flag on the affected window if the player logs out
+  or reloads while capture is off. Leave missing events and receipts out of the save.
+- Keep both observations when two eligible items disappear from one slot. Withhold
+  the list’s scores if the interpretations would produce different results.
+
+Two read-only verifiers reproduced the wrong login on a repeated bag update and the missing
+channel stop across a clock reset. The owner’s rule for ambiguous events at expiry still applies.
+With only a matching contradictory pair and no evidence of a repeat, keep the rows and withhold
+scores. A new login by itself is insufficient.
 
 ## Branch work
 
@@ -137,6 +150,8 @@ The later commits address reproduced review findings. Their regression tests liv
 - `1fc48c0` orders the first observed channel parts of a retained cast.
 - `d91ee8f` uses surviving earlier events to rule out eviction of a recorded channel part.
 - `25787fe` checks retained channel samples even when SENT has left the log.
+- `47f1507` distinguishes an omitted cast from a misplaced cast.
+- `14413d9` uses clock resets to identify logins.
 
 ## Watch and saved history decisions
 
@@ -173,15 +188,16 @@ list, a secret item link or an unknown item quantity. See `asap-plan.md` §2.6 o
   All 83 synthetic guard cases passed (**stub-verified**). The live hook trust check passed (**WSL-verified**). The owner waived the
   advisory WoW memory threshold for this run. The shared cap and one review alongside WoW stayed in place.
 - **Stub-verified** on the three takeover commits with 967, 1,054 and 1,115
-  tests. The December 15 checkpoint `25787fe` passed 1,916 tests, with named one-line mutations
-  in `pausecast-mut.log`. Read-only verifiers checked AFK,
+  tests. The 2026-12-15 checkpoint `14413d9` passed 1,927 tests, with named one-line mutations
+  in `timedlogin-mut.log`. Read-only verifiers checked AFK,
   combat, frame errors, damaged saves, receipt attribution and clock timing.
-- **WSL-verified** for `25787fe`. Luacheck reported no warnings or errors in 60 files and the
+- **WSL-verified** for `14413d9`. Luacheck reported no warnings or errors in 60 files and the
   offline report. All three saved reports matched baseline. The trailer and zero-match privacy checks preceded each public push.
   Catch matches main and the merge base. Its last change was `7f9dbc9`.
 - **WSL-verified** timing variability. The strict login CPU check recorded 5.0, 11.8 and 5.4 ms on
   separate development runs (limit under 5 ms). Each passed on rerun without changing the files.
-  See `report-verification.md` in scratch.
+  The 10,000-cross test took 1.013 s once against a 1 s limit. The 1,000-stream test took 0.392 s
+  once against a 0.25 s limit. Both passed unchanged on rerun. See `report-verification.md` in scratch.
 - **WSL-verified** at gate 13. The frozen review approved with a quantity issue. The built-in
   review raised additional offline evidence findings. See `branch-13.txt` and `builtin-13.txt`.
   The later fixes still need the full gate.
