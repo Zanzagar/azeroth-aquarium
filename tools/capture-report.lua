@@ -1803,19 +1803,23 @@ local function activeEnd(w, read, last, ring, finish, ctx)
     local msg = ring[i]
     local verdict = msg.e == "CATCH_CONFIRMED" or msg.e == "CATCH_UNCONFIRMED"
     local immediate = verdict and immediateVerdict(msg)
-    -- A replacement must respect the order of the whole ring,
-    -- including verdicts whose insertion was not deferred.
-    if (immediate or not verdict) and timeRecorded(msg.t) then
-      if (previous and msg.t < previous) or (ctx.successor and msg.t > ctx.successor.t0) then
+    -- Even a delayed judgment happened before the next event.
+    -- Its insertion can follow rows with later timestamps, so
+    -- only immediate judgments bound earlier rows and eviction.
+    if timeRecorded(msg.t) then
+      if (previous and msg.t < previous and (immediate or not verdict))
+        or (ctx.successor and session(w) == session(ctx.successor) and msg.t > ctx.successor.t0) then
         ctx.disordered = true
       end
-      previous = msg.t
+      previous = math.max(previous or 0, msg.t)
+      if verdict then
+        ctx.before[#rows + 1] = math.max(ctx.before[#rows + 1] or 0, earliestTime(msg.t))
+      end
     end
     if not verdict then
       rows[#rows + 1] = { event = msg, index = i }
       if activeSample(w, read, msg, cutoff) then required = #rows end
     elseif immediate then
-      ctx.before[#rows + 1] = math.max(ctx.before[#rows + 1] or 0, earliestTime(msg.t))
       -- Verdicts occupy ring positions but never window rows.
       -- Earlier events cannot be evicted past a surviving one.
       ctx.evictedBy = math.min(ctx.evictedBy or math.huge, latestTime(msg.t))
@@ -1861,8 +1865,8 @@ local function placeSamples(w, first, last, ring, start, finish, through, order)
   for i = start, finish do
     local msg = ring[i]
     if msg.e == "CATCH_CONFIRMED" or msg.e == "CATCH_UNCONFIRMED" then
-      if (first <= last or i <= through) and immediateVerdict(msg) then
-        order[i] = { login = login, judgment = msg.t }
+      if (first <= last or i <= through) and timeRecorded(msg.t) then
+        order[i] = { login = login, judgment = msg.t, immediate = immediateVerdict(msg) }
       end
     elseif first <= last then
       -- The caller matched the event sequence. A damaged field
@@ -1881,7 +1885,8 @@ local function checkJudgments(sample, order, count)
     if row then
       if login ~= row.login then login, prior, judgment = row.login, 0, 0 end
       if row.judgment then
-        if row.judgment < prior then sample.outOfOrder = true end
+        if row.immediate and row.judgment < math.max(prior, judgment) then sample.outOfOrder = true end
+        -- Even if filed later, this judgment precedes following events.
         judgment = math.max(judgment, row.judgment)
       elseif not order.shifted[row.event] then
         -- Losing a timestamp leaves the position intact. Log
@@ -2022,6 +2027,9 @@ local function ringSamples(ws, events, sessions, spells)
           end
           local ctx = { successor = ws[i + 1], samples = sample, spells = spells }
           ctx.order = order
+          -- A judgment can remain after the entire window has
+          -- fallen out of the ring. It still bounds the next read.
+          placeSamples(w, 1, 0, ring, 1, endAt, endAt, order)
           remainingCloses(w, j, last, ring, endAt, sample, ctx)
           return checkJudgments(sample, order, #ring)
         end
@@ -2030,6 +2038,11 @@ local function ringSamples(ws, events, sessions, spells)
         at = at - 1
       end
     end
+  end
+  -- Before the first saved window a judgment can belong to
+  -- an earlier login, unless this is the first login itself.
+  if ws[1] and session(ws[1]) == "1" then
+    placeSamples(ws[1], 1, 0, ring, 1, at, at, order)
   end
   while at > 0 and not lootRead(ring[at].e) do at = at - 1 end
   if at > 0 then discardShifted() end
@@ -2056,7 +2069,8 @@ end
 -- WindowFor only ends a window as "next" when it opens another one.
 -- Expire runs first. The recorded times have millisecond precision.
 local function receiptPeriod(w, successor, history)
-  if history.sample.outOfOrder then return end
+  -- WindowFor samples the opening before either copy of Log.
+  if history.sample.outOfOrder or w.t0 < (history.sample.before[w.ev[1]] or 0) then return end
   local gained = history.gained
   history.openBy, history.nextBy = history.nextBy or latestTime(w.t0), nil
   if not openingChannel(w, history) then return end
@@ -2218,6 +2232,7 @@ local function receiptPeriod(w, successor, history)
         local part = snapshot and snapshot[key]
         -- sameCast can prove acquisition even at the opening tick.
         if part and (lastSent or part.t > w.t0 or gained[part]) then
+          if part.t < previous then return end
           if lastClose then
             closeBy = math.min(closeBy, latestTime(part.t))
           end
@@ -2288,7 +2303,9 @@ local function receiptPeriod(w, successor, history)
   local activeBy = lastClose and closeBy + Report.WINDOW_TAIL or lastReadBy + Report.WINDOW_TIMEOUT
   if w.ended == "next" then
     if not successor then return end
-    local at = math.max(history.readAt, dispatchAt(successor.ev[1], previous), previousTick(earliestTime(successor.t0)))
+    local read = successor.ev[1]
+    local prior = math.max(previous, history.sample.before[read] or 0)
+    local at = math.max(history.readAt, dispatchAt(read, prior), previousTick(earliestTime(successor.t0)))
     if not canDispatch(at, activeBy) then return end
   end
   local untilTime = math.max(previous, deadline - HALF_MS)

@@ -5917,6 +5917,23 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("a judgment before a split also precedes the dispatch that checks expiry", function()
+    local a = window("1.1", 100, { nextAt = 106.002, ev = {
+      ready(100, false, 0), closed(101, 0), { t = 101, e = "ZONE_CHANGED" } } })
+    local b = window("1.2", 106.002, { cast = a.cast, ev = { ready(106.003, false, 0), closed(107, 0) } })
+    local verdict = { t = 106.002, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    local ring = { verdict, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    verdict.catchUnitAt = verdict.t
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt = nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.t = 106 -- the last tick before expiry
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt = verdict.t
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
   T.it("bounds the start of the next window by its paired opening Log", function()
     local a = window("1.1", 7, { nextAt = 8.009, closes = 0, ev = { ready(7, false, 1, JUNK, "C0FFEE") } })
     local r = { t = 13.009, itemID = FISH, count = 1 }
@@ -5955,6 +5972,21 @@ T.describe("The capture report", function()
       T.falsy(hasLine(Report.lines(db), "score:"))
       ring[1].t = 104
       T.truthy(hasLine(Report.lines(db), "score:"))
+      local verdict = { t = 104.001, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+      table.insert(ring, 2, verdict)
+      verdict.catchUnitAt = verdict.t
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = nil
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.t = 104
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      if key == "stop" then
+        -- Without the older snapshot the STOP may already
+        -- have been present at the opening, before the verdict.
+        verdict.t, b.id = 104.001, "1.1"
+        db.capture.windows = { b }
+        T.truthy(hasLine(Report.lines(db), "score:"))
+      end
     end)
   end
 
@@ -7347,7 +7379,7 @@ T.describe("The capture report", function()
       b.cast.t = 1014.999 -- no independent replacement explains this log
       T.falsy(hasLine(Report.lines(db), "score:"))
       verdict.catchUnitAt = verdict.t
-      T.truthy(hasLine(Report.lines(db), "score:"))
+      T.falsy(hasLine(Report.lines(db), "score:"))
     end)
   end
 
@@ -7361,13 +7393,54 @@ T.describe("The capture report", function()
       local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 1 } }
       T.falsy(hasLine(Report.lines(db), "score:"))
       verdict.catchUnitAt = verdict.t
-      T.truthy(hasLine(Report.lines(db), "score:"))
+      T.falsy(hasLine(Report.lines(db), "score:"))
       verdict.catchUnitAt, verdict.t = nil, 1010
       T.truthy(hasLine(Report.lines(db), "score:"))
     end)
   end
 
-  T.it("an immediate verdict precedes both copies of a retained window event", function()
+  for _, prior in ipairs({ "retained", "evicted", "none" }) do
+    T.it("a judgment bounds the opening before its Log, prior=" .. prior, function()
+      local a = window("1.1", 1001, { ev = { ready(1001, false, 0), closed(1002, 0) } })
+      local b = window("1.2", 1014, { ev = { ready(1014.001, false, 0), closed(1015, 0) } })
+      a.cast, b.cast = nil, nil
+      local verdict = { t = 1014.001, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+      local ring = { verdict, b.ev[1], b.ev[2] }
+      local db = { schema = 1, capture = { windows = { a, b }, events = ring, sessions = 1 } }
+      if prior == "retained" then
+        table.insert(ring, 1, a.ev[2])
+        table.insert(ring, 1, a.ev[1])
+      elseif prior == "none" then
+        table.remove(db.capture.windows, 1)
+        b.id = "1.1"
+      end
+      verdict.catchUnitAt = verdict.t
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = nil
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.t = 1014
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = verdict.t
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("a later immediate judgment follows preceding judgments even after delayed filing", function()
+    local w = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1011, 0) } })
+    local first = { t = 1010, catchUnitAt = 1010, e = "CATCH_CONFIRMED", how = "none", confirmed = true, itemID = FISH }
+    local second = { t = 1009, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    local ring = { w.ev[1], first, second, w.ev[2] }
+    local db = { schema = 1, capture = { windows = { w }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    second.catchUnitAt = second.t
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    first.catchUnitAt, second.catchUnitAt = nil, nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    second.t = first.t
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a verdict precedes both copies of a retained window event", function()
     local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
       { t = 1014.999, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, { t = 1014.999, e = "ZONE_CHANGED" },
       { t = 1014.999, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, { t = 1014.999, e = "ZONE_CHANGED" } } })
@@ -7380,7 +7453,7 @@ T.describe("The capture report", function()
     local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
     T.falsy(hasLine(Report.lines(db), "score:"))
     verdict.catchUnitAt = verdict.t
-    T.truthy(hasLine(Report.lines(db), "score:"))
+    T.falsy(hasLine(Report.lines(db), "score:"))
     verdict.t, verdict.catchUnitAt = 1014.999, nil
     T.truthy(hasLine(Report.lines(db), "score:"))
     a.ev[6].t, b.cast.t, verdict.t = 1015, 1015.5, 1015
@@ -7435,7 +7508,7 @@ T.describe("The capture report", function()
     local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
     T.falsy(hasLine(Report.lines(db), "score:"))
     verdict.catchUnitAt = verdict.t
-    T.truthy(hasLine(Report.lines(db), "score:"))
+    T.falsy(hasLine(Report.lines(db), "score:"))
     verdict.catchUnitAt = nil
     b.cast.t = 1015.5
     table.insert(ring, 4, { t = 1015.5, e = "UNIT_SPELLCAST_SENT", spellID = 7620 })
@@ -7515,7 +7588,7 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:")) -- the second verdict cannot erase the first
     table.remove(ring, 3)
     verdict.catchUnitAt = verdict.t
-    T.truthy(hasLine(Report.lines(db), "score:"))
+    T.falsy(hasLine(Report.lines(db), "score:"))
     verdict.catchUnitAt, verdict.t = nil, 1014.999
     T.truthy(hasLine(Report.lines(db), "score:"))
     ring[2], ring[3] = ring[3], ring[2]
@@ -7556,7 +7629,7 @@ T.describe("The capture report", function()
       local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
       T.falsy(hasLine(Report.lines(db), "score:"))
       verdict.catchUnitAt = verdict.t
-      T.truthy(hasLine(Report.lines(db), "score:"))
+      T.falsy(hasLine(Report.lines(db), "score:"))
       verdict.catchUnitAt, verdict.t = nil, 1014.999
       T.truthy(hasLine(Report.lines(db), "score:"))
       verdict.t, b.cast.t = 1015, 1015
@@ -7567,12 +7640,12 @@ T.describe("The capture report", function()
       b.cast.t = 1014.999
       T.falsy(hasLine(Report.lines(db), "score:")) -- losing the ring time does not change the order
       verdict.catchUnitAt = verdict.t
-      T.truthy(hasLine(Report.lines(db), "score:"))
+      T.falsy(hasLine(Report.lines(db), "score:"))
       a.ev[3].name, b.cast.name = "Fishing", "Fishing"
       verdict.catchUnitAt, ring[4].t = nil, 1015
       T.falsy(hasLine(Report.lines(db), "score:")) -- a missing name leaves the SENT position intact
       verdict.catchUnitAt = verdict.t
-      T.truthy(hasLine(Report.lines(db), "score:"))
+      T.falsy(hasLine(Report.lines(db), "score:"))
       ring[4].t, a.ev[3].name, b.cast.name = nil, nil, nil
       verdict.catchUnitAt, b.cast.t = nil, 1015
       ring[3], ring[4] = ring[4], ring[3]
@@ -7594,7 +7667,7 @@ T.describe("The capture report", function()
     local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
     T.falsy(hasLine(Report.lines(db), "score:"))
     verdict.catchUnitAt = verdict.t
-    T.truthy(hasLine(Report.lines(db), "score:"))
+    T.falsy(hasLine(Report.lines(db), "score:"))
     verdict.catchUnitAt, verdict.t = nil, 1015
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
