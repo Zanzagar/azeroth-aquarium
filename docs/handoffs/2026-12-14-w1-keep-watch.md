@@ -1,10 +1,10 @@
 # W1 Keep watch takeover in progress
 
-Codex (GPT-6), 2026-12-13 to 2026-12-14, session `01a271bf-7cc8-7163-a3a6-d98ae3751e28`.
+Codex (GPT-6), 2026-12-13 to 2026-12-15, session `01a271bf-7cc8-7163-a3a6-d98ae3751e28`.
 
 ## Start here
 
-At this checkpoint GitHub has `f2da864` on `side/w1-lantern` in `~/projects/azeroth-aquarium-wt/lantern`.
+At this checkpoint GitHub has `25787fe` on `side/w1-lantern` in `~/projects/azeroth-aquarium-wt/lantern`.
 The owner asked us to fix every reproduced case and repeat the full gate. The deployed build remains
 `8b905a8`. W1 has no client verification. Wait for deployment before asking for a restart.
 
@@ -15,48 +15,47 @@ decision. Explain why and put **(recommended)** beside the suggested option.
 ## Continue W1
 
 1. Check both trees, the current branch head and the latest cumulative snapshot in session scratch.
-   The next report slice at this checkpoint is `clockbound`. Compare any edits with its
+   The current report slice at this checkpoint is `crafttie`. Compare any edits with its
    `-only.diff` and check the last verdict in its `.review` before continuing. Preserve changes
    before touching either file. The two files are `tests/test_evidence.lua` and `tools/capture-report.lua`.
-2. Finish the offline report work. The slice order is raw dispatch times (`clockbound`), the
-   read and close samples (`pair`), partial general log (`suffix`), receipt deadlines
-   (`agecopy`, `equalcopy`), attribution (`scoring`, `backing`) and renamed cast fields (`outer`).
+2. Finish the offline report work. In scratch, the remaining order after `crafttie` is `sibling`,
+   `inherited`, `aftercast`, `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `timeout`,
+   `uncertain`, `loginbound`, `suffix`, `agecopy`, `equalcopy`, `scoring`, `backing`, `fork`, `spent`,
+   `resume` and `outer`. Recheck each diff and base before using a prepared change.
    The owner asked to split at the five-pass review limit and keep every gate. Reproduce each
    claim test-first. Run named mutations, tests, lint, saved reports, a fresh pinned review and
    write-nothing verifiers. Use main's `tools/capped.sh` for every suite, mutation, Node, Electron,
    packaging and heavy command. Before each push run main's `tools/private-scan.sh` from the
    worktree being pushed. For the W1 branch run it in Lantern. Push only on zero matches.
-3. Resolve the four choices below. Repeat both reviews and the checks in `docs/agents/codex.md`.
+3. After the report work, repeat both reviews and the checks in `docs/agents/codex.md`.
    Use a new frozen copy of current main, verify the merge tree and compare Catch with both main
    and the branch point. Review logs through run 13 are in scratch. Check any scratch scripts
    against current heads first. Run 14 is next.
-4. Merge with the reviewed README milestone (`progress.diff`), deploy from clean main, compare
+4. Merge with the reviewed README milestone (`landing-progress.diff`), deploy from clean main, compare
    installed files, scan and push. Ask the owner for a full restart for the TOC additions.
    Update this handoff, the map and `STATE.md`. P33–P36 and fishing remain client checks.
 
-## Four decisions still open
+## Report decisions and current question
 
-1. Turning capture off can let CastPart record a final channel STOP after the event log stops.
-   Show rows and withhold scores for the gap **(recommended)**, or allow the unlogged part if
-   capture remains off at the save. The off/on case is indistinguishable from a lost event.
-   See `ca3red` and the capture-off tests in `tests/test_evidence.lua`.
-2. Evicting the window that spent a cast can make a later chest look like a missed fish.
-   Turning capture off during SENT can also leave a recorded catch that contradicts the window.
-   Keep all rows and withhold scores for the affected list **(recommended)**, or withhold only
-   the uncertain judgments. The two stub reproductions are in `gaps-history-tests` in session
-   scratch. The first uses only window 1.4 of `fixtures/replay/auto-loot-on.lua`.
-3. The December 7 client capture (`fixtures/captures/capture-20261207-161832-1.lua`) shows a
-   receipt for item 1207 in 10.24 and 10.25. Only 10.25 logged its chat event. Neither listed
-   the item. Keep it as evidence only and count late receipts only for identified windows
-   **(recommended)**, or preserve that last count. The scratch report still counts it.
-4. The stub recorder confirmed two fish 0.4 ms apart. The first arrived in the timeout
-   gap at 224.9998 and the second at 225.0002 in the successor. Both receipts round to 225.
-   The same saved rows fit a single copied receipt and can produce a false UNBACKED score.
-   Keep the rows and withhold scores when feasible interpretations disagree **(recommended)**,
-   or prefer the interpretation that backs more units. See `ro5ambiguous` and `ro5red2`.
-   In scratch the general event log resolves the intact trace. For the remaining failure, copy the
-   test in `ro5ambiguous` and set `cap(env).events = {}` before calling Report.lines. See
-   `period-knownring` and `period-withoutring` for the two checks.
+The owner settled the December 14 questions. Keep all surviving evidence visible.
+
+- Withhold the affected list’s scores and fishing conclusions for a missing required channel
+  event, a discarded window that might have used the cast, or a catch that contradicts it.
+  Mark interruptions on resume so they remain visible even when the general log rolls over.
+- Count a late receipt once for its identifiable owner. Keep unlisted receipts as evidence only.
+  The two saved mob reports should change only in those totals, from 29 and 57 to zero.
+- If rounding makes two receipts indistinguishable from a single copied message, check the
+  retained log. Withhold scores if the plausible interpretations disagree.
+- Do not repair contradictory timestamps by guessing. After eviction, require independent
+  evidence before inferring a second sequence. A delayed judgment’s time bounds events after
+  its insertion in the same login. Earlier rows can have later times.
+
+**Open at this checkpoint.** A tied Fishing STOP before a pause can belong to a previous cast.
+In one stub run, the player cast again during the pause. In a second run, there was no new
+cast. The test deliberately removed the second run’s saved STOP field to simulate damage.
+The two saves then matched, including the planned resume marker. See `pair-claim-logged` and
+`crafttie-b.review`. The owner was asked whether to require
+separate evidence of a replacement. The recorder and report changes in scratch have not shipped.
 
 ## Branch work
 
@@ -119,6 +118,25 @@ The later commits address reproduced review findings. Their regression tests liv
 - `55ec0b6` reconciles receipts against active messages on both sides of a timeout gap.
 - `3bb7861` checks the two-second join without rounding the limit first.
 - `f2da864` checks elapsed time between dispatches and detects a malformed successor age.
+- `d6db2b0` limits elapsed channel age through successive loot closes.
+- `cead973` checks raw dispatch times across closes and channel changes.
+- `aa2ee83` pairs reads with the surviving event log when the contents and sequence agree.
+- `0bad12d` matches the surviving sequence and discards ambiguous timestamps on duplicated reads.
+- `bd552fe` uses the paired samples for channel parts and the next dispatch.
+- `042973c` checks close samples within a surviving read interval.
+- `cbd22b0` matches a surviving close from the next read or the end of the active log.
+- `a16a714` matches complete recorded intervals and ignores later closes after expiry.
+- `5bca97e` checks event ordering before expiry, including rejoined reads and a surviving final event.
+- `71f4634` prefers the full sequence when no independent evidence establishes another occurrence.
+- `4a1895f` checks the retained Fishing SENT and STOP in chronological order.
+- `c45c9ff` bounds the time of retained cast parts by immediately inserted verdicts.
+- `1ff98d4` checks that a matched event precedes any immediate verdict following it.
+- `2ef8c3c` checks the inherited cast sample against preceding judgments.
+- `44dd99c` checks both window and general event timestamps on fallback.
+- `1f87dcf` checks judgment times against events in matched loot windows.
+- `1fc48c0` orders the first observed channel parts of a retained cast.
+- `d91ee8f` uses surviving earlier events to rule out eviction of a recorded channel part.
+- `25787fe` checks retained channel samples even when SENT has left the log.
 
 ## Watch and saved history decisions
 
@@ -155,12 +173,15 @@ list, a secret item link or an unknown item quantity. See `asap-plan.md` §2.6 o
   All 83 synthetic guard cases passed (**stub-verified**). The live hook trust check passed (**WSL-verified**). The owner waived the
   advisory WoW memory threshold for this run. The shared cap and one review alongside WoW stayed in place.
 - **Stub-verified** on the three takeover commits with 967, 1,054 and 1,115
-  tests. The latest reviewed slice `f2da864` passed 1,733 tests, with named one-line mutations
-  in `elapsed-mut.log`. Read-only verifiers checked AFK,
+  tests. The December 15 checkpoint `25787fe` passed 1,916 tests, with named one-line mutations
+  in `pausecast-mut.log`. Read-only verifiers checked AFK,
   combat, frame errors, damaged saves, receipt attribution and clock timing.
-- **WSL-verified** for `f2da864`. Luacheck reported no warnings or errors in 60 files and the
+- **WSL-verified** for `25787fe`. Luacheck reported no warnings or errors in 60 files and the
   offline report. All three saved reports matched baseline. The trailer and zero-match privacy checks preceded each public push.
   Catch matches main and the merge base. Its last change was `7f9dbc9`.
+- **WSL-verified** timing variability. The strict login CPU check recorded 5.0, 11.8 and 5.4 ms on
+  separate development runs (limit under 5 ms). Each passed on rerun without changing the files.
+  See `report-verification.md` in scratch.
 - **WSL-verified** at gate 13. The frozen review approved with a quantity issue. The built-in
   review raised additional offline evidence findings. See `branch-13.txt` and `builtin-13.txt`.
   The later fixes still need the full gate.

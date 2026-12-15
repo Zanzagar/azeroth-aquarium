@@ -21,13 +21,13 @@ of the game.
 
 ## Progress
 
-**December 14, 2026 · Keep watch is in review.** The tank can now fill the screen on the
+**December 15, 2026 · Keep watch is in review.** The tank can now fill the screen on the
 [development branch](https://github.com/Zanzagar/azeroth-aquarium/tree/side/w1-lantern).
 You can open it with the lantern, or opt in to have it open while you’re AFK. The default is still
 **Pause the tank**. Watching gives no idle rewards.
 
-The [latest tested checkpoint](https://github.com/Zanzagar/azeroth-aquarium/commit/a16a7144c766d73ba30aacdcffa1a96ba8744890)
-passed 1,836 automated tests outside WoW. We’re checking how the test log handles missing or
+The [December 15 checkpoint](https://github.com/Zanzagar/azeroth-aquarium/commit/25787fe1a608a4f65719a492b4458b22fbce12ff)
+passed 1,916 automated tests outside WoW. We’re checking how the test log handles missing or
 conflicting loot records before trying Keep watch in Forever.
 
 **Living Barrel** will be the first playable milestone. Milestones 1 to 7 make up v1.0.
@@ -73,8 +73,17 @@ They still need to be checked in Forever.
 - A replay tool that turns the developer's fishing sessions into automatic tests (the first session
   is still to come).
 
-**Next up** are the in-game Keep watch checks and the first fishing session. A desktop tank and
-screensaver for Windows are also in development.
+**Next up** are the in-game Keep watch checks and the first fishing session.
+
+### A Windows tank and screensaver
+
+[Spyglass](docs/design/asap-plan.md#3-dc1-spyglass-the-standalone-client-first-version) is a
+standalone Windows companion in development alongside Keep watch. The plan is to let you watch
+your fish in an animated desktop window or use the tank as a screensaver, even with WoW closed.
+
+The Keep watch branch is designed to save a snapshot when you log out or type `/reload`. Spyglass will
+show the time of that save so you can tell how current the tank is. The snapshot reader and
+animation have automated tests. The desktop window and screensaver still need testing on Windows.
 
 ## What it will do
 
