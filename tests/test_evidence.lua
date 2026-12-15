@@ -8260,6 +8260,85 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
   end)
 
+  T.it("two duplicated blocks can contradict each other without resetting the clock", function()
+    local w = window("1.1", 100, { closes = 3, ev = {
+      ready(100, false, 0), closed(101, 0), closed(101, 0), closed(101, 0) } })
+    w.ended, w.cast = nil, nil
+    local ring = { w.ev[1], closed(101, 0), closed(101.001, 0), closed(101, 0),
+      w.ev[1], closed(101.001, 0), closed(101, 0), closed(101, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 1 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[3].t, ring[4].t = 101, 101.003 -- only the matching interval rules out this final close
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[4].t = 101
+    ring[2].t, ring[3].t, ring[6].t, ring[7].t = 101.001, 101, 101, 101.001
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t, ring[7].t = 101, 101
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, event in ipairs({ "CATCH_CONFIRMED", "CATCH_UNCONFIRMED" }) do
+    T.it("an alternative copy must respect an intervening " .. event, function()
+      local w = window("1.1", 100, { closes = 3, ev = {
+        ready(100, false, 0), closed(101, 0), closed(101, 0), closed(101, 0) } })
+      w.ended, w.cast = nil, nil
+      local verdict = { t = 100, e = event, how = "none", confirmed = event == "CATCH_CONFIRMED", itemID = FISH }
+      local ring = { w.ev[1], closed(101, 0), verdict, closed(101, 0), closed(101, 0),
+        w.ev[1], closed(101.001, 0), closed(101, 0), closed(101, 0) }
+      local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 1 } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = 100 -- filed late, so its time need not follow the first close
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      -- A prior login can also supply judgments before the retained read.
+      -- Isolate the order inside the alternative itself.
+      w.id, db.capture.sessions = "2.1", 2
+      verdict.t, verdict.catchUnitAt = 102, 102
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.t, verdict.catchUnitAt = 101, nil
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      -- Between the read at 100 and first close at 101, only
+      -- the preceding judgment can rule out one at 100.5.
+      ring[2], ring[3] = verdict, ring[2]
+      verdict.t = 100.75
+      table.insert(ring, 3, { t = 100.5, e = event, how = "none", confirmed = event == "CATCH_CONFIRMED", itemID = FISH })
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      ring[3].catchUnitAt = 100.5
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      -- Delayed filing cannot move the lower bound backwards.
+      table.insert(ring, 4, { t = 100.6, e = event, how = "none", confirmed = event == "CATCH_CONFIRMED", itemID = FISH })
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      ring[4].t = 100.75
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("a partial copy must precede the missing final close", function()
+    local w = window("1.1", 100, { closes = 3, ev = {
+      ready(100, false, 0), closed(101, 0), closed(101, 0), closed(101, 0) } })
+    w.ended, w.cast = nil, nil
+    local ring = { w.ev[1], closed(101, 0), closed(101.001, 0),
+      w.ev[1], closed(101.001, 0), closed(101, 0), closed(101, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 1 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[3].t = 101
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the final timestamp in an alternative must precede the next opening in this login", function()
+    local a = window("1.1", 100, { nextAt = 103, closes = 2, ev = {
+      ready(100, false, 0), closed(103, 0), closed(103, 0) } })
+    local b = window("1.2", 103, { ev = { ready(103, false, 0), closed(104, 0) } })
+    a.cast, b.cast = nil, nil
+    local ring = { a.ev[1], closed(103, 0), closed(103.001, 0),
+      a.ev[1], closed(103.001, 0), closed(103, 0), b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring, sessions = 1 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[3].t = 103
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    b.id, a.ended, db.capture.sessions, ring[3].t = "2.1", nil, 2, 103.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do

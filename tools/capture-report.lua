@@ -2173,6 +2173,35 @@ local function ringSamples(ws, events, sessions, spells)
   -- for example). Try each earlier alignment of the surviving run.
   -- Only timestamps that differ between compatible prefixes are
   -- uncertain. The recorder keeps at most 600 general events.
+  -- A competing copy may disprove an aligned timestamp only if
+  -- its own timestamps can coexist. Log samples the window before
+  -- the general ring. A judgment written later may predate the
+  -- preceding event, but still bounds the next one.
+  local function orderedCopy(pair, following, index, finish)
+    local rows, j, floor = pair.w.ev, pair.j, 0
+    local successor = following and following.w
+    local through = finish
+    if pair.last == #rows then through = sessionEnd(pair.w, successor, sessions, ring, finish) or 0 end
+    for i = index, finish do
+      local msg = ring[i]
+      if msg.e == "CATCH_CONFIRMED" or msg.e == "CATCH_UNCONFIRMED" then
+        if (j <= pair.last or i <= through) and timeRecorded(msg.t) then
+          if immediateVerdict(msg) and msg.t < floor then return false end
+          floor = math.max(floor, msg.t)
+        end
+      elseif j <= pair.last then
+        if rows[j].t < floor then return false end
+        if timeRecorded(msg.t) and not paired(rows[j], msg) then return false end
+        floor = timeRecorded(msg.t) and msg.t or rows[j].t
+        j = j + 1
+      else
+        break
+      end
+    end
+    -- Even a partial copy must precede the following event.
+    if rows[j] then return floor <= rows[j].t end
+    return not successor or session(pair.w) ~= session(successor) or floor <= successor.t0
+  end
   local function discardShifted()
     -- At Probe.MAX_WINDOWS, extra older rows can be genuine.
     -- Even exact repeats can share a millisecond. Do not weaken
@@ -2187,7 +2216,7 @@ local function ringSamples(ws, events, sessions, spells)
           local nextRead = index + 1
           while nextRead <= #ring and not lootRead(ring[nextRead].e) do nextRead = nextRead + 1 end
           local fits, _, closes = loggedInterval(pair.w, pair.j, pair.last, ring, index + 1, nextRead - 1, true, run[i - 1])
-          if not fits then break end
+          if not fits or not orderedCopy(pair, run[i - 1], index, nextRead - 1) then break end
           if closes then
             for e, t in pairs(closes) do
               if sample[e] ~= t then uncertain[#uncertain + 1] = e end
