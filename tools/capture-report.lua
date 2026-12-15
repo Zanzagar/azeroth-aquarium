@@ -1968,6 +1968,28 @@ local function remainingCloses(w, read, last, ring, finish, sample, ctx)
   placeSamples(w, last + 1, final, ring, 1, through, through, ctx.order)
 end
 
+-- Before the earliest saved read there can be at most one
+-- backward jump per previous login. A delayed judgment bounds
+-- later handlers only, just as it does between windows.
+local function prefixClocksFit(w, ring, finish)
+  local available, bound = (tonumber(session(w)) or 1) - 1, w.t0
+  -- A later ordinal implies an earlier opening in this login.
+  -- Once that read is gone, so are all events from older logins.
+  if not s(w.id):match("%.1$") then available = 0 end
+  for i = finish, 1, -1 do
+    local row = ring[i]
+    if timeRecorded(row.t) then
+      if row.t > bound then
+        if available <= 0 then return false end
+        available, bound = available - 1, math.huge
+      end
+      local judgment = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
+      if not judgment or immediateVerdict(row) then bound = row.t end
+    end
+  end
+  return true
+end
+
 -- A login need not open a window. Count backward jumps.
 local function sessionEnd(w, successor, sessions, ring, finish)
   local nextSession = successor and session(successor) or tostring(sessions)
@@ -2319,8 +2341,13 @@ local function ringSamples(ws, events, sessions, spells)
   if ws[1] and session(ws[1]) == "1" then
     placeSamples(ws[1], 1, 0, ring, 1, at, at, order)
   end
+  local prefix = at
   while at > 0 and not lootRead(ring[at].e) do at = at - 1 end
-  if at > 0 then discardShifted() end
+  if at > 0 then
+    discardShifted()
+  elseif ws[1] and not prefixClocksFit(ws[1], ring, prefix) then
+    sample.outOfOrder = true
+  end
   return checkJudgments(sample, order, #ring)
 end
 

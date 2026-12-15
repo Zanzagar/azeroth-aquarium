@@ -8339,6 +8339,50 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("resets before the first matched opening also need enough logins", function()
+    local a = window("2.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+    a.ended = nil
+    local ring = { closed(3000, 0), closed(2000, 0), a.ev[1], a.ev[2], closed(9, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 3 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.id, db.capture.sessions = "3.1", 4
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a delayed judgment before the first read only bounds following handlers", function()
+    local a = window("2.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+    a.cast, a.ended = nil, nil
+    local verdict = { t = 2000, catchUnitAt = 2000, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    local ring = { closed(3000, 0), verdict, a.ev[1], a.ev[2] }
+    local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 2 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt = nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.t = 3000
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt = 3000
+    table.insert(ring, 3, closed(2000, 0))
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 1) -- the delayed judgment alone still bounds the next close
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.t, verdict.catchUnitAt = 2000, 2000
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, id in ipairs({ "0.1", "2.2", "9.10" }) do
+    T.it("a prefix without a read cannot reach an earlier login for window " .. id, function()
+      local a = window(id, 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+      a.cast, a.ended = nil, nil
+      local ring = { closed(2000, 0), a.ev[1], a.ev[2] }
+      local db = { schema = 1, capture = { windows = { a }, events = ring } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      ring[1].t = 1006
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      table.insert(ring, 1, closed(3000, 0))
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do
