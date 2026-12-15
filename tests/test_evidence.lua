@@ -6019,6 +6019,26 @@ T.describe("The capture report", function()
     end)
   end
 
+  for _, key in ipairs({ "start", "stop" }) do
+    T.it("a judgment bounds the retained " .. key .. " after an evicted SENT", function()
+      local snapshot = { t = 103, spell = 7620, [key] = { t = 103.5, spell = 7620 } }
+      local w = window("1.1", 104, { cast = snapshot, ev = { ready(104, false, 0), closed(105, 0) } })
+      if key == "start" then w.ev[1].channelSpell, w.ev[1].channelAge = 7620, 0.5 end
+      local verdict = { t = 103.501, catchUnitAt = 103.501, e = "CATCH_UNCONFIRMED",
+        how = "none", confirmed = false, itemID = FISH }
+      local ring = { { t = 103.25, e = "ZONE_CHANGED" }, verdict,
+        { t = 103.501, e = "UNIT_SPELLCAST_CHANNEL_" .. key:upper(), spellID = 7620 }, w.ev[1], w.ev[2] }
+      local db = { schema = 1, capture = { windows = { w }, events = ring } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.t = 103.5
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      if key == "stop" then
+        ring[3].t = 103.6 -- too late to have logged the first STOP
+        T.falsy(hasLine(Report.lines(db), "score:"))
+      end
+    end)
+  end
+
   T.it("a judgment before a crafting SENT bounds its snapshot too", function()
     local snapshot = { t = 103, spell = CRAFT }
     local w = window("1.1", 104, { cast = snapshot, ev = { ready(104, false, 0), closed(105, 0) } })
@@ -6036,6 +6056,39 @@ T.describe("The capture report", function()
     table.insert(ring, 4, { t = 103.501, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = CRAFT })
     T.falsy(hasLine(Report.lines(db), "score:"))
     verdict.t = 103.5
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 1)
+    verdict.t = 103.501
+    T.falsy(hasLine(Report.lines(db), "score:")) -- the retained STOP proves visibility
+    ring[1] = { t = 103.25, e = "ZONE_CHANGED" }
+    T.falsy(hasLine(Report.lines(db), "score:")) -- the first STOP still could not have been evicted
+  end)
+
+  T.it("a STOP before a filtered cast cannot hide a later judgment", function()
+    local snapshot = { t = 103, spell = CRAFT, stop = { t = 103.5, spell = 7620 } }
+    local w = window("1.1", 104, { cast = snapshot, ev = { ready(104, false, 0), closed(105, 0) } })
+    local verdict = { t = 103.501, catchUnitAt = 103.501, e = "CATCH_UNCONFIRMED",
+      how = "none", confirmed = false, itemID = FISH }
+    local ring = { { t = 102, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 }, verdict,
+      { t = 103.501, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 }, w.ev[1], w.ev[2] }
+    local db = { schema = 1, capture = { windows = { w }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 103 -- tied with the cast, but still earlier than the recorded STOP
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.t = 103.5
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    verdict.t = 103.501
+    ring[1].t, snapshot.stop.t = 103, 103
+    table.insert(ring, 1, { t = 102, e = "ZONE_CHANGED" })
+    T.truthy(hasLine(Report.lines(db), "score:")) -- that first STOP can now belong to the cast
+    ring[2].spellID = 7731 -- different Fishing rank, Data/FishingSpells.lua
+    ring[4].t, verdict.t, verdict.catchUnitAt = 103.001, 103.001, 103.001
+    T.falsy(hasLine(Report.lines(db), "score:")) -- only the second STOP can fill this snapshot
+    ring[2].spellID = 7620
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[2].name = "Fishing" -- the saved spell name must agree as well
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    snapshot.stop.name = "Fishing"
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
@@ -6057,6 +6110,28 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
     snapshot.stop.name = "Fishing"
     T.truthy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 1)
+    snapshot.spell, first.t = CRAFT, 103.5 -- the crafting SENT was filtered
+    snapshot.stop.name, first.name = nil, nil
+    T.falsy(hasLine(Report.lines(db), "score:")) -- earlier than the snapshot, later than SENT
+    first.t = 103.501
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 1, { t = 103.25, e = "ZONE_CHANGED" })
+    first.spellID = 7731
+    T.falsy(hasLine(Report.lines(db), "score:")) -- no ambiguity with a STOP strictly after SENT
+    first.t = nil
+    ring[1].t = 102
+    T.falsy(hasLine(Report.lines(db), "score:")) -- the preceding judgment still places that STOP
+    ring[1].t = 103.25
+    verdict.t, verdict.catchUnitAt = 103, 103
+    T.falsy(hasLine(Report.lines(db), "score:")) -- the earlier zone change also places it
+    ring[1].t = 102
+    T.truthy(hasLine(Report.lines(db), "score:")) -- the STOP could now precede the cast
+    verdict.t, verdict.catchUnitAt, first.t = 103.501, 103.501, 103.501
+    first.spellID = 7620
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    snapshot.stop = nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
   T.it("a delayed judgment cannot rewind the clock between SENT and STOP", function()
@@ -6075,6 +6150,36 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
     ring[2].t = 103
     T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a visible Fishing STOP can repeat a filtered secret STOP before the judgment", function()
+    local env, ctl, ns = setup()
+    local hidden = {}
+    env.issecretvalue = function(value) return value == hidden end
+    ctl.spells[7620] = "Fishing"
+    ctl.clock = 102
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ctl.clock = 103
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", CRAFT)
+    ctl.clock = 103.5
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-1", hidden)
+    ctl.clock = 103.501
+    ns.Probe:OnVerdict(false, { unitAt = ctl.clock, itemID = FISH })
+    ns.Probe:SettleEarly()
+    ctl.clock = 103.502
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-1", 7620)
+    ctl.clock, ctl.loot = 104, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 105
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local store = cap(env)
+    T.eq(store.windows[1].cast.stop.spell, "<secret>")
+    T.eq(store.meta.ringDropped.UNIT_SPELLCAST_CHANNEL_STOP, 1)
+    T.eq(store.events[#store.events - 2].spellID, 7620)
+    T.eq(store.events[#store.events - 3].catchUnitAt, 103.501)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    store.windows[1].cast.stop.spell = 7731 -- Fishing would have been visible
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
   end)
 
   T.it("a judgment before START precedes the channel clock as well as CastPart", function()
@@ -6150,6 +6255,135 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
     table.insert(ring, 2, { t = 103.501, e = "ZONE_CHANGED" })
     T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, prior in ipairs({ "older", "zone", "cast", "tie" }) do
+    T.it("a STOP before capture pauses cannot replace the STOP after the judgment, prior=" .. prior, function()
+      local env, ctl, ns = setup()
+      ctl.spells[7620] = "Fishing"
+      ctl.clock = 102
+      if prior == "tie" then
+        ctl.clock = 103
+      elseif prior == "cast" then
+        ctl.clock = 103
+        ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", 7731)
+      elseif prior == "zone" then
+        ns.Probe:OnEvent("ZONE_CHANGED")
+        ctl.clock = 103
+      end
+      ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-1", prior == "cast" and 7731 or 7620)
+      ctl.slash("capture off")
+      ctl.clock = 103
+      ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-2", 7620)
+      ctl.slash("capture on")
+      ctl.clock = 104
+      ns.Probe:OnVerdict(false, { unitAt = ctl.clock, itemID = FISH })
+      ns.Probe:SettleEarly()
+      ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-2", 7620)
+      ctl.clock, ctl.loot = 105, { isFishing = false, slots = {} }
+      ns.Probe:OnEvent("LOOT_READY")
+      ctl.clock = 106
+      ns.Probe:OnEvent("LOOT_CLOSED")
+      local w, ring = cap(env).windows[1], cap(env).events
+      T.eq(w.cast.t, 103)
+      T.eq(w.cast.stop.t, 104)
+      T.eq(ring[1].t, (prior == "cast" or prior == "tie") and 103 or 102)
+      T.eq(ring[(prior == "older" or prior == "tie") and 1 or 2].e, "UNIT_SPELLCAST_CHANNEL_STOP")
+      T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+      w.cast.stop.t = 103.999 -- before the judgment
+      T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    end)
+  end
+
+  for _, secret in ipairs({ false, true }) do
+    T.it("a saved STOP without its event during a capture pause, secret=" .. tostring(secret), function()
+      local env, ctl, ns = setup()
+      local hidden = {}
+      env.issecretvalue = function(value) return value == hidden end
+      ctl.clock = 102
+      ns.Probe:OnEvent("ZONE_CHANGED")
+      ctl.slash("capture off")
+      ctl.clock = 103
+      ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", 7620)
+      ctl.clock = 104
+      ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-1", secret and hidden or 7620)
+      ctl.slash("capture on")
+      ctl.clock, ctl.loot = 105, { isFishing = false, slots = {} }
+      ns.Probe:OnEvent("LOOT_READY")
+      ctl.clock = 106
+      ns.Probe:OnEvent("LOOT_CLOSED")
+      local w = cap(env).windows[1]
+      T.eq(w.cast.stop.t, 104)
+      local lines = Report.lines(env.AzerothAquariumDB)
+      T.truthy(hasLine(lines, "window 1.1"))
+      T.truthy(hasLine(lines, secret and "CHANNEL_STOP <secret>" or "CHANNEL_STOP 7620"))
+      T.falsy(hasLine(lines, "score:"))
+      if secret then
+        -- A secret STOP could have been filtered after 40 seconds.
+        w.cast.t, cap(env).events[1].t = 64, 63
+        T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+        w.cast.t = 64.01 -- even the latest possible Log was still in context
+        T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+      end
+    end)
+  end
+
+  T.it("a fixed event before SENT rules out an untimed STOP before a judgment", function()
+    local env, ctl, ns = setup()
+    ctl.spells[7620] = "Fishing"
+    ctl.clock = 101
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-1", 7620)
+    ctl.clock = 102
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ctl.slash("capture off")
+    ctl.clock = 103
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-2", 7620)
+    ctl.slash("capture on")
+    ctl.clock = 104
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-2", 7620)
+    ctl.clock, ctl.loot = 105, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 106
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local ring = cap(env).events
+    T.eq(ring[2].e, "UNIT_SPELLCAST_CHANNEL_STOP")
+    ring[2].t = nil
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    ring[3] = { t = 102, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    -- Leave only the original evidence, as in a pre-W1 capture.
+    if ring[4].e == "CAPTURE_RESUMED" then table.remove(ring, 4) end
+    ring[4].t = 104.001
+    table.insert(ring, 4, { t = 104.001, catchUnitAt = 104.001, e = "CATCH_UNCONFIRMED",
+      how = "none", confirmed = false, itemID = FISH })
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    ring[3].catchUnitAt = 102 -- delayed filing cannot rule out a STOP at 104
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("an earlier SENT rules out STOP eviction even when the timestamps tie", function()
+    local env, ctl, ns = setup()
+    ctl.clock = 102
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ctl.clock = 103
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", 7731)
+    ctl.slash("capture off")
+    ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-2", 7620)
+    ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-2", 7620)
+    ctl.slash("capture on")
+    ctl.clock, ctl.loot = 105, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 106
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local w, ring = cap(env).windows[1], cap(env).events
+    T.eq(ring[2].spellID, 7731)
+    T.eq(w.cast.stop.t, ring[2].t)
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    table.remove(ring, 1) -- the other rank alone proves this SENT came first
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    table.remove(ring, 1) -- both could have left the ring
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
   end)
 
   T.it("the intact read suffix survives an older bad row but cannot cross a hole", function()

@@ -1957,20 +1957,20 @@ local function sessionEnd(w, successor, sessions, _, finish)
   return 0
 end
 
--- Probe takes each cast sample before Log. Keep the order of
--- the retained SENT and the first channel event of each kind.
+-- Fishing events are never filtered. A missing SENT can still
+-- leave a first channel sample in the ring.
 local function placeCast(w, ring, at, spells, sameLogin, order, sample)
-  local cast, sent = w.cast, nil
+  local cast, first, sent = w.cast, 1, nil
   for i = at - 1, 1, -1 do
     local msg = ring[i]
-    if lootRead(msg.e) then break end
+    if lootRead(msg.e) then first = i; break end
     if msg.e == "UNIT_SPELLCAST_SENT" then
+      first = i
       if msg.spellID == cast.spell and (sameLogin or spells[cast.spell])
         and (spells[cast.spell] or not timeRecorded(msg.t) or msg.t >= cast.t) then sent = i end
       break
     end
   end
-  if not sent then return end
   -- A Fishing SENT is never filtered. When it supplies the
   -- opening cast, all following events share that login.
   if sent and not sameLogin then
@@ -1980,7 +1980,7 @@ local function placeCast(w, ring, at, spells, sameLogin, order, sample)
     -- A deferred judgment between handlers cannot move a
     -- snapshot before the preceding handler's ring sample.
     local previous
-    for j = i - 1, sameLogin and 1 or sent, -1 do
+    for j = i - 1, sameLogin and 1 or sent or i, -1 do
       local msg = ring[j]
       if msg.e ~= "CATCH_CONFIRMED" and msg.e ~= "CATCH_UNCONFIRMED" and timeRecorded(msg.t) then
         previous = msg.t
@@ -1990,21 +1990,103 @@ local function placeCast(w, ring, at, spells, sameLogin, order, sample)
     order.cast[i] = { login = session(w), opening = w.ev[1], part = part, logged = ring[i].t, previous = previous,
       start = part == cast.start }
   end
-  place(sent, cast)
-  local seen = {}
-  for i = sent + 1, at - 1 do
-    local msg = ring[i]
-    local key = CHANNEL_PART[msg.e]
-    if key and not seen[key] then
-      seen[key] = true
-      local part = cast[key]
-      if part and part.spell == msg.spellID and part.name == msg.name then
-        place(i, part)
-      elseif part and spells[part.spell] then
-        -- A Fishing part would always have been logged.
-        sample.outOfOrder = true
+  if sent then
+    place(sent, cast)
+    local seen = {}
+    for i = sent + 1, at - 1 do
+      local msg = ring[i]
+      local key = CHANNEL_PART[msg.e]
+      if key and not seen[key] then
+        seen[key] = true
+        local part = cast[key]
+        if part and part.spell == msg.spellID and part.name == msg.name then
+          place(i, part)
+        elseif part and spells[part.spell] then
+          -- A Fishing part would always have been logged.
+          sample.outOfOrder = true
+        end
       end
     end
+    return
+  end
+  if not sameLogin then return end
+  local fishing = spells[cast.spell] and earliestTime(cast.t)
+  if not fishing then
+    -- Crafting replaces the cast but leaves Fishing context in
+    -- effect. The ring timestamp can trail SENT by two ticks.
+    for i = first, 1, -1 do
+      local msg = ring[i]
+      if msg.e == "UNIT_SPELLCAST_SENT" and spells[msg.spellID] and timeRecorded(msg.t) then
+        fishing = previousTick(earliestTime(msg.t), 2 * ONE_MS)
+        -- Every earlier sample in this login bounds SENT itself,
+        -- even when a delayed judgment follows a newer sample.
+        for j = i - 1, 1, -1 do
+          local prior = ring[j]
+          if timeRecorded(prior.t) then fishing = math.max(fishing, earliestTime(prior.t)) end
+          if lootRead(prior.e) then break end
+        end
+        break
+      end
+      if lootRead(msg.e) then break end
+    end
+  end
+  local function compatible(part, msg, i)
+    -- A missing time cannot make this handler later than
+    -- the next timed handler. Deferred judgments are the
+    -- exception because they can be filed out of order.
+    if part and not timeRecorded(msg.t) then
+      for j = i + 1, at - 1 do
+        local nextRow = ring[j]
+        local judgment = nextRow.e == "CATCH_CONFIRMED" or nextRow.e == "CATCH_UNCONFIRMED"
+        if timeRecorded(nextRow.t) and (not judgment or immediateVerdict(nextRow)) then
+          if nextRow.t < part.t then return false end
+          break
+        end
+      end
+    end
+    return part and part.t <= w.t0 and msg.spellID == part.spell and msg.name == part.name
+      and (not timeRecorded(msg.t) or (part.t <= msg.t and msg.t <= w.t0
+        and withinTicks(latestTime(part.t), earliestTime(msg.t), 2 * ONE_MS)))
+  end
+  for _, key in ipairs({ "start", "stop" }) do
+    local part, visible = cast[key], nil
+    if part and part.t <= w.t0 then
+      local by = math.min(latestTime(w.t0), nextTick(latestTime(part.t), ONE_MS))
+      visible = spells[part.spell] or (fishing and by - fishing <= 40)
+    end
+    -- A surviving earlier SENT (even at the same timestamp)
+    -- precedes all channel parts of the replacement cast.
+    local retained = ring[first].e == "UNIT_SPELLCAST_SENT"
+    local pastCast = false
+    for i = first, at - 1 do
+      local msg = ring[i]
+      local timed = timeRecorded(msg.t)
+      -- A previous event, even a judgment filed late, can
+      -- place an untimed channel event strictly after SENT.
+      if timed and msg.t > cast.t then pastCast = true end
+      local judgment = msg.e == "CATCH_CONFIRMED" or msg.e == "CATCH_UNCONFIRMED"
+      if part and (not judgment or immediateVerdict(msg))
+        and timed and msg.t < part.t then retained = true end
+      if CHANNEL_PART[msg.e] == key then
+        -- Only the first part fills the snapshot. An event tied
+        -- with a filtered SENT might belong to the preceding cast.
+        local follows = timed and msg.t > cast.t
+        if not timed and pastCast then follows = true end
+        local matches = compatible(part, msg, i)
+        local required = visible or not spells[msg.spellID] or (timed and part and part.t > msg.t)
+        if follows and (not part or part.t > w.t0 or (retained and required and not matches)) then
+          sample.outOfOrder = true
+        end
+        if matches or follows then
+          if matches and retained then place(i, part) end
+          retained = false
+          break
+        end
+      end
+    end
+    -- If its Log was required and absent, only acquisition
+    -- in the new window can account for this part.
+    if visible and retained then sample[part] = w.ev[1] end
   end
 end
 
@@ -2165,6 +2247,15 @@ local function receiptPeriod(w, successor, history)
   -- WindowFor samples the opening before either copy of Log.
   if history.sample.outOfOrder or w.t0 < (history.sample.before[w.ev[1]] or 0) then return end
   local gained = history.gained
+  if w.cast then
+    for _, key in ipairs({ "start", "stop" }) do
+      local part = w.cast[key]
+      if part and history.sample[part] == w.ev[1] and history.sample[w.ev[1]] then
+        if part.t < w.t0 or not gainedAtOpening(w, key, part, history.sample) then return end
+        gained[part] = true
+      end
+    end
+  end
   history.openBy, history.nextBy = history.nextBy or latestTime(w.t0), nil
   if not openingChannel(w, history) then return end
   history.lastRead, history.joined, history.joinedAt = w.ev[1], nil, nil
