@@ -1687,13 +1687,14 @@ local function retainedCast(cast, rows, index, cutoff, ctx)
     -- and STOP may have left with it, leaving only repeats.
     for _, key in ipairs({ "start", "stop" }) do
       local part = cast[key]
-      if part and part.t <= rows[1].event.t then seen[key] = 0 end
+      if part and earliestTime(part.t) <= ctx.evictedBy then seen[key] = 0 end
     end
   end
   for i = 1, #rows do
     local msg = rows[i].event
     if not timeRecorded(msg.t) or msg.t > ctx.successor.t0 or (previous and msg.t < previous) then return false end
     previous = msg.t
+    prior = math.max(prior, ctx.before[i] or 0)
     if i > index and latestTime(msg.t) < prior then return false end
     local key = CHANNEL_PART[msg.e]
     if i == index or (i > index and key and not seen[key]) then
@@ -1712,7 +1713,7 @@ local function retainedCast(cast, rows, index, cutoff, ctx)
   -- but only when its log records the corresponding event.
   for _, key in ipairs({ "start", "stop" }) do
     local part = cast[key]
-    if part and part.t <= ctx.successor.t0 and not seen[key] and (index > 0 or part.t > rows[1].event.t)
+    if part and part.t <= ctx.successor.t0 and not seen[key] and (index > 0 or earliestTime(part.t) > ctx.evictedBy)
       and not (part.t == ctx.successor.t0 and gainedAtOpening(ctx.successor, key, part, ctx.samples)) then
       return false
     end
@@ -1735,7 +1736,7 @@ local function beforeReplacement(w, ctx, rows, required, cutoff, read)
       or (msg.e:sub(1, 15) == "UNIT_SPELLCAST_" and not ctx.spells[msg.spellID]) then return #rows end
     if msg.e == "UNIT_SPELLCAST_SENT" and not sent then sent = i end
   end
-  if not sent and (required > 0 or not timeRecorded(rows[1].event.t) or cast.t > rows[1].event.t) then return #rows end
+  if not sent and (required > 0 or earliestTime(cast.t) > ctx.evictedBy) then return #rows end
   local seen = retainedCast(cast, rows, sent or 0, cutoff, ctx)
   if not seen then return #rows end
   local limit = sent and sent - 1 or 0
@@ -1752,6 +1753,19 @@ local function expiryFloor(w, last)
   if last > 1 then return last, earliestTime(w.ev[last].t) + Report.WINDOW_TAIL end
 end
 
+-- Unfiled verdicts store the judgment time, which can be
+-- earlier than their insertion. Probe:SettleEarly only defers
+-- when catchUnitAt is within READ_SLACK + READ_EPSILON. With
+-- millisecond rounding that can span two ticks, never three.
+local function immediateVerdict(msg)
+  if not timeRecorded(msg.t) then return false end
+  local unit = msg.catchUnitAt
+  if unit == nil then return true end
+  if not timeRecorded(unit) then return false end
+  local first, last = math.min(msg.t, unit), math.max(msg.t, unit)
+  return earliestTime(last) - latestTime(first) > 0.0015 + 1e-6
+end
+
 -- After expiry, identical events can still occur. Match the
 -- surviving prefix of the ring against each possible active length.
 -- The unfiled verdicts occur only in the ring, sometimes delayed.
@@ -1759,17 +1773,48 @@ local function activeEnd(w, read, last, ring, finish, ctx)
   local cutoff
   last, cutoff = expiryFloor(w, last)
   if not last then return end
-  local rows, required = {}, 0
+  local rows, required, previous = {}, 0, nil
+  ctx.before = {}
   for i = 1, finish do
     local msg = ring[i]
-    if msg.e ~= "CATCH_CONFIRMED" and msg.e ~= "CATCH_UNCONFIRMED" then
+    local verdict = msg.e == "CATCH_CONFIRMED" or msg.e == "CATCH_UNCONFIRMED"
+    local immediate = verdict and immediateVerdict(msg)
+    -- A replacement must respect the order of the whole ring,
+    -- including verdicts whose insertion was not deferred.
+    if (immediate or not verdict) and timeRecorded(msg.t) then
+      if (previous and msg.t < previous) or (ctx.successor and msg.t > ctx.successor.t0) then
+        ctx.disordered = true
+      end
+      previous = msg.t
+    end
+    if not verdict then
       rows[#rows + 1] = { event = msg, index = i }
       if activeSample(w, read, msg, cutoff) then required = #rows end
+    elseif immediate then
+      ctx.before[#rows + 1] = earliestTime(msg.t)
+      -- Verdicts occupy ring positions but never window rows.
+      -- Earlier events cannot be evicted past a surviving one.
+      ctx.evictedBy = math.min(ctx.evictedBy or math.huge, latestTime(msg.t))
+      if latestTime(msg.t) <= cutoff or msg.t < w.ev[#w.ev].t then
+        local count = #rows
+        for j = #w.ev, read + 1, -1 do
+          if w.ev[j].t <= msg.t then break end
+          count = count + 1
+        end
+        ctx.active = math.max(ctx.active or 0, count)
+      end
     end
+  end
+  -- An evicted event must precede the first surviving row,
+  -- including any immediately inserted verdict before it.
+  if rows[1] and timeRecorded(rows[1].event.t) then
+    ctx.evictedBy = math.min(ctx.evictedBy or math.huge, latestTime(rows[1].event.t))
+  else
+    ctx.evictedBy = -math.huge
   end
   -- Prefer the complete alignment. The possibility of an
   -- identical later sequence alone cannot excuse a contradiction.
-  local limit = beforeReplacement(w, ctx, rows, required, cutoff, read)
+  local limit = ctx.disordered and #rows or beforeReplacement(w, ctx, rows, math.max(required, ctx.active or 0), cutoff, read)
   for n = math.min(limit, #w.ev - read), math.max(1, required), -1 do
     if tailMatch(w, #w.ev - n, rows, n) then return #w.ev, rows[n].index end
   end

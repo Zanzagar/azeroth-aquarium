@@ -7221,6 +7221,68 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
   end)
 
+  T.it("an immediate verdict bounds eviction of both the replacement SENT and its STOP", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1015, e = "ZONE_CHANGED" }, { t = 1015, e = "ZONE_CHANGED_NEW_AREA" } } })
+    a.cast = nil
+    local b = window("1.2", 1016, { cast = { t = 1015, spell = 7620, stop = { t = 1015.001, spell = 7620 } },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local verdict = { t = 1015, e = "CATCH_UNCONFIRMED", confirmed = false, itemID = FISH,
+      catchWindow = 1, catchAt = 1005, how = "none" }
+    local ring = { verdict, { t = 1015.001, e = "ZONE_CHANGED" }, { t = 1015.001, e = "ZONE_CHANGED_NEW_AREA" },
+      b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 4, { t = 1015.001, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 })
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    local later = { t = 1015.002, e = "CATCH_UNCONFIRMED", confirmed = false, itemID = FISH,
+      catchWindow = 2, catchAt = 1006, how = "none" }
+    ring[4].t = 1015.002
+    table.insert(ring, 4, later)
+    T.falsy(hasLine(Report.lines(db), "score:")) -- the STOP sample would predate the verdict
+    later.t = 1015.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    later.t = 1015
+    T.falsy(hasLine(Report.lines(db), "score:")) -- cannot precede the earlier zone change
+    later.catchUnitAt = later.t
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 4)
+    later.t, later.catchUnitAt = 1016.001, nil
+    table.insert(ring, 5, later)
+    T.falsy(hasLine(Report.lines(db), "score:")) -- insertion would follow the next opening
+    table.remove(ring, 5)
+    table.remove(ring, 4)
+    b.cast.stop.t = 1015
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    b.cast.stop.t, b.cast.t = 1015.001, 1015.001
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt = verdict.t -- delayed insertion is possible
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, confirmed in ipairs({ false, true }) do
+    T.it("an earlier verdict requires the following Fishing events, confirmed=" .. tostring(confirmed), function()
+      local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+        { t = 1014.999, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, { t = 1014.999, e = "ZONE_CHANGED" } } })
+      a.cast = nil
+      local b = window("1.2", 1016, { cast = { t = 1015, spell = 7620 },
+        ev = { ready(1016, false, 0), closed(1017, 0) } })
+      local verdict = { t = 1011, e = confirmed and "CATCH_CONFIRMED" or "CATCH_UNCONFIRMED",
+        confirmed = confirmed, itemID = FISH, how = "none", catchWindow = 1, catchAt = 1005 }
+      local ring = { verdict, { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 },
+        { t = 1015, e = "ZONE_CHANGED" }, b.ev[1], b.ev[2] }
+      local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = 1010.997 -- too far from the verdict to be deferred
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = 1010.998 -- the unrounded difference could be within READ_SLACK
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = nil
+      verdict.t = 1015
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do
