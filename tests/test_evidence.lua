@@ -7330,6 +7330,62 @@ T.describe("The capture report", function()
     end)
   end
 
+  for _, confirmed in ipairs({ false, true }) do
+    T.it("the inherited Fishing cast follows the judgment before its SENT, confirmed=" .. tostring(confirmed), function()
+      local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+        { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, { t = 1015, e = "ZONE_CHANGED" } } })
+      a.cast = nil
+      local b = window("1.2", 1016, { cast = { t = 1014.999, spell = 7620 },
+        ev = { ready(1016, false, 0), closed(1017, 0) } })
+      local verdict = { t = 1015, e = confirmed and "CATCH_CONFIRMED" or "CATCH_UNCONFIRMED",
+        confirmed = confirmed, itemID = FISH, how = "none", catchWindow = 1, catchAt = 1005 }
+      local ring = { verdict, a.ev[3], a.ev[4], b.ev[1], b.ev[2] }
+      local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = verdict.t
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt, verdict.t = nil, 1014.999
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      verdict.t, b.cast.t = 1015, 1015
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      ring[2] = { e = "UNIT_SPELLCAST_SENT", spellID = 7620 }
+      table.insert(ring, 1, a.ev[2])
+      table.insert(ring, 1, a.ev[1])
+      b.cast.t = 1014.999
+      T.falsy(hasLine(Report.lines(db), "score:")) -- losing the ring time does not change the order
+      verdict.catchUnitAt = verdict.t
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      a.ev[3].name, b.cast.name = "Fishing", "Fishing"
+      verdict.catchUnitAt, ring[4].t = nil, 1015
+      T.falsy(hasLine(Report.lines(db), "score:")) -- a missing name leaves the SENT position intact
+      verdict.catchUnitAt = verdict.t
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      ring[4].t, a.ev[3].name, b.cast.name = nil, nil, nil
+      verdict.catchUnitAt, b.cast.t = nil, 1015
+      ring[3], ring[4] = ring[4], ring[3]
+      verdict.t = 1014.999
+      T.falsy(hasLine(Report.lines(db), "score:")) -- the window time still precedes the verdict
+      verdict.t = 1015
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("a judgment bounds the last SENT even when the next snapshot ties its Log", function()
+    local a = window("1.1", 1009, { ended = "timeout", closes = 0, ev = { ready(1009, false, 0),
+      { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 } } })
+    a.cast = nil
+    local b = window("1.2", 1130, { cast = { t = 1015, spell = 7620 },
+      ev = { ready(1130, false, 0), closed(1131, 0) } })
+    local verdict = { t = 1015.001, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    local ring = { a.ev[1], verdict, { t = 1015.001, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt = verdict.t
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt, verdict.t = nil, 1015
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do

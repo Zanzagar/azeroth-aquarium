@@ -1833,6 +1833,8 @@ local function placeSamples(w, first, last, ring, start, finish, through, order)
         order[i] = { login = login, judgment = msg.t }
       end
     elseif first <= last then
+      -- The caller matched the event sequence. A damaged field
+      -- disqualifies the ring time in paired(), not this position.
       order[i] = { login = login, event = w.ev[first] }
       first = first + 1
     end
@@ -1840,15 +1842,20 @@ local function placeSamples(w, first, last, ring, start, finish, through, order)
 end
 
 local function checkJudgments(sample, order, count)
-  local login, prior = nil, 0
+  sample.before = {}
+  local login, prior, judgment = nil, 0, 0
   for i = 1, count do
     local row = order[i]
     if row then
-      if login ~= row.login then login, prior = row.login, 0 end
+      if login ~= row.login then login, prior, judgment = row.login, 0, 0 end
       if row.judgment then
         if row.judgment < prior then sample.outOfOrder = true end
-      elseif sample[row.event] then
-        prior = math.max(prior, sample[row.event])
+        judgment = math.max(judgment, row.judgment)
+      elseif not order.shifted[row.event] then
+        -- Losing a timestamp leaves the position intact. Log
+        -- is still a lower bound on its matching general copy.
+        sample.before[row.event] = judgment
+        prior = math.max(prior, sample[row.event] or row.event.t)
       end
     end
   end
@@ -1892,7 +1899,7 @@ end
 -- window is also still logging at the following opening.
 local function ringSamples(ws, events, sessions, spells)
   local ring = eventSuffix(events)
-  local sample, at, order = {}, #ring, {}
+  local sample, at, order = {}, #ring, { shifted = {} }
   local run = {}
   -- An extra block can contain multiple reads (READY and OPENED,
   -- for example). Try each earlier alignment of the surviving run.
@@ -1924,7 +1931,10 @@ local function ringSamples(ws, events, sessions, spells)
         -- A shorter match that ends before the retained run cannot
         -- account for the intervening reads in the evicted prefix.
         if index > at then
-          for _, e in ipairs(uncertain) do sample[e] = nil end
+          for _, e in ipairs(uncertain) do
+            sample[e] = nil
+            order.shifted[e] = true
+          end
         end
       end
     end
@@ -2104,6 +2114,9 @@ local function receiptPeriod(w, successor, history)
     -- OnLoot reads the clock between dispatch and Log. A repeat may
     -- therefore be logged two ticks after the last possible dispatch.
     local slack = (READS_BEFORE_LOG[e.e] or 0) * ONE_MS
+    -- The inherited cast is sampled before both copies of
+    -- SENT. It must still follow the preceding judgment.
+    if e.e == "UNIT_SPELLCAST_SENT" then previous = math.max(previous, history.sample.before[e] or 0) end
     if e.t < previous then return end
     -- A close or repeat resets the deadline. Check the dispatch
     -- against the old deadline before the handler can replace it.
