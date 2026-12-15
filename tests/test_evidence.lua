@@ -6694,6 +6694,53 @@ T.describe("The capture report", function()
     ring[5].t = 1011 -- still incompatible with every recorded close
     T.falsy(hasLine(Report.lines(db), "score:"))
     ring[1].t = 1010
+    T.falsy(hasLine(Report.lines(db), "score:")) -- the verdicts still predate the first close
+    ring[2].catchUnitAt, ring[3].catchUnitAt = 1009, 1009 -- both can be deferred
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a later verdict also follows a matched close across unrelated events", function()
+    local a = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+    local verdict = { t = 1010, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    local ring = { closed(1010.001, 0), { t = 1016, e = "ZONE_CHANGED" }, verdict }
+    local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 1 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt = verdict.t
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt, verdict.t = nil, 1010.001
+    T.truthy(hasLine(Report.lines(db), "score:")) -- only the unmatched row is later
+    table.insert(ring, 3, { t = 1010, e = "CATCH_CONFIRMED", how = "none", confirmed = true, itemID = FISH })
+    T.falsy(hasLine(Report.lines(db), "score:")) -- the earlier bound survives
+  end)
+
+  for _, opening in ipairs({ false, true }) do
+    T.it("an immediate verdict follows the active close, retained read=" .. tostring(opening), function()
+      local a = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+      a.ended = nil
+      local verdict = { t = 1010, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+      local ring = { closed(1010.001, 0), verdict }
+      if opening then table.insert(ring, 1, a.ev[1]) end
+      local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 1 } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = verdict.t
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt, verdict.t = nil, 1010.001
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("a missing rejoin time cannot hide a judgment preceding the first close", function()
+    local a = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1007, 0),
+      ready(1007.5, false, 0), closed(1008, 0) } })
+    local verdict = { t = 1006.999, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    local rejoin = ready(1007.5, false, 0)
+    rejoin.t = nil
+    local ring = { a.ev[2], rejoin, verdict, a.ev[4] }
+    local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 1 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt = verdict.t
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    verdict.catchUnitAt, verdict.t = nil, 1007.5
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 

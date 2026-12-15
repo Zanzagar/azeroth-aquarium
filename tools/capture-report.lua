@@ -1820,9 +1820,45 @@ local function activeEnd(w, read, last, ring, finish, ctx)
   end
 end
 
+-- Each matched general copy must precede subsequent immediate
+-- judgments in the same login, including across unrelated rows
+-- and reads with lost timestamps. Record positions before checking
+-- times so an ambiguous copy discarded later cannot impose a bound.
+local function placeSamples(w, first, last, ring, start, finish, through, order)
+  local login = session(w)
+  for i = start, finish do
+    local msg = ring[i]
+    if msg.e == "CATCH_CONFIRMED" or msg.e == "CATCH_UNCONFIRMED" then
+      if (first <= last or i <= through) and immediateVerdict(msg) then
+        order[i] = { login = login, judgment = msg.t }
+      end
+    elseif first <= last then
+      order[i] = { login = login, event = w.ev[first] }
+      first = first + 1
+    end
+  end
+end
+
+local function checkJudgments(sample, order, count)
+  local login, prior = nil, 0
+  for i = 1, count do
+    local row = order[i]
+    if row then
+      if login ~= row.login then login, prior = row.login, 0 end
+      if row.judgment then
+        if row.judgment < prior then sample.outOfOrder = true end
+      elseif sample[row.event] then
+        prior = math.max(prior, sample[row.event])
+      end
+    end
+  end
+  return sample
+end
+
 -- The first retained event can be a close. Match the surviving
 -- interval backwards from the next read or the end of the window.
 local function remainingCloses(w, read, last, ring, finish, sample, ctx)
+  local through, final = finish, last
   -- Identical messages can straddle timeout. That interval
   -- does not have a known endpoint for reverse matching.
   if last == #w.ev and w.ended == "timeout" then return end
@@ -1840,6 +1876,7 @@ local function remainingCloses(w, read, last, ring, finish, sample, ctx)
     end
   end
   for e, t in pairs(pending) do sample[e] = t end
+  placeSamples(w, last + 1, final, ring, 1, through, through, ctx.order)
 end
 
 -- A login without an opening can also have logged a close.
@@ -1855,7 +1892,7 @@ end
 -- window is also still logging at the following opening.
 local function ringSamples(ws, events, sessions, spells)
   local ring = eventSuffix(events)
-  local sample, at = {}, #ring
+  local sample, at, order = {}, #ring, {}
   local run = {}
   -- An extra block can contain multiple reads (READY and OPENED,
   -- for example). Try each earlier alignment of the surviving run.
@@ -1892,7 +1929,7 @@ local function ringSamples(ws, events, sessions, spells)
       end
     end
   end
-  local function aligned(w, j, last, finish)
+  local function aligned(w, j, last, finish, successor)
     local e, row = w.ev[j], ring[at]
     -- A changed payload disqualifies this timestamp but leaves the
     -- positions of earlier independent intervals intact.
@@ -1909,6 +1946,9 @@ local function ringSamples(ws, events, sessions, spells)
     else
       sample[e] = row.t
     end
+    local through = finish
+    if last == #w.ev then through = sessionEnd(w, successor, sessions, ring, finish) end
+    placeSamples(w, j, last, ring, at, finish, through, order)
     -- Keep the position even without a usable timestamp. A
     -- duplicated prefix can still match across this read.
     run[#run + 1] = { read = e, row = row, w = w, j = j, last = last, index = at }
@@ -1939,10 +1979,11 @@ local function ringSamples(ws, events, sessions, spells)
             end
           end
           local ctx = { successor = ws[i + 1], samples = sample, spells = spells }
+          ctx.order = order
           remainingCloses(w, j, last, ring, endAt, sample, ctx)
-          return sample
+          return checkJudgments(sample, order, #ring)
         end
-        if not aligned(w, j, last, endAt) then return sample end
+        if not aligned(w, j, last, endAt, ws[i + 1]) then return checkJudgments(sample, order, #ring) end
         last, endAt = j - 1, at - 1
         at = at - 1
       end
@@ -1950,7 +1991,7 @@ local function ringSamples(ws, events, sessions, spells)
   end
   while at > 0 and not lootRead(ring[at].e) do at = at - 1 end
   if at > 0 then discardShifted() end
-  return sample
+  return checkJudgments(sample, order, #ring)
 end
 
 -- The elapsed channel age bounds the interval to the following
