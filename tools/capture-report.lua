@@ -1673,17 +1673,11 @@ local function activeEnd(w, read, last, ring, finish)
       if activeSample(w, read, msg, cutoff) then required = #rows end
     end
   end
-  if required == 0 then return end
-  local after = #w.ev - last
-  local found
-  for n = required, math.min(#rows, #w.ev - read) do
-    local at = n - after
-    if (at <= 0 or rows[at].event.e == "LOOT_CLOSED") and tailMatch(w, #w.ev - n, rows, n) then
-      if found then return end
-      found = rows[n].index
-    end
+  -- Prefer the complete alignment. The possibility of an
+  -- identical later sequence alone cannot excuse a contradiction.
+  for n = math.min(#rows, #w.ev - read), math.max(1, required), -1 do
+    if tailMatch(w, #w.ev - n, rows, n) then return #w.ev, rows[n].index end
   end
-  if found then return #w.ev, found end
 end
 
 -- The first retained event can be a close. Match the surviving

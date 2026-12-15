@@ -1,7 +1,7 @@
 -- Client-evidence recording for the owner's next play session (Capture/Probe.lua, Main.lua), driven
 -- through the stub client: stub-verified only, so these runs prove our recording logic against our own
--- beliefs about the client, never the client itself. Every item, spell, object and map ID here is
--- SYNTHETIC (99xxxx); links use the client's real |cnIQ<q>: form (fixtures/captures/README.md).
+-- beliefs about the client, never the client itself. IDs are synthetic (99xxxx), except the Fishing
+-- rank 7620 from Data/FishingSpells.lua used to check the real spell list. Links use the client's real |cnIQ<q>: form (fixtures/captures/README.md).
 local T = ...
 local W = dofile("tests/stubs/wow_env.lua")
 
@@ -6815,6 +6815,222 @@ T.describe("The capture report", function()
     table.remove(ring, 2)
     T.falsy(hasLine(Report.lines(db), "score:"))
     ring[1].t = 1015
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  -- At expiry the same two events might have occurred a second time.
+  -- A spell that allows Probe to log them does not establish a repeat.
+  for _, name in ipairs({ "BAG_UPDATE_DELAYED", "ITEM_PUSH" }) do
+    T.it("a matching " .. name .. " at expiry cannot invert the recorded order", function()
+      local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0), ready(1010, false, 0),
+        { t = 1014.999, e = name }, { t = 1014.999, e = "ZONE_CHANGED" } } })
+      local b = window("1.2", 1016, { ev = { ready(1016, false, 0), closed(1017, 0) } })
+      a.cast, b.cast = nil, nil
+      local ring = { { t = 1015, e = name }, { t = 1015, e = "ZONE_CHANGED" }, b.ev[1], b.ev[2] }
+      local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+      local lines = Report.lines(db)
+      T.falsy(hasLine(lines, "score:"))
+      T.truthy(hasLine(lines, "window 1.1"))
+      T.truthy(hasLine(lines, "window 1.2"))
+      ring[1].t = 1014.999
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  for _, c in ipairs({
+    { "secret spell", "UNIT_SPELLCAST_SUCCEEDED", "<secret>" },
+    { "expired cast", "BAG_UPDATE_DELAYED", nil, 974.999 },
+  }) do
+    T.it("a possible second sequence cannot resolve timing for " .. c[1], function()
+      local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0), ready(1010, false, 0),
+        { t = 1014.999, e = c[2], spellID = c[3] }, { t = 1014.999, e = "ZONE_CHANGED" } } })
+      local b = window("1.2", 1016, { ev = { ready(1016, false, 0), closed(1017, 0) } })
+      a.cast = c[4] and { spell = 7620, name = "Fishing", t = c[4] }
+      b.cast = a.cast
+      local ring = { { t = 1015, e = c[2], spellID = c[3] }, { t = 1015, e = "ZONE_CHANGED" }, b.ev[1], b.ev[2] }
+      local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      if a.cast then
+        a.cast.t = 975
+      else
+        a.ev[4].spellID, ring[1].spellID = 7620, 7620 -- Data/FishingSpells.lua
+      end
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("the spell cast in the window cannot resolve a contradictory bag timestamp", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0), ready(1010, false, 0),
+      { t = 1011, e = "UNIT_SPELLCAST_SENT", spellID = CRAFT },
+      { t = 1014.999, e = "BAG_UPDATE_DELAYED" }, { t = 1014.999, e = "ZONE_CHANGED" } } })
+    a.cast = nil
+    local b = window("1.2", 1016, { cast = { t = 1011, spell = CRAFT },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015, e = "BAG_UPDATE_DELAYED" }, { t = 1015, e = "ZONE_CHANGED" }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.ev[4].spellID, b.cast.spell = 7620, 7620 -- Data/FishingSpells.lua
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a retained SENT cannot follow expiry if the next snapshot predates expiry", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0), ready(1010, false, 0),
+      { t = 1014.999, e = "ZONE_CHANGED" }, { t = 1014.999, e = "UNIT_SPELLCAST_SENT", spellID = 7620 } } })
+    local b = window("1.2", 1016, { cast = { t = 1014.999, spell = 7620 },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015, e = "ZONE_CHANGED" }, { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 },
+      b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.ev[5].t = 1015 -- the paired zone must still precede the retained cast
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1014.999
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a previous cast cannot explain contradictory times after a split", function()
+    local first = window("1.1", 1006, { nextAt = 1009, closes = 0,
+      ev = { ready(1006, false, 0), { t = 1007, e = "UNIT_SPELLCAST_SENT", spellID = CRAFT } } })
+    first.cast = nil
+    local a = window("1.2", 1009, { cast = { t = 1007, spell = CRAFT },
+      ev = { ready(1009, false, 0), closed(1010, 0), ready(1010, false, 0),
+        { t = 1014.999, e = "BAG_UPDATE_DELAYED" }, { t = 1014.999, e = "ZONE_CHANGED" } } })
+    local b = window("1.3", 1016, { cast = a.cast, ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015, e = "BAG_UPDATE_DELAYED" }, { t = 1015, e = "ZONE_CHANGED" }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { first, a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    first.cast = { t = 1000, spell = 7620 }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a later cast does not establish a second bag and zone sequence", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0), ready(1010, false, 0),
+      { t = 1014.999, e = "BAG_UPDATE_DELAYED" }, { t = 1014.999, e = "ZONE_CHANGED" } } })
+    a.cast = nil
+    local b = window("1.2", 1016, { cast = { t = 1015.5, spell = CRAFT },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015, e = "BAG_UPDATE_DELAYED" }, { t = 1015, e = "ZONE_CHANGED" }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 3, { t = 1015.5, e = "UNIT_SPELLCAST_SENT", spellID = CRAFT })
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the following channel age places a retained START before expiry", function()
+    local a = window("1.1", 1009, { cast = { t = 1000, spell = 7620, start = { t = 1014.999, spell = 7620 } },
+      ev = { ready(1009, false, 0), closed(1010, 0), ready(1010, false, 0),
+        { t = 1014.999, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = 7620 }, { t = 1014.999, e = "ZONE_CHANGED" } } })
+    local b = window("1.2", 1016, { cast = a.cast, ev = { ready(1016, false, 0), closed(1017, 0) } })
+    b.ev[1].channelAge, b.ev[1].channelSpell = 1.00146484375, 7620
+    local ring = { { t = 1015, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = 7620 },
+      { t = 1015, e = "ZONE_CHANGED" }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1014.999
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an inherited cast does not establish a second bag and zone sequence", function()
+    local first = window("1.1", 1000, { ev = { ready(1000, false, 0),
+      { t = 1002, e = "UNIT_SPELLCAST_SENT", spellID = CRAFT }, closed(1003, 0) } })
+    first.cast = nil
+    local a = window("1.2", 1009, { cast = { t = 1002, spell = CRAFT },
+      ev = { ready(1009, false, 0), closed(1010, 0), ready(1010, false, 0),
+        { t = 1014.999, e = "BAG_UPDATE_DELAYED" }, { t = 1014.999, e = "ZONE_CHANGED" } } })
+    local b = window("1.3", 1016, { cast = a.cast, ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015, e = "BAG_UPDATE_DELAYED" }, { t = 1015, e = "ZONE_CHANGED" }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { first, a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.cast.t = 1008.5
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a gap SENT has to follow the final logged event", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = CRAFT },
+      { t = 1015.001, e = "BAG_UPDATE_DELAYED" }, { t = 1015.001, e = "ZONE_CHANGED" } } })
+    a.cast = nil
+    local b = window("1.2", 1016, { cast = { t = 1015, spell = CRAFT },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015.002, e = "BAG_UPDATE_DELAYED" }, { t = 1015.002, e = "ZONE_CHANGED" },
+      b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1015.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a repeat read can place the previous window's START before expiry", function()
+    local a = window("1.1", 1009, { cast = { t = 1000, spell = 7620, start = { t = 1014.999, spell = 7620 } },
+      ev = { ready(1009, false, 0), closed(1010, 0), ready(1010, false, 0),
+        { t = 1014.999, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = 7620 }, { t = 1014.999, e = "ZONE_CHANGED" } } })
+    local b = window("1.2", 1016, { cast = a.cast,
+      ev = { ready(1016, false, 0), ready(1016.5, false, 0), closed(1017, 0) } })
+    b.ev[1].channelAge, b.ev[1].channelSpell = 1.0009765625, 7620
+    b.ev[2].channelAge, b.ev[2].channelSpell = 1.50146484375, 7620
+    local ring = { { t = 1015, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = 7620 },
+      { t = 1015, e = "ZONE_CHANGED" }, b.ev[1], b.ev[2], b.ev[3] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1014.999
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a retained SENT follows the previous general event", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1015, e = "ZONE_CHANGED" }, { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 } } })
+    local b = window("1.2", 1016, { cast = { t = 1015, spell = 7620 },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015.001, e = "ZONE_CHANGED" }, { t = 1015.001, e = "UNIT_SPELLCAST_SENT", spellID = 7620 },
+      b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1015
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("rounding the inherited Fishing time cannot erase a contradiction", function()
+    local first = window("1.1", 974, { nextAt = 1009, closes = 0, ev = { ready(974, false, 0),
+      { t = 975, e = "UNIT_SPELLCAST_SENT", spellID = 7620 } } })
+    first.cast = nil
+    local a = window("1.2", 1009, { cast = { t = 974.999, spell = 7620 },
+      ev = { ready(1009, false, 0), closed(1010, 0), ready(1010, false, 0),
+        { t = 1011, e = "UNIT_SPELLCAST_SENT", spellID = CRAFT },
+        { t = 1014.999, e = "BAG_UPDATE_DELAYED" }, { t = 1014.999, e = "ZONE_CHANGED" } } })
+    local b = window("1.3", 1016, { cast = { t = 1011, spell = CRAFT },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015, e = "BAG_UPDATE_DELAYED" }, { t = 1015, e = "ZONE_CHANGED" }, b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { first, a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.cast.t = 975
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an extra spell in the same millisecond cannot establish another zone change", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1014.999, e = "ZONE_CHANGED" }, { t = 1014.999, e = "UNIT_SPELLCAST_SENT", spellID = CRAFT } } })
+    a.cast = nil
+    local b = window("1.2", 1016, { cast = { t = 1015, spell = 7620 },
+      ev = { ready(1016, false, 0), closed(1017, 0) } })
+    local ring = { { t = 1015, e = "ZONE_CHANGED" }, { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = CRAFT },
+      b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 3, { t = 1015, e = "UNIT_SPELLCAST_SENT", spellID = 7620 })
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a longer match can contradict the order even when just one zone is certain", function()
+    local a = window("1.1", 1009, { ev = { ready(1009, false, 0), closed(1010, 0),
+      { t = 1014.999, e = "ZONE_CHANGED" }, { t = 1014.999, e = "BAG_UPDATE_DELAYED" },
+      { t = 1014.999, e = "ZONE_CHANGED" } } })
+    local b = window("1.2", 1016, { ev = { ready(1016, false, 0), closed(1017, 0) } })
+    a.cast, b.cast = nil, nil
+    local ring = { a.ev[3], { t = 1015, e = "BAG_UPDATE_DELAYED" }, { t = 1015, e = "ZONE_CHANGED" },
+      b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 1014.999
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
