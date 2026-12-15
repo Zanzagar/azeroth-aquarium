@@ -1631,10 +1631,61 @@ local function loggedInterval(w, j, last, ring, at, finish, shifted, following)
   return at > finish or (last == #w.ev and outsideWindow(w, j, ring[at], following)), mismatch, closes
 end
 
+-- Match a suffix of the window to the beginning of the ring.
+local function tailMatch(w, start, rows, n)
+  for i = 1, n do
+    if not paired(w.ev[start + i], rows[i].event) then return false end
+  end
+  return true
+end
+
+-- A damaged timestamp alone cannot force the end of the window
+-- further into the ring. Only a time compatible with a recorded
+-- event establishes that this position was still active.
+local function activeSample(w, read, msg, cutoff)
+  if not timeRecorded(msg.t) or latestTime(msg.t) > cutoff then return false end
+  for j = #w.ev, read + 1, -1 do
+    if w.ev[j].e == msg.e and paired(w.ev[j], msg) then return true end
+  end
+  return false
+end
+
+-- Events after expiry can include more closes. Every matched event
+-- before the earliest possible expiry belongs to the active suffix.
+-- Try all possible endpoints of that suffix (at most 600 entries).
+-- The unfiled verdicts occur only in the ring, sometimes delayed.
+local function tailClose(w, read, last, ring, finish)
+  while last > read and w.ev[last].e ~= "LOOT_CLOSED" do last = last - 1 end
+  if last == read then return end
+  local cutoff = earliestTime(w.ev[last].t) + Report.WINDOW_TAIL
+  local rows, required = {}, 0
+  for i = 1, finish do
+    local msg = ring[i]
+    if msg.e ~= "CATCH_CONFIRMED" and msg.e ~= "CATCH_UNCONFIRMED" then
+      rows[#rows + 1] = { event = msg, index = i }
+      if activeSample(w, read, msg, cutoff) then required = #rows end
+    end
+  end
+  if required == 0 then return end
+  local after = #w.ev - last
+  local found
+  for n = math.max(required, after + 1), math.min(#rows, #w.ev - read) do
+    local at = n - after
+    if rows[at].event.e == "LOOT_CLOSED" and tailMatch(w, #w.ev - n, rows, n) then
+      if found then return end
+      found = rows[at].index
+    end
+  end
+  if found then return last, found end
+end
+
 -- The first retained event can be a close. Match the surviving
 -- interval backwards from the next read or the end of the window.
 local function remainingCloses(w, read, last, ring, finish, sample)
-  if last == #w.ev and w.ended == "tail" then return end
+  if last == #w.ev and w.ended == "tail" then
+    last, finish = tailClose(w, read, last, ring, finish)
+    if not last then return end
+  end
   local pending = {}
   for i = finish, 1, -1 do
     local msg = ring[i]

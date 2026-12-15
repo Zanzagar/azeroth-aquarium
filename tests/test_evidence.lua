@@ -6640,6 +6640,127 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
   end)
 
+  T.it("a matching tail close can survive the preceding read", function()
+    local a = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+    local b = window("1.2", 1015, { cast = a.cast, ev = { ready(1015, false, 0), closed(1016, 0) } })
+    local events = { closed(1010.001, 0), closed(1015, 0), b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = events } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.remove(events, 1)
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("cannot match an orphan close across a login that has no windows", function()
+    local a = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0), { t = 1010, e = "ZONE_CHANGED" } } })
+    local db = { schema = 1, capture = { windows = { a }, sessions = 2, events = { closed(1010.001, 0), { t = 1010, e = "ZONE_CHANGED" } } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    a.ended = nil
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    db.capture.sessions = 1
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.ended = "tail"
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an evicted read cannot let a duplicate close shift an earlier close, tail", function()
+    local a = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1010, 0), closed(1010, 0) } })
+    local ring = { closed(1010, 0), closed(1010.001, 0), closed(1010.001, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 1 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 1)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a duplicated close cannot cross a surviving bag update after eviction", function()
+    local a = window("1.1", 1006, { closes = 2, ev = {
+      ready(1006, false, 0), closed(1010, 0), { t = 1010, e = "BAG_UPDATE_DELAYED" }, closed(1010, 0) } })
+    local ring = { a.ev[3], closed(1010.001, 0), closed(1010.001, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 1 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[1], ring[2] = ring[2], ring[1]
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an unrelated final close cannot hide the contradiction between the preceding pair", function()
+    local a = window("1.1", 1006, { closes = 3, ev = {
+      ready(1006, false, 0), closed(1009, 0), closed(1010, 0), closed(1010, 0) } })
+    local ring = { closed(1010.001, 0), closed(1010.001, 0), closed(1016, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 1 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 2, { t = 1009, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH })
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 3, { t = 1009, e = "CATCH_CONFIRMED", how = "none", confirmed = true, itemID = FISH })
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[5].t = 1011 -- still incompatible with every recorded close
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1010
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a real post-expiry close and zone change cannot shift the active pair", function()
+    local env, ctl, ns = setup()
+    ns.capture.maxEvents = 6
+    ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1010
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    local reads = 0
+    ctl.api("GetTime", function()
+      reads = reads + 1
+      return reads <= 2 and 1010 or 1010.001
+    end)
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ctl.api("GetTime", function() return ctl.clock end)
+    ctl.clock = 1015.001
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ctl.clock = 1015.002
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    local w, ring = cap(env).windows[1], cap(env).events
+    T.eq(w.ended, "tail")
+    T.eq(w.closes, 2)
+    T.eq(w.ev[5].t, 1015.001)
+    T.eq(#ring, 6)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    ring[1].t = 1010.001 -- cannot precede the active zone change
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    -- Also exercise the same history after two more evictions.
+    table.remove(ring, 1)
+    table.remove(ring, 1)
+    T.deepEq(names(ring), { "LOOT_CLOSED", "ZONE_CHANGED", "LOOT_CLOSED", "ZONE_CHANGED" })
+    T.eq(ring[1].t, 1010.001)
+    T.eq(ring[3].t, 1015.002)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    w.ev[5].t, ring[2].t = 1010, 1010
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    ring[1].t = 1010
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("a damaged post-expiry time cannot force the genuine last close onto its predecessor", function()
+    local env, ctl, ns = setup()
+    ns.capture.maxEvents = 2
+    ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.clock = 1010
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local reads = 0
+    ctl.api("GetTime", function()
+      reads = reads + 1
+      return reads <= 2 and 1010 or 1010.001
+    end)
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ctl.api("GetTime", function() return 1016 end)
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local ring = cap(env).events
+    T.eq(ring[1].t, 1010.001)
+    T.eq(ring[2].t, 1016)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    ring[2].t = 1011
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do
