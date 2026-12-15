@@ -8156,6 +8156,110 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("an evicted read leaves both closes on the older side of a clock reset", function()
+    local a = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1010, 0), closed(1010, 0) } })
+    a.ended = nil
+    local b = window("2.1", 10, { ev = { ready(10, false, 0), closed(11, 0) } })
+    a.cast, b.cast = nil, nil
+    local ring = { closed(1010.001, 0), closed(1010.001, 0), b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.id = "3.1" -- the intervening session could have supplied either close
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a backward jump before the new opening separates the two logins", function()
+    local a = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1010, 0), closed(1010, 0) } })
+    a.ended = nil
+    local b = window("2.1", 1100, { ev = { ready(1100, false, 0), closed(1101, 0) } })
+    a.cast, b.cast = nil, nil
+    local ring = { closed(1010.001, 0), closed(1010.001, 0), closed(9, 0), b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[3].t = 1011
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a clock reset also identifies the prefix when the new login has no window", function()
+    local a = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1010, 0), closed(1010, 0) } })
+    a.ended = nil
+    local ring = { closed(1010.001, 0), closed(1010.001, 0), closed(9, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[3] = nil
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("two observed clock resets separate closes from two subsequent logins", function()
+    local a = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1010, 0), closed(1010, 0) } })
+    a.ended = nil
+    local b = window("3.1", 10, { ev = { ready(10, false, 0), closed(11, 0) } })
+    a.cast, b.cast = nil, nil
+    local ring = { closed(1010.001, 0), closed(1010.001, 0), closed(100, 0), b.ev[1], b.ev[2] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.id = "4.1"
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, event in ipairs({ "CATCH_CONFIRMED", "CATCH_UNCONFIRMED" }) do
+    T.it("a delayed " .. event .. " can prove only the later clock reset", function()
+      local a = window("1.1", 99, { closes = 2, ev = { ready(99, false, 0), closed(100, 0), closed(100, 0) } })
+      local b = window("2.1", 101, { ev = { ready(101, false, 0), closed(102, 0) } })
+      a.cast, b.cast, a.ended = nil, nil, nil
+      local verdict = { t = 103, catchUnitAt = 103, e = event, how = "none", confirmed = event == "CATCH_CONFIRMED", itemID = FISH }
+      local ring = { closed(100.001, 0), closed(100.001, 0), verdict, b.ev[1], b.ev[2] }
+      local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      b.id = "3.1"
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      b.id, verdict.t, verdict.catchUnitAt = "2.1", 100, 100
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = nil -- no next-frame deferral is possible
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("an extra leading close does not prove that the next read was duplicated", function()
+    local a = window("1.1", 100, { closes = 2, ev = {
+      ready(100, false, 0), closed(100, 0), ready(100, false, 0), closed(100.001, 0) } })
+    local ring = { a.ev[2], a.ev[3], a.ev[4], a.ev[3], a.ev[4] }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[3] = closed(100, 0)
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a missing earlier login cannot explain away a contradictory close", function()
+    local a = window("1.1", 10, { ev = { ready(10, false, 0), closed(11, 0) } })
+    local b = window("2.1", 100, { closes = 2, ev = {
+      ready(100, false, 0), closed(100, 0), ready(100, false, 0), closed(100.001, 0) } })
+    local ring = { b.ev[2], b.ev[3], b.ev[4], b.ev[3], b.ev[4] }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[3] = closed(100, 0)
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a stray close cannot displace a genuine pair with a second close one millisecond later", function()
+    local env, ctl, ns = setup()
+    ns.capture.maxEvents = 5
+    ctl.loot = { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ns.Probe:OnEvent("LOOT_READY")
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.advance(0.001)
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local ring = cap(env).events
+    T.eq(ring[1].e, "LOOT_CLOSED")
+    T.eq(ring[5].t, 1000.001)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    ring[3].t = 1000.001 -- cannot precede the second READY
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do

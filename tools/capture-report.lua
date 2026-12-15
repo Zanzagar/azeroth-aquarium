@@ -1968,10 +1968,27 @@ local function remainingCloses(w, read, last, ring, finish, sample, ctx)
   placeSamples(w, last + 1, final, ring, 1, through, through, ctx.order)
 end
 
--- A login without an opening can also have logged a close.
-local function sessionEnd(w, successor, sessions, _, finish)
+-- A login need not open a window. Count backward jumps.
+local function sessionEnd(w, successor, sessions, ring, finish)
   local nextSession = successor and session(successor) or tostring(sessions)
   if session(w) == nextSession then return finish end
+  local jumps = (tonumber(nextSession) or 0) - tonumber(session(w))
+  local bound = successor and successor.t0 or math.huge
+  for i = finish, 1, -1 do
+    local row = ring[i]
+    local timed = timeRecorded(row.t)
+    local reset = timed and row.t > bound
+    if reset then
+      jumps = jumps - 1
+      if jumps == 0 then return i end
+      bound = math.huge
+    end
+    if lootRead(row.e) then break end -- earlier rows may predate this login
+    -- Unfiled verdicts can be written on another frame. They
+    -- predate the next event but need not follow the previous one.
+    local judgment = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
+    if timed and (not judgment or immediateVerdict(row)) then bound = row.t end
+  end
   return 0
 end
 
