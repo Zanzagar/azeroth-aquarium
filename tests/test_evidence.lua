@@ -6297,6 +6297,10 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
     a.receipts[1] = nil
     T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    -- The surviving close still bounds copies at the split
+    -- even when the opening read has left the ring.
+    store.events = { ring[2], ring[3], ring[4] }
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
     -- A shorter ring can no longer establish the close's precise time.
     store.events = { ring[3], ring[4] }
     T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
@@ -6531,6 +6535,109 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
     ring[2] = { t = 100, e = "ITEM_PUSH", bag = 3 }
     T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("matches the surviving closes of a still active window", function()
+    local a = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1010, 0), closed(1010, 0) } })
+    a.ended = nil
+    local events = { closed(1010.001, 0), closed(1010.001, 0) }
+    local db = { schema = 1, capture = { windows = { a }, sessions = 1, events = events } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.remove(events, 1)
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an evicted first read leaves the close before a logged rejoin in its session", function()
+    local a = window("1.1", 1006, { closes = 2, ev = {
+      ready(1006, false, 0), closed(1007, 0), ready(1007, false, 0), closed(1008, 0) } })
+    local events = { closed(1007.001, 0), a.ev[3], a.ev[4] }
+    local db = { schema = 1, capture = { windows = { a }, events = events, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    events[1].t = 1007
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a damaged final close keeps its position after the read is evicted", function()
+    local a = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1010, 0), closed(1010, 0) } })
+    a.ended = nil
+    local ring = { closed(1010.001, 0), closed(nil, 0) }
+    local db = { schema = 1, capture = { windows = { a }, sessions = 1, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1010
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a damaged older row cannot hide a surviving close before a rejoin", function()
+    local a = window("1.1", 100, { ev = { ready(100, false, 0), closed(102, 0), ready(102.001, false, 0) } })
+    local ring = { false, closed(102.001, 0), a.ev[3] }
+    local db = { schema = 1, capture = { windows = { a }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 102
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an evicted read cannot let a duplicate close shift an earlier close, active", function()
+    local a = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1010, 0), closed(1010, 0) } })
+    a.ended = nil
+    local ring = { closed(1010, 0), closed(1010.001, 0), closed(1010.001, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 1 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 1)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("identical openings across logins cannot shift two genuine closes", function()
+    local a = window("1.1", 99, { closes = 2, ev = { ready(99, false, 0), closed(100, 0), closed(100, 0) } })
+    local b = window("2.1", 100, { closes = 2, ev = { ready(100, false, 0), closed(100, 0), closed(100, 0) } })
+    local c = window("3.1", 100, { closes = 2, ev = { ready(100, false, 0), closed(100, 0), closed(100.001, 0) } })
+    a.cast, b.cast, c.cast = nil, nil, nil
+    a.ended, b.ended = nil, nil
+    local ring = { closed(100, 0), closed(100, 0), ready(100, false, 0), closed(100.001, 0),
+      closed(100.001, 0), ready(100, false, 0), closed(100.001, 0), closed(100.001, 0) }
+    local db = { schema = 1, capture = { windows = { a, b, c }, events = ring, sessions = 3 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    b.ev[3].t = 100.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a stray close cannot displace a genuine pair with a different second close", function()
+    local env, ctl, ns = setup()
+    ns.capture.maxEvents = 5
+    ctl.loot = { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ns.Probe:OnEvent("LOOT_READY")
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.advance(1)
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local ring = cap(env).events
+    T.eq(ring[1].e, "LOOT_CLOSED")
+    T.eq(ring[2].e, "LOOT_READY")
+    T.eq(ring[4].e, "LOOT_READY")
+    T.eq(ring[5].t, 1001)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    ring[3].t = 1000.001 -- cannot precede the second READY
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+  end)
+
+  T.it("a surviving close still bounds the repeat after its opening is evicted", function()
+    local env, ctl, ns = setup()
+    ns.capture.maxEvents = 3
+    ctl.loot = { isFishing = false, slots = {} }
+    ns.Probe:OnEvent("ZONE_CHANGED")
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ns.Probe:OnEvent("LOOT_READY")
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    ns.Probe:OnEvent("LOOT_READY")
+    ctl.advance(1)
+    ns.Probe:OnEvent("LOOT_CLOSED")
+    local ring = cap(env).events
+    T.eq(ring[1].e, "LOOT_CLOSED")
+    T.eq(ring[3].t, 1001)
+    T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+    ring[1].t = 1000.001 -- cannot precede the second READY
+    T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
   end)
 
   -- The close timestamp is logged before the general ring and lastCloseAt.

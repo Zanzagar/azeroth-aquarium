@@ -1631,11 +1631,34 @@ local function loggedInterval(w, j, last, ring, at, finish, shifted, following)
   return at > finish or (last == #w.ev and outsideWindow(w, j, ring[at], following)), mismatch, closes
 end
 
+-- The first retained event can be a close. Match the surviving
+-- interval backwards from the next read or the end of the window.
+local function remainingCloses(w, read, last, ring, finish, sample)
+  if last == #w.ev and w.ended == "tail" then return end
+  local pending = {}
+  for i = finish, 1, -1 do
+    local msg = ring[i]
+    if msg.e ~= "CATCH_CONFIRMED" and msg.e ~= "CATCH_UNCONFIRMED" then
+      if last <= read or w.ev[last].e ~= msg.e then return end
+      if msg.e == "LOOT_CLOSED" and paired(w.ev[last], msg) then pending[w.ev[last]] = msg.t end
+      last = last - 1
+    end
+  end
+  for e, t in pairs(pending) do sample[e] = t end
+end
+
+-- A login without an opening can also have logged a close.
+local function sessionEnd(w, successor, sessions, _, finish)
+  local nextSession = successor and session(successor) or tostring(sessions)
+  if session(w) == nextSession then return finish end
+  return 0
+end
+
 -- Every stored loot read also enters the general ring. Align the
 -- surviving suffix backwards by reads, never by timestamp alone.
 -- Closes between reads in a window appear in both logs. A "next"
 -- window is also still logging at the following opening.
-local function ringSamples(ws, events)
+local function ringSamples(ws, events, sessions)
   local ring = eventSuffix(events)
   local sample, at = {}, #ring
   local run = {}
@@ -1702,7 +1725,14 @@ local function ringSamples(ws, events)
     for j = #w.ev, 1, -1 do
       if lootRead(w.ev[j].e) then
         while at > 0 and not lootRead(ring[at].e) do at = at - 1 end
-        if at == 0 or not aligned(w, j, last, endAt) then return sample end
+        if at == 0 then
+          if last == #w.ev and w.ended ~= "next" then
+            endAt = sessionEnd(w, ws[i + 1], sessions, ring, endAt)
+          end
+          remainingCloses(w, j, last, ring, endAt, sample)
+          return sample
+        end
+        if not aligned(w, j, last, endAt) then return sample end
         last, endAt = j - 1, at - 1
         at = at - 1
       end
@@ -2201,7 +2231,7 @@ local function windows(out, cap, spells, indices, damaged)
     -- A part can be proven new (true), inherited (false) or unknown.
     -- Store the inference outside the captured tables.
     local history = { gained = {}, clock = {}, synthetic = type(list(cap.meta).synthetic) == "string" }
-    history.sample = ringSamples(ws, cap.events)
+    history.sample = ringSamples(ws, cap.events, cap.sessions)
     for i in ipairs(ws) do
       if not receiptsComplete(ws, i, history) then damaged = true; break end
     end
