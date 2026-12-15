@@ -5990,6 +5990,168 @@ T.describe("The capture report", function()
     end)
   end
 
+  for _, key in ipairs({ "sent", "start", "stop" }) do
+    T.it("a judgment bounds the retained " .. key .. " before a window", function()
+      local snapshot = { t = 103, spell = 7620 }
+      local w = window("1.1", 104, { cast = snapshot, ev = { ready(104, false, 0), closed(105, 0) } })
+      local part = snapshot
+      local sent = { t = 103.001, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }
+      local ring = { sent }
+      if key ~= "sent" then
+        part = { t = 103.5, spell = 7620 }
+        snapshot[key] = part
+        ring[2] = { t = 103.501, e = "UNIT_SPELLCAST_CHANNEL_" .. key:upper(), spellID = 7620 }
+        if key == "start" then w.ev[1].channelSpell, w.ev[1].channelAge = 7620, 0.5 end
+      end
+      local verdict = { t = ring[#ring].t, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+      verdict.catchUnitAt = verdict.t
+      table.insert(ring, #ring, verdict)
+      table.insert(ring, w.ev[1])
+      table.insert(ring, w.ev[2])
+      local db = { schema = 1, capture = { windows = { w }, events = ring } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = nil
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.t = part.t
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = verdict.t
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("a judgment before a crafting SENT bounds its snapshot too", function()
+    local snapshot = { t = 103, spell = CRAFT }
+    local w = window("1.1", 104, { cast = snapshot, ev = { ready(104, false, 0), closed(105, 0) } })
+    local verdict = { t = 103.001, catchUnitAt = 103.001, e = "CATCH_UNCONFIRMED",
+      how = "none", confirmed = false, itemID = FISH }
+    local ring = { { t = 100, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, verdict,
+      { t = 103.001, e = "UNIT_SPELLCAST_SENT", spellID = CRAFT }, w.ev[1], w.ev[2] }
+    local db = { schema = 1, capture = { windows = { w }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    snapshot.t = 103.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    snapshot.stop = { t = 103.5, spell = CRAFT }
+    ring[2], ring[3] = ring[3], ring[2]
+    verdict.t, verdict.catchUnitAt = 103.501, 103.501
+    table.insert(ring, 4, { t = 103.501, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = CRAFT })
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.t = 103.5
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the first STOP after a retained SENT fills the snapshot before the opening", function()
+    local snapshot = { t = 103, spell = 7620, stop = { t = 103.501, spell = 7620 } }
+    local w = window("1.1", 104, { cast = snapshot, ev = { ready(104, false, 0), closed(105, 0) } })
+    local verdict = { t = 103.501, catchUnitAt = 103.501, e = "CATCH_UNCONFIRMED",
+      how = "none", confirmed = false, itemID = FISH }
+    local first = { t = 103.5, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 }
+    local ring = { { t = 103, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, verdict, first,
+      { t = 103.502, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 }, w.ev[1], w.ev[2] }
+    local db = { schema = 1, capture = { windows = { w }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    first.t = 103.501
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    first.spellID = 7731
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    first.spellID, first.name = 7620, "Fishing"
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    snapshot.stop.name = "Fishing"
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a delayed judgment cannot rewind the clock between SENT and STOP", function()
+    local snapshot = { t = 103, spell = 7620, stop = { t = 103, spell = 7620 } }
+    local w = window("1.1", 104, { cast = snapshot, ev = { ready(104, false, 0), closed(105, 0) } })
+    local verdict = { t = 103, catchUnitAt = 103, e = "CATCH_UNCONFIRMED",
+      how = "none", confirmed = false, itemID = FISH }
+    local ring = { { t = 103.001, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, verdict,
+      { t = 103.001, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 }, w.ev[1], w.ev[2] }
+    local db = { schema = 1, capture = { windows = { w }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    snapshot.stop.t = 103.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[1].t, snapshot.stop.t = 103, 103
+    table.insert(ring, 2, { t = 103.001, e = "ZONE_CHANGED" })
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 103
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a judgment before START precedes the channel clock as well as CastPart", function()
+    local snapshot = { t = 103, spell = 7620, start = { t = 103.5, spell = 7620 } }
+    local w = window("1.1", 104, { cast = snapshot, ev = { ready(104, false, 0), closed(105, 0) } })
+    w.ev[1].channelSpell, w.ev[1].channelAge = 7620, 0.50146484375
+    local verdict = { t = 103.5, catchUnitAt = 103.5, e = "CATCH_UNCONFIRMED", how = "none",
+      confirmed = false, itemID = FISH }
+    local ring = { { t = 103, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, verdict,
+      { t = 103.501, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = 7620 }, w.ev[1], w.ev[2] }
+    local db = { schema = 1, capture = { windows = { w }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    w.ev[1].channelAge = 0.5
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    w.ev[1].channelAge = 0.50146484375
+    verdict.t = 103.499
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a retained Fishing SENT cannot predate its judgment or snapshot", function()
+    local snapshot = { t = 103.001, spell = 7620 }
+    local w = window("1.1", 104, { cast = snapshot, ev = { ready(104, false, 0), closed(105, 0) } })
+    local verdict = { t = 103.001, catchUnitAt = 103.001, e = "CATCH_UNCONFIRMED", how = "none",
+      confirmed = false, itemID = FISH }
+    local ring = { verdict, { t = 103, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }, w.ev[1], w.ev[2] }
+    local db = { schema = 1, capture = { windows = { w }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.t = 103
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 103.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an older crafting SENT must still follow the preceding judgment", function()
+    local w = window("1.1", 104, { cast = { t = 103.001, spell = CRAFT },
+      ev = { ready(104, false, 0), closed(105, 0) } })
+    local verdict = { t = 103.001, catchUnitAt = 103.001, e = "CATCH_UNCONFIRMED",
+      how = "none", confirmed = false, itemID = FISH }
+    local ring = { verdict, { t = 103, e = "UNIT_SPELLCAST_SENT", spellID = CRAFT }, w.ev[1], w.ev[2] }
+    local db = { schema = 1, capture = { windows = { w }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 103.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a delayed judgment cannot rewind a STOP before the opening", function()
+    local snapshot = { t = 103, spell = 7620, stop = { t = 103.999, spell = 7620 } }
+    local w = window("1.1", 104, { cast = snapshot, ev = { ready(104.001, false, 0), closed(105, 0) } })
+    local verdict = { t = 103.999, catchUnitAt = 103.999, e = "CATCH_UNCONFIRMED",
+      how = "none", confirmed = false, itemID = FISH }
+    local ring = { { t = 103, e = "UNIT_SPELLCAST_SENT", spellID = 7620 },
+      { t = 104.001, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 }, verdict, w.ev[1], w.ev[2] }
+    local db = { schema = 1, capture = { windows = { w }, events = ring } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 104
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a retained Fishing SENT places the following judgment in the new login", function()
+    local snapshot = { t = 103, spell = 7620, stop = { t = 103.5, spell = 7620 } }
+    local w = window("2.1", 104, { cast = snapshot, ev = { ready(104, false, 0), closed(105, 0) } })
+    local verdict = { t = 103.501, catchUnitAt = 103.501, e = "CATCH_UNCONFIRMED",
+      how = "none", confirmed = false, itemID = FISH }
+    local sent = { t = 103, e = "UNIT_SPELLCAST_SENT", spellID = 7620 }
+    local ring = { sent, verdict, { t = 103.501, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 },
+      w.ev[1], w.ev[2] }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1], ring[2] = verdict, sent
+    T.truthy(hasLine(Report.lines(db), "score:")) -- before SENT the prior login is possible
+    ring[1], ring[2] = sent, verdict
+    verdict.t = 103.5
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 2, { t = 103.501, e = "ZONE_CHANGED" })
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
   T.it("the intact read suffix survives an older bad row but cannot cross a hole", function()
     local a = window("1.1", 101, { ended = "timeout", closes = 0, ev = {
       ready(101, false, 0), ready(101.001, false, 0) } })

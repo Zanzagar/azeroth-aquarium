@@ -1169,6 +1169,8 @@ local function openingChannel(w, history)
   if low > high then return false end
   local read, gained = w.ev[1], history.gained
   local age, start = read.channelAge, w.cast and w.cast.start
+  local bound = history.sample.start[read]
+  if bound and (not age or not constrain(history.clock, bound, math.huge)) then return false end
   local after = start and (start.t > w.t0 or
     (start.t == w.t0 and gained[start] ~= false and gainedAtOpening(w, "start", start, history.sample)))
   if age == nil then
@@ -1878,9 +1880,32 @@ local function placeSamples(w, first, last, ring, start, finish, through, order)
 end
 
 local function checkJudgments(sample, order, count)
-  sample.before = {}
+  sample.before, sample.start = {}, {}
   local login, prior, judgment = nil, 0, 0
   for i = 1, count do
+    -- The cast timestamp precedes both copies of Log. Keep
+    -- checking it even when a preceding window also logged it.
+    local priorLogin, earlier = login, prior
+    local clock = order.clocks[i]
+    if clock and not order[i] and not order.cast[i] and not order.shifted[clock.opening] then
+      if login ~= clock.login then login, prior, judgment = clock.login, 0, 0 end
+      if clock.t < math.max(prior, judgment) then sample.outOfOrder = true end
+      prior = math.max(prior, clock.t)
+    end
+    local snapshot = order.cast[i]
+    if snapshot and not order.shifted[snapshot.opening] then
+      if login ~= snapshot.login then login, prior, judgment = snapshot.login, 0, 0 end
+      local at, logged = snapshot.part.t, snapshot.logged
+      if at < math.max(prior, judgment, snapshot.previous or 0)
+        or (timeRecorded(logged) and (logged < at
+          or not withinTicks(latestTime(at), earliestTime(logged), 2 * ONE_MS))) then sample.outOfOrder = true end
+      if snapshot.start then
+        -- START records lastChannel before CastPart. A later
+        -- START can move this clock forward but never back.
+        sample.start[snapshot.opening] = earliestTime(math.max(prior, judgment, snapshot.previous or 0))
+      end
+      prior = math.max(prior, timeRecorded(snapshot.logged) and snapshot.logged or snapshot.part.t)
+    end
     local row = order[i]
     if row then
       if login ~= row.login then login, prior, judgment = row.login, 0, 0 end
@@ -1891,7 +1916,9 @@ local function checkJudgments(sample, order, count)
       elseif not order.shifted[row.event] then
         -- Losing a timestamp leaves the position intact. Log
         -- is still a lower bound on its matching general copy.
-        sample.before[row.event] = judgment
+        -- A cast can also be one of this window's events. Its
+        -- own ring time only bounds the next event, never itself.
+        sample.before[row.event] = math.max(priorLogin == login and earlier or 0, judgment)
         prior = math.max(prior, sample[row.event] or row.event.t)
       end
     end
@@ -1930,13 +1957,64 @@ local function sessionEnd(w, successor, sessions, _, finish)
   return 0
 end
 
+-- Probe takes each cast sample before Log. Keep the order of
+-- the retained SENT and the first channel event of each kind.
+local function placeCast(w, ring, at, spells, sameLogin, order, sample)
+  local cast, sent = w.cast, nil
+  for i = at - 1, 1, -1 do
+    local msg = ring[i]
+    if lootRead(msg.e) then break end
+    if msg.e == "UNIT_SPELLCAST_SENT" then
+      if msg.spellID == cast.spell and (sameLogin or spells[cast.spell])
+        and (spells[cast.spell] or not timeRecorded(msg.t) or msg.t >= cast.t) then sent = i end
+      break
+    end
+  end
+  if not sent then return end
+  -- A Fishing SENT is never filtered. When it supplies the
+  -- opening cast, all following events share that login.
+  if sent and not sameLogin then
+    placeSamples(w, 1, 0, ring, sent, at - 1, at - 1, order)
+  end
+  local function place(i, part)
+    -- A deferred judgment between handlers cannot move a
+    -- snapshot before the preceding handler's ring sample.
+    local previous
+    for j = i - 1, sameLogin and 1 or sent, -1 do
+      local msg = ring[j]
+      if msg.e ~= "CATCH_CONFIRMED" and msg.e ~= "CATCH_UNCONFIRMED" and timeRecorded(msg.t) then
+        previous = msg.t
+        break
+      end
+    end
+    order.cast[i] = { login = session(w), opening = w.ev[1], part = part, logged = ring[i].t, previous = previous,
+      start = part == cast.start }
+  end
+  place(sent, cast)
+  local seen = {}
+  for i = sent + 1, at - 1 do
+    local msg = ring[i]
+    local key = CHANNEL_PART[msg.e]
+    if key and not seen[key] then
+      seen[key] = true
+      local part = cast[key]
+      if part and part.spell == msg.spellID and part.name == msg.name then
+        place(i, part)
+      elseif part and spells[part.spell] then
+        -- A Fishing part would always have been logged.
+        sample.outOfOrder = true
+      end
+    end
+  end
+end
+
 -- Every stored loot read also enters the general ring. Align the
 -- surviving suffix backwards by reads, never by timestamp alone.
 -- Closes between reads in a window appear in both logs. A "next"
 -- window is also still logging at the following opening.
 local function ringSamples(ws, events, sessions, spells)
   local ring = eventSuffix(events)
-  local sample, at, order = {}, #ring, { shifted = {} }
+  local sample, at, order = {}, #ring, { shifted = {}, cast = {}, clocks = {} }
   local run = {}
   -- An extra block can contain multiple reads (READY and OPENED,
   -- for example). Try each earlier alignment of the surviving run.
@@ -1976,7 +2054,7 @@ local function ringSamples(ws, events, sessions, spells)
       end
     end
   end
-  local function aligned(w, j, last, finish, successor)
+  local function aligned(w, j, last, finish, successor, prior)
     local e, row = w.ev[j], ring[at]
     -- A changed payload disqualifies this timestamp but leaves the
     -- positions of earlier independent intervals intact.
@@ -1992,6 +2070,21 @@ local function ringSamples(ws, events, sessions, spells)
       discardShifted()
     else
       sample[e] = row.t
+      if j == 1 and w.cast then
+        local sameLogin = session(w) == "1" or (prior and session(prior) == session(w))
+        -- Check the retained interval even when a filtered or
+        -- replaced cast leaves no corresponding snapshot.
+        if sameLogin then
+          for i = at - 1, 1, -1 do
+            local msg = ring[i]
+            if lootRead(msg.e) then break end
+            if msg.e ~= "CATCH_CONFIRMED" and msg.e ~= "CATCH_UNCONFIRMED" and timeRecorded(msg.t) then
+              order.clocks[i] = { login = session(w), opening = e, t = msg.t }
+            end
+          end
+        end
+        placeCast(w, ring, at, spells, sameLogin, order, sample)
+      end
     end
     local through = finish
     if last == #w.ev then through = sessionEnd(w, successor, sessions, ring, finish) end
@@ -2033,7 +2126,7 @@ local function ringSamples(ws, events, sessions, spells)
           remainingCloses(w, j, last, ring, endAt, sample, ctx)
           return checkJudgments(sample, order, #ring)
         end
-        if not aligned(w, j, last, endAt, ws[i + 1]) then return checkJudgments(sample, order, #ring) end
+        if not aligned(w, j, last, endAt, ws[i + 1], ws[i - 1]) then return checkJudgments(sample, order, #ring) end
         last, endAt = j - 1, at - 1
         at = at - 1
       end
