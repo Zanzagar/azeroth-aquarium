@@ -5329,6 +5329,64 @@ T.describe("The capture report", function()
     T.falsy(trial(1 + 3 / 4096, false))
   end)
 
+  local function replacementWindow()
+    local first, rejoin = ready(599, false, 1, JUNK), ready(600, false, 1, JUNK)
+    local opening = ready(604.5, false, 1, FISH, "0BEEF1")
+    first.channelSpell, rejoin.channelSpell, opening.channelSpell = FISHING, FISHING, FISHING
+    first.channelAge, rejoin.channelAge, opening.channelAge = 1, 2 - 1 / 2048, 6.5 - 1 / 2048
+    local a = window("1.1", 599, { ended = "next", ev = { first, closed(600, 0), rejoin } })
+    local r = { t = 605, itemID = FISH, count = 1 }
+    local start = { t = 605, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    return a, opening, r, start
+  end
+
+  T.it("a later dispatch can rule out the combined ages of consecutive channels", function()
+    local function trial(ticks, finalAge, mode)
+      local a, opening, r = replacementWindow()
+      for i = 1, 29 do
+        local own = { t = 599, itemID = JUNK, count = 1 }
+        a.receipts[i] = own
+        table.insert(a.ev, i + 1, chat(own))
+      end
+      local function start(at) return { t = at, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read()
+        local event = ready(605, false, 0)
+        event.channelAge, event.channelSpell = ticks / 8192, FISHING
+        return event
+      end
+      local ev = { opening, closed(604.999, 0), start(605), read(), start(605), read(), chat(r), start(606),
+        { e = "ZONE_CHANGED", t = 610.001 } }
+      local c
+      if mode == "tail" then
+        ev[#ev], ev[#ev - 1] = nil, start(610.002)
+        local nextRead = ready(611, false, 1, JUNK)
+        nextRead.channelAge, nextRead.channelSpell = finalAge, FISHING
+        c = window("1.3", 611, { ev = { nextRead, closed(611.1, 0) } })
+        c.cast = nil
+      elseif mode == "repeat" then
+        local first, second = ready(610, false, 0), ready(610.002, false, 0)
+        first.channelAge, first.channelSpell = 4 + 8 / 4096, FISHING
+        second.channelAge, second.channelSpell = finalAge, FISHING
+        ev[#ev], ev[#ev + 1] = first, second
+      elseif finalAge then
+        local final = ready(610.001, false, 0)
+        final.channelAge, final.channelSpell = finalAge, FISHING
+        ev[#ev] = final
+      end
+      local b = window("1.2", opening.t, { ev = ev, receipts = { r } })
+      a.cast, b.cast = nil, nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { a, b, c } } }), "score:")
+    end
+    T.truthy(trial(4))
+    T.falsy(trial(5))
+    T.truthy(trial(4, 4 + 3 / 1024))
+    T.falsy(trial(5, 4 + 3 / 1024))
+    T.truthy(trial(3, 4 + 11 / 4096, "repeat"))
+    T.falsy(trial(4, 4 + 11 / 4096, "repeat"))
+    T.truthy(trial(4, 1 - 1 / 1024, "tail"))
+    T.falsy(trial(5, 1 - 1 / 1024, "tail"))
+  end)
+
   T.it("uses the sampled STOP to bound the final active dispatch", function()
     local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0), ready(101.001, false, 0),
       { e = "UNIT_SPELLCAST_CHANNEL_STOP", t = 221.002, spellID = FISHING, name = "Fishing" } } })

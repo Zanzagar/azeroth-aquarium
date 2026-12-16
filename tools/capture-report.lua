@@ -1185,6 +1185,7 @@ local function openingChannel(w, history)
     history.clock.arrival = math.max(history.clock.arrival or 0, previousTick(earliestTime(sample), 2 * ONE_MS))
   end
   local low, high = firstOpening(w, history.clock), history.openBy
+  history.openFloor = low
   low = rejoinFloor(w, history, low)
   history.clock.arrival = low
   if low > high then return false end
@@ -1323,9 +1324,13 @@ local function repeatChannel(e, previous, lastStart, history, readBy)
   if e.channelSpell ~= spell then return false end
   history.lastRead = e
 
-  local first = math.max(history.readAt, earliestTime(previous), previousTick(earliestTime(e.t)))
+  -- A later age can already have moved history.readAt. Keep
+  -- the independent dispatch floor for this repeat as well.
+  local floor = math.max(earliestTime(previous), previousTick(earliestTime(e.t)))
   local sample = history.sample[e]
-  if sample then first = math.max(first, previousTick(earliestTime(sample), 2 * ONE_MS)) end
+  if sample then floor = math.max(floor, previousTick(earliestTime(sample), 2 * ONE_MS)) end
+  history.readFloor = floor
+  local first = math.max(history.readAt, floor)
   history.readAt = first
   if not spell then return age == nil end
   if not num(age) or not (age >= 0 and age < math.huge) or (prior and age < prior.channelAge) then return false end
@@ -3951,7 +3956,8 @@ local function receiptPeriod(w, successor, history)
   history.readAt = earliestOpening(w, history)
   history.expiryAge = w.ev[1].channelAge
   local anchor, lastReadBy = history.readAt, latestOpening(w, history)
-  history.requestBounds[w.ev[1]] = { low = anchor, high = lastReadBy, clock = history.clock, minimum = history.clock.minimum }
+  history.requestBounds[w.ev[1]] = { low = anchor, high = lastReadBy, clock = history.clock,
+    minimum = history.clock.minimum, openFloor = history.openFloor }
   local previous, deadline, lastClose = w.t0, w.t0 + Report.WINDOW_TIMEOUT
   local closeBy, active
   local closingRead, closingStart, closeRead, closeClock, finalRead
@@ -4130,6 +4136,7 @@ local function receiptPeriod(w, successor, history)
       end
       if key == "start" then
         lastStart.clock = startClock(lastStart, history)
+        lastStart.clock.observed = lastStart.clock.lower
         history.channelStarts[e] = lastStart.clock
         -- The first intervening START followed the previous
         -- read. A later read can still narrow this clock.
@@ -4163,6 +4170,7 @@ local function receiptPeriod(w, successor, history)
         history.requestBounds[e] = { low = history.readAt, high = math.min(readBy, latestRead),
           clock = clock, minimum = clock.minimum }
         lastRequest = history.requestBounds[e]
+        lastRequest.dispatch = history.readFloor
         if lastClose then
           closeBy = math.min(closeBy, readBy)
           -- A later repeat can narrow the time of the first repeat
@@ -4513,6 +4521,74 @@ do
 end
 
 local function windows(out, cap, spells, indices, damaged)
+  -- A later dispatch can move the earliest possible close. Replay
+  -- the readings only after those limits are known. A replacement
+  -- can move START later, but never erase an earlier dispatch.
+  local function receiptFloors(ws, history)
+    -- A read or START can be dated by a later channel sample.
+    -- Work back from the handlers in each tail before testing
+    -- the order of the recorded channel ages.
+    for _, w in ipairs(ws) do
+      local dispatch = 0
+      for j = #w.ev, 2, -1 do
+        local e = w.ev[j]
+        local bound = history.requestBounds[e]
+        if e.e == "LOOT_CLOSED" then
+          local lower = previousTick(dispatch, Report.WINDOW_TAIL, true)
+          history.closeAt[e] = math.max(history.closeAt[e] or 0, lower)
+          dispatch = 0
+        elseif history.channelStarts[e] then
+          -- A later opening can date the last START even after
+          -- expiry. Dispatch preceded that sample by at most one
+          -- tick. Any following handler had to wait for it.
+          local first = history.channelStarts[e].lower
+          local followed = j < #w.ev or w.ended == "next"
+          dispatch = math.max(dispatch, followed and first or previousTick(first))
+        elseif bound and e.channelAge then
+          local clock = { lower = bound.clock.lower, minimum = bound.minimum }
+          local read = earliestReading(bound.low, bound.high, e.channelAge, clock, history.synthetic)
+          -- Dispatch may precede WindowFor by one tick. A second
+          -- dispatch in the same tail must follow the read itself.
+          local followed = j < #w.ev or w.ended == "next"
+          dispatch = math.max(dispatch, followed and read or previousTick(read))
+        end
+      end
+    end
+
+    local earliestEvent = 0
+    for i, w in ipairs(ws) do
+      if i == 1 or session(ws[i - 1]) ~= session(w) then earliestEvent = 0 end
+      for _, e in ipairs(w.ev) do
+        local start, bound = history.channelStarts[e], history.requestBounds[e]
+        if e.e == "LOOT_CLOSED" then
+          earliestEvent = math.max(earliestEvent, history.closeAt[e] or 0)
+        elseif start then
+          -- A new channel cannot start before the preceding
+          -- read, even when both Logs share one millisecond.
+          start.observed = math.max(start.observed, earliestEvent)
+          earliestEvent = start.observed
+        elseif bound and e.channelAge then
+          local clock = bound.clock
+          local lower = clock.observed or 0
+          -- Use the independent dispatch floor to avoid importing
+          -- a later age through rejoinFloor.
+          local floor = math.max(earliestEvent, bound.openFloor or bound.dispatch or bound.low)
+          local oldest = ageEndpoint(e.channelAge, 1, history.synthetic)
+          clock.observed = math.max(lower, channelBound(floor, oldest, false))
+          -- earliestReading searches a feasible interval. Without
+          -- this check it can return the end of an empty one.
+          local age = math.max(ageEndpoint(e.channelAge, -1, history.synthetic), bound.minimum and bound.minimum.value or 0)
+          if floor > bound.high or bound.high - clock.observed < age then return false end
+          local original = { lower = clock.observed, minimum = bound.minimum }
+          local readFrom = earliestReading(floor, bound.high, e.channelAge, original, history.synthetic)
+          earliestEvent = math.max(earliestEvent, readFrom)
+        end
+        earliestEvent = math.max(earliestEvent, earliestTime(history.sample[e] or e.t))
+      end
+    end
+    return true
+  end
+
   -- Keep the raw clock of each disputed handler. It may not
   -- have a matching window event. Never copy chat or item links.
   local function disputedEvents(span)
@@ -4579,6 +4655,7 @@ local function windows(out, cap, spells, indices, damaged)
       periods[i] = receiptPeriod(w, successor, history)
       if not periods[i] then damaged = true; break end
     end
+    if not damaged and not receiptFloors(ws, history) then damaged = true end
     if not damaged then
       -- Work back through the recorded STARTs. Each one followed
       -- the last read on the previous channel. Subtracting that
