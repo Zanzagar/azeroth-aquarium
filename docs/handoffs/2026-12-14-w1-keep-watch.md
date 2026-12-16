@@ -1,10 +1,10 @@
 # W1 Keep watch takeover in progress
 
-Codex (GPT-6), 2026-12-13 to 2026-12-15, session `01a271bf-7cc8-7163-a3a6-d98ae3751e28`.
+Codex (GPT-6), 2026-12-13 to 2026-12-16, session `01a271bf-7cc8-7163-a3a6-d98ae3751e28`.
 
 ## Start here
 
-At this checkpoint GitHub has `b9bd292` on `side/w1-lantern` in `~/projects/azeroth-aquarium-wt/lantern`.
+At this checkpoint GitHub has `7c0edc9` on `side/w1-lantern` in `~/projects/azeroth-aquarium-wt/lantern`.
 The owner asked us to fix every reproduced case and repeat the full gate. The deployed build remains
 `8b905a8`. W1 has no client verification. Wait for deployment before asking for a restart.
 
@@ -19,7 +19,8 @@ decision. Explain why and put **(recommended)** beside the suggested option.
    before continuing. Preserve changes before editing `tests/test_evidence.lua` and
    `tools/capture-report.lua`. Read the newest notes in `continue-1215` in session scratch.
 2. Finish the offline report work. Follow this order in scratch.
-   `activecap`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`, `aftercast`,
+   `castlimit`, `requestskip`, `requestage`, `keptchat`, `realign`, `closegap`, `replylog`,
+   `loginspell`, `newlogin`, `gapmatch`, `aftercast`,
    `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
    `timeout`, `uncertain`, `located`, `suffix`, `agecopy`, `equalcopy`, `listed`, `stacksize`,
    `jointiming`, `backing`, `fork`, `spent`, `vanished`, `resume`, `clockorder`, `unexplained`,
@@ -42,7 +43,7 @@ decision. Explain why and put **(recommended)** beside the suggested option.
 
 ## Report decisions
 
-Keep all surviving evidence visible. These decisions were made on December 14 and 15.
+Keep all surviving evidence visible. These decisions cover December 14–16.
 
 - Withhold the affected list’s scores and fishing conclusions for a missing required channel
   event, a discarded window that might have used the cast, or a catch that contradicts it.
@@ -73,6 +74,16 @@ The owner settled seven further cases on December 15.
   for an extra handler missing from the active window.
 - Keep scoring a replacement when the surviving events establish its position
   and the recorded times fit. An extra event still needs a separate explanation.
+
+The owner also clarified three boundaries.
+
+- Order alone can rule out a replacement. An untimed event before a matching read
+  cannot occupy a position after it.
+- Withhold scores when a silent pause could conceal a lost receipt. Older
+  recordings can omit a Fishing cast while capture is off without a resume marker.
+- Bound the search for possible item requests and withhold unresolved scores.
+  The report allows 1,024 search steps per disputed window. It retains the
+  loot-window evidence when that limit is reached.
 
 Two read-only verifiers reproduced the wrong login on a repeated bag update and the missing
 channel stop across a clock reset. The owner’s rule for ambiguous events at expiry still applies.
@@ -171,6 +182,10 @@ The later commits address reproduced review findings. Their regression tests liv
 - `8cb2616` prevents one chat from supplying two receipts after the opening rolls out of the log.
 - `f25bf56` checks messages against the active window and receipt deadlines.
 - `b9bd292` checks for lost receipts when the buffer fills.
+- `abdf524` tests how the recorder handles a replacement cast and item replies.
+- `2e4c5f4` and `abe4179` check competing receipt histories when the buffer fills.
+- `29f76f0` checks whether earlier loot reads could account for later item replies.
+- `214c3ca` and `7c0edc9` bound the search and release memory between alternatives.
 
 ## Watch and saved history decisions
 
@@ -207,10 +222,10 @@ list, a secret item link or an unknown item quantity. See `asap-plan.md` §2.6 o
   All 83 synthetic guard cases passed (**stub-verified**). The live hook trust check passed (**WSL-verified**). The owner waived the
   advisory WoW memory threshold for this run. The shared cap and one review alongside WoW stayed in place.
 - **Stub-verified** on the three takeover commits with 967, 1,054 and 1,115
-  tests. The 2026-12-15 checkpoint `b9bd292` passed 2,033 tests, with named one-line mutations
-  in `timeoutcap-mut.log`. Read-only verifiers checked AFK,
+  tests. The 2026-12-16 checkpoint `7c0edc9` passed 2,080 tests, with named one-line mutations
+  in `requestheap-mut.log`. Read-only verifiers checked AFK,
   combat, frame errors, damaged saves, receipt attribution and clock timing.
-- **WSL-verified** for `b9bd292`. Luacheck reported no warnings or errors in 60 files and the
+- **WSL-verified** for `7c0edc9`. Luacheck reported no warnings or errors in 60 files and the
   offline report. All three saved reports matched baseline. The trailer and zero-match privacy checks preceded each public push.
   Catch matches main and the merge base. Its last change was `7f9dbc9`.
 - **WSL-verified** timing variability. The strict login CPU check recorded 5.0, 11.8 and 5.4 ms on

@@ -21,16 +21,16 @@ of the game.
 
 ## Progress
 
-**December 15, 2026 · Keep watch is in review.** The tank can now fill the screen on the
+**December 16, 2026 · Keep watch is in review.** The tank can now fill the screen on the
 [development branch](https://github.com/Zanzagar/azeroth-aquarium/tree/side/w1-lantern).
 You can open it with the lantern, or opt in to have it open while you’re AFK. The default is still
 **Pause the tank**. Watching gives no idle rewards.
 
-The [December 15 checkpoint](https://github.com/Zanzagar/azeroth-aquarium/commit/b9bd292dd8ea5ccc39d1bcff295ad58063cde344)
-passed 2,033 automated tests outside WoW. The offline report now checks for missing loot
-messages when the recording buffer fills. If it detects a gap that could change the result,
-it shows the recorded events and skips scoring. We’re still testing repeated messages
-near the end of a loot window.
+The [December 16 checkpoint](https://github.com/Zanzagar/azeroth-aquarium/commit/7c0edc9612bab3cc25f0236338faaefb19a76a4e)
+passed 2,080 automated tests outside WoW. When the loot log fills up, repeated messages can
+make it hard to tell which fish you actually caught. The offline report now checks the
+possible explanations and stops after a set number of attempts. If it still can’t tell,
+it shows the recorded loot and leaves the results unscored.
 
 The [Windows tank and screensaver](#a-windows-tank-and-screensaver) are also in development.
 The snapshot reader and fish animation have passed headless tests on Linux. Windows testing is still ahead.

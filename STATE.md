@@ -5,16 +5,16 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Agents (2026-12-13):** development continues in Codex (GPT-6.3 Astra) for now; Claude and Codex may both work here
   (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first. Both agents
   have the `wow-addon-dev` plugin and the `wow` MCP server (`codex.md`, WoW tools).
-- **W1 checkpoint (2026-12-15)** on `side/w1-lantern` at `b9bd292` on GitHub. The snapshot, four
+- **W1 checkpoint (2026-12-16)** on `side/w1-lantern` at `7c0edc9` on GitHub. The snapshot, four
   test-first takeover fixes, outdoor loading limit in both designs and three slice commits are complete.
-  W1 has 2,033 passing stub tests. Client checks are open. The branch is unmerged and the installed build remains `8b905a8`.
+  W1 has 2,080 passing stub tests. Client checks are open. The branch is unmerged and the installed build remains `8b905a8`.
   The Windows companion has a reader and animated tank on `side/dc1-spyglass`. The desktop shell
   and screensaver still have uncommitted changes, a missing report and four open findings.
 - **Open tasks in order** (W1 details in `docs/handoffs/2026-12-14-w1-keep-watch.md`,
   other tasks in `docs/handoffs/2026-12-13-codex-takeover.md`)
   1. Codex setup passed on Atman. The full-access probe was WSL-verified and all 83 guard cases were stub-verified.
   2. Finish the report slices in Lantern. The W1 handoff records the current order and the
-     owner decisions on clock reversals, capture gaps and replacements in active windows.
+     owner decisions on capture gaps, event order and the limit on item request searches.
      Fix the reproduced cases test-first. Repeat the complete W1 gate, merge, deploy and push.
      Ask the owner to restart WoW after deployment for the new TOC.
   3. DC1: delete the three `mirror/` symlinks; write the screensaver report; fix the idle edge and the two untested lines;
