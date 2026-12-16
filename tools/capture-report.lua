@@ -1991,7 +1991,7 @@ local RECEIPT_CAP = 30 -- Probe.MAX_RECEIPTS
 -- events visible after expiry. A later channel part on the opening
 -- cast rules out that replacement. A pending item request likewise
 -- cannot produce another reply without another loot read.
-local function possibleAfterExpiry(w, ring, first, finish, read, period, lost, cutoff)
+local function possibleAfterExpiry(w, ring, first, finish, read, period, lost, cutoff, stored)
   local by, replies, receipt = math.huge, {}, #w.receipts
   for i = finish, first, -1 do
     local row = ring[i]
@@ -2007,13 +2007,15 @@ local function possibleAfterExpiry(w, ring, first, finish, read, period, lost, c
     -- Earlier own messages still have their saved receipt times.
     if i == lost then
       by = math.min(by, math.floor(cutoff * 1000 + 0.5) / 1000)
-    elseif i < lost and row.e == "CHAT_MSG_LOOT" and row.mine == true and row.itemID then
+    elseif i <= stored and row.e == "CHAT_MSG_LOOT" and row.mine == true and row.itemID then
       by = math.min(by, w.receipts[receipt].t)
       receipt = receipt - 1
     end
     if channelAfter(w.cast, by) then
       period.spells = period.spells or fishingSpells()
-      if needsFishing(period, row) then return false end
+      if row.e == "UNIT_SPELLCAST_SENT" or needsFishing(period, row) then return false end
+      local key = CHANNEL_PART[row.e]
+      if key and (not w.cast[key] or w.cast[key].t > by) then return false end
     end
   end
   for i = read + 1, #w.ev do
@@ -2092,7 +2094,7 @@ local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, pe
     possible = latest + Report.RECEIPT_TAIL
   end
   local function fits(at, lower)
-    local overflow = false
+    local overflow, stored = false, first - 1
     local deadline, copy = expires, chats[count - at]
     if copy and timeRecorded(copy.t) then
       local receipt = previousTick(earliestTime(copy.t))
@@ -2120,7 +2122,7 @@ local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, pe
           local r = w.receipts[at + 1]
           if r.itemID ~= row.itemID or r.count ~= row.count or r.t < lower
             or (timed and not copyTimeFits(r, row)) then return false end
-          lower, at = r.t, at + 1
+          lower, at, stored = r.t, at + 1, i
         elseif i <= required or (possible and (not timed or previousTick(earliestTime(row.t)) <= possible)
           and earliestTime(lower) <= possible) then
           if not possible then return false end
@@ -2135,7 +2137,7 @@ local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, pe
         lower = math.max(lower, row.t)
       end
     end
-    return at == count, overflow
+    return at == count, overflow, stored, overflow and overflow > required
   end
   -- Missing receipts must form a prefix older than the first
   -- surviving row. Only possible if every active copy rolled out.
@@ -2145,15 +2147,19 @@ local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, pe
   local match
   for at = logged, evicted and count or logged do
     local lower = at == logged and floor or w.receipts[at].t
-    local ok, overflow = fits(at, lower)
-    if ok then
-      if overflow then
-        if possibleAfterExpiry(w, ring, first, finish, read, period, overflow, possible) then return nil, true end
-      elseif not possible then
-        return lower
-      else
-        match = match or lower
-      end
+    local ok, overflow, stored, optional = fits(at, lower)
+    if ok and not possible then return lower end
+    -- Competing explanations must obey the same handler rules.
+    -- A second reply to a consumed request is impossible even
+    -- when it would place the disputed message outside the tail.
+    if ok and possibleAfterExpiry(w, ring, first, finish, read, period, overflow, possible, stored) then
+      if overflow then return nil, true end
+      match = match or lower
+    elseif ok and optional and not match then
+      -- The earliest possible timeout need not include this chat.
+      -- If it came later, its preceding handlers need not meet
+      -- the deadline for a lost receipt.
+      if possibleAfterExpiry(w, ring, first, finish, read, period, nil, nil, stored) then match = lower end
     end
   end
   return match
@@ -2209,7 +2215,7 @@ local function evictedFloor(w, ring, finish, limit, period)
   -- the same tick. At capacity, keep the longest alignment but
   -- also check shorter suffixes and complete eviction for loss.
   local checkLoss = period and #w.receipts == RECEIPT_CAP
-  local aligned, matched
+  local aligned, matched, confirmed, uncertain
   local first = last
   while first > 0 and not lootRead(w.ev[first].e) do first = first - 1 end
   for start = math.max(first + 1, last - finish + 1), last do
@@ -2249,7 +2255,14 @@ local function evictedFloor(w, ring, finish, limit, period)
     if fits and tailClocksFit(ring, index, finish, floor) then
       local valid, overflow = timeoutFloor(w, ring, index, finish, floor, false, previous, period)
       if not conflict then
-        if overflow and intact then return nil end
+        -- An intact sequence can rule out loss inferred only
+        -- from changed payloads, whichever match is longer.
+        if overflow then
+          if intact then return nil end
+          uncertain = true
+        elseif valid and intact then
+          confirmed = true
+        end
         if valid and not aligned then
           aligned, matched = w.ev[start - 1].t, index - 1
           if not checkLoss then return aligned, matched end
@@ -2262,7 +2275,8 @@ local function evictedFloor(w, ring, finish, limit, period)
     end
   end
   local floor, overflow = timeoutFloor(w, ring, 1, finish, w.ev[last].t, true, nil, period)
-  if overflow then return nil end
+  -- Complete eviction can also explain a distinct later payload.
+  if overflow or (uncertain and not confirmed and not floor) then return nil end
   return aligned or floor, matched
 end
 

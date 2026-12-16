@@ -9654,6 +9654,10 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
     ring[1].text = two
     T.falsy(hasLine(Report.lines(db), "score:"))
+    -- With neither payload intact, the first message still
+    -- predates expiry. Complete eviction cannot explain it.
+    ring[1].text = nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
   for _, kind in ipairs({ "BAG_UPDATE_DELAYED", "ITEM_PUSH", "UNIT_SPELLCAST_FAILED", "ZONE_CHANGED" }) do
@@ -9785,6 +9789,98 @@ T.describe("The capture report", function()
       T.falsy(hasLine(Report.lines(db), "score:"))
     end)
   end
+
+  for _, kind in ipairs({ "GET_ITEM_INFO_RECEIVED", "BAG_UPDATE_DELAYED" }) do
+    T.it("an impossible second " .. kind .. " cannot rule out receipt loss", function()
+      local w = window("1.1", 1005, { closes = 0, ended = "timeout",
+        ev = { ready(1005, true, 1, JUNK), ready(1006, true, 1, JUNK) } })
+      w.cast.spell = 7620 -- Data/FishingSpells.lua
+      for i = 1, 30 do
+        local r = { t = 1010, itemID = FISH, count = 1 }
+        w.receipts[i], w.ev[i + 2] = r, chat(r)
+      end
+      local function message(text) return { t = 1125.999, e = "UI_ERROR_MESSAGE", message = text } end
+      local middle = { e = kind, t = 1125.999 }
+      if kind == "GET_ITEM_INFO_RECEIVED" then middle.itemID = JUNK
+      else w.cast.stop = { spell = 7620, t = 1127 } end
+      w.ev[33], w.ev[34], w.ev[35] = message("A"), middle, message("B")
+      local ring = { message("B"), middle, message("B"), chat({ t = 1131.002, itemID = JUNK, count = 1 }), closed(8, 0) }
+      local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      -- A zone change can happen twice, once on each side of expiry.
+      w.ev[34], ring[2] = { e = "ZONE_CHANGED", t = middle.t }, { e = "ZONE_CHANGED", t = middle.t }
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("complete eviction can place the untimed chat safely after the receipt cutoff", function()
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0) } })
+    w.cast.spell = 7620 -- Data/FishingSpells.lua
+    w.cast.stop = { t = 1133, spell = 7620 }
+    for i = 1, 30 do
+      local r = { t = i < 30 and 1010 or 1126, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 1] = r, chat(r)
+    end
+    local function push(t, bag) return { e = "ITEM_PUSH", t = t, bag = bag } end
+    table.insert(w.ev, 31, push(1126, 1))
+    table.insert(w.ev, push(1126, 2))
+    local ring = { push(nil, 3), chat(w.receipts[30]), push(nil, 4), { e = "ZONE_CHANGED", t = 1140 }, closed(8, 0) }
+    ring[2].t = nil
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    -- Even a plain Fishing SENT replaces the opening cast.
+    -- It cannot precede a STOP still filed on that cast.
+    table.insert(ring, 1, { e = "UNIT_SPELLCAST_SENT", spellID = 7620, t = 1127 })
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    -- The first channel event of either kind fills that part
+    -- of the same snapshot until another SENT replaces it.
+    ring[1].e = "UNIT_SPELLCAST_CHANNEL_STOP"
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].e = "UNIT_SPELLCAST_CHANNEL_START"
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    w.cast.start = { spell = 7620, t = 1130 }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    w.cast.start.t = 1127
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    w.cast.start, ring[1].e = nil, "UNIT_SPELLCAST_SENT"
+    ring[1].t = 1133
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = nil
+    table.insert(ring, 2, { e = "ZONE_CHANGED", t = 1132 })
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 1)
+    table.remove(ring, 1)
+    ring[2].t = 1126
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a shorter intact match can locate an error after expiry", function()
+    local w = window("1.1", 1005, { closes = 0, ended = "timeout",
+      ev = { ready(1005, false, 0), ready(1006, false, 0) } })
+    w.cast = nil
+    for i = 1, 30 do
+      local r = { t = 1010, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 2] = r, chat(r)
+    end
+    local function message(text)
+      return { t = 1125.999, e = "UI_ERROR_MESSAGE", message = text }
+    end
+    w.ev[33], w.ev[34] = message("A"), message("B")
+    local ring = { message("B"), message("C"), chat({ t = 1131.002, itemID = JUNK, count = 1 }), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    -- The first B is too early to follow expiry. Only the
+    -- shorter intact match leaves C outside the window.
+    w.ev[33].t, w.ev[34].t, ring[1].t = 1125.998, 1125.998, 1125.998
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    w.ev[33].t, w.ev[34].t = 1125.999, 1125.999
+    -- If only C survives, neither logged error matches it.
+    -- Both active copies can have rolled out before C.
+    table.remove(ring, 1)
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 1, message("A"))
+    ring[2] = message("B")
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
 
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
