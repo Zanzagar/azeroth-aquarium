@@ -1987,6 +1987,42 @@ end
 local RECEIPT_CAP = 30 -- Probe.MAX_RECEIPTS
 
 -- Probe still files receipts for a few seconds after a timeout.
+-- A silent pause can hide Fishing SENT and make bag and spell
+-- events visible after expiry. A later channel part on the opening
+-- cast rules out that replacement. A pending item request likewise
+-- cannot produce another reply without another loot read.
+local function possibleAfterExpiry(w, ring, first, finish, read, period, lost, cutoff)
+  local by, replies, receipt = math.huge, {}, #w.receipts
+  for i = finish, first, -1 do
+    local row = ring[i]
+    if lootRead(row.e) then break end
+    if row.e == "GET_ITEM_INFO_RECEIVED" and positiveInteger(row.itemID) then
+      if replies[row.itemID] then return false end
+      replies[row.itemID] = true
+    end
+    local judgment = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
+    if timeRecorded(row.t) and (not judgment or immediateVerdict(row)) then by = math.min(by, row.t) end
+    -- A lost receipt must meet the raw cutoff. Earlier handlers
+    -- precede its Log, even when its general timestamp is gone.
+    -- Earlier own messages still have their saved receipt times.
+    if i == lost then
+      by = math.min(by, math.floor(cutoff * 1000 + 0.5) / 1000)
+    elseif i < lost and row.e == "CHAT_MSG_LOOT" and row.mine == true and row.itemID then
+      by = math.min(by, w.receipts[receipt].t)
+      receipt = receipt - 1
+    end
+    if channelAfter(w.cast, by) then
+      period.spells = period.spells or fishingSpells()
+      if needsFishing(period, row) then return false end
+    end
+  end
+  for i = read + 1, #w.ev do
+    local e = w.ev[i]
+    if e.e == "GET_ITEM_INFO_RECEIVED" and replies[e.itemID] then return false end
+  end
+  return true
+end
+
 -- Read the surviving chats in order. A full buffer explains
 -- an observed loss but cannot establish a complete receipt list.
 local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, period)
@@ -2088,7 +2124,7 @@ local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, pe
         elseif i <= required or (possible and (not timed or previousTick(earliestTime(row.t)) <= possible)
           and earliestTime(lower) <= possible) then
           if not possible then return false end
-          overflow = true
+          overflow = overflow or i
         end
       end
       -- A deferred judgment bounds only later handlers. Even
@@ -2111,9 +2147,13 @@ local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, pe
     local lower = at == logged and floor or w.receipts[at].t
     local ok, overflow = fits(at, lower)
     if ok then
-      if overflow then return nil, true end
-      if not possible then return lower end
-      match = match or lower
+      if overflow then
+        if possibleAfterExpiry(w, ring, first, finish, read, period, overflow, possible) then return nil, true end
+      elseif not possible then
+        return lower
+      else
+        match = match or lower
+      end
     end
   end
   return match
@@ -2165,10 +2205,11 @@ end
 local function evictedFloor(w, ring, finish, limit, period)
   finish = throughUntimed(ring, finish, limit)
   local last = #w.ev
-  -- The entire active interval can have rolled out. Even an
-  -- exact surviving copy cannot rule out a later identical chat.
-  local fallback, overflow = timeoutFloor(w, ring, 1, finish, w.ev[last].t, true, nil, period)
-  if overflow then return nil end
+  -- Even the last active chat could be a later message on
+  -- the same tick. At capacity, keep the longest alignment but
+  -- also check shorter suffixes and complete eviction for loss.
+  local checkLoss = period and #w.receipts == RECEIPT_CAP
+  local aligned, matched
   local first = last
   while first > 0 and not lootRead(w.ev[first].e) do first = first - 1 end
   for start = math.max(first + 1, last - finish + 1), last do
@@ -2206,18 +2247,23 @@ local function evictedFloor(w, ring, finish, limit, period)
     -- An unfiled judgment can precede the first surviving Log.
     -- Even then, it follows the last evicted handler if immediate.
     if fits and tailClocksFit(ring, index, finish, floor) then
-      local valid, lost = timeoutFloor(w, ring, index, finish, floor, false, previous, period)
-      -- A possible loss after an intact match cannot be dismissed
-      -- by moving that same handler outside the active window.
-      if lost and intact and not conflict then return nil end
-      if valid and not conflict then return w.ev[start - 1].t, index - 1 end
-      -- A judgment within the window cannot establish another
-      -- sequence. Keep the conflict until a later verdict or a
-      -- different payload independently rules out this alignment.
-      if valid and intact and not repeatAfter then return nil end
+      local valid, overflow = timeoutFloor(w, ring, index, finish, floor, false, previous, period)
+      if not conflict then
+        if overflow and intact then return nil end
+        if valid and not aligned then
+          aligned, matched = w.ev[start - 1].t, index - 1
+          if not checkLoss then return aligned, matched end
+        end
+      elseif valid and not aligned and intact and not repeatAfter then
+        -- An earlier judgment within the window cannot establish
+        -- a second sequence without independent evidence.
+        return nil
+      end
     end
   end
-  return fallback
+  local floor, overflow = timeoutFloor(w, ring, 1, finish, w.ev[last].t, true, nil, period)
+  if overflow then return nil end
+  return aligned or floor, matched
 end
 
 -- A changed payload makes the opening sample unavailable to

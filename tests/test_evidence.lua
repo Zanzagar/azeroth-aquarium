@@ -9602,6 +9602,190 @@ T.describe("The capture report", function()
     T.eq(#store.events, before + 1)
   end)
 
+  for _, extra in ipairs({ false, true }) do
+    T.it("an active receipt can share its tick with a dropped chat, extra=" .. tostring(extra), function()
+      local env, ctl, ns = setup()
+      ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+      ns.Probe:OnEvent("LOOT_READY")
+      local function receive()
+        ns.Probe:OnEvent("CHAT_MSG_LOOT", "You receive loot: " .. link(FISH) .. ".",
+          "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+      end
+      ctl.clock = 1010
+      for _ = 1, 29 do receive() end
+      ctl.clock = 1126
+      receive()
+      ctl.clock = 1126.0004
+      if extra then receive() end
+      ns.Probe:Expire(ctl.clock)
+      local store = cap(env)
+      local w, events = store.windows[1], store.events
+      T.eq(#w.receipts, 30)
+      T.eq(w.receipts[30].t, 1126)
+      T.eq(w.ev[#w.ev].t, 1126)
+      T.eq(events[#events].t, 1126)
+      store.events, store.sessions = { events[#events], closed(8, 0) }, 2
+      T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+      local at = #events - (extra and 2 or 1)
+      for i = #events - 1, at, -1 do table.insert(store.events, 1, events[i]) end
+      T.eq(not not hasLine(Report.lines(env.AzerothAquariumDB), "score:"), not extra)
+    end)
+  end
+
+  T.it("only the shorter active suffix can explain a lost chat", function()
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0) } })
+    w.cast = nil
+    for i = 1, 30 do
+      local r = { t = i < 29 and 1010 or 1125.999, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 1] = r, chat(r)
+    end
+    -- The first chat must be active. The second can either
+    -- be the last active copy or a new message after expiry.
+    local ring = { chat(w.receipts[29]), chat(w.receipts[30]), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 1126
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    -- The recorder copies the text into both logs. An intact
+    -- pair of different messages rules out the shorter match.
+    local one, two = "You receive loot: " .. link(FISH) .. ".", "You receive loot: " .. link(FISH) .. "x1."
+    w.ev[30].text, ring[1].text = one, one
+    w.ev[31].text, ring[2].text = two, two
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[1].text = two
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, kind in ipairs({ "BAG_UPDATE_DELAYED", "ITEM_PUSH", "UNIT_SPELLCAST_FAILED", "ZONE_CHANGED" }) do
+    T.it("an unmarked pause can allow a later " .. kind .. " after expiry", function()
+      local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0) } })
+      w.cast = nil
+      for i = 1, 30 do
+        local r = { t = i < 29 and 1010 or 1125.999, itemID = FISH, count = 1 }
+        w.receipts[i], w.ev[i + 1] = r, chat(r)
+      end
+      local spell = kind == "UNIT_SPELLCAST_FAILED" and CRAFT or nil
+      table.insert(w.ev, 31, { e = kind, t = 1125.999, spellID = spell })
+      local ring = { chat(w.receipts[29]), { e = kind, spellID = spell }, chat(w.receipts[30]), closed(8, 0) }
+      ring[3].t = 1126
+      local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      -- A visible Fishing SENT can explain the row. A stale
+      -- SENT alone cannot rule out another during a silent pause.
+      local sent = { e = "UNIT_SPELLCAST_SENT", t = 1100, spellID = 7620 } -- Data/FishingSpells.lua
+      table.insert(w.ev, 30, sent)
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      sent.t = 1085
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("a Fishing cast with capture off can expose a bag after a lost receipt", function()
+    local bag = { t = 1141, e = "BAG_UPDATE_DELAYED" }
+    local w = window("1.1", 1005, { closes = 0, ended = "timeout",
+      ev = { ready(1005, false, 0), ready(1006, false, 0) } })
+    w.cast = nil
+    for i = 1, 30 do
+      local r = { t = 1010, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 2] = r, chat(r)
+    end
+    w.ev[33] = { t = 1125.999, e = "ZONE_CHANGED" }
+    local ring = { w.ev[33], chat({ t = 1131.002, itemID = JUNK, count = 1 }), bag, closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 3, { e = "CAPTURE_RESUMED", t = 1140 })
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    -- If capture resumes before the bag, Fishing can have
+    -- renewed the context while its SENT went unrecorded.
+    ring[2], ring[3], ring[4] = ring[3], bag, ring[2]
+    ring[2].t, bag.t = 1126.1, 1126.2
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    -- Earlier recordings have no CAPTURE_RESUMED marker.
+    table.remove(ring, 2)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 2, { e = "UNIT_SPELLCAST_SENT", t = 1126.1, spellID = 7620 }) -- Data/FishingSpells.lua
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a stale cast cannot exclude a pause after a matched untimed chat", function()
+    local a, b = 1125.999, 1126
+    local sent = { e = "UNIT_SPELLCAST_SENT", t = 1085.999, spellID = 7620 } -- Data/FishingSpells.lua
+    local w = window("1.1", 1005, { closes = 0, ended = "timeout",
+      ev = { ready(1005, false, 0), ready(1006, false, 0) } })
+    w.cast = nil
+    for i = 1, 30 do
+      local r = { t = i < 28 and 1010 or (i < 30 and a or b), itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 2] = r, chat(r)
+    end
+    table.insert(w.ev, 30, sent)
+    table.insert(w.ev, 32, { t = a, e = "BAG_UPDATE_DELAYED" })
+    table.insert(w.ev, 34, { t = a, e = "BAG_UPDATE_DELAYED" })
+    local ring = { chat(w.receipts[28]), w.ev[32], chat(w.receipts[29]),
+      { t = b, e = "BAG_UPDATE_DELAYED" }, chat(w.receipts[30]), closed(8, 0) }
+    ring[3].t = nil
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    sent.t = 1086
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an untimed chat before a possible loss still has its saved receipt time", function()
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0) } })
+    w.cast.spell = 7620 -- Data/FishingSpells.lua
+    for i = 1, 29 do
+      local r = { t = i < 28 and 1010 or 1125.999, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 1] = r, chat(r)
+    end
+    table.insert(w.ev, 30, { e = "BAG_UPDATE_DELAYED", t = 1125.999 })
+    w.receipts[30] = { t = 1126.001, itemID = FISH, count = 1 }
+    local ring = { chat(w.receipts[28]), { e = "BAG_UPDATE_DELAYED" }, chat(w.receipts[29]),
+      chat(w.receipts[30]), closed(8, 0) }
+    ring[3].t, ring[4].t = nil, nil
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    w.cast.stop = { spell = 7620, t = 1127 }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    w.cast.stop = nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, kind in ipairs({ "BAG_UPDATE_DELAYED", "ITEM_PUSH", "UNIT_SPELLCAST_FAILED", "GET_ITEM_INFO_RECEIVED" }) do
+    T.it("a competing active suffix must account for the " .. kind .. " handler", function()
+      local reply = kind == "GET_ITEM_INFO_RECEIVED"
+      local w = window("1.1", 1006, { closes = 0, ended = "timeout",
+        ev = { ready(1006, reply, reply and 1 or 0, JUNK) } })
+      w.cast.spell = 7620 -- Data/FishingSpells.lua
+      for i = 1, 30 do
+        local r = { t = i < 29 and 1010 or 1125.999, itemID = FISH, count = 1 }
+        w.receipts[i], w.ev[i + 1] = r, chat(r)
+      end
+      local spell = kind == "UNIT_SPELLCAST_FAILED" and CRAFT or nil
+      local id = reply and JUNK or nil
+      table.insert(w.ev, 31, { e = kind, t = 1125.999, spellID = spell, itemID = id })
+      local ring = { chat(w.receipts[29]), { e = kind, spellID = spell, itemID = id }, chat(w.receipts[30]), closed(8, 0) }
+      ring[3].t = 1126
+      local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+      if not reply then w.cast.stop = { spell = 7620, name = "Fishing", t = 1127 } end
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      if not reply then
+        -- Even an untimed chat must land by the receipt cutoff
+        -- for the preceding filtered event to imply a loss.
+        ring[3].t, w.cast.stop.t = nil, 1133
+        T.truthy(hasLine(Report.lines(db), "score:"))
+        w.cast.stop.t = 1131
+        T.falsy(hasLine(Report.lines(db), "score:"))
+        w.cast.stop.t = 1131.002
+        T.truthy(hasLine(Report.lines(db), "score:"))
+        ring[3].t, w.cast.stop = 1126, nil
+        T.falsy(hasLine(Report.lines(db), "score:"))
+        w.cast.start = { spell = 7620, name = "Fishing", t = 1127 }
+        T.truthy(hasLine(Report.lines(db), "score:"))
+      end
+      -- Neither a pending request nor Fishing context is needed.
+      w.ev[31], ring[2] = { e = "ZONE_CHANGED", t = 1125.999 }, { e = "ZONE_CHANGED" }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do
