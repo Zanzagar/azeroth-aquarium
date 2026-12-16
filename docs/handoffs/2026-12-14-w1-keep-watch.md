@@ -4,7 +4,7 @@ Codex (GPT-6), 2026-12-13 to 2026-12-15, session `01a271bf-7cc8-7163-a3a6-d98ae3
 
 ## Start here
 
-At this checkpoint GitHub has `14413d9` on `side/w1-lantern` in `~/projects/azeroth-aquarium-wt/lantern`.
+At this checkpoint GitHub has `51f377b` on `side/w1-lantern` in `~/projects/azeroth-aquarium-wt/lantern`.
 The owner asked us to fix every reproduced case and repeat the full gate. The deployed build remains
 `8b905a8`. W1 has no client verification. Wait for deployment before asking for a restart.
 
@@ -15,14 +15,17 @@ decision. Explain why and put **(recommended)** beside the suggested option.
 ## Continue W1
 
 1. Check both trees, the current branch head and the latest cumulative snapshot in session scratch.
-   The next planned report slice at this checkpoint is `excess`. Compare any edits with its
-   `-only.diff` and check the last verdict in its `.review` before continuing. Preserve changes
-   before touching either file. The two files are `tests/test_evidence.lua` and `tools/capture-report.lua`.
+   Compare edits with the slice’s `-only.diff` and check the last verdict in its `.review`
+   before continuing. Preserve changes before editing `tests/test_evidence.lua` and
+   `tools/capture-report.lua`. Read the newest notes in `continue-1215` in session scratch.
 2. Finish the offline report work. Follow this order in scratch.
-   `excess`, `closegap`, `replylog`, `loginspell`, `newlogin`, `aftercast`, `brokenfloor`, `filtertime`,
-   `missingcast`, `channelproof`, `timeout`, `uncertain`, `suffix`, `agecopy`, `equalcopy`, `listed`,
-   `stacksize`, `jointiming`, `backing`, `fork`, `spent`, `vanished`, `resume`, `crafttie`, `sibling`,
-   `inherited`.
+   `rollchat`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`, `aftercast`,
+   `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
+   `timeout`, `uncertain`, `located`, `suffix`, `agecopy`, `equalcopy`, `listed`, `stacksize`,
+   `jointiming`, `backing`, `fork`, `spent`, `vanished`, `resume`, `clockorder`, `unexplained`,
+   `crafttie`, `sibling`, `inherited`.
+   The partial `gapmatch` diff is in `hold-gap-2047`. Confirm the owner’s ruling on different
+   events occupying the same position at the same time before choosing that behavior.
    Check each base and test first.
    The owner asked to split at the five-pass review limit and keep every gate. Reproduce each
    claim test-first. Run named mutations, tests, lint, saved reports, a fresh pinned review and
@@ -52,7 +55,7 @@ Keep all surviving evidence visible. These decisions were made on December 14 an
   evidence before inferring a second sequence. A delayed judgment’s time bounds events after
   its insertion in the same login. Earlier rows can have later times.
 
-The owner settled four further cases on December 15.
+The owner settled six further cases on December 15.
 
 - A pause marker does not establish that the player cast again. Require independent
   evidence of a replacement before scoring. In two stub runs the recorder produced
@@ -64,6 +67,10 @@ The owner settled four further cases on December 15.
   or reloads while capture is off. Leave missing events and receipts out of the save.
 - Keep both observations when two eligible items disappear from one slot. Withhold
   the list’s scores if the interpretations would produce different results.
+- Withhold the scores for any forced clock reversal in a recorded login. A delayed
+  judgment bounds later events. Preserve independent evidence of duplicated sequences.
+- Keep all rows and withhold scores when no recorded login or expiry can account
+  for an extra handler missing from the active window.
 
 Two read-only verifiers reproduced the wrong login on a repeated bag update and the missing
 channel stop across a clock reset. The owner’s rule for ambiguous events at expiry still applies.
@@ -152,6 +159,13 @@ The later commits address reproduced review findings. Their regression tests liv
 - `25787fe` checks retained channel samples even when SENT has left the log.
 - `47f1507` distinguishes an omitted cast from a misplaced cast.
 - `14413d9` uses clock resets to identify logins.
+- `6be1bf4` checks timing before accepting a duplicate interval.
+- `0968520` counts the available logins before the first saved opening.
+- `0575e62` checks resets after the last read.
+- `505fc86` applies the last known time after an opening leaves the log.
+- `478eac2` checks order after a surviving opening.
+- `81e36c9` checks both clock intervals of the opening.
+- `51f377b` checks gaps between repeated reads.
 
 ## Watch and saved history decisions
 
@@ -188,10 +202,10 @@ list, a secret item link or an unknown item quantity. See `asap-plan.md` §2.6 o
   All 83 synthetic guard cases passed (**stub-verified**). The live hook trust check passed (**WSL-verified**). The owner waived the
   advisory WoW memory threshold for this run. The shared cap and one review alongside WoW stayed in place.
 - **Stub-verified** on the three takeover commits with 967, 1,054 and 1,115
-  tests. The 2026-12-15 checkpoint `14413d9` passed 1,927 tests, with named one-line mutations
-  in `timedlogin-mut.log`. Read-only verifiers checked AFK,
+  tests. The 2026-12-15 checkpoint `51f377b` passed 1,998 tests, with named one-line mutations
+  in `readgap-mut.log`. Read-only verifiers checked AFK,
   combat, frame errors, damaged saves, receipt attribution and clock timing.
-- **WSL-verified** for `14413d9`. Luacheck reported no warnings or errors in 60 files and the
+- **WSL-verified** for `51f377b`. Luacheck reported no warnings or errors in 60 files and the
   offline report. All three saved reports matched baseline. The trailer and zero-match privacy checks preceded each public push.
   Catch matches main and the merge base. Its last change was `7f9dbc9`.
 - **WSL-verified** timing variability. The strict login CPU check recorded 5.0, 11.8 and 5.4 ms on
