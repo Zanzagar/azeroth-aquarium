@@ -8874,6 +8874,16 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("the first assigned opening cannot arrive two seconds late", function()
+    local w = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { ready(1008, false, 0), w.ev[2], closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1006.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
   T.it("a changed read still bounds a following bag before a repeat", function()
     local w = window("1.1", 1006, { closes = 0, ev = {
       ready(1006, false, 0), { e = "BAG_UPDATE_DELAYED", t = 1007 }, ready(1007, false, 0) } })
@@ -8930,6 +8940,37 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
     verdict.t = 1010
     T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a timed follow-up locates an opening that predates the read", function()
+    local w = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { ready(1005.999, false, 0), w.ev[2], closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2] = closed(1010, 1)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1006
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[1].t, ring[2] = 1005.999, closed(nil, 0)
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.insert(w.ev, 2, { e = "BAG_UPDATE_DELAYED", t = 1009 })
+    table.insert(ring, 2, w.ev[2])
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a changed close count cannot reset the two-tick budget for an opening", function()
+    local w = window("1.1", 16.067, { ev = { ready(16.069, false, 0), closed(17, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { ready(16.071, false, 0), closed(17, 1), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 16.069
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[2].n = 0
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 16.071
+    T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
   -- The close timestamp is logged before the general ring and lastCloseAt.

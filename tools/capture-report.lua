@@ -2071,6 +2071,7 @@ end
 -- With a retained read the two event sequences have a fixed
 -- alignment. The general copy cannot predate its window entry.
 local function retainedRange(w, ring, j, last, opening, finish, detached, endAt)
+  local early = false
   local floor = j > 1 and w.ev[j - 1].t or 0
   local index = opening
   for k = j, last do
@@ -2081,7 +2082,14 @@ local function retainedRange(w, ring, j, last, opening, finish, detached, endAt)
     index = nextAlignedHandler(w, k, ring, index, finish, floor)
     if not index then return false end
     if timeRecorded(ring[index].t) then
-      if k > 1 and not copyTimeFits(w.ev[k], ring[index]) then return false end
+      -- An earlier marker alone cannot replace the window clock.
+      -- A timed follow-up locates it in a contradictory sequence.
+      if early then return false end
+      if k == 1 and ring[index].t < w.ev[k].t then early = true end
+      -- Check both calls together. Rounding the intervening Log
+      -- cannot grant a second millisecond of rounding tolerance.
+      if k == 1 and not withinTicks(latestTime(w.t0), earliestTime(ring[index].t), 2 * ONE_MS) then return false end
+      if (k > 1 or ring[index].t >= w.ev[k].t) and not copyTimeFits(w.ev[k], ring[index]) then return false end
       -- The sample check can resolve competing copies, unless
       -- an unrelated mismatched read already stopped attribution.
       if k < #w.ev and ring[index].t > w.ev[k + 1].t
