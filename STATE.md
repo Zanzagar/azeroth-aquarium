@@ -10,7 +10,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
   need client verification. See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
   1. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
-     See the W1 handoff for the review order, the interruption flag and the disputed general-log rows.
+     Disputed general events now appear under their loot window on that branch. Receipt timing,
+     capture interruptions and the remaining review order are in the W1 handoff.
      Preserve the report changes when integrating the client split. Run a separate full gate.
   2. Pull the next Forever captures when the owner reaches the checklist stops. Verify
      P33–P36, the saved sequence and AAQ 1 against the real export.

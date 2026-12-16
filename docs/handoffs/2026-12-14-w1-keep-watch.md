@@ -34,21 +34,37 @@ Pull again after logout and verify the sequence and AAQ 1 decode. W1 has no clie
 ## Continue the report on Lantern
 
 The owner wants every reproduced case fixed test-first, with a split at the five-pass limit
-and all checks retained. The latest published report checkpoint is `9fe9943` on `side/w1-lantern`
+and all checks retained. The report work continues on `side/w1-lantern`
 in `~/projects/azeroth-aquarium-wt/lantern`. The client split has a common ancestor at `91e42ab`.
 The worktree has its own older instructions. Use the rules in main. Ask before any unsettled
 design decision and label the recommended option **(recommended)**.
 
+Published on Lantern, separately from the installed client build
+
+- `18f5546` shows disputed general events after the affected window when the item request
+  search reaches its limit. It preserves the recorded time, item ID, quantity and secret markers.
+  The report keeps the loot windows visible and omits the heading if no general rows are disputed.
+  Stub-verified with 2,185 tests and 18 named mutations, including the sparse event summary.
+- `fb40a41` checks for missing receipt copies using the latest possible channel start and read
+  times. A later start can constrain the previous one through the intervening read. Stub-verified
+  with 2,189 tests and 12 mutations. A read-only verifier checked 20 cases at the deadline.
+  An earlier run failed the login timing check at 5.3 ms. The rerun passed the unchanged 5 ms limit.
+- WSL-verified for both commits. The pinned reviews approved, lint was clean, all 17,416
+  saved report lines matched, private scans found zero matches and GitHub matched both pushes.
+
+Continue from the live branch head
+
 1. Check the latest scratch notes in `continue-1215`, the branch head, cumulative diff and review verdict.
    Save the tree before editing. The December 16 interruption preserved the working files and the
-   snapshot but truncated the running review and several scratch logs. Those checks must run afresh.
-2. The precise receipt cutoff is split into three review slices. Follow the scratch order in this session.
-   `copytimes`, `copyafter`, `copywithin`, `ageearly`, `agetime`, `agelink`, `ageoffset`, `agehold`,
+   snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
+2. The cutoff work split again after five review passes. `copyrequired` shipped on Lantern as
+   `fb40a41`. The next slices in scratch order are
+   `copycutoff`, `copyafter`, `copywithin`, `ageearly`, `agetime`, `agelink`, `ageoffset`, `agehold`,
    `agesent`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`,
    `aftercast`, `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
    `timeout`, `uncertain`, `located`, `suffix`, `agecopy`, `equalcopy`, `listed`, `stacksize`,
    `jointiming`, `backing`, `fork`, `spent`, `vanished`, `resume`, `clockorder`, `unexplained`,
-   `crafttie`, `sibling`, `inherited`. Add a separate review of the disputed general-log details.
+   `crafttie`, `sibling`, `inherited`.
 3. Use main's `tools/capped.sh` and `tools/codex-review.sh`. Test each finding, run named
    mutations, suite, lint, saved reports and read-only verifiers. Scan with main's
    `tools/private-scan.sh` from the worktree being pushed. Push each commit only after zero matches.
@@ -94,12 +110,14 @@ The owner settled seven further cases on December 15.
 - Keep scoring a replacement when the surviving events establish its position
   and the recorded times fit. An extra event still needs a separate explanation.
 
-The owner also clarified three boundaries.
+The owner also clarified these boundaries.
 
 - Order alone can rule out a replacement. An untimed event before a matching read
   cannot occupy a position after it.
 - Withhold scores when a silent pause could conceal a lost receipt. Older
   recordings can omit a Fishing cast while capture is off without a resume marker.
+- Keep the rows and withhold scores when the channel ages contradict each other. A
+  visible cast request alone cannot establish that a new channel started during a pause.
 - Bound the search for possible item requests and withhold unresolved scores.
   The report allows 1,024 search steps per disputed window. It retains the
   loot-window evidence when that limit is reached.
