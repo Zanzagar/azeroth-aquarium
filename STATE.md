@@ -5,16 +5,17 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Agents (2026-12-13):** development continues in Codex (GPT-6.3 Astra) for now; Claude and Codex may both work here
   (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first. Both agents
   have the `wow-addon-dev` plugin and the `wow` MCP server (`codex.md`, WoW tools).
-- **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. A full WoW restart is required for the
-  new TOC entries. The default is **Pause the tank**. Keep watch is display-only. P33–P36 still
-  need client verification. See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
+- **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. Forever loaded schema 4 and
+  recorded the AFK timer and two empty tank exports. The default is **Pause the tank**.
+  Keep watch is display-only. The full-screen view still needs client verification.
+  See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
   1. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
      Disputed general events now appear under their loot window on that branch. Receipt timing,
      capture interruptions and the remaining review order are in the W1 handoff.
      Preserve the report changes when integrating the client split. Run a separate full gate.
-  2. Pull the next Forever captures when the owner reaches the checklist stops. Verify
-     P33–P36, the saved sequence and AAQ 1 against the real export.
+  2. Pull the next Forever captures when the owner reaches the checklist stops. Finish
+     the P33 and P34 trials, test P35 and repeat P36 with a fish in the tank.
   3. Snapshot `spyglass` first. The reader and animation are committed. The desktop shell and screensaver
      have local changes. Remove the three scratch `mirror/` symlinks, write the screensaver report and
      address the four takeover findings. Settle `install.js:128` with the owner, rebase onto W1, update the
@@ -28,7 +29,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
   the AAQ 1 logout export. Catch is unchanged since `7f9dbc9`. The WSL-verified installation
   matches the merged addon. The main suite passed 1253 stub tests. Luacheck reported
   no warnings or errors across 60 files. The next fishing session follows `docs/client-checklist.md`.
-  - Two mob-loot captures so far, and no fishing yet. See Evidence. Their facts are pinned in
+  - Two published mob-loot captures and no fishing session yet. See Evidence. Their facts are pinned in
     `tests/test_client_fixtures.lua`.
   - Open evidence work, all stub-verified:
     - Catch fix-a waits on branch `evidence/closeout` (replay worktree; local only, not on origin), not merged. The client names money-slot
@@ -64,7 +65,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
   readiness gates are in `docs/release.md`. A real GitHub run has not happened yet; make the first tag a beta.
 - **README Progress section:** for the owner's guildmates (`brief.md#decided-readme-status-2026-12-01`). Update it with
   every milestone, client-verified item or release. It says "not ready to download" until the owner gives the word.
-- **Target client:** WoW Forever 1.60.1, build 71346 in the 2026-12-10 capture (the research read 71139; the API dump is 70862),
+- **Target client:** WoW Forever 1.60.1, build 71427 in the 2026-12-16 saves (the research read 71139; the API dump is 70862),
   `## Interface: 16001`, one unsuffixed TOC.
 - **Research:** `docs/research/`: 17 studies, all indexed in its README (the critic's review covers the first seven).
 - **Tooling:**
@@ -85,13 +86,17 @@ One page, current truth. Correct a line where it stands; history lives in git.
   - Client-verified (mob-loot capture `fixtures/captures/capture-20261210-190730-1.lua`, build 8b905a8, client
     71346): no addon Lua error logged by session 39; the login self-test passes; none of the last 400 loot windows
     counted as a catch. LOOT_OPENED came with no LOOT_READY in 5, and the first read listed zero slots in 15.
-  - Not yet client-verified are W1, any fishing window, the bench, the comm test, ReloadUI, the 3D models, and anything social.
+  - Client-verified on December 16, sessions 61 and 62. Both logins passed 8 checks. AFK and
+    chat agreed on all 14 reads. The timer marked Away at 300.022 s. Both empty AAQ 1 exports
+    decoded in WSL with matching sequences 1 and 2. See `fixtures/captures/README.md`.
+  - Still awaiting client verification are the Watch view, any fishing window, the bench,
+    the comm test, ReloadUI, the 3D models, and anything social.
 - **Deploys:** every build merged to `main` that passes `make check` is deployed at once, even mid-session; the owner
   always tests the newest (`brief.md#decided-test-latest-build-2026-12-01`).
   `make deploy` runs `make check` in the tree it is run from. Uncommitted `gdd.md` edits break `test_constants`, which
   checks `Data/Constants.lua`'s GDD line citations, and worktrees lack `tools/lua51/` and `tools/.cache/`:
   run the main tree's interpreter and `tools/luacheck` from the worktree (`docs/agents/map.md`).
-- **Next client session** After a full restart, check that `/aquarium capture` shows **AFK records**
+- **Next client session** W1 has loaded. Check that `/aquarium capture` shows **AFK records**
   and says ON. The previous build and W1 can both report `dev`. If capture is off, run `/aquarium capture on`
   and `/reload` to record login. If saved catches are damaged, preserve the save and report the warning.
   - Follow `/aquarium checklist`. After `/aquarium reloadtest`, have the main session run

@@ -9,14 +9,25 @@ on December 16. The W1 client branch at `6d9464f` carries the original three sli
 The Windows companion is still on `side/dc1-spyglass`. Read `STATE.md`, `docs/agents/map.md` and the
 December 13 takeover for DC1, cards and the runner.
 
-A full WoW restart loads the new files. The owner should check for the **AFK records** count
+The client has loaded W1. Check for the **AFK records** count
 in `/aquarium capture` and follow `/aquarium checklist`. The version can still read `dev`.
 If capture is off, use `/aquarium capture on` and `/reload` to record login. A damaged catch list
 means new catches last only this session and export is paused. Preserve the save for recovery.
 After `/aquarium reloadtest`, pull with `tools/capped.sh make captures` before `/aquarium selftest`
 replaces the login evidence. For P35, move just before each `/afk`, wait five minutes and check Escape
 on the first automatic view and movement on the second. Open Watch manually for the `/camp` countdown.
-Pull again after logout and verify the sequence and AAQ 1 decode. W1 has no client verification yet.
+Pull again after logout and repeat the AAQ 1 check with a populated tank.
+
+## December 16 client evidence
+
+- **Client-verified** on Forever 71427. Sessions 61 and 62 passed all eight login checks each,
+  including both codec vectors. The timer marked Away after 300.022 seconds. Neither save
+  shows a Watch view. Both use Pause the tank. P33 and P34 have partial evidence only.
+  See `fixtures/captures/README.md` for the observed events and the open questions.
+- **WSL-verified** with the Spyglass reader on the two private saves in session scratch
+  `live-1829`. P36 passed for an empty tank. The sequence advanced from 1 to 2 and matched
+  the saved counter both times. Keep both files private.
+- **Stub-verified** replay of the later save returned 400 NO-VERDICT and no mismatches.
 
 ## Client gate 14
 
@@ -59,7 +70,7 @@ Continue from the live branch head
    snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
 2. The cutoff work split again after five review passes. `copyrequired` shipped on Lantern as
    `fb40a41`. The next slices in scratch order are
-   `copycutoff`, `copyafter`, `copywithin`, `ageearly`, `agetime`, `agelink`, `ageoffset`, `agehold`,
+   `agefeasible`, `copyevent`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`, `agelink`, `ageoffset`, `agehold`,
    `agesent`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`,
    `aftercast`, `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
    `timeout`, `uncertain`, `located`, `suffix`, `agecopy`, `equalcopy`, `listed`, `stacksize`,
