@@ -10858,7 +10858,7 @@ T.describe("The capture report", function()
 
   local function competingReplies(n, missing, early)
     local ev = { ready(10, true, 1, JUNK), ready(10.25, true, 1, FISH) }
-    local unforced = early == "unforced"
+    local unforced = early == "unforced" or early == "seed"
     local chain = early == "chain"
     if chain then ev[2] = nil end
     local competing = early == "owners"
@@ -10867,6 +10867,9 @@ T.describe("The capture report", function()
         { e = "GET_ITEM_INFO_RECEIVED", t = 10, itemID = FISH2 } }
     end
     if unforced then ev = {} end
+    if early == "seed" then
+      ev = { ready(10, true, 1, FISH2), { t = 10, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 } }
+    end
     local length = unforced and 9 or competing and 21 or chain and 16 or early and 32 or 1
     for i = 1, length do
       local at = 10 + i * 3
@@ -10926,6 +10929,12 @@ T.describe("The capture report", function()
       T.falsy(hasLine(lines, "item request search limit reached"))
       T.truthy(hasLine(lines, "score:"))
     end
+  end)
+
+  T.it("one unrelated source does not double charge the first pass", function()
+    local lines = competingReplies(100, false, "seed")
+    T.falsy(hasLine(lines, "item request search limit reached"))
+    T.truthy(hasLine(lines, "score:"))
   end)
 
   T.it("unforced candidates cannot eliminate one another before the search", function()

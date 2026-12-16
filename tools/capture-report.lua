@@ -2754,8 +2754,12 @@ local function repliesFit(w, replies, unknown, period)
     return before, after
   end
   -- Without a required neighbour no candidate can be excluded.
+  -- The initial step already covers the first look at this
+  -- history. Only a new requirement can justify another pass.
+  local initialPass = true
   while #alternatives > 0 and next(necessary) do
-    if not takeStep() then return true end
+    if not initialPass and not takeStep() then return true end
+    initialPass = false
     local before, after = neighbours()
     local added = false
     for n = #alternatives, 1, -1 do
