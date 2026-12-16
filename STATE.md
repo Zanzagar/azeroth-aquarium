@@ -5,31 +5,28 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Agents (2026-12-13):** development continues in Codex (GPT-6.3 Astra) for now; Claude and Codex may both work here
   (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first. Both agents
   have the `wow-addon-dev` plugin and the `wow` MCP server (`codex.md`, WoW tools).
-- **W1 checkpoint (2026-12-16)** on `side/w1-lantern` at `9fe9943` on GitHub. The snapshot, four
-  test-first takeover fixes, outdoor loading limit in both designs and three slice commits are complete.
-  At this checkpoint 2,184 stub tests passed. The latest report changes use later observations
-  to check when a loot window closed. W1 is unmerged and has no client verification.
-  The installed build remains `8b905a8`.
-  The Windows companion has a reader and animated tank on `side/dc1-spyglass`. The desktop shell
-  and screensaver still have uncommitted changes, a missing report and four open findings.
-- **Open tasks in order** (W1 details in `docs/handoffs/2026-12-14-w1-keep-watch.md`,
-  other tasks in `docs/handoffs/2026-12-13-codex-takeover.md`)
-  1. Codex setup passed on Atman. The full-access probe was WSL-verified and all 83 guard cases were stub-verified.
-  2. Finish the report slices in Lantern. The W1 handoff records the current order and the
-     owner decisions on capture gaps, event order and the limit on item request searches.
-     Fix the reproduced cases test-first. Repeat the complete W1 gate, merge, deploy and push.
-     Ask the owner to restart WoW after deployment for the new TOC.
-  3. DC1: delete the three `mirror/` symlinks; write the screensaver report; fix the idle edge and the two untested lines;
-     decide `install.js:128`; rebase onto W1; fix the palette test; merge gate; rebuild the zip; then asap-plan §5.
+- **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. A full WoW restart is required for the
+  new TOC entries. The default is **Pause the tank**. Keep watch is display-only. P33–P36 still
+  need client verification. See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
+- **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
+  1. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
+     See the W1 handoff for the review order, the interruption flag and the disputed general-log rows.
+     Preserve the report changes when integrating the client split. Run a separate full gate.
+  2. Pull the next Forever captures when the owner reaches the checklist stops. Verify
+     P33–P36, the saved sequence and AAQ 1 against the real export.
+  3. Snapshot `spyglass` first. The reader and animation are committed. The desktop shell and screensaver
+     have local changes. Remove the three scratch `mirror/` symlinks, write the screensaver report and
+     address the four takeover findings. Settle `install.js:128` with the owner, rebase onto W1, update the
+     palette test and run the DC1 merge gate including packaging. Follow asap-plan §5.
   4. Cards U1-U12: rebuild from the corrections and publish the page (the route is the owner's call: codex.md, Pages).
   5. Codex's own build runner, `tools/codex-slices.mjs` (codex.md, Build runs), before the next multi-slice run.
   6. The owner's fishing session (`/aquarium checklist`) gates R1 and the Catch slice.
-  7. Catch fix-a, the probe-filing limits and the INCONCLUSIVE windows; then R1 at account schema 5. Design rework behind
-     W1 (6 vetoes, 5 other answers, 4 approvals). Before R3: Comm id reuse.
-- **Phase (2026-12-07):** the DEPLOYED build is 8b905a8 (755 tests then; `main` has since gained docs, tools and tests, and
-  its addon differs from the deployed one only by a comment in `Data/Constants.lua`): the hardened probe, verdicts filed by the read that
-  listed each unit, account schema 3, the replay (`make replay FILE=...`), the capture-report fixes and the K1-K70
-  constants synced to the decided GDD. Catch is unchanged since `7f9dbc9`. The owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
+  7. Address Catch fix-a, probe filing and INCONCLUSIVE windows, then R1 at account schema 5.
+     Finish the design rework and fix Comm ID reuse before R3.
+- **Deployed build** `eb6cc57` uses account schema 4 for AFK settings, P33–P35 evidence and
+  the AAQ 1 logout export. Catch is unchanged since `7f9dbc9`. The WSL-verified installation
+  matches the merged addon. The main suite passed 1253 stub tests. Luacheck reported
+  no warnings or errors across 60 files. The next fishing session follows `docs/client-checklist.md`.
   - Two mob-loot captures so far, and no fishing yet. See Evidence. Their facts are pinned in
     `tests/test_client_fixtures.lua`.
   - Open evidence work, all stub-verified:
@@ -46,7 +43,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
     - AFK is a Settings choice: "Pause the tank" (the default) or "Keep watch", in idle-progression §2.1. Keep watch ships
       display-only in W1, before R1 (`owner-forks.md#decided-asap-companion-2026-12-07`).
     - Round 3's defaults are confirmed and audited (`owner-forks.md#decided-defaults-audit-2026-12-08`): 6 vetoes, 5 other
-      answers and 4 approvals await their design rework, behind W1.
+      answers and 4 approvals await their design rework.
     - The Curator standalone-client study is in `docs/research/curator-standalone-client.md` (8b905a8).
   - Open before R3: Comm message ids reuse after 46 h 39 m uptime.
 - **Repository:** PUBLIC at github.com/Zanzagar/azeroth-aquarium (MIT), fresh history since 2026-12-01. The
@@ -84,15 +81,22 @@ One page, current truth. Correct a line where it stands; history lives in git.
     15 sessions with no addon Lua error; every module boots; the login self-test passes; 343 mob loot windows and
     not one counted as a catch; money slots name their loot source (564/564), which settles fix-a's client
     question; LOOT_READY usually fires twice, and one window in 343 never saw LOOT_CLOSED.
-  - Client-verified (mob-loot capture `fixtures/captures/capture-20261210-190730-1.lua`, the deployed 8b905a8, client
+  - Client-verified (mob-loot capture `fixtures/captures/capture-20261210-190730-1.lua`, build 8b905a8, client
     71346): no addon Lua error logged by session 39; the login self-test passes; none of the last 400 loot windows
     counted as a catch. LOOT_OPENED came with no LOOT_READY in 5, and the first read listed zero slots in 15.
-  - NOT client-verified: any fishing window, the bench, the comm test, ReloadUI, the 3D models, and anything social.
+  - Not yet client-verified are W1, any fishing window, the bench, the comm test, ReloadUI, the 3D models, and anything social.
 - **Deploys:** every build merged to `main` that passes `make check` is deployed at once, even mid-session; the owner
   always tests the newest (`brief.md#decided-test-latest-build-2026-12-01`).
   `make deploy` runs `make check` in the tree it is run from. Uncommitted `gdd.md` edits break `test_constants`, which
   checks `Data/Constants.lua`'s GDD line citations, and worktrees lack `tools/lua51/` and `tools/.cache/`:
   run the main tree's interpreter and `tools/luacheck` from the worktree (`docs/agents/map.md`).
-- **Next client session (owner):** fish 10+ min with auto-loot on, then off (a pool, open water, a mob nearby). Then
-  run `/aquarium models`, `/aquarium bench`, `/aquarium commtest` (in a guild or party) and `/aquarium reloadtest`,
-  then log out.
+- **Next client session** After a full restart, check that `/aquarium capture` shows **AFK records**
+  and says ON. The previous build and W1 can both report `dev`. If capture is off, run `/aquarium capture on`
+  and `/reload` to record login. If saved catches are damaged, preserve the save and report the warning.
+  - Follow `/aquarium checklist`. After `/aquarium reloadtest`, have the main session run
+    `tools/capped.sh make captures` before `/aquarium selftest` replaces the login evidence.
+  - For P35, select Keep watch and do two automatic trials. Move just before `/afk` each time.
+    Report whether Escape closed the first view before clearing AFK. Close the second by moving.
+    Then open Watch manually and check that the `/camp` countdown appears above the tank.
+  - Log out to write the final capture and export. Pull the save again. For P36 check that the sequence
+    advanced and matches the decoded line on the PC.

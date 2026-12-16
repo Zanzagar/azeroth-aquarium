@@ -1,53 +1,68 @@
-# W1 Keep watch takeover in progress
+# W1 Keep watch and the separate loot report
 
 Codex (GPT-6), 2026-12-13 to 2026-12-16, session `01a271bf-7cc8-7163-a3a6-d98ae3751e28`.
 
 ## Start here
 
-At this checkpoint GitHub has `9fe9943` on `side/w1-lantern` in `~/projects/azeroth-aquarium-wt/lantern`.
-The owner asked us to fix every reproduced case and repeat the full gate. The deployed build remains
-`8b905a8`. W1 has no client verification. Wait for deployment before asking for a restart.
+The in-game build `eb6cc57` is on main and installed. The owner chose to gate the addon separately
+on December 16. The W1 client branch at `6d9464f` carries the original three slices and their repairs.
+The Windows companion is still on `side/dc1-spyglass`. Read `STATE.md`, `docs/agents/map.md` and the
+December 13 takeover for DC1, cards and the runner.
 
-Read `STATE.md` and `docs/agents/map.md` on main. Consult the December 13 takeover for DC1,
-the cards and the runner. Those trees are outside W1. Ask the owner before any unsettled design
-decision. Explain why and put **(recommended)** beside the suggested option.
+A full WoW restart loads the new files. The owner should check for the **AFK records** count
+in `/aquarium capture` and follow `/aquarium checklist`. The version can still read `dev`.
+If capture is off, use `/aquarium capture on` and `/reload` to record login. A damaged catch list
+means new catches last only this session and export is paused. Preserve the save for recovery.
+After `/aquarium reloadtest`, pull with `tools/capped.sh make captures` before `/aquarium selftest`
+replaces the login evidence. For P35, move just before each `/afk`, wait five minutes and check Escape
+on the first automatic view and movement on the second. Open Watch manually for the `/camp` countdown.
+Pull again after logout and verify the sequence and AAQ 1 decode. W1 has no client verification yet.
 
-## Continue W1
+## Client gate 14
 
-1. Check both trees, the current branch head and the latest cumulative snapshot in session scratch.
-   Compare edits with the slice’s `-only.diff` and check the last verdict in its `.review`
-   before continuing. Preserve changes before editing `tests/test_evidence.lua` and
-   `tools/capture-report.lua`. Read the newest notes in `continue-1215` in session scratch.
-2. Finish the offline report work. Follow this order in scratch.
-   `closeelapsed`, `ageearly`, `agetime`, `agelink`, `ageoffset`, `agehold`, `agesent`,
-   `keptchat`, `realign`, `closegap`, `replylog`,
-   `loginspell`, `newlogin`, `gapmatch`, `aftercast`,
-   `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
+- **WSL-verified.** Both the pinned frozen review and Codex’s built-in review ran on the same
+  branch and main commits. See `client-release/review-14.disposition` in session scratch for the
+  findings and checks. The separate release keeps the pre-W1 loot-window analysis on main.
+  The merge includes the reviewed README milestone. The installed addon matches main.
+  Catch still matches `7f9dbc9`. Luacheck was clean on 60 files and the report tool.
+  The trailer checks passed. The saved reports matched across 17,416 lines.
+- **Stub-verified.** 1248 tests passed on the client branch and 1253 on the frozen merge
+  and at deployment. 2 additional preflight tests checked AFK evidence and Watch exits.
+  The two real mob captures replayed with 343 and 400 NO-VERDICT windows and zero mismatches.
+  These are client-verified inputs. They do not establish fishing behavior.
+
+## Continue the report on Lantern
+
+The owner wants every reproduced case fixed test-first, with a split at the five-pass limit
+and all checks retained. The latest published report checkpoint is `9fe9943` on `side/w1-lantern`
+in `~/projects/azeroth-aquarium-wt/lantern`. The client split has a common ancestor at `91e42ab`.
+The worktree has its own older instructions. Use the rules in main. Ask before any unsettled
+design decision and label the recommended option **(recommended)**.
+
+1. Check the latest scratch notes in `continue-1215`, the branch head, cumulative diff and review verdict.
+   Save the tree before editing. The December 16 interruption preserved the working files and the
+   snapshot but truncated the running review and several scratch logs. Those checks must run afresh.
+2. The precise receipt cutoff is split into three review slices. Follow the scratch order in this session.
+   `copytimes`, `copyafter`, `copywithin`, `ageearly`, `agetime`, `agelink`, `ageoffset`, `agehold`,
+   `agesent`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`,
+   `aftercast`, `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
    `timeout`, `uncertain`, `located`, `suffix`, `agecopy`, `equalcopy`, `listed`, `stacksize`,
    `jointiming`, `backing`, `fork`, `spent`, `vanished`, `resume`, `clockorder`, `unexplained`,
-   `crafttie`, `sibling`, `inherited`.
-   The rebased `gapmatch` tests include the replacement decision below. Use the
-   current scratch files and check the parent before applying them.
-   Check each base and test first.
-   The owner asked to split at the five-pass review limit and keep every gate. Reproduce each
-   claim test-first. Run named mutations, tests, lint, saved reports, a fresh pinned review and
-   write-nothing verifiers. Use main's `tools/capped.sh` for every suite, mutation, Node, Electron,
-   packaging and heavy command. Before each push run main's `tools/private-scan.sh` from the
-   worktree being pushed. For the W1 branch run it in Lantern. Push only on zero matches.
-3. After the report work, repeat both reviews and the checks in `docs/agents/codex.md`.
-   Use a new frozen copy of current main, verify the merge tree and compare Catch with both main
-   and the branch point. Review logs through run 13 are in scratch. Check any scratch scripts
-   against current heads first. Run 14 is next. Check the built-in review’s exit status
-   and read its findings even if the frozen review approved. In scratch, `check-disposition`
-   verifies the two commits and both review logs against the reviewer exit record. Record
-   the evidence for each disposition before clearing a merge.
-4. Merge with the reviewed README milestone (`landing-progress.diff`), deploy from clean main, compare
-   installed files, scan and push. Ask the owner for a full restart for the TOC additions.
-   Update this handoff, the map and `STATE.md`. P33–P36 and fishing remain client checks.
+   `crafttie`, `sibling`, `inherited`. Add a separate review of the disputed general-log details.
+3. Use main's `tools/capped.sh` and `tools/codex-review.sh`. Test each finding, run named
+   mutations, suite, lint, saved reports and read-only verifiers. Scan with main's
+   `tools/private-scan.sh` from the worktree being pushed. Push each commit only after zero matches.
+4. Before the report gate, integrate main without losing the report code, tests and decision in
+   `docs/design/asap-plan.md` §2.6. The client split deliberately excluded the loot-window changes.
+   Verify the combined tree, including the pending interruption marker in the addon, and repeat the
+   full merge gate on a fresh frozen copy. Keep its logs separate from the client gate.
 
 ## Report decisions
 
 Keep all surviving evidence visible. These decisions cover December 14–16.
+When the request search runs out of steps, include the disputed general-log rows with their
+recorded times and item details. Mark unrecorded times as unknown. Keep the other rows in the
+event-name summary.
 
 - Withhold the affected list’s scores and fishing conclusions for a missing required channel
   event, a discarded window that might have used the cast, or a catch that contradicts it.
@@ -135,6 +150,11 @@ The later commits address reproduced review findings. Their regression tests liv
   combat even if Blizzard closed the view first. It also fixes the two earlier follow-ups.
   Capture status counts sparse records by their positive integer keys. Both checklists now
   include the two P35 automatic trials and movement immediately before each `/afk`.
+- `6d9464f` separates the client release from Lantern’s loot-window changes. It leaves every addon
+  file, both checklists and the AFK report intact.
+
+### Offline work on side/w1-lantern
+
 - `42135e0` withholds scores when a recorded own-item loot event lacks its matching receipt.
   A later receipt in the tail of an earlier window is still valid.
 - `ae710d8` checks inline and merged loot sources, including the old schema without merged tags.
@@ -200,7 +220,7 @@ The later commits address reproduced review findings. Their regression tests liv
 
 ## Watch and saved history decisions
 
-On the W1 branch see `docs/design/asap-plan.md` §§2.3–2.4 and §2.9, and `docs/design/idle-progression.md` §2.1.
+On main see `docs/design/asap-plan.md` §§2.3–2.4 and §2.9, and `docs/design/idle-progression.md` §2.1.
 
 - Clicking the ordinary tank’s close button renews the five-minute presence window. Closing Watch while AFK leaves the tank paused.
 - If the flag is secret at 300 seconds, use the last plain answer for pausing. Wait for plain AFK confirmation
@@ -224,11 +244,12 @@ On the W1 branch see `docs/design/asap-plan.md` §§2.3–2.4 and §2.9, and `do
   and the export for identifiable fish.
 
 Keep surviving loot-window rows visible. Withhold scoring and fishing conclusions for a damaged
-list, a secret item link or an unknown item quantity. See `asap-plan.md` §2.6 on the branch.
+list, a secret item link or an unknown item quantity. See `asap-plan.md` §2.6 on Lantern.
 
-## Evidence
+## Earlier evidence and setup
 
-- **WSL-verified** on CLI 0.177.4. The full-access probe matched `docs/agents/codex.md`. All nine checks passed.
+- **WSL-verified** on CLI 0.177.4 and again after the update to 0.178.0. All nine full-access
+  probes matched `docs/agents/codex.md`. The CLI diagnostic lists 12 base skills and 21 WoW skills.
   Starting a Windows process was **interop-observed**. Nested reviewers used bundled bubblewrap because it was absent from PATH.
   All 83 synthetic guard cases passed (**stub-verified**). The live hook trust check passed (**WSL-verified**). The owner waived the
   advisory WoW memory threshold for this run. The shared cap and one review alongside WoW stayed in place.
@@ -245,6 +266,6 @@ list, a secret item link or an unknown item quantity. See `asap-plan.md` §2.6 o
   once against a 0.25 s limit. Both passed unchanged on rerun. See `report-verification.md` in scratch.
 - **WSL-verified** at gate 13. The frozen review approved with a quantity issue. The built-in
   review raised additional offline evidence findings. See `branch-13.txt` and `builtin-13.txt`.
-  The later fixes still need the full gate.
+  The separate report branch still needs its full gate.
 - **Stub-verified** at gate 13. Both mob captures replayed without mismatches, with 343 and 400
   NO-VERDICT windows. They give no evidence for fishing verdicts.
