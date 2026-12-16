@@ -233,6 +233,7 @@ Report.SAME_WINDOW_SECONDS = 2
 -- Adapters/Catch.lua's CAST_SECONDS: loot whose every item source is a GameObject, within this many seconds of a Fishing
 -- cast no window has used yet, makes Catch's window a fishing window though IsFishingLoot reads false (inferred).
 Report.CAST_SECONDS = 30
+Report.REQUEST_LIMIT = 1024 -- search steps shared by all candidate histories of one window
 
 -- The raw facts of one window: was it fishing loot, what did it list, what did the pipeline judge.
 local function facts(w)
@@ -2349,9 +2350,9 @@ local function requestIntervalFits(events, reads, i, j, limit, synthetic, split,
 end
 
 -- The channel can rule out a time that fits the event logs.
-local function selectedChannelsFit(events, reads, all, synthetic, through, fixed, isolated)
+local function selectedChannelsFit(events, reads, all, synthetic, through, fixed, isolated, seeds)
   local previous, chain
-  local ties = fixed or {}
+  local ties = fixed or seeds or {}
   for i = 1, through or #events do
     if reads[i] then
       local current = all[i]
@@ -2633,10 +2634,65 @@ local function repliesFit(w, replies, unknown, period)
   period.spells = period.spells or fishingSpells()
   local events, all, inherited, active = requestHistory(w, period)
   if not active and unknown == 0 and not next(replies) then return true end
-  -- Several groups of tied reads can give exponentially many
-  -- histories. Share one limit across all competing suffixes of
-  -- this window. A limit reached leaves the evidence unresolved.
-  period.remaining = period.remaining or 1024
+  -- Each suffix starts a new history, even when its first
+  -- check rejects it. All suffixes share the window limit.
+  period.remaining = period.remaining or Report.REQUEST_LIMIT
+  local function takeStep()
+    if period.remaining == 0 then
+      period.unresolved, period.history.unresolved = true, true
+      return false
+    end
+    period.remaining = period.remaining - 1
+    return true
+  end
+  if not takeStep() then return true end
+  -- The complete set is also the first search state. A reply
+  -- with no pending request already rules it out, without any
+  -- passes over unrelated choices.
+  if not requestsCover(events, all, replies, unknown, inherited) then return false end
+  -- A named reply with only one candidate since the previous
+  -- reply requires that request in every branch. Check those
+  -- ages before enumerating unrelated earlier guard choices.
+  local sources, necessary = {}, {}
+  local function requireSource(id)
+    local choices = sources[id]
+    if choices and #choices == 1 then
+      necessary[choices[1]] = all[choices[1]]
+    end
+    sources[id] = {}
+  end
+  -- Adjacent candidates with identical timing on one channel
+  -- cannot both activate. For the age check alone, their common
+  -- bounds are enough even if the actual item owner is unknown.
+  -- requestsCover still checks each candidate's own items.
+  local representative
+  for i, event in ipairs(events) do
+    if all[i] then
+      local first, current = all[representative], all[i]
+      if not first or first.block ~= current.block or first.gap ~= current.gap or first.clock ~= current.clock
+        or first.high ~= current.high or first.low > current.low or not event.channelAge
+        or events[representative].t ~= event.t or events[representative].channelAge ~= event.channelAge then
+        representative = i
+      end
+      for _, slot in ipairs(event.slots) do
+        local id = slot.itemID
+        if positiveInteger(id) then
+          local choices = sources[id]
+          if not choices and not inherited then
+            choices = {}
+            sources[id] = choices
+          end
+          if choices and choices[#choices] ~= representative then choices[#choices + 1] = representative end
+        end
+      end
+    else
+      representative = nil
+      if positiveInteger(event.itemID) then requireSource(event.itemID) end
+    end
+  end
+  for id in pairs(replies) do requireSource(id) end
+  local possibleAges, forced = selectedChannelsFit(events, necessary, all, period.synthetic)
+  if not possibleAges then return false end
   local reads, chosen, replaced = {}, {}, {}
   for i, r in pairs(all) do reads[i] = r end
   local function hiddenConflict(through)
@@ -2653,7 +2709,17 @@ local function repliesFit(w, replies, unknown, period)
   -- Do not spend the budget on later choices if the selected
   -- prefix already requires impossible channel ages.
   local function channelConflict(through)
-    local fits, last, prior, chain = selectedChannelsFit(events, reads, all, period.synthetic, through)
+    -- Later mandatory replies can already fix START's halfway
+    -- alignment. Seed each prefix with those unavoidable ties,
+    -- without sharing mutable bounds between search branches.
+    -- No optional read caused a mandatory tie. Other channels
+    -- can still acquire a tie and need a second pass.
+    local known = {}
+    for clock, shared in pairs(forced) do
+      if shared.tie then known[clock] = { tie = shared.tie, forced = {} } end
+    end
+    local fits, last, prior, chain = selectedChannelsFit(events, reads, all, period.synthetic, through,
+      nil, nil, known)
     if not fits then return chain or { prior, last } end
   end
   -- Visit each combination once. Choosing the earliest possible
@@ -2727,13 +2793,13 @@ local function repliesFit(w, replies, unknown, period)
     end
     return false
   end
-  local function possible(start, checked)
-    if period.remaining == 0 then
-      period.unresolved, period.history.unresolved = true, true
-      return true
+  local function possible(start, checked, initial)
+    -- Only the initial history was checked above. A retry
+    -- can start at the very first read after dropping it.
+    if not initial then
+      if not takeStep() then return true end
+      if not requestsCover(events, reads, replies, unknown, inherited) then return false end
     end
-    period.remaining = period.remaining - 1
-    if not requestsCover(events, reads, replies, unknown, inherited) then return false end
     -- Rebuild the selected prefix before exploring later choices.
     -- A contradiction already forced by this inference cannot be
     -- resolved by decisions after it.
@@ -2768,7 +2834,7 @@ local function repliesFit(w, replies, unknown, period)
     if anchors or conflict then return reconsider(anchors or conflict, #events + 1, possible) end
     return true
   end
-  return possible(1)
+  return possible(1, nil, true)
 end
 
 -- Probe still files receipts for a few seconds after a timeout.

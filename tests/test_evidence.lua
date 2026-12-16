@@ -10344,12 +10344,16 @@ T.describe("The capture report", function()
 
   local function disputedAfter(windows, openingCast, inferred)
     local reads = { ready(1006, true, 1, JUNK), ready(1006, true, 1, FISH) }
-    if inferred then
+    if inferred == "late" then
+      -- The first request needs the cast. A later explicit
+      -- fishing read can still supply the active reply.
+      reads = { ready(1003, false, 1, JUNK), ready(1006, true, 1, FISH) }
+    elseif inferred then
       -- Only this inference can provide the disputed reply.
       -- The active reply already has a source in an earlier window.
       reads = { ready(1006, false, 1, JUNK) }
     end
-    local w = window("1." .. (#windows + 1), 1006, { closes = 0, ended = "timeout", ev = reads })
+    local w = window("1." .. (#windows + 1), reads[1].t, { closes = 0, ended = "timeout", ev = reads })
     w.cast = openingCast
     windows[#windows + 1] = w
     for i = 1, 30 do
@@ -10363,6 +10367,26 @@ T.describe("The capture report", function()
     local db = { schema = 1, capture = { windows = windows, events = ring, sessions = 2 } }
     return Report.lines(db)
   end
+
+  T.it("retrying from the first request must still cover its reply after six tails", function()
+    local function trial(n)
+      local start = 1003 - n * 5
+      local function snapshot()
+        -- Data/FishingSpells.lua
+        return { t = start, spell = 7620, stop = { t = start + 1, spell = 7620 } }
+      end
+      local windows = {}
+      for i = 1, n do
+        local t = start + (i - 1) * 5
+        local ev = { ready(t, false, 0), closed(t, 0) }
+        if i == 1 then ev[3] = { e = "UNIT_SPELLCAST_CHANNEL_STOP", t = start + 1, spellID = 7620 } end
+        windows[i] = window("1." .. i, t, { ev = ev, cast = snapshot() })
+      end
+      return hasLine(disputedAfter(windows, snapshot(), "late"), "score:")
+    end
+    T.falsy(trial(5))
+    T.truthy(trial(6))
+  end)
 
   T.it("a retained channel stop rules out a second cast before six tails", function()
     local function trial(n, stopped, rejoined)
@@ -10823,6 +10847,130 @@ T.describe("The capture report", function()
     T.falsy(trial(9))
   end)
 
+  local function competingReplies(n, missing)
+    local ev = { ready(10, true, 1, JUNK), ready(10.25, true, 1, FISH), ready(13, true, 1, FISH2),
+      { t = 13, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 } }
+    for _, read in ipairs(ev) do
+      if read.slots then
+        read.channelSpell, read.channelAge = 7620, read.t - 1 -- Data/FishingSpells.lua
+      end
+    end
+    local last = ev[#ev].t
+    ev[#ev + 1] = ready(last, false, 0)
+    ev[#ev].channelAge, ev[#ev].channelSpell = last - 1, ev[1].channelSpell
+    local w = window("1.1", 10, { closes = 0, ended = "timeout", ev = ev })
+    w.cast = nil
+    for i = 1, 30 do
+      local r = { t = last + 6, itemID = FISH, count = 1 }
+      w.receipts[i], ev[#ev + 1] = r, chat(r)
+    end
+    local at, ring = last + 120, {}
+    ev[#ev + 1] = { e = "GET_ITEM_INFO_RECEIVED", t = at, itemID = JUNK }
+    for i = 1, n do
+      ev[#ev + 1] = { e = "UI_ERROR_MESSAGE", t = at, message = "B" }
+      ring[i] = { e = "UI_ERROR_MESSAGE", t = at, message = "B" }
+    end
+    ring[n + 1] = { t = at, e = "GET_ITEM_INFO_RECEIVED", itemID = missing and FISH2 or FISH }
+    ring[n + 2] = closed(8, 0)
+    -- Exercise the exact cutoff within both recorder caps.
+    local report = assert(loadfile("tools/capture-report.lua"))()
+    report.REQUEST_LIMIT = 16
+    return report.lines({ schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } })
+  end
+
+  T.it("a missing source still consumes the initial search step of each suffix", function()
+    -- Each suffix plus one possible complete eviction.
+    T.falsy(hasLine(competingReplies(15, true), "item request search limit reached"))
+    T.truthy(hasLine(competingReplies(16, true), "item request search limit reached"))
+  end)
+
+  T.it("an impossible channel interval still counts once per suffix", function()
+    T.falsy(hasLine(competingReplies(15), "item request search limit reached"))
+    T.truthy(hasLine(competingReplies(16), "item request search limit reached"))
+  end)
+
+  local function forcedRequests(ages, offset, restart)
+    local ev = {}
+    local function add(age, item)
+      local read = ready(age + offset, true, item and 1 or 0, item)
+      read.channelSpell, read.channelAge = 7620, age -- Data/FishingSpells.lua
+      ev[#ev + 1] = read
+    end
+    for i, age in ipairs(ages) do
+      local required = restart and i < 3
+      add(age, (required or i == #ages) and FISH2)
+      if required then ev[#ev + 1] = { t = age + offset + 1, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 } end
+    end
+    ev[#ev + 1] = { t = offset + ages[#ages] + 1, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
+    if restart then
+      for i = 1, 11 do
+        add(42 + 3 * i)
+        add(42 + 3 * i)
+      end
+      offset = 80
+      ev[#ev + 1] = { e = "UNIT_SPELLCAST_CHANNEL_START", t = offset, spellID = 7620 }
+      add(80)
+    end
+    add(160)
+    add(260, JUNK)
+    add(262, FISH)
+    return contestedLines("1.1", ev, FISH)
+  end
+
+  T.it("a mandatory alignment does not implicate unrelated earlier requests", function()
+    local ages = {}
+    for i = 1, 12 do ages[i] = 5 + i * 3 end
+    ages[13], ages[14] = 63, 65
+    local lines = forcedRequests(ages, 0.25)
+    T.falsy(hasLine(lines, "item request search limit reached"))
+    T.truthy(hasLine(lines, "score:"))
+  end)
+
+  T.it("a mandatory alignment on a second channel still lets the first be rechecked", function()
+    local lines = forcedRequests({ 7, 9, 40, 42 }, 0.25, true)
+    T.falsy(hasLine(lines, "item request search limit reached"))
+    T.truthy(hasLine(lines, "score:"))
+  end)
+
+  T.it("simultaneous candidates with different ages remain separate", function()
+    local function trial(age)
+      local ev = {}
+      for i, at in ipairs({ 470, 472, 513.25, 515.25, 515.25 }) do
+        local read = ready(at, true, 1, i == 3 and JUNK or FISH2)
+        read.channelSpell, read.channelAge = 7620, i == 5 and age or at - 1 -- Data/FishingSpells.lua
+        if i >= 4 then read.n, read.slots[2] = 2, ready(at, true, 1, FISH).slots[1] end
+        ev[#ev + 1] = read
+        if i <= 2 or i == 5 then
+          ev[#ev + 1] = { t = at, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
+        end
+      end
+      return contestedReply("1.1", ev, FISH)
+    end
+    T.truthy(trial(514.250244140625))
+    T.falsy(trial(514.25))
+  end)
+
+  T.it("a tie forced by later replies rules out an earlier pair before the search branches", function()
+    local function trial(count, duplicate)
+      local ev = { ready(470, true, 0), ready(472, true, 0), ready(472, true, 0) }
+      for i = 1, count do
+        for _ = 1, 2 do ev[#ev + 1] = ready(472 + i * 3, true, 0) end
+      end
+      ev[#ev + 1] = ready(513.25, true, 1, JUNK)
+      ev[#ev + 1] = ready(515.25, true, 1, FISH)
+      if duplicate then ev[#ev + 1] = ready(515.25, true, 1, FISH) end
+      for _, read in ipairs(ev) do
+        read.channelSpell, read.channelAge = 7620, read.t - 1 -- Data/FishingSpells.lua
+      end
+      local lines = contestedLines("1.1", ev, FISH)
+      T.falsy(hasLine(lines, "item request search limit reached"))
+      return hasLine(lines, "score:")
+    end
+    T.truthy(trial(1))
+    T.truthy(trial(11))
+    T.truthy(trial(11, true))
+  end)
+
   T.it("an independently separated request still has to reach the next interval", function()
     local function trial(age)
       local first, middle, last = ready(270, true, 1, JUNK), ready(272, true, 1, FISH2), ready(274, true, 1, FISH)
@@ -10837,6 +10985,25 @@ T.describe("The capture report", function()
     end
     T.truthy(trial(103.500244140625))
     T.falsy(trial(103.5))
+  end)
+
+  T.it("a later age conflict need not retry independent pairs forcing the same tie", function()
+    local ev = {}
+    for i = 11, 1, -1 do
+      local at = 1002 - i * 5
+      ev[#ev + 1] = ready(at, true, 0)
+      ev[#ev + 1] = ready(at + 2, true, 0)
+    end
+    ev[#ev + 1] = ready(1002, true, 1, JUNK)
+    ev[#ev + 1] = ready(1004, true, 1, FISH2)
+    ev[#ev + 1] = { t = 1005, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
+    ev[#ev + 1] = ready(1006, true, 1, FISH)
+    for _, read in ipairs(ev) do
+      if read.slots then read.channelSpell, read.channelAge = 7620, read.t - 402 end -- Data/FishingSpells.lua
+    end
+    local lines = contestedLines("1.1", ev, FISH)
+    T.falsy(hasLine(lines, "item request search limit reached"))
+    T.falsy(hasLine(lines, "score:"))
   end)
 
   T.it("a later forced tie also restricts earlier requests on the channel", function()
