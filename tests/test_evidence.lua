@@ -11217,9 +11217,94 @@ T.describe("The capture report", function()
     T.falsy(hasLine(lines, "score:"))
   end)
 
+  T.it("the first of two recorded starts must follow the preceding request", function()
+    local function trial(age, added)
+      local opening, first = ready(1000, false, 0), ready(1000, true, 1, FISH2)
+      local middle, empty, last = ready(1002, true, 1, FISH2), ready(1002.001, false, 0), ready(1004, true, 1, FISH)
+      local ages = { 0, 2 / 4096, 2, age, 1 }
+      for i, read in ipairs({ opening, first, middle, empty, last }) do
+        read.channelAge, read.channelSpell = ages[i], 7620 -- Data/FishingSpells.lua
+      end
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = middle.channelSpell } end
+      local earlier = { t = 1001, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
+      last.n, last.slots[2] = 2, ready(1004, true, 1, JUNK).slots[1]
+      local reply = { t = 1003, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
+      local ev = { opening, first, earlier, middle, start(1002), empty, start(1003), reply, last }
+      if added then
+        local extra = ready(1002, false, 0)
+        extra.channelSpell, extra.channelAge = middle.channelSpell, middle.channelAge
+        table.insert(ev, 5, extra)
+      end
+      return contestedReply("1.1", ev, FISH)
+    end
+    T.truthy(trial(4 / 4096))
+    T.truthy(trial(4 / 4096, true))
+    T.falsy(trial(7 / 4096))
+    T.falsy(trial(7 / 4096, true))
+  end)
+
+  T.it("a saved channel start must respect the final timeout", function()
+    local function trial(age, recorded, second)
+      local opening, first = ready(880, false, 0), ready(880, true, 1, JUNK)
+      local middle, last = ready(882, true, 1, FISH), ready(884.001, false, 0)
+      local ages = { 0, 2 / 4096, recorded and 1.5 or 2, age }
+      for i, read in ipairs({ opening, first, middle, last }) do
+        read.channelAge, read.channelSpell = ages[i], 7620 -- Data/FishingSpells.lua
+      end
+      local ev = { opening, first, middle, last }
+      if recorded then
+        table.insert(ev, 3, { t = 880.5, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = middle.channelSpell })
+      end
+      if second then
+        table.insert(ev, #ev, { t = 882, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = middle.channelSpell })
+      end
+      local prior = window("1.1", 880, { ended = "timeout", closes = 0, ev = ev })
+      prior.cast = nil
+      local nextRead = ready(1004, false, 0)
+      nextRead.channelSpell, nextRead.channelAge = middle.channelSpell, 0
+      return contestedReply("1.2", { nextRead }, FISH, prior)
+    end
+    T.truthy(trial(3.5 + 2 / 4096, true))
+    T.falsy(trial(3.5 + 3 / 4096, true))
+    T.truthy(trial(4 + 2 / 4096, false))
+    T.falsy(trial(4 + 3 / 4096, false))
+    T.truthy(trial(2 + 2 / 4096, true, true))
+    T.falsy(trial(2 + 3 / 4096, true, true))
+  end)
+
+  T.it("a saved channel start cannot precede the middle request", function()
+    local function trial(age)
+      local opening, first = ready(1000, false, 0), ready(1000, true, 1, FISH2)
+      local middle, last = ready(1002, true, 1, FISH2), ready(1004, true, 1, FISH)
+      local ages = { 0, 2 / 4096, 2, age }
+      for i, read in ipairs({ opening, first, middle, last }) do
+        read.channelAge, read.channelSpell = ages[i], 7620 -- Data/FishingSpells.lua
+      end
+      local start = { t = 1002, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = middle.channelSpell }
+      local earlier = { t = 1001, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
+      last.n, last.slots[2] = 2, ready(1004, true, 1, JUNK).slots[1]
+      local reply = { t = 1003, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
+      return contestedReply("1.1", { opening, first, earlier, middle, start, reply, last }, FISH)
+    end
+    T.truthy(trial(2))
+    T.falsy(trial(2 + 3 / 4096))
+  end)
+
   T.it("an intervening odd age rules out rounding both requests halfway", function()
     T.falsy(channelRequests(600, 602, false, "even"))
     T.truthy(channelRequests(600, 602, false, "odd"))
+  end)
+
+  T.it("a later age limits how late the middle request can follow a restart", function()
+    local function trial(age)
+      local first, middle, last = ready(1000, true, 1, JUNK), ready(1002, true, 1, FISH2), ready(1004, true, 1, FISH)
+      first.channelAge, middle.channelAge, last.channelAge = 0, 2 - 1 / 2048, age
+      first.channelSpell, middle.channelSpell, last.channelSpell = 7620, 7620, 7620 -- Data/FishingSpells.lua
+      local reply = { t = 1003, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
+      return contestedReply("1.1", { first, middle, reply, last }, FISH)
+    end
+    T.truthy(trial(4 + 1 / 4096))
+    T.falsy(trial(4 + 3 / 4096))
   end)
 
   T.it("well separated requests do not spend the budget of a later age conflict", function()
@@ -11323,6 +11408,45 @@ T.describe("The capture report", function()
     T.truthy(trial(604.000244140625, false))
     T.falsy(trial(604, false))
     T.falsy(trial(604, true))
+  end)
+
+  T.it("a timeout narrows the latest possible restart on an earlier read", function()
+    local function trial(age)
+      local first, middle, last = ready(880, true, 1, JUNK), ready(882, true, 1, FISH2), ready(884.001, true, 1, FISH)
+      first.channelAge, middle.channelAge, last.channelAge = 1 / 2048, 2, age
+      first.channelSpell, middle.channelSpell, last.channelSpell = 7620, 7620, 7620 -- Data/FishingSpells.lua
+      local reply = { t = 883, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
+      local prior = window("1.1", 880, { ended = "timeout", closes = 0, ev = { first, middle, reply, last } })
+      prior.cast = nil
+      local opening = ready(1004, false, 0)
+      opening.channelSpell, opening.channelAge = first.channelSpell, 0
+      return contestedReply("1.2", { opening }, FISH, prior)
+    end
+    T.truthy(trial(4 + 3 / 4096))
+    T.falsy(trial(4 + 5 / 4096))
+  end)
+
+  T.it("a restart between requests cannot be later than the final channel start", function()
+    local function trial(age)
+      local first, middle, last = ready(1000, true, 1, JUNK), ready(1002, true, 1, FISH2), ready(1004, true, 1, FISH)
+      first.channelAge, middle.channelAge, last.channelAge = 1 / 2048, 2, age
+      first.channelSpell, middle.channelSpell, last.channelSpell = 7620, 7620, 7620 -- Data/FishingSpells.lua
+      local reply = { t = 1003, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
+      return contestedReply("1.1", { first, middle, reply, last }, FISH)
+    end
+    T.truthy(trial(4 + 3 / 4096))
+    T.falsy(trial(4 + 5 / 4096))
+  end)
+
+  T.it("an empty read can bound a restart between earlier requests", function()
+    local function trial(age)
+      local first, middle, last = ready(1000, true, 1, JUNK), ready(1002, true, 1, FISH), ready(1004, false, 0)
+      first.channelAge, middle.channelAge, last.channelAge = 1 / 2048, 2, age
+      first.channelSpell, middle.channelSpell, last.channelSpell = 7620, 7620, 7620 -- Data/FishingSpells.lua
+      return contestedReply("1.1", { first, middle, last }, FISH)
+    end
+    T.truthy(trial(4 + 3 / 4096))
+    T.falsy(trial(4 + 5 / 4096))
   end)
 
   T.it("a close cannot reverse the age of two selected requests", function()

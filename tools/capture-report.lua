@@ -2098,6 +2098,9 @@ local function requestReads(w, spells, successor, expires, history)
       local low = math.max(closeAt, earliestTime(previous), previousTick(earliestTime(e.t)))
       local bound = history.requestBounds[e]
       local high = math.min(by, latestTime(i == 1 and w.t0 or e.t), bound.high)
+      -- Timeout bounds the read itself even when the cast is
+      -- too old to make that read an item request.
+      bound.readBy = high
       low = math.max(low, bound.low, history.openAfter[w] or 0)
       local slot, required = e.slots[1], e.isFishing == true
       if not required then
@@ -2194,8 +2197,9 @@ local function requestHistory(w, period)
       end
       for i, e in ipairs(record.ev) do
         if lootRead(e.e) then
-          period.history.requestBounds[e].window = k
-          if e.channelAge then timed[#timed + 1] = e end
+          local bound = period.history.requestBounds[e]
+          bound.window, bound.request = k, eligible[i]
+          timed[#timed + 1] = e
         end
         if e.e == "LOOT_CLOSED" then
           block = block + 1
@@ -2253,10 +2257,23 @@ local function requestHistory(w, period)
       resetIn, resetCast, delayBy = nil, nil, nil
     end
   end
-  local split = {}
+  -- Every later channel start must be at least as late as
+  -- this one. Bound a possible restart by later read times
+  -- even when the request search skips those reads.
+  local latest, deadline, split = math.huge, math.huge, {}
   for i = #timed, 1, -1 do
     local e = timed[i]
     local bound = period.history.requestBounds[e]
+    -- The first intervening START followed this read and all
+    -- earlier ones, including reads without a channel. A later
+    -- timeout can put that START before its original ceiling.
+    if bound.beforeStart then deadline = math.min(deadline, bound.beforeStart.upper, latest) end
+    bound.readBy = math.min(bound.readBy, deadline)
+    if bound.request then bound.request.high = math.min(bound.request.high, deadline) end
+    if e.channelAge then
+      latest = math.min(latest, channelBound(bound.readBy, ageEndpoint(e.channelAge, -1, period.synthetic), true))
+      bound.startBy = latest
+    end
     -- A later window can split on this same channel even
     -- without a second request between two closes.
     if bound.following then split[bound.clock] = e end
@@ -2322,9 +2339,17 @@ local function requestIntervalFits(events, reads, i, j, limit, synthetic, split,
   local first, last = events[i], events[j]
   if not last.channelAge then return true end
   local youngest = ageEndpoint(last.channelAge, -1, synthetic)
-  if a.channel ~= b.channel or not first.channelAge then return true end
   -- A paused START can replace even a channel of the same spell.
-  local latest = channelBound(b.high, youngest, true)
+  local latest = math.min(b.bounds[last].startBy, channelBound(b.high, youngest, true))
+  -- The later read must also fit after the guard at this
+  -- latest possible START. Compare by the original subtraction.
+  local soonest = math.max(b.low, adjacent(repeatDeadline(a.low, limit), 1))
+  if soonest - latest > ageEndpoint(last.channelAge, 1, synthetic) then return false end
+  -- A recorded START must follow the preceding request even
+  -- when a still earlier guard moved that request forward.
+  if a.channel ~= b.channel or not first.channelAge then
+    return latest >= math.max(a.low, earliestTime(first.t))
+  end
   if latest >= earliestTime(first.t) then return true end
   local lower = channelBound(a.low, ageEndpoint(first.channelAge, 1, synthetic), false)
   -- Any read on this clock can rule out a halfway tie. Do not
@@ -3943,7 +3968,7 @@ local function receiptPeriod(w, successor, history)
   -- Every following dispatch, including the one which splits this
   -- window, must follow the last read without the extra tick allowed
   -- between dispatch and WindowFor. Retain both channel bounds.
-  local closeEvent, lastRequest
+  local closeEvent, lastRequest, priorBound
   local function canDispatch(at, by)
     if at > by then return false end
     -- A read can finish one tick after dispatch. If another
@@ -4069,6 +4094,7 @@ local function receiptPeriod(w, successor, history)
         -- START resets the channel clock, not the active deadline.
         -- Subtract the time already witnessed on the previous channel
         -- before carrying the remainder across this and later closes.
+        priorBound = history.lastRead and history.requestBounds[history.lastRead]
         local prior = history.lastRead and history.lastRead.channelAge
         if baseAge and prior then
           local first = adjacent(ageEndpoint(baseAge, 1, history.synthetic), 1)
@@ -4099,6 +4125,9 @@ local function receiptPeriod(w, successor, history)
       end
       if key == "start" then
         lastStart.clock = startClock(lastStart, history)
+        -- The first intervening START followed the previous
+        -- read. A later read can still narrow this clock.
+        if priorBound then priorBound.beforeStart = lastStart.clock end
         -- The first GetTime in the handler records lastChannel.
         if not constrain(lastStart.clock, 0, nextTick(activeBy, ONE_MS)) then return end
       end
