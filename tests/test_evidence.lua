@@ -5248,6 +5248,87 @@ T.describe("The capture report", function()
     T.falsy(trial(1 + tick, false))
   end)
 
+  T.it("requires receipts before a repeat whose latest time is known across a START", function()
+    local function trial(age, copied)
+      local first, opening, last = ready(600, false, 1, JUNK), ready(604, false, 1, FISH, "0BEEF1"), ready(605, false, 0)
+      first.channelSpell, opening.channelSpell, last.channelSpell = FISHING, FISHING, FISHING
+      first.channelAge, opening.channelAge, last.channelAge = 1, 5 - 1 / 2048, age
+      local a = window("1.1", 600, { ended = "next", ev = { first, closed(600, 0) } })
+      local r = { t = 605, itemID = FISH, count = 1 }
+      local start = { t = 604, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+      local b = window("1.2", 604, { closes = 0, ended = "timeout",
+        ev = { opening, start, chat(r), last }, receipts = { r } })
+      a.cast, b.cast = nil, nil
+      if copied then a.receipts[1] = r end
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { a, b } } }), "score:")
+    end
+    T.truthy(trial(1 - 3 / 4096, true))
+    T.truthy(trial(1, false))
+    T.falsy(trial(1 - 3 / 4096, false))
+  end)
+
+  T.it("compares a repeat against the deadline after all readings have narrowed its clock", function()
+    local function trial(age, copied)
+      local first, opening, last = ready(600, false, 1, JUNK), ready(604, false, 1, FISH, "0BEEF1"), ready(605, false, 0)
+      first.channelSpell, opening.channelSpell, last.channelSpell = FISHING, FISHING, FISHING
+      first.channelAge, opening.channelAge, last.channelAge = 1, 5 - 1 / 2048, 1
+      local a = window("1.1", 600, { ended = "next", ev = { first, closed(600, 0) } })
+      local r = { t = 605, itemID = FISH, count = 1 }
+      local start = { t = 604, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+      local later = ready(606, false, 0)
+      later.channelSpell, later.channelAge = FISHING, age
+      local b = window("1.2", 604, { closes = 0, ended = "timeout",
+        ev = { opening, start, chat(r), last, later }, receipts = { r } })
+      a.cast, b.cast = nil, nil
+      if copied then a.receipts[1] = r end
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { a, b } } }), "score:")
+    end
+    T.truthy(trial(2 + 3 / 4096, true))
+    T.truthy(trial(2, false))
+    T.falsy(trial(2 + 3 / 4096, false))
+  end)
+
+  T.it("a second channel start bounds the first through the read between them", function()
+    local function trial(age, copied)
+      local first, opening = ready(600, false, 1, JUNK), ready(604, false, 1, FISH, "0BEEF1")
+      first.channelSpell, opening.channelSpell = FISHING, FISHING
+      first.channelAge, opening.channelAge = 1, 5 - 1 / 2048
+      local a = window("1.1", 600, { ended = "next", ev = { first, closed(600, 0) } })
+      local r = { t = 605, itemID = FISH, count = 1 }
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local middle, last = ready(606, false, 0), ready(607, false, 0)
+      middle.channelSpell, last.channelSpell = FISHING, FISHING
+      middle.channelAge, last.channelAge = 1, age
+      local b = window("1.2", 604, { closes = 0, ended = "timeout",
+        ev = { opening, chat(r), start(605.001), middle, start(606.001), last }, receipts = { r } })
+      a.cast, b.cast = nil, nil
+      if copied then a.receipts[1] = r end
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { a, b } } }), "score:")
+    end
+    T.truthy(trial(1 + 3 / 4096, true))
+    T.truthy(trial(1, false))
+    T.falsy(trial(1 + 3 / 4096, false))
+  end)
+
+  T.it("requires a receipt before a START narrowed by the next reading", function()
+    local function trial(age, copied)
+      local first, opening, last = ready(600, false, 1, JUNK), ready(604, false, 1, FISH, "0BEEF1"), ready(606, false, 0)
+      first.channelSpell, opening.channelSpell, last.channelSpell = FISHING, FISHING, FISHING
+      first.channelAge, opening.channelAge, last.channelAge = 1, 5 - 1 / 2048, age
+      local a = window("1.1", 600, { ended = "next", ev = { first, closed(600, 0) } })
+      local r = { t = 605, itemID = FISH, count = 1 }
+      local start = { t = 605, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+      local b = window("1.2", 604, { closes = 0, ended = "timeout",
+        ev = { opening, chat(r), start, last }, receipts = { r } })
+      a.cast, b.cast = nil, nil
+      if copied then a.receipts[1] = r end
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { a, b } } }), "score:")
+    end
+    T.truthy(trial(1 + 3 / 4096, true))
+    T.truthy(trial(1, false))
+    T.falsy(trial(1 + 3 / 4096, false))
+  end)
+
   T.it("uses the sampled STOP to bound the final active dispatch", function()
     local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0), ready(101.001, false, 0),
       { e = "UNIT_SPELLCAST_CHANNEL_STOP", t = 221.002, spellID = FISHING, name = "Fishing" } } })

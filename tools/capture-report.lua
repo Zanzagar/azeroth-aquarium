@@ -4130,6 +4130,7 @@ local function receiptPeriod(w, successor, history)
       end
       if key == "start" then
         lastStart.clock = startClock(lastStart, history)
+        history.channelStarts[e] = lastStart.clock
         -- The first intervening START followed the previous
         -- read. A later read can still narrow this clock.
         if priorBound then priorBound.beforeStart = lastStart.clock end
@@ -4328,13 +4329,31 @@ end
 -- the cutoff can group messages from either side of the actual instant.
 -- When the buffer is full, any missing message within the latest cutoff
 -- could also be a dropped receipt (Probe.MAX_RECEIPTS).
-local function laterMessages(ws, i, through, latest, forced)
+local function laterMessages(ws, i, through, latest, forced, period, history)
   local messages, required = {}, 0
   local w = ws[i]
+  local function observe(e)
+    if e.e == "UNIT_SPELLCAST_CHANNEL_START" then
+      local start = history.channelStarts[e]
+      if (start.receiptUpper or start.gapEnd or start.upper) <= through then required = #messages end
+      return
+    end
+    local bound = history.requestBounds[e]
+    if not bound then return end
+    -- Later readings can narrow the clock after this request
+    -- was logged. Compare the final bounds even across a START.
+    if not bound.receiptBy then
+      local upper = bound.clock.receiptUpper
+      local timing = upper and { upper = upper } or bound.clock
+      bound.receiptBy = latestReading(bound.low, bound.high, e.channelAge, timing, history.synthetic)
+    end
+    if bound.receiptBy <= through then required = #messages end
+  end
   for j = i + 1, #ws do
     local later = ws[j]
     if session(later) ~= session(w) or earliestTime(later.t0) > latest then break end
     for _, e in ipairs(later.ev) do
+      if period.following then observe(e) end
       if e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID and earliestTime(e.t) <= latest then
         messages[#messages + 1] = e
         if e == forced or latestTime(e.t) <= through then
@@ -4395,7 +4414,7 @@ local function receiptsComplete(ws, i, period, history)
   end
   if w.ended ~= "timeout" and w.ended ~= "next" then return first > last and not forced end
   through, latest = through + Report.RECEIPT_TAIL, latest + Report.RECEIPT_TAIL
-  local messages, required = laterMessages(ws, i, through, latest, forced)
+  local messages, required = laterMessages(ws, i, through, latest, forced, period, history)
   if not messages then return false end
   local gapEnd = first - 1
   if timeout then
@@ -4547,6 +4566,7 @@ local function windows(out, cap, spells, indices, damaged)
     local history = { gained = {}, clock = {}, synthetic = type(list(cap.meta).synthetic) == "string" }
     history.openAfter, history.split, history.renewal = {}, {}, {}
     history.requestBounds = {}
+    history.channelStarts = {}
     history.deadlines = {}
     history.origin, history.closeAt, history.lastClose = {}, {}, {}
     history.windows = ws
@@ -4560,6 +4580,26 @@ local function windows(out, cap, spells, indices, damaged)
       if not periods[i] then damaged = true; break end
     end
     if not damaged then
+      -- Work back through the recorded STARTs. Each one followed
+      -- the last read on the previous channel. Subtracting that
+      -- read's age can tighten the previous START in turn.
+      local by
+      for i = #ws, 1, -1 do
+        local w = ws[i]
+        if not ws[i + 1] or session(ws[i + 1]) ~= session(w) then by = math.huge end
+        for j = #w.ev, 1, -1 do
+          local e = w.ev[j]
+          local start, bound = history.channelStarts[e], history.requestBounds[e]
+          if start then
+            by = math.min(by, start.receiptUpper or start.gapEnd or start.upper)
+            start.receiptUpper = by
+          elseif bound and bound.beforeStart and e.channelAge then
+            local clock = bound.clock
+            local age = ageEndpoint(e.channelAge, -1, history.synthetic)
+            clock.receiptUpper = math.min(clock.gapEnd or clock.upper, channelBound(by, age, true))
+          end
+        end
+      end
       for i in ipairs(ws) do
         if not receiptsComplete(ws, i, periods[i], history) then damaged = true; break end
       end
