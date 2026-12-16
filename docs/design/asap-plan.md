@@ -176,10 +176,6 @@ Every record goes into `capture.afk` (new in account schema 4, capped at 200), n
 Each step joins the checklist in the slice that builds what it tests: P33-P34 with `away`, P35 with `keepwatch`, P36
 with `export` (§5).
 
-If the loot-window list is damaged, the offline report shows the surviving records in order and
-marks the damage. Skip scoring and fishing conclusions for that list. A missing window might have
-used a cast or claimed a receipt (owner, 2026-12-14). Keep the original evidence intact.
-
 ### 2.7 The pure logic (`Sim/Away`)
 
 - Constants: `Away.PRESENCE_WINDOW = 300`, `Away.FALLBACK_IDLE = 900`, `Away.FLAG_TRUSTED = true`, citing
