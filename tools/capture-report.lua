@@ -1971,6 +1971,60 @@ local function remainingCloses(w, read, last, ring, finish, sample, ctx)
   placeSamples(w, last + 1, final, ring, 1, through, through, ctx.order)
 end
 
+local function throughUntimed(ring, finish, limit)
+  -- The last timed row before the reset may not be the final
+  -- handler. Include untimed rows and deferred judgments when
+  -- looking for a possible surviving suffix.
+  while finish < limit do
+    local row = ring[finish + 1]
+    local verdict = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
+    if timeRecorded(row.t) and (not verdict or immediateVerdict(row)) then break end
+    finish = finish + 1
+  end
+  return finish
+end
+
+local RECEIPT_CAP = 30 -- Probe.MAX_RECEIPTS
+
+-- After a timeout the receipt list can outlive the active
+-- window. Match the remaining receipts in order, using each
+-- chat at most once. Expiry is checked separately.
+local function timeoutFloor(w, ring, first, finish, floor, evicted)
+  if w.ended ~= "timeout" then return floor end
+  local count, logged = #w.receipts, 0
+  if count > RECEIPT_CAP then return nil end
+  for _, e in ipairs(w.ev) do
+    if e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID then logged = logged + 1 end
+  end
+  if logged == count then return floor end
+  local function fits(at, lower)
+    for i = first, finish do
+      local row = ring[i]
+      local timed = timeRecorded(row.t)
+      if at < count and row.e == "CHAT_MSG_LOOT" and row.mine == true and positiveInteger(row.itemID) then
+        local r = w.receipts[at + 1]
+        if r.itemID ~= row.itemID or r.count ~= row.count or r.t < lower
+          or (timed and not copyTimeFits(r, row)) then return false end
+        lower, at = r.t, at + 1
+      end
+      -- A deferred judgment bounds only later handlers. Even
+      -- an untimed chat carries its receipt's lower bound.
+      if timed then
+        local judgment = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
+        if row.t < lower and (not judgment or immediateVerdict(row)) then return false end
+        lower = math.max(lower, row.t)
+      end
+    end
+    return at == count
+  end
+  -- Missing receipts must form a prefix older than the first
+  -- surviving row. Only possible if every active copy rolled out.
+  for at = logged, evicted and count or logged do
+    local lower = at == logged and floor or w.receipts[at].t
+    if fits(at, lower) then return lower end
+  end
+end
+
 -- A deferred judgment may describe an earlier handler. All
 -- judgments must predate the handler that follows them.
 local function nextAlignedHandler(w, j, ring, index, finish, floor)
@@ -2003,19 +2057,19 @@ local function sameKind(a, b)
   return a.e == b.e or (lootRead(a.e) and lootRead(b.e))
 end
 
+-- A different player's chat cannot account for an own receipt.
+-- The same item and stack must be present on both copies.
+local function conflictingChat(w, e, row)
+  if w.ended ~= "timeout" or e.e ~= "CHAT_MSG_LOOT" then return false end
+  if not e.mine and not row.mine then return false end
+  return e.mine ~= row.mine or e.itemID ~= row.itemID or e.count ~= row.count
+end
+
 -- The beginning of the ring can cut through the last interval
 -- of this window. If no suffix survived, even the final event
 -- was evicted before the first remaining handler ran.
 local function evictedFloor(w, ring, finish, limit)
-  -- The last timed row before the reset may not be the final
-  -- handler. Include untimed rows and deferred judgments when
-  -- looking for a possible surviving suffix.
-  while finish < limit do
-    local row = ring[finish + 1]
-    local verdict = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
-    if timeRecorded(row.t) and (not verdict or immediateVerdict(row)) then break end
-    finish = finish + 1
-  end
+  finish = throughUntimed(ring, finish, limit)
   local last = #w.ev
   local first = last
   while first > 0 and not lootRead(w.ev[first].e) do first = first - 1 end
@@ -2032,7 +2086,7 @@ local function evictedFloor(w, ring, finish, limit)
         end
       end
       index = nextIndex
-      if index > finish or not sameKind(w.ev[j], ring[index])
+      if index > finish or not sameKind(w.ev[j], ring[index]) or conflictingChat(w, w.ev[j], ring[index])
         or (timeRecorded(ring[index].t) and (not copyTimeFits(w.ev[j], ring[index])
           or (j < last and ring[index].t > w.ev[j + 1].t))) then
         fits = false
@@ -2044,7 +2098,8 @@ local function evictedFloor(w, ring, finish, limit)
     end
     -- An unfiled judgment can precede the first surviving Log.
     -- Even then, it follows the last evicted handler if immediate.
-    if fits and tailClocksFit(ring, index, finish, floor) then
+    if fits and tailClocksFit(ring, index, finish, floor)
+      and timeoutFloor(w, ring, index, finish, floor) then
       if not conflict then return w.ev[start - 1].t, index - 1 end
       -- A judgment within the window cannot establish another
       -- sequence. Keep the conflict until a later verdict or a
@@ -2052,7 +2107,7 @@ local function evictedFloor(w, ring, finish, limit)
       if intact and not repeatAfter then return nil end
     end
   end
-  return w.ev[last].t
+  return timeoutFloor(w, ring, 1, finish, w.ev[last].t, true)
 end
 
 -- A changed payload makes the opening sample unavailable to
@@ -2957,7 +3012,6 @@ end
 -- the cutoff can group messages from either side of the actual instant.
 -- When the buffer is full, any missing message within the latest cutoff
 -- could also be a dropped receipt (Probe.MAX_RECEIPTS).
-local RECEIPT_CAP = 30
 local function laterMessages(ws, i, through, latest, forced)
   local messages, required = {}, 0
   local w = ws[i]

@@ -9102,6 +9102,102 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("a timeout receipt can set the earliest time of a surviving handler", function()
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0) } })
+    w.cast, w.receipts = nil, { { t = 1128, itemID = FISH, count = 1 } }
+    local ring = { { t = 1127, e = "ZONE_CHANGED" }, closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1128
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a retained chat cannot account for an earlier evicted timeout receipt as well", function()
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0) } })
+    w.cast, w.receipts = nil, { { t = 1128, itemID = FISH, count = 1 }, { t = 1129, itemID = FISH, count = 1 } }
+    local ring = { { t = 1127, e = "ZONE_CHANGED" }, chat(w.receipts[2]), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 2, chat(w.receipts[1]))
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[2].mine = false
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].mine, ring[2].t = true, 1128.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("tied timeout receipts still bound the first general copy", function()
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0) } })
+    w.cast, w.receipts = nil, { { t = 1128, itemID = FISH, count = 1 }, { t = 1128, itemID = FISH, count = 1 } }
+    local ring = { { t = 1127, e = "ZONE_CHANGED" }, chat(w.receipts[1]), chat(w.receipts[2]), closed(8, 0) }
+    ring[2].t, ring[3].t = 1128.001, 1128.001
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 1128
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an intervening handler must precede the following timeout receipt", function()
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0) } })
+    w.cast, w.receipts = nil, { { t = 1128, itemID = FISH, count = 1 } }
+    local ring = { { t = 1127, e = "ZONE_CHANGED" }, { t = 1128.001, e = "ZONE_CHANGED" },
+      chat(w.receipts[1]), closed(8, 0) }
+    ring[3].t = 1128.001
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 1128
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("untimed timeout chats still precede the next handler after eviction", function()
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0) } })
+    w.cast, w.receipts = nil, { { t = 1128, itemID = FISH, count = 1 } }
+    local ring = { chat(w.receipts[1]), { t = 1127, e = "ZONE_CHANGED" }, closed(8, 0) }
+    local zone = ring[2]
+    ring[1].t = nil
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    zone.t = 1128
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an evicted opening leaves disjoint active and timeout chat copies", function()
+    local r = { t = 1126, itemID = FISH, count = 1 }
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = {
+      ready(1006, false, 0), { t = 1009, e = "BAG_UPDATE_DELAYED" }, chat(r) } })
+    w.cast, w.receipts = nil, { r, { t = 1126, itemID = FISH, count = 1 } }
+    local ring = { w.ev[2], chat(r), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 3, chat(r))
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 1)
+    table.remove(ring, 1)
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, field in ipairs({ "mine", "itemID", "count" }) do
+    T.it("a conflicting active chat cannot hide a short timeout list, changed " .. field, function()
+      local first = { t = 1126, itemID = FISH, count = 1 }
+      local last = { t = 1128, itemID = JUNK, count = 1 }
+      local recorded = chat(first)
+      local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = {
+        ready(1006, false, 0), { t = 1009, e = "BAG_UPDATE_DELAYED" }, recorded } })
+      w.cast, w.receipts = nil, { first, last }
+      if field == "mine" then
+        recorded.mine, w.receipts = false, { last }
+      end
+      local ring = { w.ev[2], chat(first), chat(last), closed(8, 0) }
+      ring[2].t = 1126.001
+      if field == "itemID" then ring[2].itemID = JUNK end
+      if field == "count" then ring[2].count = 2 end
+      local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      ring[2][field] = recorded[field]
+      T.truthy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do
