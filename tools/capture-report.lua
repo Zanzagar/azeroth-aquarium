@@ -2055,6 +2055,66 @@ local function evictedFloor(w, ring, finish, limit)
   return w.ev[last].t
 end
 
+-- A changed payload makes the opening sample unavailable to
+-- the later check, even if a subsequent read matched perfectly.
+local function lostOpening(w, j, ring, index, finish)
+  if not lootRead(w.ev[j].e) then return false end
+  local last = j
+  while last < #w.ev and not lootRead(w.ev[last + 1].e) do last = last + 1 end
+  if last == #w.ev then return false end
+  local after = index + 1
+  while after <= finish and not lootRead(ring[after].e) do after = after + 1 end
+  local fits, mismatch = loggedInterval(w, j, last, ring, index + 1, after - 1)
+  return not fits or mismatch
+end
+
+-- With a retained read the two event sequences have a fixed
+-- alignment. The general copy cannot predate its window entry.
+local function retainedRange(w, ring, j, last, opening, finish, detached, endAt)
+  local floor = j > 1 and w.ev[j - 1].t or 0
+  local index = opening
+  for k = j, last do
+    -- Without a matching handler, these judgments may already
+    -- belong to a later login. Only the known tail bounds them.
+    local handler = skipVerdicts(ring, index, finish)
+    if handler > finish or not sameKind(w.ev[k], ring[handler]) then break end
+    index = nextAlignedHandler(w, k, ring, index, finish, floor)
+    if not index then return false end
+    if timeRecorded(ring[index].t) then
+      if k > 1 and not copyTimeFits(w.ev[k], ring[index]) then return false end
+      -- The sample check can resolve competing copies, unless
+      -- an unrelated mismatched read already stopped attribution.
+      if k < #w.ev and ring[index].t > w.ev[k + 1].t
+        and (detached or not paired(w.ev[k], ring[index]) or lostOpening(w, k, ring, index, finish)) then return false end
+    end
+    floor = timeRecorded(ring[index].t) and math.max(w.ev[k].t, ring[index].t) or w.ev[k].t
+    index = index + 1
+  end
+  return tailClocksFit(ring, index, endAt, floor)
+end
+
+local function retainedClocksFit(w, ring, opening, finish, detached, endAt)
+  local j = #w.ev
+  while j > 1 and not lootRead(w.ev[j].e) do j = j - 1 end
+  -- A window may include several reads. Walk back through the
+  -- aligned prefix without crossing its first event or a gap.
+  while opening > 1 and j > 1 do
+    local row = ring[opening - 1]
+    if row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED" then
+      opening = opening - 1
+    elseif sameKind(row, w.ev[j - 1]) then
+      -- A changed read stops sample attribution for older intervals.
+      -- Detect it before checking the earliest surviving copy.
+      if row.e ~= w.ev[j - 1].e then detached = true end
+      j, opening = j - 1, opening - 1
+    else
+      detached = true
+      break
+    end
+  end
+  return retainedRange(w, ring, j, #w.ev, opening, finish, detached, endAt)
+end
+
 -- Before the earliest saved read there can be at most one
 -- backward jump per previous login. A delayed judgment bounds
 -- later handlers only, just as it does between windows.
@@ -2078,7 +2138,7 @@ local function prefixClocksFit(w, ring, finish)
 end
 
 -- A login need not open a window. Count backward jumps.
-local function sessionEnd(w, successor, sessions, ring, finish, readAt)
+local function sessionEnd(w, successor, sessions, ring, finish, readAt, detached)
   local nextSession = successor and session(successor) or tostring(sessions)
   if session(w) == nextSession then return finish end
   local jumps = (tonumber(nextSession) or 0) - tonumber(session(w))
@@ -2106,6 +2166,11 @@ local function sessionEnd(w, successor, sessions, ring, finish, readAt)
   -- Even if that copy is gone or damaged, the following handlers
   -- cannot predate the read without one more reset.
   if endAt > 0 and readAt > bound then return nil end
+  -- Only a recorded later login creates a boundary to test.
+  -- Extra logins cannot split an already aligned window.
+  if retainedRead and tonumber(nextSession) then
+    if not retainedClocksFit(w, ring, retainedRead, finish, detached, endAt) then return nil end
+  end
   if endAt > 0 and not retainedRead then
     local floor, matched = evictedFloor(w, ring, endAt, finish)
     if not floor or floor > bound then return nil end
@@ -2365,7 +2430,9 @@ local function ringSamples(ws, events, sessions, spells)
     -- positions of earlier independent intervals intact.
     local fits, mismatch, closes = loggedInterval(w, j, last, ring, at + 1, finish)
     local through = finish
-    if last == #w.ev then through = sessionEnd(w, successor, sessions, ring, finish, w.ev[j].t) end
+    if last == #w.ev then
+      through = sessionEnd(w, successor, sessions, ring, finish, w.ev[j].t, row.e ~= e.e or not fits or mismatch)
+    end
     if not through then sample.outOfOrder = true; return false end
     if row.e ~= e.e or not fits then
       discardShifted()
@@ -2438,7 +2505,7 @@ local function ringSamples(ws, events, sessions, spells)
           return checkJudgments(sample, order, #ring)
         end
         if detached then
-          if last == #w.ev and not sessionEnd(w, ws[i + 1], sessions, ring, endAt, w.ev[j].t) then
+          if last == #w.ev and not sessionEnd(w, ws[i + 1], sessions, ring, endAt, w.ev[j].t, true) then
             return { outOfOrder = true }
           end
         elseif not aligned(w, j, last, endAt, ws[i + 1], ws[i - 1]) then

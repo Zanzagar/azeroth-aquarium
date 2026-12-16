@@ -8606,8 +8606,7 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
-  do
-    local retained = false
+  for _, retained in ipairs({ false, true }) do
     T.it("an untimed event orders later handlers, retained=" .. tostring(retained), function()
       local function bag(t) return { t = t, e = "BAG_UPDATE_DELAYED" } end
       local w = window("1.1", 1006, { closes = 0, ended = "timeout",
@@ -8677,12 +8676,259 @@ T.describe("The capture report", function()
     local w = window("1.1", 1006, { closes = 0, ev = {
       ready(1006, false, 0), { t = 1009, e = "BAG_UPDATE_DELAYED" }, { t = 1010, e = "ZONE_CHANGED" } } })
     w.cast, w.ended = nil, nil
-    local verdict = { t = 1009.5, catchUnitAt = 1009.5, e = "CATCH_UNCONFIRMED",
-      how = "none", confirmed = false, itemID = FISH }
+    local verdict = { t = 1009.5, catchUnitAt = 1009.5, e = "CATCH_CONFIRMED",
+      how = "none", confirmed = true, itemID = FISH }
     local ring = { verdict, { e = "BAG_UPDATE_DELAYED" }, { e = "ZONE_CHANGED" }, closed(8, 0) }
     local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
     T.falsy(hasLine(Report.lines(db), "score:"))
     verdict.t, verdict.catchUnitAt = 1009, 1009
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a retained opening still requires a compatible final close before the clock resets", function()
+    local a = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1009, 0), closed(1010, 0) } })
+    a.cast, a.ended = nil, nil
+    local ring = { a.ev[1], closed(1009, 0), closed(1009.5, 0), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { a }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[3].t = 1010
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a close with a different count still cannot follow the next window event", function()
+    local w = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1010, 0), closed(1010, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { w.ev[1], closed(1010.001, 1), closed(1010.001, 0), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 1010
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a retained opening cannot follow the first close even when its timestamp cannot pair", function()
+    local w = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1010, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { ready(1010.001, false, 0), closed(1010.001, 0), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1006
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a repeated loot read cannot turn the clock back inside a single window", function()
+    local second = ready(1007, false, 0)
+    second.e = "LOOT_OPENED"
+    local w = window("1.1", 1006, { ev = { ready(1006, false, 0), second, closed(1010, 0) } })
+    w.cast, w.ended = nil, nil
+    local again = ready(1005, false, 0)
+    again.e = "LOOT_OPENED"
+    local ring = { w.ev[1], again, w.ev[3], closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    again.t = 1007
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the earlier read of a repeated pair cannot follow the second one", function()
+    local second = ready(1007, false, 0)
+    second.e = "LOOT_OPENED"
+    local w = window("1.1", 1006, { ev = { ready(1006, false, 0), second, closed(1010, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { ready(1008, false, 0), second, w.ev[3], closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1006
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, kind in ipairs({ "CATCH_CONFIRMED", "CATCH_UNCONFIRMED" }) do
+    T.it("earlier events still bound immediate judgments before a repeated read, " .. kind, function()
+      local second = ready(1007, false, 0)
+      second.e = "LOOT_OPENED"
+      local w = window("1.1", 1006, { ev = { ready(1006, false, 0), second, closed(1010, 0) } })
+      w.cast, w.ended = nil, nil
+      local verdict = { t = 1005, e = kind, how = "none", confirmed = kind == "CATCH_CONFIRMED", itemID = FISH }
+      local ring = { verdict, second, w.ev[3], closed(8, 0) }
+      local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+      T.falsy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt = 1005
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt, verdict.t = nil, 1006
+      T.truthy(hasLine(Report.lines(db), "score:"))
+      verdict.catchUnitAt, verdict.t = 1007.001, 1007.001
+      ring[2] = ready(1007.001, false, 0)
+      ring[2].e = second.e
+      T.falsy(hasLine(Report.lines(db), "score:"))
+    end)
+  end
+
+  T.it("a login without loot cannot split a repeated read", function()
+    local second = ready(1007, false, 0)
+    second.e = "LOOT_OPENED"
+    local w = window("1.1", 1006, { ev = { ready(1006, false, 0), { t = 1006, e = "BAG_UPDATE_DELAYED" },
+      second, closed(1010, 0) } })
+    w.cast, w.ended = nil, nil
+    local again = ready(1004, false, 0)
+    again.e = second.e
+    local ring = { w.ev[1], { t = 1006, e = "BAG_UPDATE_DELAYED" }, again, w.ev[4], closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 3 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    again.t = 1007
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a late copy of the final close cannot be paired across a reset", function()
+    local w = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1009, 0), closed(1010, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { w.ev[1], closed(1009, 0), closed(1010.5, 0), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[3].t = 1010.001
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the next login cannot detach a bag from its following close", function()
+    local function bag(t) return { t = t, e = "BAG_UPDATE_DELAYED" } end
+    local a = window("1.1", 1006, { ev = { ready(1006, false, 0), bag(1010), closed(1010, 0) } })
+    local b = window("2.1", 8, { closes = 0, ev = { ready(8, false, 0) } })
+    a.cast, b.cast, a.ended, b.ended = nil, nil, nil, nil
+    local ring = { a.ev[1], bag(1010.001), closed(1010.001, 0), ready(8, false, 0) }
+    ring[4].e = "LOOT_OPENED"
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 1010
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a judgment following an untimed bag can also belong to another login", function()
+    local function bag(t) return { t = t, e = "BAG_UPDATE_DELAYED" } end
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0), bag(1009), bag(1010) } })
+    w.cast = nil
+    local verdict = { t = 8, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    local ring = { w.ev[1], bag(1009), bag(nil), verdict }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    verdict.t = 1009.5
+    ring[5] = closed(8, 0)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a detached judgment still follows an untimed final bag", function()
+    local function bag(t) return { t = t, e = "BAG_UPDATE_DELAYED" } end
+    local a = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0), bag(1009), bag(1010) } })
+    local b = window("2.1", 8, { closes = 0, ev = { ready(8, false, 0) } })
+    a.cast, b.cast, b.ended = nil, nil, nil
+    local verdict = { t = 1009.5, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    local ring = { a.ev[1], bag(1009), bag(nil), verdict, ready(8, false, 0) }
+    ring[5].e = "LOOT_OPENED"
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.t = 1010
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+
+  T.it("a spare login can contain a judgment earlier than an untimed final bag", function()
+    local function bag(t) return { t = t, e = "BAG_UPDATE_DELAYED" } end
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout",
+      ev = { ready(1006, false, 0), bag(1009), bag(1010) } })
+    w.cast = nil
+    local verdict = { t = 1009.5, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    local ring = { w.ev[1], bag(1009), bag(nil), verdict, closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 3 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    db.capture.sessions = 2
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a changed loot read still locates the final close", function()
+    local w = window("1.1", 1006, { closes = 2, ev = { ready(1006, false, 0), closed(1009, 0), closed(1010, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { ready(1006, false, 0), closed(1009, 0), closed(1009.5, 0), closed(8, 0) }
+    ring[1].e = "LOOT_OPENED"
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[3].t = 1010
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a changed close payload cannot drop the clock on its opening", function()
+    local w = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1006, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { ready(1006.001, false, 0), closed(1006.001, 1), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1006
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a later read cannot hide a changed close count in the first interval", function()
+    local second = ready(1007, false, 0)
+    second.e = "LOOT_OPENED"
+    local w = window("1.1", 1006, { ev = { ready(1006, false, 0), closed(1006, 0), second } })
+    w.cast, w.ended = nil, nil
+    local ring = { ready(1006.001, false, 0), closed(1006.001, 1), second, closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1006
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a changed read still bounds a following bag before a repeat", function()
+    local w = window("1.1", 1006, { closes = 0, ev = {
+      ready(1006, false, 0), { e = "BAG_UPDATE_DELAYED", t = 1007 }, ready(1007, false, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { ready(1006, false, 0), { e = "BAG_UPDATE_DELAYED", t = 1007.001 }, ready(1007.001, false, 0), closed(8, 0) }
+    ring[1].e = "LOOT_OPENED"
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].t = 1007
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a changed middle read cannot hide the first copy crossing the second read", function()
+    local w = window("1.1", 1006, { closes = 0, ev = {
+      ready(1006, false, 0), ready(1006, false, 0), ready(1007, false, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { ready(1006.001, false, 0), ready(1006.001, false, 0), w.ev[3], closed(8, 0) }
+    ring[2].e = "LOOT_OPENED"
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1006
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a changed event before a bag cannot hide a late copy before another read", function()
+    local w = window("1.1", 1006, { closes = 0, ev = {
+      ready(1006, false, 0), { e = "ZONE_CHANGED", t = 1006.5 },
+      { e = "BAG_UPDATE_DELAYED", t = 1007 }, ready(1007, false, 0) } })
+    w.cast, w.ended = nil, nil
+    local ring = { w.ev[1], { e = "BAG_UPDATE_DELAYED", t = 1006.5 },
+      { e = "BAG_UPDATE_DELAYED", t = 1007.001 }, ready(1007.001, false, 0), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[3].t = 1007
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.remove(ring, 1)
+    table.remove(ring, 1)
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1007.001
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an absent bag cannot pull a later login's judgment into the window", function()
+    local w = window("1.1", 1006, { closes = 0, ev = {
+      ready(1006, false, 0), { e = "BAG_UPDATE_DELAYED", t = 1010 } } })
+    w.cast, w.ended = nil, nil
+    local verdict = { t = 8, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    local ring = { w.ev[1], verdict }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[3] = { t = 9, e = "ZONE_CHANGED" }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[3] = w.ev[2]
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    verdict.t = 1010
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
