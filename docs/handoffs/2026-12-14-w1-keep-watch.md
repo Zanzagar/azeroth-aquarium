@@ -4,7 +4,7 @@ Codex (GPT-6), 2026-12-13 to 2026-12-15, session `01a271bf-7cc8-7163-a3a6-d98ae3
 
 ## Start here
 
-At this checkpoint GitHub has `51f377b` on `side/w1-lantern` in `~/projects/azeroth-aquarium-wt/lantern`.
+At this checkpoint GitHub has `b9bd292` on `side/w1-lantern` in `~/projects/azeroth-aquarium-wt/lantern`.
 The owner asked us to fix every reproduced case and repeat the full gate. The deployed build remains
 `8b905a8`. W1 has no client verification. Wait for deployment before asking for a restart.
 
@@ -19,13 +19,13 @@ decision. Explain why and put **(recommended)** beside the suggested option.
    before continuing. Preserve changes before editing `tests/test_evidence.lua` and
    `tools/capture-report.lua`. Read the newest notes in `continue-1215` in session scratch.
 2. Finish the offline report work. Follow this order in scratch.
-   `rollchat`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`, `aftercast`,
+   `activecap`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`, `aftercast`,
    `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
    `timeout`, `uncertain`, `located`, `suffix`, `agecopy`, `equalcopy`, `listed`, `stacksize`,
    `jointiming`, `backing`, `fork`, `spent`, `vanished`, `resume`, `clockorder`, `unexplained`,
    `crafttie`, `sibling`, `inherited`.
-   The partial `gapmatch` diff is in `hold-gap-2047`. Confirm the owner’s ruling on different
-   events occupying the same position at the same time before choosing that behavior.
+   The rebased `gapmatch` tests include the replacement decision below. Use the
+   current scratch files and check the parent before applying them.
    Check each base and test first.
    The owner asked to split at the five-pass review limit and keep every gate. Reproduce each
    claim test-first. Run named mutations, tests, lint, saved reports, a fresh pinned review and
@@ -55,7 +55,7 @@ Keep all surviving evidence visible. These decisions were made on December 14 an
   evidence before inferring a second sequence. A delayed judgment’s time bounds events after
   its insertion in the same login. Earlier rows can have later times.
 
-The owner settled six further cases on December 15.
+The owner settled seven further cases on December 15.
 
 - A pause marker does not establish that the player cast again. Require independent
   evidence of a replacement before scoring. In two stub runs the recorder produced
@@ -71,6 +71,8 @@ The owner settled six further cases on December 15.
   judgment bounds later events. Preserve independent evidence of duplicated sequences.
 - Keep all rows and withhold scores when no recorded login or expiry can account
   for an extra handler missing from the active window.
+- Keep scoring a replacement when the surviving events establish its position
+  and the recorded times fit. An extra event still needs a separate explanation.
 
 Two read-only verifiers reproduced the wrong login on a repeated bag update and the missing
 channel stop across a clock reset. The owner’s rule for ambiguous events at expiry still applies.
@@ -166,6 +168,9 @@ The later commits address reproduced review findings. Their regression tests liv
 - `478eac2` checks order after a surviving opening.
 - `81e36c9` checks both clock intervals of the opening.
 - `51f377b` checks gaps between repeated reads.
+- `8cb2616` prevents one chat from supplying two receipts after the opening rolls out of the log.
+- `f25bf56` checks messages against the active window and receipt deadlines.
+- `b9bd292` checks for lost receipts when the buffer fills.
 
 ## Watch and saved history decisions
 
@@ -202,10 +207,10 @@ list, a secret item link or an unknown item quantity. See `asap-plan.md` §2.6 o
   All 83 synthetic guard cases passed (**stub-verified**). The live hook trust check passed (**WSL-verified**). The owner waived the
   advisory WoW memory threshold for this run. The shared cap and one review alongside WoW stayed in place.
 - **Stub-verified** on the three takeover commits with 967, 1,054 and 1,115
-  tests. The 2026-12-15 checkpoint `51f377b` passed 1,998 tests, with named one-line mutations
-  in `readgap-mut.log`. Read-only verifiers checked AFK,
+  tests. The 2026-12-15 checkpoint `b9bd292` passed 2,033 tests, with named one-line mutations
+  in `timeoutcap-mut.log`. Read-only verifiers checked AFK,
   combat, frame errors, damaged saves, receipt attribution and clock timing.
-- **WSL-verified** for `51f377b`. Luacheck reported no warnings or errors in 60 files and the
+- **WSL-verified** for `b9bd292`. Luacheck reported no warnings or errors in 60 files and the
   offline report. All three saved reports matched baseline. The trailer and zero-match privacy checks preceded each public push.
   Catch matches main and the merge base. Its last change was `7f9dbc9`.
 - **WSL-verified** timing variability. The strict login CPU check recorded 5.0, 11.8 and 5.4 ms on
