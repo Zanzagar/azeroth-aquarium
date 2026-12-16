@@ -9854,6 +9854,190 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("a reply without an ID still needs an unused request after expiry", function()
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, true, 1, JUNK) } })
+    w.cast = nil
+    for i = 1, 30 do
+      local r = { t = i < 29 and 1010 or 1125.999, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 1] = r, chat(r)
+    end
+    table.insert(w.ev, 31, { e = "GET_ITEM_INFO_RECEIVED", t = 1125.999, itemID = JUNK })
+    local ring = { chat(w.receipts[29]), { e = "GET_ITEM_INFO_RECEIVED" }, chat(w.receipts[30]), closed(8, 0) }
+    ring[3].t = 1126
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    -- An ID absent from the only read cannot supply it either.
+    ring[2].itemID = FISH
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    w.ev[1].n = 2
+    w.ev[1].slots[2] = ready(1006, true, 1, FISH, "4E2A3B").slots[1]
+    w.ev[1].slots[2].link = link(FISH)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[2].itemID = nil
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    -- Duplicate slots still create only one pending key.
+    w.ev[1].slots[2] = w.ev[1].slots[1]
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    -- Earlier windows in this login could have left another request.
+    w.id = "1.2"
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("even an active reply needs a request in the first window", function()
+    local opening = ready(1006, false, 1, JUNK)
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { opening } })
+    w.cast = nil
+    for i = 1, 30 do
+      local r = { t = i < 29 and 1010 or 1125.999, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 1] = r, chat(r)
+    end
+    local reply = { e = "GET_ITEM_INFO_RECEIVED", t = 1125.999, itemID = JUNK }
+    table.insert(w.ev, 31, reply)
+    local ring = { chat(w.receipts[29]), reply, chat(w.receipts[30]), closed(8, 0) }
+    ring[3].t = 1126
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    opening.isFishing = true
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  local function repeatRequest(separation, secondID, firstReply, fishing, openingCast)
+    local first = ready(1006 - separation, true, 2, JUNK)
+    first.slots[2] = ready(first.t, true, 1, FISH).slots[1]
+    local w = window("1.1", first.t, { closes = 0, ended = "timeout", ev = {
+      first, { e = "GET_ITEM_INFO_RECEIVED", t = first.t + 0.1, itemID = firstReply },
+      ready(1006, fishing, secondID and 1 or 0, secondID) } })
+    w.cast = openingCast
+    for i = 1, 30 do
+      local r = { t = i < 29 and 1010 or 1125.999, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 3] = r, chat(r)
+    end
+    table.insert(w.ev, 33, { e = "GET_ITEM_INFO_RECEIVED", t = 1125.999, itemID = JUNK })
+    local ring = { chat(w.receipts[29]), { e = "GET_ITEM_INFO_RECEIVED" }, chat(w.receipts[30]), closed(8, 0) }
+    ring[3].t = 1126
+    return hasLine(Report.lines({ schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }), "score:")
+  end
+
+  T.it("an anonymous reply can consume the request before it is renewed", function()
+    T.falsy(repeatRequest(3, FISH, nil, true))
+    T.falsy(repeatRequest(3, JUNK, nil, true))
+    T.truthy(repeatRequest(3, JUNK, FISH, true))
+    T.truthy(repeatRequest(3, nil, nil, true))
+  end)
+
+  T.it("a non-fishing read needs a recent Fishing cast to renew a request", function()
+    T.truthy(repeatRequest(3, FISH, FISH, false))
+    T.falsy(repeatRequest(3, FISH, FISH, false, { t = 1000, spell = 7620 })) -- Data/FishingSpells.lua
+    T.truthy(repeatRequest(3, FISH, FISH, false, { t = 970, spell = 7620 }))
+  end)
+
+  local function contestedReply(id, reads, consumed, prior, openingCast)
+    local w = window(id, reads[1].t, { closes = 0, ended = "timeout", ev = reads })
+    w.cast = openingCast
+    local last = reads[#reads].t
+    for i = 1, 30 do
+      local r = { t = last + 4, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[#w.ev + 1] = r, chat(r)
+    end
+    local at = last + 120
+    local function message(text) return { t = at, e = "UI_ERROR_MESSAGE", message = text } end
+    w.ev[#w.ev + 1] = message("A")
+    w.ev[#w.ev + 1] = { e = "GET_ITEM_INFO_RECEIVED", t = at, itemID = JUNK }
+    w.ev[#w.ev + 1] = message("B")
+    local ring = { message("B"), { e = "GET_ITEM_INFO_RECEIVED", t = at, itemID = consumed },
+      message("B"), chat({ t = last + 125.002, itemID = JUNK, count = 1 }), closed(8, 0) }
+    local windows = prior and { prior, w } or { w }
+    return hasLine(Report.lines({ schema = 1, capture = { windows = windows, events = ring, sessions = id == "2.1" and 3 or 2 } }), "score:")
+  end
+
+  T.it("a cast between a close and a repeat changes the pending item", function()
+    local function trial(spell)
+      local prior = window("1.1", 800, { ev = { ready(800, false, 0), closed(800.1, 0),
+        { e = "UNIT_SPELLCAST_SENT", t = 800.5, spellID = spell }, ready(801, false, 1, FISH) } })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK) }, FISH, prior, { t = 800.5, spell = spell })
+    end
+    T.truthy(trial(7620)) -- Data/FishingSpells.lua
+    T.falsy(trial(FISHING)) -- synthetic spell absent from the recorder's list
+  end)
+
+  T.it("a paused Fishing cast can enable an inferred request at a repeat after a close", function()
+    local function trial(later, stop, object)
+      local repeatRead = ready(801, false, 1, FISH)
+      if not object then repeatRead.slots[1].srcKind = "Creature" end
+      local ev = { ready(800, false, 0), closed(800.1, 0), repeatRead }
+      local prior = window("1.1", 800, { ev = ev })
+      prior.cast = nil
+      if stop then
+        prior.cast = { t = 798, spell = FISHING, stop = { t = 802, spell = FISHING } }
+        ev[4] = { e = "UNIT_SPELLCAST_CHANNEL_STOP", t = 802, spellID = FISHING }
+      end
+      local successor = later and { t = 900, spell = FISHING } or prior.cast
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK) }, FISH, prior, successor)
+    end
+    T.truthy(trial(true, false, true))
+    T.falsy(trial(false, false, true))
+    T.falsy(trial(true, true, true))
+    T.falsy(trial(true, false, false))
+  end)
+
+  T.it("a reply in a previous window needs a request even without a later reply", function()
+    local prior = window("1.1", 800, { ev = { ready(800, false, 1, FISH),
+      { e = "GET_ITEM_INFO_RECEIVED", t = 800.1 }, closed(801, 0) } })
+    local w = window("1.2", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0) } })
+    prior.cast, w.cast = nil, nil
+    for i = 1, 30 do
+      local r = { t = 1010, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 1] = r, chat(r)
+    end
+    local ring = { chat(w.receipts[30]), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { prior, w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    prior.ev[1].isFishing = true
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("only unspent requests in the same login survive into another window", function()
+    local function trial(consumed, reply, renew, id)
+      local ev = { ready(800, true, 1, FISH) }
+      if consumed then ev[2] = { e = "GET_ITEM_INFO_RECEIVED", t = 801, itemID = FISH } end
+      local prior = window("1.1", 800, { closes = 0, ended = "timeout", ev = ev })
+      prior.cast = nil
+      local read = ready(1006, true, 1, JUNK)
+      if renew then read.n, read.slots[2] = 2, ready(1006, true, 1, FISH).slots[1] end
+      return contestedReply(id or "1.2", { read }, reply, prior)
+    end
+    T.falsy(trial(true, FISH))
+    T.truthy(trial(false, FISH))
+    T.falsy(trial(true, nil))
+    T.truthy(trial(false, nil))
+    T.truthy(trial(true, FISH, true))
+    T.falsy(trial(false, FISH2))
+    T.falsy(trial(false, FISH, false, "2.1"))
+  end)
+
+  T.it("a hidden slot count cannot create an item request from a populated list", function()
+    local read = ready(1006, true, 2, JUNK)
+    read.slots[2] = ready(1006, true, 1, FISH).slots[1]
+    read.n = "<secret>"
+    T.falsy(contestedReply("1.1", { read }, FISH))
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { read } })
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    read.slots = {}
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an earlier window can leave one request per item until its first reply", function()
+    local function trial(reply, id)
+      return contestedReply("1.2", { ready(1003, true, 0),
+        { e = "GET_ITEM_INFO_RECEIVED", t = 1004, itemID = reply }, ready(1006, true, id and 1 or 0, id) }, FISH)
+    end
+    T.falsy(trial(FISH))
+    T.truthy(trial(FISH2))
+    T.truthy(trial(FISH, FISH))
+  end)
+
   T.it("a shorter intact match can locate an error after expiry", function()
     local w = window("1.1", 1005, { closes = 0, ended = "timeout",
       ev = { ready(1005, false, 0), ready(1006, false, 0) } })

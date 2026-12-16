@@ -804,7 +804,9 @@ local function recoverWindow(w)
     end
     if lootRead(e.e) or e.slots ~= nil then
       local slots, badSlots = readableRows(e.slots)
-      if lootRead(e.e) and e.n ~= "<secret>" and #slots ~= e.n then badSlots = true end
+      -- OnLoot iterates no slots when the count is secret.
+      local count = e.n == "<secret>" and 0 or e.n
+      if lootRead(e.e) and #slots ~= count then badSlots = true end
       for _, sl in ipairs(slots) do
         local complete, item = itemComplete(sl)
         if not complete or not sourcesComplete(sl) then badEvents = true end
@@ -1986,19 +1988,158 @@ end
 
 local RECEIPT_CAP = 30 -- Probe.MAX_RECEIPTS
 
+-- Legacy captures could pause without a marker. A hidden SENT
+-- sets sentSinceRead, so a repeat can follow it only after a
+-- close. That cast must have been replaced before the next
+-- snapshot, and the opening cast can no longer gain a part.
+local function silentFishingThrough(w, successor)
+  if not successor or w.closes == 0 then return 0 end
+  local last, closed = 0, nil
+  for i, e in ipairs(w.ev) do
+    if e.e == "UNIT_SPELLCAST_SENT" then last = i end
+    if e.e == "LOOT_CLOSED" then closed = e.t end
+  end
+  if closed and w.ended == "tail" and successor.cast
+    and latestTime(successor.cast.t) > earliestTime(closed) + Report.WINDOW_TAIL then
+    return #w.ev + 1
+  end
+  return last
+end
+
+-- Probe:OnLoot can record a catch on a plain fishing read or
+-- infer one from its first source and the last SENT. A repeat
+-- after a close can follow a new cast in the same window.
+local function requestReads(w, spells, successor)
+  local through = silentFishingThrough(w, successor)
+  local closed, hidden = false, false
+  local reads, sent = {}, w.cast
+  local fishing = sent and spells[sent.spell]
+  for i, e in ipairs(w.ev) do
+    if e.e == "UNIT_SPELLCAST_SENT" then
+      sent, fishing, hidden = e, spells[e.spellID], false
+    elseif e.e == "LOOT_CLOSED" then
+      closed = true
+    elseif lootRead(e.e) then
+      if closed and i < through and not channelAfter(w.cast, e.t) then hidden = true end
+      closed = false
+      local previous = i == 1 and w.t0 or w.ev[i - 1].t
+      local low = math.max(earliestTime(previous), previousTick(earliestTime(e.t)))
+      local high = latestTime(i == 1 and w.t0 or e.t)
+      local slot = e.slots[1]
+      if e.isFishing ~= true then
+        -- A hidden cast at a rejoin is at most two seconds old.
+        if not slot or slot.srcKind ~= "GameObject" or not (fishing or hidden) then
+          high = -1
+        elseif not hidden then
+          high = math.min(high, repeatDeadline(latestTime(sent.t), Report.CAST_SECONDS))
+        end
+      end
+      if low <= high then reads[i] = true end
+    end
+  end
+  return reads
+end
+
+-- Retain the request history, including replies with missing IDs,
+-- up to the disputed window. A clear can remove the beginning of
+-- the login without cancelling its outstanding requests.
+local function requestPrefix(w, period)
+  if period.prefix then return period.prefix end
+  local prefix = { inherited = not s(w.id):match("%.1$") }
+  for k, prior in ipairs(period.windows) do
+    if prior == w then break end
+    if session(prior) == session(w) then
+      if s(prior.id):match("%.1$") then prefix.inherited = false end
+      local reads = requestReads(prior, period.spells, period.windows[k + 1])
+      for i, e in ipairs(prior.ev) do
+        if e.e == "GET_ITEM_INFO_RECEIVED" then prefix.hasReply = true end
+        if reads[i] or e.e == "GET_ITEM_INFO_RECEIVED" then prefix[#prefix + 1] = e end
+      end
+    end
+  end
+  period.prefix = prefix
+  return prefix
+end
+
+-- Each requested ID can be consumed once until requested again.
+-- Reserve the current request for a named reply. At renewal the
+-- old request expires, so use it for the earliest anonymous reply
+-- during its lifetime. Requests still open at the end expire last.
+local function requestsCover(w, reads, replies, unknown, prefix)
+  -- A prior read in this login can have left a request even
+  -- across a capture clear. It can only be consumed once.
+  local inherited = prefix.inherited
+  local pending, missing = {}, {}
+  local function available(id)
+    return pending[id] or (inherited and pending[id] == nil)
+  end
+  local function consume(start)
+    for i, at in ipairs(missing) do
+      if at > start then table.remove(missing, i) return end
+    end
+  end
+  for i = 1 - #prefix, #w.ev do
+    local e = i <= 0 and prefix[i + #prefix] or w.ev[i]
+    if (i <= 0 and lootRead(e.e)) or reads[i] then
+      for _, slot in ipairs(e.slots) do
+        local id = slot.itemID
+        if positiveInteger(id) then
+          if pending[id] then consume(pending[id]) end
+          pending[id] = i
+        end
+      end
+    elseif e.e == "GET_ITEM_INFO_RECEIVED" then
+      if positiveInteger(e.itemID) then
+        if not available(e.itemID) then return false end
+        pending[e.itemID] = false
+      else
+        missing[#missing + 1] = i
+      end
+    end
+  end
+  for id in pairs(replies) do
+    if not available(id) then return false end
+    pending[id] = nil
+  end
+  if inherited then return true end
+  for _, start in pairs(pending) do
+    if start then
+      local remaining = #missing
+      consume(start)
+      if #missing == remaining then unknown = unknown - 1 end
+    end
+  end
+  return #missing == 0 and unknown <= 0
+end
+
+local function repliesFit(w, replies, unknown, period)
+  period.spells = period.spells or fishingSpells()
+  local prefix = requestPrefix(w, period)
+  if not prefix.hasReply and unknown == 0 and not next(replies) then
+    local active = false
+    for _, e in ipairs(w.ev) do
+      if e.e == "GET_ITEM_INFO_RECEIVED" then active = true break end
+    end
+    if not active then return true end
+  end
+  return requestsCover(w, requestReads(w, period.spells), replies, unknown, prefix)
+end
+
 -- Probe still files receipts for a few seconds after a timeout.
 -- A silent pause can hide Fishing SENT and make bag and spell
 -- events visible after expiry. A later channel part on the opening
 -- cast rules out that replacement. A pending item request likewise
 -- cannot produce another reply without another loot read.
 local function possibleAfterExpiry(w, ring, first, finish, read, period, lost, cutoff, stored)
-  local by, replies, receipt = math.huge, {}, #w.receipts
+  local by, replies, receipt, unknown = math.huge, {}, #w.receipts, 0
   for i = finish, first, -1 do
     local row = ring[i]
     if lootRead(row.e) then break end
     if row.e == "GET_ITEM_INFO_RECEIVED" and positiveInteger(row.itemID) then
       if replies[row.itemID] then return false end
       replies[row.itemID] = true
+    elseif row.e == "GET_ITEM_INFO_RECEIVED" then
+      unknown = unknown + 1
     end
     local judgment = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
     if timeRecorded(row.t) and (not judgment or immediateVerdict(row)) then by = math.min(by, row.t) end
@@ -2022,7 +2163,7 @@ local function possibleAfterExpiry(w, ring, first, finish, read, period, lost, c
     local e = w.ev[i]
     if e.e == "GET_ITEM_INFO_RECEIVED" and replies[e.itemID] then return false end
   end
-  return true
+  return repliesFit(w, replies, unknown, period)
 end
 
 -- Read the surviving chats in order. A full buffer explains
@@ -2827,9 +2968,10 @@ end
 -- Only the oldest surviving interval can have an evicted
 -- opening. Once the preceding windows and channel samples have
 -- constrained its expiry, check that one alignment still fits.
-local function timeoutFits(w, gap, first, last)
+local function timeoutFits(w, gap, first, last, history)
   if not gap or gap.window ~= w then return true end
-  local floor = evictedFloor(w, gap.ring, gap.finish, gap.limit, { first = first, last = last })
+  local period = { first = first, last = last, windows = history.windows }
+  local floor = evictedFloor(w, gap.ring, gap.finish, gap.limit, period)
   return floor and floor <= gap.bound
 end
 
@@ -3180,7 +3322,7 @@ local function receiptPeriod(w, successor, history)
     local latestExpiry = lastReadBy + Report.WINDOW_TIMEOUT
     local after = firstAfterExpiry(w, successor, lastSent, openingParts, channels, history.sample)
     if after < math.huge then latestExpiry = math.min(latestExpiry, adjacent(after, -1)) end
-    if latestExpiry < expires or not timeoutFits(w, history.sample.timeout, expires, latestExpiry) then return end
+    if latestExpiry < expires or not timeoutFits(w, history.sample.timeout, expires, latestExpiry, history) then return end
     return expires + Report.RECEIPT_TAIL, expires, latestExpiry + Report.RECEIPT_TAIL
   end
   if w.ended == "tail" and lastClose then return lastClose + Report.RECEIPT_TAIL end
@@ -3320,6 +3462,7 @@ local function windows(out, cap, spells, indices, damaged)
     -- A part can be proven new (true), inherited (false) or unknown.
     -- Store the inference outside the captured tables.
     local history = { gained = {}, clock = {}, synthetic = type(list(cap.meta).synthetic) == "string" }
+    history.windows = ws
     history.sample = ringSamples(ws, cap.events, cap.sessions, spells)
     for i in ipairs(ws) do
       if not receiptsComplete(ws, i, history) then damaged = true; break end
