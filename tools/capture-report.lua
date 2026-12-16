@@ -2357,7 +2357,7 @@ local function selectedChannelsFit(events, reads, all, synthetic, through, fixed
     if reads[i] then
       local current = all[i]
       local prior = previous and all[previous].block == current.block and previous
-      if prior and current.gap == all[prior].gap and events[i].channelAge then
+      if prior and current.gap == all[prior].gap then
         local fits
         chain = chain or { prior }
         fits, chain = requestIntervalFits(events, reads, prior, i, 2, synthetic, true, chain, ties)
@@ -2653,13 +2653,44 @@ local function repliesFit(w, replies, unknown, period)
   -- A named reply with only one candidate since the previous
   -- reply requires that request in every branch. Check those
   -- ages before enumerating unrelated earlier guard choices.
-  local sources, necessary = {}, {}
+  local sources, necessary, alternatives = {}, {}, {}
+  -- Different items can share a request. Two replies for
+  -- the same item need distinct activations, even when the
+  -- reads on either side of a reply have identical timing.
+  local claimed, group, owners = {}, {}, {}
+  -- Index by timing group so each pass visits at most the
+  -- original reads for this reply, even with many candidates.
+  local function compatible(choices, i)
+    if not owners[i] then return true end
+    for read in pairs(choices.rows[i]) do
+      if owners[i][read] then return true end
+    end
+    return false
+  end
+  local function claim(id, i, choices)
+    claimed[id] = claimed[id] or {}
+    if claimed[id][i] then return false end
+    -- Only one read in this group can activate. It has to list
+    -- every item attributed to this instant, before its reply.
+    local common = {}
+    for read in pairs(choices.rows[i]) do
+      if not owners[i] or owners[i][read] then common[read] = true end
+    end
+    if not next(common) then return false end
+    owners[i] = common
+    claimed[id][i], necessary[i] = true, all[i]
+    return true
+  end
   local function requireSource(id)
     local choices = sources[id]
     if choices and #choices == 1 then
-      necessary[choices[1]] = all[choices[1]]
+      if not claim(id, choices[1], choices) then return false end
+    elseif choices and #choices > 1 then
+      choices.id = id
+      alternatives[#alternatives + 1] = choices
     end
-    sources[id] = {}
+    sources[id] = { rows = {} }
+    return true
   end
   -- Adjacent candidates with identical timing on one channel
   -- cannot both activate. For the age check alone, their common
@@ -2674,27 +2705,94 @@ local function repliesFit(w, replies, unknown, period)
         or events[representative].t ~= event.t or events[representative].channelAge ~= event.channelAge then
         representative = i
       end
+      group[i] = representative
       for _, slot in ipairs(event.slots) do
         local id = slot.itemID
         if positiveInteger(id) then
           local choices = sources[id]
           if not choices and not inherited then
-            choices = {}
+            choices = { rows = {} }
             sources[id] = choices
           end
-          if choices and choices[#choices] ~= representative then choices[#choices + 1] = representative end
+          if choices then
+            local rows = choices.rows[representative]
+            if not rows then
+              rows = {}
+              choices.rows[representative] = rows
+              choices[#choices + 1] = representative
+            end
+            rows[i] = true
+          end
         end
       end
-    else
-      representative = nil
-      if positiveInteger(event.itemID) then requireSource(event.itemID) end
+    elseif positiveInteger(event.itemID) then
+      -- A reply consumes this item's sources. It does not
+      -- separate equal readings for the other pending items.
+      if not requireSource(event.itemID) then return false end
     end
   end
-  for id in pairs(replies) do requireSource(id) end
+  for id in pairs(replies) do
+    if not requireSource(id) then return false end
+  end
   local possibleAges, forced = selectedChannelsFit(events, necessary, all, period.synthetic)
   if not possibleAges then return false end
+  -- A required neighbour can exclude all but one candidate.
+  -- Each pass either establishes another required read or ends.
+  local function separate(i, j)
+    if not i or not j or all[i].block ~= all[j].block or all[i].gap ~= all[j].gap then return true end
+    return requestIntervalFits(events, all, i, j, 2, period.synthetic, true)
+  end
+  local function neighbours()
+    local before, after, prior, following = {}, {}
+    for i = 1, #events do
+      before[i] = prior
+      if necessary[i] then prior = i end
+      local j = #events + 1 - i
+      after[j] = following
+      if necessary[j] then following = j end
+    end
+    return before, after
+  end
+  -- Without a required neighbour no candidate can be excluded.
+  while #alternatives > 0 and next(necessary) do
+    if not takeStep() then return true end
+    local before, after = neighbours()
+    local added = false
+    for n = #alternatives, 1, -1 do
+      local choices, only = alternatives[n], nil
+      local used = claimed[choices.id]
+      for _, i in ipairs(choices) do
+        if not (used and used[i]) and compatible(choices, i)
+          and separate(before[i], i) and separate(i, after[i]) then
+          if only then only = false; break end
+          only = i
+        end
+      end
+      if only == nil then return false end
+      if only then
+        if not claim(choices.id, only, choices) then return false end
+        added = true
+        alternatives[n] = alternatives[#alternatives]
+        alternatives[#alternatives] = nil
+      end
+    end
+    if not added then break end
+    possibleAges, forced = selectedChannelsFit(events, necessary, all, period.synthetic)
+    if not possibleAges then return false end
+  end
   local reads, chosen, replaced = {}, {}, {}
-  for i, r in pairs(all) do reads[i] = r end
+  -- Keep excluded reads in all for the guard and evidence.
+  -- Searching them again can spend the entire budget on
+  -- alternatives the required neighbours already ruled out.
+  local before, after = neighbours()
+  for i, r in pairs(all) do
+    local index = group[i]
+    if (not owners[index] or owners[index][i])
+      and separate(before[index], index) and separate(index, after[index]) then
+      reads[i] = r
+    end
+  end
+  if not requestsCover(events, reads, replies, unknown, inherited) then return false end
   local function hiddenConflict(through)
     -- A later read can itself force an inference. Only inspect
     -- the selected prefix until those choices have been made.

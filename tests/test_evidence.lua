@@ -9998,6 +9998,13 @@ T.describe("The capture report", function()
       chat(w.receipts[30]), closed(8, 0) }
     ring[3].t = 1126
     local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    -- A single candidate per item makes the conflicting
+    -- pair conclusive before the unrelated choices begin.
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    -- Multiple candidates for each item leave a search.
+    local pair = window("1.1", 1005.8, { ev = { ready(1005.8, true, 1, JUNK), ready(1005.9, true, 1, FISH) } })
+    table.insert(w.ev, 40, pair.ev[2])
+    table.insert(w.ev, 40, pair.ev[1])
     local lines = Report.lines(db)
     T.falsy(hasLine(lines, "score:"))
     local row
@@ -10014,11 +10021,11 @@ T.describe("The capture report", function()
     T.falsy(hasLine(lines, "damaged window list"))
     -- Without those earlier choices the conflict is conclusive.
     for _ = 1, 39 do table.remove(w.ev, 1) end
-    w.t0 = 1006
+    w.t0 = w.ev[1].t
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
-  local function contestedLines(id, reads, consumed, prior, openingCast, firstChat)
+  local function contestedLines(id, reads, consumed, prior, openingCast, firstChat, omitChat, report)
     local w = window(id, reads[1].t, { closes = 0, ended = "timeout", ev = reads })
     w.cast = openingCast
     local last = reads[#reads].t
@@ -10033,8 +10040,10 @@ T.describe("The capture report", function()
     w.ev[#w.ev + 1] = message("B")
     local ring = { message("B"), { e = "GET_ITEM_INFO_RECEIVED", t = at, itemID = consumed },
       message("B"), chat({ t = last + 125.002, itemID = JUNK, count = 1 }), closed(8, 0) }
+    if omitChat then table.remove(ring, 4) end
     local windows = prior and { prior, w } or { w }
-    return Report.lines({ schema = 1, capture = { windows = windows, events = ring, sessions = id == "2.1" and 3 or 2 } })
+    report = report or Report
+    return report.lines({ schema = 1, capture = { windows = windows, events = ring, sessions = id == "2.1" and 3 or 2 } })
   end
 
   local function contestedReply(...)
@@ -10847,36 +10856,85 @@ T.describe("The capture report", function()
     T.falsy(trial(9))
   end)
 
-  local function competingReplies(n, missing)
-    local ev = { ready(10, true, 1, JUNK), ready(10.25, true, 1, FISH), ready(13, true, 1, FISH2),
-      { t = 13, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 } }
+  local function competingReplies(n, missing, early)
+    local ev = { ready(10, true, 1, JUNK), ready(10.25, true, 1, FISH) }
+    local unforced = early == "unforced"
+    local chain = early == "chain"
+    if chain then ev[2] = nil end
+    local competing = early == "owners"
+    if competing then
+      ev = { ready(7, true, 1, FISH2), ready(7, true, 1, FISH), ready(10, true, 1, JUNK), ready(10, true, 1, FISH2),
+        { e = "GET_ITEM_INFO_RECEIVED", t = 10, itemID = FISH2 } }
+    end
+    if unforced then ev = {} end
+    local length = unforced and 9 or competing and 21 or chain and 16 or early and 32 or 1
+    for i = 1, length do
+      local at = 10 + i * 3
+      if unforced then
+        for _ = 1, 2 do
+          local read = ready(at, true, 1, i == length and JUNK or FISH2)
+          if i == length then read.n, read.slots[2] = 2, ready(at, true, 1, FISH).slots[1] end
+          ev[#ev + 1] = read
+        end
+      else
+        if early then ev[#ev + 1] = ready(at - 2, true, 1, FISH2) end
+        ev[#ev + 1] = ready(at, true, 1, FISH2)
+      end
+      if not unforced or i < length then ev[#ev + 1] = { t = at, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 } end
+    end
     for _, read in ipairs(ev) do
-      if read.slots then
+      if read.slots and early ~= "plain" and not unforced then
         read.channelSpell, read.channelAge = 7620, read.t - 1 -- Data/FishingSpells.lua
       end
     end
     local last = ev[#ev].t
-    ev[#ev + 1] = ready(last, false, 0)
-    ev[#ev].channelAge, ev[#ev].channelSpell = last - 1, ev[1].channelSpell
-    local w = window("1.1", 10, { closes = 0, ended = "timeout", ev = ev })
+    if chain then last = last + 3 end
+    ev[#ev + 1] = chain and ready(last, true, 1, FISH) or ready(last, false, 0)
+    if early ~= "plain" and not unforced then ev[#ev].channelAge, ev[#ev].channelSpell = last - 1, ev[1].channelSpell end
+    local w = window("1.1", ev[1].t, { closes = 0, ended = "timeout", ev = ev })
     w.cast = nil
     for i = 1, 30 do
       local r = { t = last + 6, itemID = FISH, count = 1 }
       w.receipts[i], ev[#ev + 1] = r, chat(r)
     end
     local at, ring = last + 120, {}
+    if competing then
+      for _ = 1, n do ev[#ev + 1] = { e = "UI_ERROR_MESSAGE", t = at, message = "B" } end
+    end
     ev[#ev + 1] = { e = "GET_ITEM_INFO_RECEIVED", t = at, itemID = JUNK }
     for i = 1, n do
       ev[#ev + 1] = { e = "UI_ERROR_MESSAGE", t = at, message = "B" }
       ring[i] = { e = "UI_ERROR_MESSAGE", t = at, message = "B" }
     end
     ring[n + 1] = { t = at, e = "GET_ITEM_INFO_RECEIVED", itemID = missing and FISH2 or FISH }
-    ring[n + 2] = closed(8, 0)
-    -- Exercise the exact cutoff within both recorder caps.
-    local report = assert(loadfile("tools/capture-report.lua"))()
-    report.REQUEST_LIMIT = 16
+    if competing then
+      for i = 1, n do ring[n + 1 + i] = { e = "UI_ERROR_MESSAGE", t = at, message = "B" } end
+    end
+    ring[#ring + 1] = closed(8, 0)
+    local report = Report
+    if not early then
+      -- Exercise the exact cutoff within both recorder caps.
+      report = assert(loadfile("tools/capture-report.lua"))()
+      report.REQUEST_LIMIT = 16
+    end
     return report.lines({ schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } })
   end
+
+  T.it("candidate reads must overlap the owners of required items before propagation", function()
+    for _, n in ipairs({ 1, 48 }) do
+      local lines = competingReplies(n, false, "owners")
+      T.falsy(hasLine(lines, "item request search limit reached"))
+      T.truthy(hasLine(lines, "score:"))
+    end
+  end)
+
+  T.it("unforced candidates cannot eliminate one another before the search", function()
+    for _, n in ipairs({ 1, 100 }) do
+      local lines = competingReplies(n, false, "unforced")
+      T.falsy(hasLine(lines, "item request search limit reached"))
+      T.truthy(hasLine(lines, "score:"))
+    end
+  end)
 
   T.it("a missing source still consumes the initial search step of each suffix", function()
     -- Each suffix plus one possible complete eviction.
@@ -10887,6 +10945,76 @@ T.describe("The capture report", function()
   T.it("an impossible channel interval still counts once per suffix", function()
     T.falsy(hasLine(competingReplies(15), "item request search limit reached"))
     T.truthy(hasLine(competingReplies(16), "item request search limit reached"))
+  end)
+
+  T.it("a known channel contradiction comes before unrelated candidate passes", function()
+    local lines = competingReplies(32, false, true)
+    T.falsy(hasLine(lines, "item request search limit reached"))
+    T.truthy(hasLine(lines, "damaged window list"))
+    local plain = competingReplies(32, false, "plain")
+    T.falsy(hasLine(plain, "item request search limit reached"))
+    T.truthy(hasLine(plain, "damaged window list"))
+  end)
+
+  T.it("a forced request chain does not search the excluded candidates again", function()
+    local lines = competingReplies(32, false, "chain")
+    T.falsy(hasLine(lines, "item request search limit reached"))
+    T.truthy(hasLine(lines, "score:"))
+  end)
+
+  T.it("two replies on one instant must share an actual read", function()
+    local function trial(second, other)
+      local ev = {}
+      for i = 1, 11 do
+        for _ = 1, 2 do ev[#ev + 1] = ready(3 * i, true, 0) end
+      end
+      for i, t in ipairs({ 36, second }) do
+        local id = other and i == 2 and JUNK or FISH2
+        local read = ready(t, true, 1, id)
+        if other == "shared" and i == 1 then read.n, read.slots[2] = 2, ready(t, true, 1, JUNK).slots[1] end
+        ev[#ev + 1] = read
+        ev[#ev + 1] = { t = t, e = "GET_ITEM_INFO_RECEIVED", itemID = id }
+      end
+      ev[#ev + 1] = ready(42, true, 1, JUNK)
+      ev[#ev + 1] = ready(45, true, 1, FISH)
+      for _, read in ipairs(ev) do
+        if read.slots then read.channelSpell, read.channelAge = 7620, read.t - 1 end -- Data/FishingSpells.lua
+      end
+      local lines = contestedLines("1.1", ev, FISH)
+      T.falsy(hasLine(lines, "item request search limit reached"))
+      return hasLine(lines, "score:")
+    end
+    T.truthy(trial(39))
+    T.falsy(trial(36))
+    T.truthy(trial(36, "shared"))
+    T.falsy(trial(36, "disjoint"))
+  end)
+
+  T.it("resolving one more request per pass shares the window search limit", function()
+    local function trial(n, repeated, report)
+      local ev = { ready(10, true, 1, JUNK) }
+      for i = 1, n do
+        local at = 10 + 3 * i
+        ev[#ev + 1] = ready(at - 2, true, 1, FISH2)
+        ev[#ev + 1] = ready(at, true, 1, FISH2)
+        ev[#ev + 1] = { t = at, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
+      end
+      ev[#ev + 1] = ready(13 + 3 * n, true, 1, FISH)
+      return contestedLines("1.1", ev, repeated and FISH2 or FISH, nil, nil, nil, repeated, report)
+    end
+    T.truthy(hasLine(trial(16), "score:"))
+    -- Excluding impossible candidates now resolves the long
+    -- stress case. A smaller limit still tests the cutoff.
+    T.truthy(hasLine(trial(256), "score:"))
+    local limited = assert(loadfile("tools/capture-report.lua"))()
+    limited.REQUEST_LIMIT = 80
+    local lines = trial(32, false, limited)
+    T.truthy(hasLine(lines, "item request search limit reached"))
+    T.falsy(hasLine(lines, "score:"))
+    T.truthy(hasLine(lines, "  +96.000 GET_ITEM_INFO_RECEIVED"))
+    local settled = trial(32, true, limited)
+    T.falsy(hasLine(settled, "item request search limit reached"))
+    T.truthy(hasLine(settled, "score:"))
   end)
 
   local function forcedRequests(ages, offset, restart)
@@ -10957,10 +11085,18 @@ T.describe("The capture report", function()
         for _ = 1, 2 do ev[#ev + 1] = ready(472 + i * 3, true, 0) end
       end
       ev[#ev + 1] = ready(513.25, true, 1, JUNK)
+      if duplicate == "late" then ev[#ev + 1] = ready(513.25, true, 1, JUNK) end
       ev[#ev + 1] = ready(515.25, true, 1, FISH)
-      if duplicate then ev[#ev + 1] = ready(515.25, true, 1, FISH) end
+      if duplicate and duplicate ~= "late" then ev[#ev + 1] = ready(515.25, true, 1, FISH) end
       for _, read in ipairs(ev) do
         read.channelSpell, read.channelAge = 7620, read.t - 1 -- Data/FishingSpells.lua
+      end
+      if duplicate == "early" then ev[#ev - 1].channelAge = 514.25 - 2 ^ -12 end
+      if duplicate == "late" then ev[#ev - 1].channelAge = 512.25 + 2 ^ -12 end
+      if duplicate == "reply" then
+        local source = ev[#ev - 2]
+        source.n, source.slots[2] = 2, ready(source.t, true, 1, FISH2).slots[1]
+        table.insert(ev, #ev, { e = "GET_ITEM_INFO_RECEIVED", t = 515.25, itemID = FISH2 })
       end
       local lines = contestedLines("1.1", ev, FISH)
       T.falsy(hasLine(lines, "item request search limit reached"))
@@ -10969,6 +11105,9 @@ T.describe("The capture report", function()
     T.truthy(trial(1))
     T.truthy(trial(11))
     T.truthy(trial(11, true))
+    T.truthy(trial(11, "reply"))
+    T.truthy(trial(11, "late"))
+    T.truthy(trial(11, "early"))
   end)
 
   T.it("an independently separated request still has to reach the next interval", function()
