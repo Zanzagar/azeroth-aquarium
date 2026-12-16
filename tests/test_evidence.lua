@@ -5212,6 +5212,42 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("a later window can tighten the latest rejoin after a close", function()
+    local a = window("1.1", 1006, { nextAt = 1010, ev = { ready(1006, false, 1, FISH, "C0FFEE"),
+      closed(1006, 0), ready(1006.001, false, 1, FISH, "C0FFEE") } })
+    local r = { t = 1011.001, itemID = FISH, count = 1 }
+    local b = window("1.2", 1010, { ev = { ready(1010, false, 1, FISH, "0BEEF1"), closed(1012, 0) }, receipts = { r } })
+    a.cast, b.cast = nil, nil
+    a.ev[1].channelAge, a.ev[1].channelSpell = 6, FISHING
+    a.ev[3].channelAge, a.ev[3].channelSpell = 6 + 1 / 4096, FISHING
+    b.ev[1].channelAge, b.ev[1].channelSpell = 10, FISHING
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    a.receipts[1] = r
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    b.ev[1].channelAge = 10 + 2 / 4096
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    a.receipts[1] = nil
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a START just before the close still precedes any receipt copy", function()
+    local function trial(age, copied)
+      local start = { t = 600, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+      local a = window("1.1", 599, { ended = "next", ev = { ready(599, false, 1, JUNK), start, closed(600, 0) } })
+      local r = { t = 605, itemID = FISH, count = 1 }
+      local last = ready(601.001, false, 1, FISH, "0BEEF1")
+      last.channelSpell, last.channelAge = FISHING, age
+      local b = window("1.2", 601.001, { closes = 0, ended = "timeout", ev = { last }, receipts = { r } })
+      a.cast, b.cast = nil, nil
+      if copied then a.receipts[1] = r end
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { a, b } } }), "score:")
+    end
+    local tick = 2 ^ -43
+    T.truthy(trial(1 + tick, true))
+    T.truthy(trial(1 + 2 * tick, false))
+    T.falsy(trial(1 + tick, false))
+  end)
+
   T.it("uses the sampled STOP to bound the final active dispatch", function()
     local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0), ready(101.001, false, 0),
       { e = "UNIT_SPELLCAST_CHANNEL_STOP", t = 221.002, spellID = FISHING, name = "Fishing" } } })
@@ -11241,6 +11277,82 @@ T.describe("The capture report", function()
     T.truthy(trial(4 / 4096, true))
     T.falsy(trial(7 / 4096))
     T.falsy(trial(7 / 4096, true))
+  end)
+
+  T.it("the next opening can narrow the preceding close before a receipt", function()
+    local function trial(age, copied, split)
+      local first, last = ready(600, false, 1, JUNK), ready(601.001, false, 1, FISH, "0BEEF1")
+      first.channelSpell, last.channelSpell = 7620, 7620 -- Data/FishingSpells.lua
+      first.channelAge, last.channelAge = 1 / 4096, age
+      local r = { t = 605, itemID = FISH, count = 1 }
+      local a = window("1.1", 600, { ended = "next", ev = { first, closed(600, 0) } })
+      local b = window("1.2", 601.001, { closes = 0, ended = "timeout", ev = { last }, receipts = { r } })
+      a.cast, b.cast = nil, nil
+      if copied then a.receipts[1] = r end
+      local windows = { a, b }
+      if split then
+        local read = ready(600.5, false, 1, JUNK, "C0FFEE")
+        read.channelAge, read.channelSpell = 0.5 + 1 / 4096, first.channelSpell
+        local middle = window("1.2", 600.5, { closes = 0, ended = "next", ev = { read } })
+        middle.cast, middle.receipts[1], b.id = nil, r, "1.3"
+        table.insert(windows, 2, middle)
+      end
+      return hasLine(Report.lines({ schema = 1, capture = { windows = windows } }), "score:")
+    end
+    local tick = 2 ^ -43
+    local limit = 1 + 1 / 4096 + tick
+    T.truthy(trial(limit, true))
+    T.truthy(trial(limit + tick, false))
+    T.falsy(trial(limit, false))
+    T.truthy(trial(limit, true, true))
+    T.truthy(trial(limit + tick, false, true))
+    T.falsy(trial(limit, false, true))
+  end)
+
+  T.it("a later split does not change the age observed before a close", function()
+    local function trial(at, copied)
+      local first, last = ready(600, false, 0), ready(603, false, 0)
+      first.channelSpell, last.channelSpell = 7620, 7620 -- Data/FishingSpells.lua
+      first.channelAge, last.channelAge = 1, 4
+      local r = { t = at, itemID = FISH, count = 1 }
+      local a = window("1.1", 600, { ended = "next", ev = { first, closed(601, 0) } })
+      local b = window("1.2", 603, { closes = 0, ended = "timeout", ev = { last }, receipts = { r } })
+      a.cast, b.cast = nil, nil
+      if copied then a.receipts[1] = r end
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { a, b } } }), "score:")
+    end
+    -- The close can happen at 601 and the receipt at 606.0002.
+    T.truthy(trial(606, true))
+    T.falsy(trial(605.999, false))
+    T.truthy(trial(606, false))
+  end)
+
+  T.it("a possible restart cannot excuse a missing copy after a close", function()
+    local function trial(age, copied, withOpening)
+      local first, later, last = ready(600, false, 1, JUNK), ready(601.001, false, 0), ready(602, false, 1, FISH, "0BEEF1")
+      first.channelSpell, later.channelSpell, last.channelSpell = 7620, 7620, 7620 -- Data/FishingSpells.lua
+      first.channelAge, later.channelAge, last.channelAge = 1 / 4096, age, 2 + 1 / 4096
+      local ev = { first, closed(600, 0), { t = 601.001, e = "ZONE_CHANGED" }, later }
+      if withOpening then
+        local opening = ready(600, false, 0)
+        opening.channelSpell, opening.channelAge = first.channelSpell, 0
+        table.insert(ev, 1, opening)
+      end
+      local r = { t = 605, itemID = FISH, count = 1 }
+      local a = window("1.1", 600, { ended = "next", ev = ev })
+      local b = window("1.2", 602, { ended = "timeout", closes = 0, ev = { last }, receipts = { r } })
+      a.cast, b.cast = nil, nil
+      if copied then a.receipts[1] = r end
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { a, b } } }), "score:")
+    end
+    local tick = 2 ^ -43
+    local limit = 1 + 1 / 4096 + tick
+    T.truthy(trial(limit, true))
+    T.truthy(trial(limit + tick, false))
+    T.falsy(trial(limit, false))
+    T.truthy(trial(limit, true, true))
+    T.truthy(trial(limit + tick, false, true))
+    T.falsy(trial(limit, false, true))
   end)
 
   T.it("a saved channel start must respect the final timeout", function()

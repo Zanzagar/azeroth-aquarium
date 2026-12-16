@@ -3950,7 +3950,7 @@ local function receiptPeriod(w, successor, history)
   history.requestBounds[w.ev[1]] = { low = anchor, high = lastReadBy, clock = history.clock, minimum = history.clock.minimum }
   local previous, deadline, lastClose = w.t0, w.t0 + Report.WINDOW_TIMEOUT
   local closeBy, active
-  local closeRead, closeClock, finalRead
+  local closingRead, closingStart, closeRead, closeClock, finalRead
   -- Before the first close the active timeout is measured from a
   -- read. Each close can add only its own three clock calls and tail,
   -- even if the new timestamp rounds up. Keep that elapsed bound
@@ -4058,7 +4058,8 @@ local function receiptPeriod(w, successor, history)
       closeBy = math.min(closeBy, latestTime(e.t))
     end
     if e.e == "LOOT_CLOSED" then
-      closeEvent = e
+      closingRead, closeEvent = history.lastRead, e
+      closingStart = lastStart and lastStart.clock
       history.lastClose[w] = e
       closed, lastClose, deadline = true, e.t, e.t + Report.WINDOW_TAIL
       -- After the window Log, Capture:Event timestamps the general ring
@@ -4259,12 +4260,14 @@ local function receiptPeriod(w, successor, history)
       -- Window and receipt tails both start at lastCloseAt. A successor
       -- may receive a copy up to the latest possible close deadline.
       closeBy = math.min(closeBy, latestTime(successor.t0))
-      return anchor + Report.RECEIPT_TAIL, nil, closeBy + Report.RECEIPT_TAIL
+      local start = lastStart and lastStart.afterClose and lastStart.clock
+      return { closed = closingRead, before = closingStart, following = closeRead or read, start = start,
+        first = anchor, last = closeBy }
     end
     local first = firstOpening(successor, history.clock)
     if sample then first = math.max(first, previousTick(earliestTime(sample), 2 * ONE_MS)) end
     first = rejoinFloor(successor, history, first)
-    return first + Report.RECEIPT_TAIL, nil, history.nextBy + Report.RECEIPT_TAIL
+    return { first = first, last = history.nextBy }
   end
   if successor then
     local duration = lastClose and Report.WINDOW_TAIL or Report.WINDOW_TIMEOUT
@@ -4307,11 +4310,10 @@ local function receiptPeriod(w, successor, history)
     local after = firstAfterExpiry(w, successor, lastSent, openingParts, channels, history.sample)
     if after < math.huge then latestExpiry = math.min(latestExpiry, adjacent(after, -1)) end
     history.deadlines[w] = latestExpiry
-    if latestExpiry < expires or not timeoutFits(w, history.sample.timeout, expires, latestExpiry, history) then return end
-    return expires + Report.RECEIPT_TAIL, expires, latestExpiry + Report.RECEIPT_TAIL
+    if latestExpiry < expires then return end
+    return { first = expires, last = latestExpiry, timeout = expires }
   end
-  if w.ended == "tail" and lastClose then return lastClose + Report.RECEIPT_TAIL end
-  if w.ended == nil then return deadline end -- still active at the save
+  if (w.ended == "tail" and lastClose) or w.ended == nil then return {} end
 end
 
 local function sameReceipt(r, e)
@@ -4344,11 +4346,32 @@ end
 
 -- Own messages match the beginning. Only a timeout can leave
 -- unmatched gap receipts before the copies from later windows.
-local function receiptsComplete(ws, i, history)
+local function receiptsComplete(ws, i, period, history)
   local w, successor = ws[i], ws[i + 1]
   if successor and session(successor) ~= session(w) then successor = nil end
-  local through, timeout, latest = receiptPeriod(w, successor, history)
-  if not through then return false end
+  local through, timeout, latest = period.first, period.timeout, period.last
+  -- Earlier receipt copies can limit the requests in this timeout.
+  if timeout and not timeoutFits(w, history.sample.timeout, timeout, latest, history) then return false end
+  -- A later window on the same channel can narrow the earliest
+  -- possible time of the last read before this close. The close
+  -- followed it even if both timestamps round to the same value.
+  -- START resets the last read without moving the close before it.
+  if period.before then through = math.max(through, period.before.lower) end
+  local read = period.closed
+  if read and read.channelAge then
+    local bound = history.requestBounds[read]
+    local clock = { lower = bound.clock.lower, minimum = bound.minimum }
+    through = earliestReading(through, latest, read.channelAge, clock, history.synthetic)
+  end
+  -- The close preceded the first repeat, or the next opening
+  -- if no repeat joined. A new START also followed the close.
+  if period.start then latest = math.min(latest, period.start.upper) end
+  local following = period.following
+  if following and following.channelAge then
+    local clock = history.requestBounds[following].clock
+    latest = latestReading(through, latest, following.channelAge, clock, history.synthetic)
+  end
+  if through and through > latest then return false end
   local first, last, previous = 1, #w.receipts, w.t0
   local risk = history.risk
   history.risk = nil
@@ -4367,6 +4390,7 @@ local function receiptsComplete(ws, i, history)
     end
   end
   if w.ended ~= "timeout" and w.ended ~= "next" then return first > last and not forced end
+  through, latest = through + Report.RECEIPT_TAIL, latest + Report.RECEIPT_TAIL
   local messages, required = laterMessages(ws, i, through, latest, forced)
   if not messages then return false end
   local gapEnd = first - 1
@@ -4481,8 +4505,18 @@ local function windows(out, cap, spells, indices, damaged)
     history.origin, history.closeAt, history.lastClose = {}, {}, {}
     history.windows = ws
     history.sample = ringSamples(ws, cap.events, cap.sessions, spells)
-    for i in ipairs(ws) do
-      if not receiptsComplete(ws, i, history) then damaged = true; break end
+    -- Finish the shared clocks before checking receipt copies.
+    local periods = {}
+    for i, w in ipairs(ws) do
+      local successor = ws[i + 1]
+      if successor and session(successor) ~= session(w) then successor = nil end
+      periods[i] = receiptPeriod(w, successor, history)
+      if not periods[i] then damaged = true; break end
+    end
+    if not damaged then
+      for i in ipairs(ws) do
+        if not receiptsComplete(ws, i, periods[i], history) then damaged = true; break end
+      end
     end
     if history.unresolved then
       damaged, hiddenReason = false, "item request search limit reached"
