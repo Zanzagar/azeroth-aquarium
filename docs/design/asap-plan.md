@@ -106,6 +106,10 @@ Why this order:
 - The flag is `UnitIsAFK("player")`, read at login and on each `PLAYER_FLAGS_CHANGED` whose unit is `"player"`; the
   event fires for other units too. `IsChatAFK()` is recorded beside it. Both exist in the client dump
   (`tools/forever_globals.lua:45521,23986` [V]). A secret read keeps the last plain answer (idle-progression.md §2.1).
+- Recheck the flag at the idle deadline, including a secret transition after a plain false.
+  If it is still secret, use the last plain answer to pause. Wait for
+  plain AFK confirmation on the next player flag change, combat end or world entry before opening the view.
+  There is no retry timer (owner, 2026-12-13).
 - **Presence wins.** A cast (`UNIT_SPELLCAST_SENT` for player), a catch (`CATCH_CONFIRMED`), movement
   (`PLAYER_STARTED_MOVING`) or a tank click in the last 300 real seconds keeps the player present, so `/afk` while
   fishing never counts as away.
@@ -121,13 +125,29 @@ Why this order:
 - **Opens** from the lantern, `/aquarium watch`, or the AFK flag when "When AFK" is Keep watch. Under Keep watch it opens
   once per AFK spell, at the moment away begins. It never opens at login or after `/reload` (the first flag read is a
   baseline). After combat or an instance it opens again if the player is still away, unless he closed it in that spell.
-  It opens only out of combat and outside instances; a refused manual open prints one line saying why.
+  It opens only out of combat and outside instances. A refused manual open prints one line saying why.
+  After login or reload, both manual and automatic Watch wait for a plain out-of-combat reading or
+  `PLAYER_REGEN_ENABLED`. An absent or secret reading alone gives no clearance (owner, 2026-12-13).
+  Choosing Pause the tank cancels a pending automatic opening and leaves a visible Watch alone
+  (owner, 2026-12-13).
 - **Looks:** the tank window in a night tint, filling UIParent inside its own chrome, at strata HIGH. Blizzard's popups
   take DIALOG (`UI/Blizzard_StaticPopup/StaticPopup.lua:908-910`, cited at ui-style.md:178), so a ready check or the
   logout countdown draws over it. It shows today's tank: the same swimmers as the window.
 - **Closes** on Escape (through `UISpecialFrames`), the lantern, its close button, movement, a cast or a catch, combat,
   an instance, or the flag clearing. The window then returns to its exact earlier points, size, strata and shown state.
-  A close by Escape, the lantern or the button during an AFK spell stops it reopening until the spell ends.
+  A player close during an AFK spell, including the lantern, close button and slash commands, leaves the tank
+  paused and stops the view reopening until the spell ends. Other tank clicks count as presence, including
+  closing the ordinary tank window (owner, 2026-12-13).
+  Alt-Z closes the view and restores the tank under the hidden UI. The second Alt-Z lets Blizzard close the
+  restored window with the other windows. A cinematic closes windows twice without a second player action.
+  Restore the pre-Watch tank after the cinematic ends and play the close sound only once (owner, 2026-12-13).
+- **Recovery.** If WoW refuses to restore the normal size or anchors, hide the frame so it cannot cover
+  the game. Keep the original layout and retry on the next open. Do not retry automatically on the next
+  frame (owner, 2026-12-13).
+- **W1 travel limit.** A loading screen between outdoor zones, such as a boat or zeppelin crossing, closes
+  the Watch view. The tank stays paused. The crossing itself never reopens the view, so it can stay shut
+  for the rest of the AFK spell. A later combat end or instance exit still follows the usual reopening rule.
+  The lantern and `/aquarium watch` can still open it by hand.
 - **Never** takes the keyboard (`EnableKeyboard` is never called), and saves no layout while open. It plays 839 and 840
   on open and close behind the Sounds setting, however it opens or closes (ui-style.md row 1).
 - **The lantern** is `SquareIconButtonTemplate` (`UI/Blizzard_SharedXML/Shared/Button/IconButtonTemplate.xml:40`, loaded
@@ -148,10 +168,10 @@ Every record goes into `capture.afk` (new in account schema 4, capped at 200), n
 
 | Probe | What W1 records | The owner's step (added to `/aquarium checklist` and `docs/client-checklist.md`) |
 |---|---|---|
-| P33 AFK flag | each flag read (plain value or "<secret>", `IsChatAFK()`, combat, seconds since presence and its kind); each away change and why; the `autoClearAFK` CVar at login | type `/afk`, wait 6 minutes, then move; later stand still until the client marks you AFK; type `/afk` while fishing |
+| P33 AFK flag | each flag read (its source, including `PLAYER_FLAGS_CHANGED` or the timer, plain value or "<secret>", `IsChatAFK()`, combat, seconds since presence and its kind); each away change and why; the `autoClearAFK` CVar at login | confirm AFK is off before each trial, type `/afk`, wait 6 minutes, then move; later stand still until the client marks you AFK, test chat alone after `/afk`, then type `/afk` while fishing |
 | P34 AFK logout | the AFK spell's age, resting state and zone at `PLAYER_CAMPING` and `PLAYER_LOGOUT` | optional: stay AFK in an inn until the client logs you out |
-| P35 Watch view | each open and close: how, strata, its size against UIParent's, the keyboard flag, whether any popup was up (`StaticPopup_IsAnyDialogShown`); at a `PLAYER_CAMPING` while open, whether the logout countdown (`StaticPopupDialogs["CAMP"]`) is showing | choose Keep watch, go AFK, wait for the view; press Escape; type `/camp` while it is open and say whether the countdown shows over it |
-| P36 export | the self-test's `codec.aaq1` and `codec.aaq1.g3` results; the export line itself | log out once; the main session runs `node companion/src/cli/read-export.js` on the pulled file |
+| P35 Watch view | each open and close: how, strata, its size against UIParent's, the keyboard flag, whether any popup was up (`StaticPopup_IsAnyDialogShown`); at a `PLAYER_CAMPING` while open, whether the logout countdown (`StaticPopupDialogs["CAMP"]`) is showing | choose Keep watch and move just before `/afk` in each trial. Report whether Escape closed the first automatic view before clearing AFK. Close the second by moving. Open Watch by hand and report whether `/camp` shows the countdown above it |
+| P36 export | the self-test's `codec.aaq1` and `codec.aaq1.g3` results; the export line itself | log out once; the main session runs `tools/capped.sh node companion/src/cli/read-export.js` on the pulled file |
 
 Each step joins the checklist in the slice that builds what it tests: P33-P34 with `away`, P35 with `keepwatch`, P36
 with `export` (§5).
@@ -190,7 +210,18 @@ with `export` (§5).
     (`AzerothAquarium/Core/Capture.lua:37`) [V], which the companion's v1 shape check would call damaged;
   - a `style` that is not a string becomes `midwater`.
 
-  Any other error keeps the old line and `seq`.
+  Any other error keeps the old line and `seq`, including a failed AAQ 1 login vector.
+- If the saved catches are not a dense list of records, keep that list intact for recovery. Skip restoration,
+  record the damage and show new catches for this session only. Keep the last good export (owner, 2026-12-13).
+  At login and with `/aquarium capture`, warn that new fish are session-only and export is paused.
+  The ON/OFF status still describes recording other evidence, including AFK.
+  Missing history counts as damage if a previous export or a positive sequence exists. First use and a
+  first upgrade without either still initialize normally. An explicit empty list is valid. Preserve a
+  missing or zero sequence when a previous export exists, since starting again at one can repeat an old sequence.
+  An identifiable item, loot slot or currency record remains usable if its event or time metadata is wrong.
+  Zero and a secret marker supply no identity. Without a positive identifier, require a `LOOT_READY` or
+  `LOOT_OPENED` record with a numeric game time. Preserve such records as evidence. Restore swimmers
+  only for positive numeric item IDs (owner, 2026-12-13).
 - **Payload v1:** `v`, `seq`, `savedAt` (`GetServerTime()`), `clockOffset` (`GetServerTime() - time()`), `addon` (the
   version), `tank.capacity`, and per resident `item`, `q` (quality) and `style`. Later rungs add fields without a bump:
   grade, weight and name in R1, for example. No capture data, character or realm names, chat or icons.

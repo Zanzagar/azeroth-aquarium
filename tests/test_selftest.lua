@@ -3,6 +3,7 @@
 -- failed check, the client's Lua computes differently. Whether it does is a client question.
 local T = ...
 local W = dofile("tests/stubs/wow_env.lua")
+local GOLDEN = dofile("tests/aaq1_golden.lua")
 
 local function boot()
   local env, ctl = W.new()
@@ -24,11 +25,11 @@ T.describe("SelfTest", function()
     T.truthy(r, "the run recorded its result")
     T.eq(r.mode, "full")
     T.deepEq(checkNames(ns), { "rolls.murmur3", "rolls.seedFrom", "rolls.stream", "genetics.cross",
-      "genetics.roundtrip", "wire.codec", "wire.chunks" })
+      "genetics.roundtrip", "wire.codec", "wire.chunks", "codec.aaq1", "codec.aaq1.g3" })
     for _, c in ipairs(r.checks) do
       T.truthy(c.ok, c.name .. " failed: got " .. tostring(c.got) .. " want " .. tostring(c.want) .. " err " .. tostring(c.err))
     end
-    T.eq(r.passed, 7)
+    T.eq(r.passed, 9)
     T.eq(r.failed, 0)
     T.eq(r.ok, true)
     T.eq(r.lua, "Lua 5.1")
@@ -41,6 +42,8 @@ T.describe("SelfTest", function()
     T.eq(X["rolls.murmur3"], tostring(0xB0F57EE3), "SMHasher's published verification value")
     T.truthy(X["rolls.seedFrom"]:find("^2288071014,2147461709,"), "tests/test_rolls.lua's reference vectors")
     T.truthy(X["genetics.roundtrip"]:find(",Bl7sABBBAW$"), "tests/test_genetics.lua's golden string")
+    T.eq(X["codec.aaq1"], GOLDEN.G2.line, "asap-plan.md Appendix B's G2")
+    T.eq(X["codec.aaq1.g3"], GOLDEN.G3.line, "asap-plan.md Appendix B's G3")
   end)
 
   T.it("runs the quick set at login, leaving out the slow SMHasher check, and records what it left out", function()
@@ -48,7 +51,7 @@ T.describe("SelfTest", function()
     local r = env.AzerothAquariumDB.capture.meta.selftest
     T.eq(r.trigger, "login")
     T.eq(r.mode, "quick")
-    T.eq(r.passed, 6)
+    T.eq(r.passed, 8)
     T.eq(r.failed, 0)
     T.deepEq(r.skipped, { "rolls.murmur3" })
     T.eq(#ctl.errors, 0)
@@ -61,7 +64,7 @@ T.describe("SelfTest", function()
     T.eq(r.trigger, "command")
     T.eq(r.mode, "full")
     T.eq(r.skipped, nil)
-    T.truthy(ctl.printed[#ctl.printed]:find("self-test: 7/7 passed", 1, true), ctl.printed[#ctl.printed])
+    T.truthy(ctl.printed[#ctl.printed]:find("self-test: 9/9 passed", 1, true), ctl.printed[#ctl.printed])
   end)
 
   T.it("reports a mismatch with what it got and wanted, as a client whose Lua differs would", function()
@@ -84,10 +87,25 @@ T.describe("SelfTest", function()
     ns.Wire = nil
     T.truthy(pcall(ctl.slash, "selftest"), "no error escaped")
     local r = env.AzerothAquariumDB.capture.meta.selftest
-    T.eq(r.passed, 5)
+    T.eq(r.passed, 7)
     T.eq(r.failed, 2)
     T.truthy(r.checks[6].err and r.checks[6].err:find("Wire", 1, true), tostring(r.checks[6].err))
     T.eq(#ctl.errors, 0)
+  end)
+
+  -- P36's half that the owner's next login answers: whether the client's Lua writes AAQ 1 byte for byte (asap-plan.md
+  -- section 2.9). The quick set runs both vectors, so no step of his is needed for them.
+  T.it("shows at login an export codec that writes other bytes, in both its vectors", function()
+    local env, ctl = W.new()
+    local ns = W.loadAddon(env)
+    local encode = ns.Codec.exportLine
+    ns.Codec.exportLine = function(payload) return (encode(payload):gsub("%x$", "x")) end
+    ctl.fire("ADDON_LOADED", "AzerothAquarium")
+    ctl.fire("PLAYER_LOGIN")
+    local r, failed = env.AzerothAquariumDB.capture.meta.selftest, {}
+    for _, c in ipairs(r.checks) do if not c.ok then failed[#failed + 1] = c.name end end
+    T.eq(r.trigger, "login")
+    T.deepEq(failed, { "codec.aaq1", "codec.aaq1.g3" })
   end)
 
   T.it("is fast at login: the quick set takes under 5 ms of CPU here (the full set about 10)", function()
