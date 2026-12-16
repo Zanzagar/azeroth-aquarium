@@ -2042,21 +2042,49 @@ local function requestReads(w, spells, successor, expires, history)
         end
       end
       if low <= high then
-        reads[i] = { low = low, high = high }
+        reads[i] = { low = low, high = high, cast = history.origin[sent] or sent }
+        if e.isFishing ~= true and not hidden then reads[i].inferFrom = reads[i].cast end
       end
     end
   end
   return reads
 end
 
+-- Legacy capture could miss a replacement SENT in the same
+-- millisecond. The old snapshot cannot gain a later channel part
+-- after that. A read after SENT would also split the window unless
+-- a close let the first such read rejoin it.
+local function possibleRenewal(w, at, lastSent, history)
+  if not lastSent and channelAfter(w.cast, at) then return end
+  -- Keep the last position before a rejoin as well as all
+  -- positions after the final read. Later requests still count.
+  local before, after, closed
+  for _, e in ipairs(w.ev) do
+    if e == lastSent then
+      before, after = nil, nil
+    elseif e.e == "LOOT_CLOSED" then
+      closed = true
+    elseif lootRead(e.e) then
+      if closed then before = after or before end
+      after, closed = nil, false
+    end
+    if (history.sample[e] or e.t) <= at and (history.closeAt[e] or 0) <= latestTime(at) then after = e end
+  end
+  return after or before
+end
+
 -- Earlier windows can leave pending item callbacks, but a new
 -- window does not itself reset the two-second guard. A close does.
 local function requestHistory(w, period)
   local events, reads = {}, {}
-  local inherited, anyReply, block = true, false, 0
+  local inherited, anyReply, block, elapsed = true, false, 0, 0
   for k, record in ipairs(period.windows) do
     if session(record) == session(w) then
       if s(record.id):match("%.1$") then inherited = false end
+      if not period.history.origin[record.cast] then elapsed = 0 end
+      local split = period.history.split[record]
+      local tail = record.ended == "tail" and period.history.lastClose[record]
+      local inside, renewal
       local expires = record == w and period.expires or period.deadlines[record]
       local eligible = requestReads(record, period.spells, period.windows[k + 1], expires, period.history)
       -- A repeat that rejoined after a close happened within two
@@ -2073,15 +2101,25 @@ local function requestHistory(w, period)
       for i, e in ipairs(record.ev) do
         if e.e == "LOOT_CLOSED" then
           block = block + 1
+          if e == tail then inside = Report.WINDOW_TAIL end
+        elseif e.e == "UNIT_SPELLCAST_SENT" then
+          elapsed, inside = 0, nil
         elseif e.e == "GET_ITEM_INFO_RECEIVED" then
           events[#events + 1], anyReply = e, true
         elseif eligible[i] then
           events[#events + 1] = e
+          if renewal then eligible[i].cast = renewal end
           eligible[i].block = block
           if rejoin and i < rejoin then eligible[i].joined = record end
+          eligible[i].elapsed, eligible[i].inside = elapsed, split and i > 1 and Report.SAME_WINDOW_SECONDS or inside
           reads[#events] = eligible[i]
         end
+        if period.history.renewal[e] then
+          renewal, elapsed, inside = period.history.renewal[e], 0, nil
+        end
       end
+      if split then elapsed = elapsed + Report.SAME_WINDOW_SECONDS end
+      if inside then elapsed = elapsed + inside end
     end
     if record == w then break end
     -- After expiry a close while paused can reset the guard
@@ -2141,6 +2179,34 @@ local function requestsCover(events, reads, replies, unknown, inherited)
   return #missing == 0 and unknown <= 0
 end
 
+-- Count strict seconds from the same SENT. Mandatory splits
+-- start at opening and tails at the last close. Either can span
+-- guard intervals already selected, even across a later rejoin.
+local function castConflict(sequence, reads, i, r)
+  if not r.cast then return end
+  local previous = sequence.previous
+  sequence.previous = i
+  if not previous or r.cast ~= reads[previous].cast then
+    sequence.elapsed, sequence.overlap, sequence.involved = r.elapsed, 0, {}
+  elseif r.elapsed > reads[previous].elapsed then
+    sequence.elapsed = sequence.elapsed + r.elapsed - reads[previous].elapsed - sequence.overlap
+    sequence.overlap = 0
+  elseif r.block == reads[previous].block and sequence.elapsed < Report.CAST_SECONDS then
+    sequence.elapsed = sequence.elapsed + 2
+    if r.inside then sequence.overlap = math.min(r.inside, sequence.overlap + 2) end
+    -- At most fifteen guard intervals are needed for proof.
+    local involved = sequence.involved
+    if involved[#involved] ~= previous then involved[#involved + 1] = previous end
+    involved[#involved + 1] = i
+  end
+  if r.inferFrom and sequence.elapsed >= Report.CAST_SECONDS then
+    -- Even an isolated inference can itself be skipped.
+    local involved = sequence.involved
+    if involved[#involved] ~= i then involved[#involved + 1] = i end
+    return involved
+  end
+end
+
 -- A first window cannot inherit requests. On a timeout there was
 -- no close to reset the two-second duplicate guard. A silent pause
 -- may have primed it before the first read. Keep both explanations
@@ -2153,7 +2219,7 @@ local function repliesFit(w, replies, unknown, period)
   -- histories. Share one limit across all competing suffixes of
   -- this window. A limit reached leaves the evidence unresolved.
   period.remaining = period.remaining or 1024
-  local reads = {}
+  local reads, chosen = {}, {}
   for i, r in pairs(all) do reads[i] = r end
   -- Visit each combination once. Choosing the earliest possible
   -- activation maximizes the remaining opportunities.
@@ -2176,7 +2242,9 @@ local function repliesFit(w, replies, unknown, period)
       end
     end
     if next(changed) then
+      chosen[i] = true
       if possible(i + 1) then return true end
+      chosen[i] = nil
       for j, earlier in pairs(changed) do reads[j] = earlier end
       return false
     end
@@ -2188,9 +2256,30 @@ local function repliesFit(w, replies, unknown, period)
     end
     period.remaining = period.remaining - 1
     if not requestsCover(events, reads, replies, unknown, inherited) then return false end
-    for i = start, #events do
+    -- Rebuild the selected prefix before exploring later choices.
+    -- A contradiction already forced by this inference cannot be
+    -- resolved by decisions after it.
+    local sequence = {}
+    for i = 1, #events do
       local r = reads[i]
-      if r then
+      local conflict = r and castConflict(sequence, reads, i, r)
+      if conflict then
+        -- Try skipping the inference itself before revisiting
+        -- earlier requests which may already have replies.
+        for n = #conflict, 1, -1 do
+          local index = conflict[n]
+          -- Higher choices already have their own skip path.
+          if not chosen[index] then
+            local saved = reads[index]
+            reads[index] = nil
+            local fits = possible(i)
+            reads[index] = saved
+            if fits then return true end
+          end
+        end
+        return false
+      end
+      if r and i >= start then
         local fits = withRequest(i, r, possible)
         if fits then return true end
         if fits == false then
@@ -3337,6 +3426,7 @@ local function receiptPeriod(w, successor, history)
   if w.ended == "next" or w.ended == nil then untilTime = math.huge end
   local openingUntil = firstSent and firstSent + HALF_MS or untilTime
   if w.cast and not channelsMatch(w.cast, openingParts, w.t0, openingUntil) then return end
+  local renewal
   if successor then
     if previous > successor.t0 or channelAfter(w.cast, successor.t0) then return end
     -- Only a new session can forget the last SENT or turn the clock back.
@@ -3347,6 +3437,17 @@ local function receiptPeriod(w, successor, history)
     -- the time it continued logging after its last close.
     if w.ended == "next" or (nextCast and nextCast < untilTime) then
       if not sameCast(w.cast, lastSent, successor, channels, untilTime, gained, history.sample) then return end
+      -- Share the limit unless a pause could hide a newer SENT.
+      if nextCast then
+        renewal = possibleRenewal(w, nextCast, lastSent, history)
+        local sourceCast = lastSent or w.cast
+        if renewal then
+          history.renewal[renewal] = successor.cast
+          history.origin[successor.cast] = successor.cast
+        else
+          history.origin[successor.cast] = history.origin[sourceCast] or sourceCast
+        end
+      end
     end
   end
   if w.ended == "next" then
@@ -3371,6 +3472,7 @@ local function receiptPeriod(w, successor, history)
     -- cast while open or the two-second rule after a close can split.
     if #seen == 0 or #readSources(successor.ev[1]) == 0 then
       if closed and not possibleSplit(w, successor, lastStart, earlier, history) then return end
+      if closed and not lastSent and not renewal then history.split[w] = true end
       if not closed and not sent then return end
     end
     if lastClose then
@@ -3593,10 +3695,10 @@ local function windows(out, cap, spells, indices, damaged)
     -- A part can be proven new (true), inherited (false) or unknown.
     -- Store the inference outside the captured tables.
     local history = { gained = {}, clock = {}, synthetic = type(list(cap.meta).synthetic) == "string" }
-    history.openAfter = {}
+    history.openAfter, history.split, history.renewal = {}, {}, {}
     history.requestBounds = {}
     history.deadlines = {}
-    history.closeAt, history.lastClose = {}, {}
+    history.origin, history.closeAt, history.lastClose = {}, {}, {}
     history.windows = ws
     history.sample = ringSamples(ws, cap.events, cap.sessions, spells)
     for i in ipairs(ws) do
