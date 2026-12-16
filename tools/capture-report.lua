@@ -1986,26 +1986,89 @@ end
 
 local RECEIPT_CAP = 30 -- Probe.MAX_RECEIPTS
 
--- After a timeout the receipt list can outlive the active
--- window. Match the remaining receipts in order, using each
--- chat at most once. Expiry is checked separately.
-local function timeoutFloor(w, ring, first, finish, floor, evicted)
+-- Probe still files receipts for a few seconds after a timeout.
+-- Read the surviving chats in order. A full buffer explains
+-- an observed loss but cannot establish a complete receipt list.
+local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, period)
   if w.ended ~= "timeout" then return floor end
-  local count, logged = #w.receipts, 0
-  if count > RECEIPT_CAP then return nil end
-  for _, e in ipairs(w.ev) do
+  local logged, read, latest = 0, 1, latestTime(w.t0)
+  for k, e in ipairs(w.ev) do
+    if k > 1 and lootRead(e.e) then
+      -- Dispatch still had to meet the previous deadline.
+      -- WindowFor can sample at most one tick later.
+      latest = math.min(latestTime(e.t), nextTick(latest + Report.WINDOW_TIMEOUT, ONE_MS))
+      read = k
+    end
     if e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID then logged = logged + 1 end
   end
-  if logged == count then return floor end
+  local start = math.max(earliestTime(w.t0), previousTick(earliestTime(w.ev[read].t)))
+  -- A repeat cannot be taken before the preceding handler.
+  if read > 1 then start = math.max(start, earliestTime(w.ev[read - 1].t)) end
+  -- As in receiptPeriod, even the final dispatch must have
+  -- preceded expiry. It can tighten a rounded repeat read.
+  local last = #w.ev
+  local active = dispatchAt(w.ev[last], previous or (last > 1 and w.ev[last - 1].t or w.t0))
+  if not evicted then
+    -- The surviving copy follows dispatch, any intermediate
+    -- clock reads, and Log. As in receiptPeriod, bound them together.
+    local span = (2 + (READS_BEFORE_LOG[w.ev[last].e] or 0)) * ONE_MS
+    active = math.max(active, previousTick(earliestTime(floor), span))
+  end
+  local expires = math.max(start + Report.WINDOW_TIMEOUT, active)
+  local count = #w.receipts
+  if count > RECEIPT_CAP then return nil end
+  -- The timeout must also keep its last receipt inside the tail.
+  -- A later handler can place an untimed chat before either limit.
+  if count > logged then
+    expires = math.max(expires, previousTick(earliestTime(w.receipts[count].t), Report.RECEIPT_TAIL, true))
+  end
+  latest = latest + Report.WINDOW_TIMEOUT
+  if period then
+    expires = math.max(expires, period.first)
+    latest = math.min(latest, period.last)
+  end
+  if logged < count then latest = math.min(latest, adjacent(latestTime(w.receipts[logged + 1].t), -1)) end
+  -- An evicted prefix changes which general copy belongs
+  -- to the last receipt. Log follows it by up to one tick.
+  local chats = {}
+  for i = first, finish do
+    local row = ring[i]
+    if row.e == "CHAT_MSG_LOOT" and row.mine == true and row.itemID then
+      chats[#chats + 1] = row
+    end
+  end
   local function fits(at, lower)
+    local deadline, copy = expires, chats[count - at]
+    if copy and timeRecorded(copy.t) then
+      local receipt = previousTick(earliestTime(copy.t))
+      deadline = math.max(deadline, previousTick(receipt, Report.RECEIPT_TAIL, true))
+    end
+    if deadline > latest then return false end
+    local cutoff = deadline + Report.RECEIPT_TAIL
+    local required, during = first - 1, first - 1
+    for k = first, finish do
+      local row = ring[k]
+      local verdict = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
+      if timeRecorded(row.t) and (not verdict or immediateVerdict(row)) then
+        if latestTime(row.t) <= cutoff then required = k end
+        if latestTime(row.t) <= deadline then during = k end
+      end
+    end
     for i = first, finish do
       local row = ring[i]
       local timed = timeRecorded(row.t)
-      if at < count and row.e == "CHAT_MSG_LOOT" and row.mine == true and positiveInteger(row.itemID) then
-        local r = w.receipts[at + 1]
-        if r.itemID ~= row.itemID or r.count ~= row.count or r.t < lower
-          or (timed and not copyTimeFits(r, row)) then return false end
-        lower, at = r.t, at + 1
+      -- An ordinary handler forced before expiry needs a window
+      -- row. Only judgments are written separately from Probe:Log.
+      if i <= during and row.e ~= "CATCH_CONFIRMED" and row.e ~= "CATCH_UNCONFIRMED" then return false end
+      if row.e == "CHAT_MSG_LOOT" and row.mine == true and row.itemID then
+        if at < count then
+          local r = w.receipts[at + 1]
+          if r.itemID ~= row.itemID or r.count ~= row.count or r.t < lower
+            or (timed and not copyTimeFits(r, row)) then return false end
+          lower, at = r.t, at + 1
+        elseif i <= required then
+          return false
+        end
       end
       -- A deferred judgment bounds only later handlers. Even
       -- an untimed chat carries its receipt's lower bound.
@@ -2068,7 +2131,7 @@ end
 -- The beginning of the ring can cut through the last interval
 -- of this window. If no suffix survived, even the final event
 -- was evicted before the first remaining handler ran.
-local function evictedFloor(w, ring, finish, limit)
+local function evictedFloor(w, ring, finish, limit, period)
   finish = throughUntimed(ring, finish, limit)
   local last = #w.ev
   local first = last
@@ -2076,6 +2139,7 @@ local function evictedFloor(w, ring, finish, limit)
   for start = math.max(first + 1, last - finish + 1), last do
     local index, fits, floor = 1, true, w.ev[start - 1].t
     local conflict, repeatAfter, intact = false, false, true
+    local previous
     for j = start, last do
       local nextIndex = nextAlignedHandler(w, j, ring, index, finish, floor)
       if not nextIndex then
@@ -2083,6 +2147,14 @@ local function evictedFloor(w, ring, finish, limit)
         nextIndex = skipVerdicts(ring, index, finish)
         for i = index, nextIndex - 1 do
           if timeRecorded(ring[i].t) and ring[i].t > w.ev[last].t then repeatAfter = true end
+        end
+      end
+      if j == last then
+        -- The last dispatch follows the preceding general copy
+        -- and any intervening judgments, even if filed late.
+        previous = floor
+        for k = index, nextIndex - 1 do
+          if timeRecorded(ring[k].t) then previous = math.max(previous, ring[k].t) end
         end
       end
       index = nextIndex
@@ -2099,7 +2171,7 @@ local function evictedFloor(w, ring, finish, limit)
     -- An unfiled judgment can precede the first surviving Log.
     -- Even then, it follows the last evicted handler if immediate.
     if fits and tailClocksFit(ring, index, finish, floor)
-      and timeoutFloor(w, ring, index, finish, floor) then
+      and timeoutFloor(w, ring, index, finish, floor, false, previous, period) then
       if not conflict then return w.ev[start - 1].t, index - 1 end
       -- A judgment within the window cannot establish another
       -- sequence. Keep the conflict until a later verdict or a
@@ -2107,7 +2179,7 @@ local function evictedFloor(w, ring, finish, limit)
       if intact and not repeatAfter then return nil end
     end
   end
-  return timeoutFloor(w, ring, 1, finish, w.ev[last].t, true)
+  return timeoutFloor(w, ring, 1, finish, w.ev[last].t, true, nil, period)
 end
 
 -- A changed payload makes the opening sample unavailable to
@@ -2272,13 +2344,17 @@ local function sessionEnd(w, successor, sessions, ring, finish, readAt, detached
   if retainedRead and tonumber(nextSession) then
     if not retainedClocksFit(w, ring, retainedRead, finish, detached, endAt) then return nil end
   end
+  local timeout
   if endAt > 0 and not retainedRead then
+    if w.ended == "timeout" then
+      timeout = { window = w, ring = ring, finish = endAt, limit = finish, bound = bound }
+    end
     local floor, matched = evictedFloor(w, ring, endAt, finish)
     if not floor or floor > bound then return nil end
     -- Keep untimed suffix rows with the closes they identified.
     if matched and matched > endAt then endAt = matched end
   end
-  return endAt
+  return endAt, timeout
 end
 
 -- Fishing events are never filtered. A missing SENT can still
@@ -2579,7 +2655,7 @@ local function ringSamples(ws, events, sessions, spells)
         while at > 0 and not lootRead(ring[at].e) do at = at - 1 end
         if at == 0 then
           if last == #w.ev and w.ended ~= "next" then
-            endAt = sessionEnd(w, ws[i + 1], sessions, ring, endAt, w.ev[j].t)
+            endAt, sample.timeout = sessionEnd(w, ws[i + 1], sessions, ring, endAt, w.ev[j].t)
             if not endAt then return { outOfOrder = true } end
             -- Even if the close has left the ring, no paired event
             -- in this interval can follow the next opening in the
@@ -2648,6 +2724,15 @@ local function readFitsDeadline(history, lastStart, closed, closeRead, age, acti
     first = history.expiryAge or (lastStart and 0)
   end
   return readInTime(first, age, duration, activeBy, history.synthetic, prior)
+end
+
+-- Only the oldest surviving interval can have an evicted
+-- opening. Once the preceding windows and channel samples have
+-- constrained its expiry, check that one alignment still fits.
+local function timeoutFits(w, gap, first, last)
+  if not gap or gap.window ~= w then return true end
+  local floor = evictedFloor(w, gap.ring, gap.finish, gap.limit, { first = first, last = last })
+  return floor and floor <= gap.bound
 end
 
 -- WindowFor only ends a window as "next" when it opens another one.
@@ -2997,7 +3082,7 @@ local function receiptPeriod(w, successor, history)
     local latestExpiry = lastReadBy + Report.WINDOW_TIMEOUT
     local after = firstAfterExpiry(w, successor, lastSent, openingParts, channels, history.sample)
     if after < math.huge then latestExpiry = math.min(latestExpiry, adjacent(after, -1)) end
-    if latestExpiry < expires then return end
+    if latestExpiry < expires or not timeoutFits(w, history.sample.timeout, expires, latestExpiry) then return end
     return expires + Report.RECEIPT_TAIL, expires, latestExpiry + Report.RECEIPT_TAIL
   end
   if w.ended == "tail" and lastClose then return lastClose + Report.RECEIPT_TAIL end
