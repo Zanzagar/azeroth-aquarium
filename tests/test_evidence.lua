@@ -10503,6 +10503,26 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score:"))
   end)
 
+  local function tiedRequests(windows, openingCast, count)
+    local ev = {}
+    for i = 1, count do
+      ev[i] = ready(1006, i == count, 2, JUNK)
+      ev[i].slots[2] = ready(1006, i == count, 1, FISH).slots[1]
+    end
+    local w = window("1." .. (#windows + 1), 1006, { closes = 0, ended = "timeout", ev = ev })
+    w.cast = openingCast
+    windows[#windows + 1] = w
+    for i = 1, 30 do
+      local r = { t = i < 29 and 1012 or 1125.999, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[#w.ev + 1] = r, chat(r)
+    end
+    table.insert(w.ev, #w.ev, { e = "GET_ITEM_INFO_RECEIVED", t = 1125.999, itemID = JUNK })
+    local ring = { chat(w.receipts[29]), { e = "GET_ITEM_INFO_RECEIVED", itemID = FISH },
+      chat(w.receipts[30]), closed(8, 0) }
+    ring[3].t = 1126
+    return Report.lines({ schema = 1, capture = { windows = windows, events = ring, sessions = 2 } })
+  end
+
   T.it("skip tied expired inferences before reconsidering required earlier requests", function()
     local windows = {}
     for i = 1, 15 do
@@ -10513,25 +10533,37 @@ T.describe("The capture report", function()
       w.cast = { t = 976, spell = 7620 } -- Data/FishingSpells.lua
       windows[i] = w
     end
-    local ev = {}
-    for i = 1, 65 do
-      ev[i] = ready(1006, i == 65, 2, JUNK)
-      ev[i].slots[2] = ready(1006, i == 65, 1, FISH).slots[1]
-    end
-    local w = window("1.16", 1006, { closes = 0, ended = "timeout", ev = ev })
-    w.cast = { t = 976, spell = windows[1].cast.spell }
-    windows[16] = w
-    for i = 1, 30 do
-      local r = { t = i < 29 and 1012 or 1125.999, itemID = FISH, count = 1 }
-      w.receipts[i], w.ev[#w.ev + 1] = r, chat(r)
-    end
-    table.insert(w.ev, #w.ev, { e = "GET_ITEM_INFO_RECEIVED", t = 1125.999, itemID = JUNK })
-    local ring = { chat(w.receipts[29]), { e = "GET_ITEM_INFO_RECEIVED", itemID = FISH },
-      chat(w.receipts[30]), closed(8, 0) }
-    ring[3].t = 1126
-    local lines = Report.lines({ schema = 1, capture = { windows = windows, events = ring, sessions = 2 } })
+    local lines = tiedRequests(windows, { t = 976, spell = windows[1].cast.spell }, 65)
     T.falsy(hasLine(lines, "item request search limit reached"))
     T.falsy(hasLine(lines, "score:"))
+  end)
+
+  T.it("resolve an earlier hidden conflict before retrying later expired inferences", function()
+    local function snapshot()
+      return { t = 976, spell = 7620, stop = { t = 977, spell = 7620 } } -- Data/FishingSpells.lua
+    end
+    local ev = {}
+    for i = 1, 10 do ev[i] = ready(876, true, 1, FISH2) end
+    ev[#ev + 1] = { e = "GET_ITEM_INFO_RECEIVED", t = 877, itemID = FISH2 }
+    ev[#ev + 1] = ready(878.5, true, 0)
+    for i = 2, 15 do
+      local t = 876 + 2 * i
+      ev[#ev + 1] = ready(t, i < 15, 1, FISH2)
+      ev[#ev + 1] = { e = "GET_ITEM_INFO_RECEIVED", t = t, itemID = FISH2 }
+    end
+    ev[#ev + 1] = closed(906, 0)
+    local windows = { window("1.1", 876, { ev = ev, cast = { t = 876, spell = 7620 } }) }
+    for i = 1, 6 do
+      local t = 971 + 5 * i
+      local rows = { ready(t, false, 0), closed(t, 0) }
+      if i == 1 then rows[3] = { t = 977, e = "UNIT_SPELLCAST_CHANNEL_STOP", spellID = 7620 } end
+      windows[i + 1] = window("1." .. (i + 1), t, { ev = rows, cast = snapshot() })
+    end
+    -- The first cast cannot supply the final FISH2 reply.
+    -- Repeating the expired reads must not obscure that result.
+    local lines = tiedRequests(windows, snapshot(), 111)
+    T.falsy(hasLine(lines, "item request search limit reached"))
+    T.truthy(hasLine(lines, "damaged window list"))
   end)
 
   T.it("the first uncopied receipt can shorten an earlier request interval", function()
@@ -11140,12 +11172,13 @@ T.describe("The capture report", function()
   end)
 
   T.it("repeated inferences do not rebuild every earlier prefix", function()
-    local function work(n)
+    local function work(n, single)
       local windows = {}
       for i = 1, n do
         local t = 1006 - (n + 1 - i) * 0.01
         local tag = i % 2 == 0 and "0BEEF1" or "4E2A3B"
-        local ev = { ready(t, false, 1, FISH, tag), ready(t, false, 1, FISH, tag), closed(t, 0) }
+        local ev = { ready(t, false, 1, FISH, tag), closed(t, 0) }
+        if i == 1 or not single then table.insert(ev, 2, ready(t, false, 1, FISH, tag)) end
         windows[i] = window("1." .. i, t, { ev = ev, ended = "next", cast = { t = 976, spell = 7620 } })
       end
       -- Use Lua instructions, so machine load cannot change the
@@ -11162,6 +11195,10 @@ T.describe("The capture report", function()
     end
     local small = work(32)
     T.truthy(work(64) < 4 * small)
+    -- With only the first window duplicated there is a single
+    -- choice. The later closes do not require a new search.
+    local once = work(128, true)
+    T.truthy(work(256, true) < 2.5 * once)
   end)
 
   T.it("a guard surviving an old tail can start before the next cast", function()

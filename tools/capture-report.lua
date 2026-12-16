@@ -2459,6 +2459,17 @@ local function repliesFit(w, replies, unknown, period)
   period.remaining = period.remaining or 1024
   local reads, chosen, replaced = {}, {}, {}
   for i, r in pairs(all) do reads[i] = r end
+  local function hiddenConflict(through)
+    -- A later read can itself force an inference. Only inspect
+    -- the selected prefix until those choices have been made.
+    local prefix = events
+    if through < #events then
+      prefix = {}
+      for i = 1, through do prefix[i] = events[i] end
+    end
+    local _, anchors, conflict = skippedReadsFit(prefix, reads, all, replaced)
+    return conflict, anchors
+  end
   -- Visit each combination once. Choosing the earliest possible
   -- activation maximizes the remaining opportunities. Also allow
   -- a hidden activation to suppress an earlier read when keeping
@@ -2466,7 +2477,7 @@ local function repliesFit(w, replies, unknown, period)
   -- Keep the saved bounds in this call only. Restoring them
   -- and returning frees the whole table before the alternative
   -- search descends. A nil result means no choice was needed.
-  local function withRequest(i, r, possible)
+  local function withRequest(i, r, possible, through)
     local nextAt = adjacent(repeatDeadline(r.low, 2), 1)
     local changed = {}
     for j = i + 1, #events do
@@ -2484,11 +2495,16 @@ local function repliesFit(w, replies, unknown, period)
       end
     end
     if next(changed) then
-      chosen[i] = true
-      if possible(i + 1, true) then return true end
-      chosen[i] = nil
+      -- Only later bounds have changed. Check the prefix once
+      -- here, before exploring either alternative.
+      local conflict = through and hiddenConflict(through)
+      if not conflict then
+        chosen[i] = true
+        if possible(i + 1, true) then return true end
+        chosen[i] = nil
+      end
       for j, earlier in pairs(changed) do reads[j] = earlier end
-      return false
+      return false, conflict
     end
   end
   local function reconsider(conflict, i, possible)
@@ -2524,17 +2540,6 @@ local function repliesFit(w, replies, unknown, period)
     end
     return false
   end
-  local function hiddenConflict(through)
-    -- A later read can itself force an inference. Only inspect
-    -- the selected prefix until those choices have been made.
-    local prefix = events
-    if through < #events then
-      prefix = {}
-      for i = 1, through do prefix[i] = events[i] end
-    end
-    local _, anchors, conflict = skippedReadsFit(prefix, reads, all, replaced)
-    return conflict, anchors
-  end
   local function possible(start, checked)
     if period.remaining == 0 then
       period.unresolved, period.history.unresolved = true, true
@@ -2545,18 +2550,24 @@ local function repliesFit(w, replies, unknown, period)
     -- Rebuild the selected prefix before exploring later choices.
     -- A contradiction already forced by this inference cannot be
     -- resolved by decisions after it.
-    local sequence, skipped = {}, {}
+    local sequence, skipped, through = {}, {}, nil
     for i = 1, #events do
       local r = reads[i]
       if not r and all[i] and all[i].cast then skipped[all[i].cast] = true end
       local conflict = r and castConflict(sequence, reads, i, r)
       -- Descending past a choice leaves earlier decisions intact.
       -- Reconsidering an earlier request invalidates that prefix.
-      if not conflict and r and r.inferFrom and skipped[r.cast] and i < #events
-        and (not checked or i >= start) then conflict = hiddenConflict(i) end
-      if conflict then return reconsider(conflict, i, possible) end
+      if conflict then
+        -- A retry is also a branch. Resolve any earlier hidden
+        -- conflict before spending the budget on later reads.
+        local earlier = through and hiddenConflict(through)
+        if earlier then return reconsider(earlier, through, possible) end
+        return reconsider(conflict, i, possible)
+      end
+      if r and r.inferFrom and skipped[r.cast] and (not checked or i >= start) then through = i end
       if r and i >= start then
-        local fits = withRequest(i, r, possible)
+        local fits, rejected = withRequest(i, r, possible, through)
+        if rejected then return reconsider(rejected, through, possible) end
         if fits then return true end
         if fits == false then
           reads[i] = nil
