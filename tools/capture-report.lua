@@ -2009,22 +2009,29 @@ end
 -- Probe:OnLoot can record a catch on a plain fishing read or
 -- infer one from its first source and the last SENT. A repeat
 -- after a close can follow a new cast in the same window.
-local function requestReads(w, spells, successor)
+local function requestReads(w, spells, successor, expires, history)
   local through = silentFishingThrough(w, successor)
-  local closed, hidden = false, false
+  local closed, hidden, closeAt = false, false, 0
   local reads, sent = {}, w.cast
   local fishing = sent and spells[sent.spell]
+  -- Expire compares now to lastLootAt + WINDOW_TIMEOUT. Invert
+  -- the rounded addition at the latest feasible expiry of this
+  -- match. Every request must precede or coincide with that read.
+  local by = expires and adjacent(previousTick(adjacent(expires, 1), Report.WINDOW_TIMEOUT, true), -1) or math.huge
   for i, e in ipairs(w.ev) do
     if e.e == "UNIT_SPELLCAST_SENT" then
       sent, fishing, hidden = e, spells[e.spellID], false
     elseif e.e == "LOOT_CLOSED" then
       closed = true
+      closeAt = history.closeAt[e] or 0
     elseif lootRead(e.e) then
       if closed and i < through and not channelAfter(w.cast, e.t) then hidden = true end
       closed = false
       local previous = i == 1 and w.t0 or w.ev[i - 1].t
-      local low = math.max(earliestTime(previous), previousTick(earliestTime(e.t)))
-      local high = latestTime(i == 1 and w.t0 or e.t)
+      local low = math.max(closeAt, earliestTime(previous), previousTick(earliestTime(e.t)))
+      local bound = history.requestBounds[e]
+      local high = math.min(by, latestTime(i == 1 and w.t0 or e.t), bound.high)
+      low = math.max(low, bound.low, history.openAfter[w] or 0)
       local slot = e.slots[1]
       if e.isFishing ~= true then
         -- A hidden cast at a rejoin is at most two seconds old.
@@ -2034,41 +2041,64 @@ local function requestReads(w, spells, successor)
           high = math.min(high, repeatDeadline(latestTime(sent.t), Report.CAST_SECONDS))
         end
       end
-      if low <= high then reads[i] = true end
+      if low <= high then
+        reads[i] = { low = low, high = high }
+      end
     end
   end
   return reads
 end
 
--- Retain the request history, including replies with missing IDs,
--- up to the disputed window. A clear can remove the beginning of
--- the login without cancelling its outstanding requests.
-local function requestPrefix(w, period)
-  if period.prefix then return period.prefix end
-  local prefix = { inherited = not s(w.id):match("%.1$") }
-  for k, prior in ipairs(period.windows) do
-    if prior == w then break end
-    if session(prior) == session(w) then
-      if s(prior.id):match("%.1$") then prefix.inherited = false end
-      local reads = requestReads(prior, period.spells, period.windows[k + 1])
-      for i, e in ipairs(prior.ev) do
-        if e.e == "GET_ITEM_INFO_RECEIVED" then prefix.hasReply = true end
-        if reads[i] or e.e == "GET_ITEM_INFO_RECEIVED" then prefix[#prefix + 1] = e end
+-- Earlier windows can leave pending item callbacks, but a new
+-- window does not itself reset the two-second guard. A close does.
+local function requestHistory(w, period)
+  local events, reads = {}, {}
+  local inherited, anyReply, block = true, false, 0
+  for k, record in ipairs(period.windows) do
+    if session(record) == session(w) then
+      if s(record.id):match("%.1$") then inherited = false end
+      local expires = record == w and period.expires or period.deadlines[record]
+      local eligible = requestReads(record, period.spells, period.windows[k + 1], expires, period.history)
+      -- A repeat that rejoined after a close happened within two
+      -- seconds of opening. Even the earliest two reads before that
+      -- close cannot be independent unless separated by a close.
+      local rejoin, closed
+      for i, e in ipairs(record.ev) do
+        if e.e == "LOOT_CLOSED" then
+          closed = true
+        elseif closed and lootRead(e.e) then
+          rejoin, closed = i, false
+        end
+      end
+      for i, e in ipairs(record.ev) do
+        if e.e == "LOOT_CLOSED" then
+          block = block + 1
+        elseif e.e == "GET_ITEM_INFO_RECEIVED" then
+          events[#events + 1], anyReply = e, true
+        elseif eligible[i] then
+          events[#events + 1] = e
+          eligible[i].block = block
+          if rejoin and i < rejoin then eligible[i].joined = record end
+          reads[#events] = eligible[i]
+        end
       end
     end
+    if record == w then break end
+    -- After expiry a close while paused can reset the guard
+    -- without appending to either log. A source change ending
+    -- the record as "next" leaves no such gap.
+    if record.ended == "tail" or record.ended == "timeout" then block = block + 1 end
   end
-  period.prefix = prefix
-  return prefix
+  return events, reads, inherited, anyReply
 end
 
 -- Each requested ID can be consumed once until requested again.
 -- Reserve the current request for a named reply. At renewal the
 -- old request expires, so use it for the earliest anonymous reply
 -- during its lifetime. Requests still open at the end expire last.
-local function requestsCover(w, reads, replies, unknown, prefix)
+local function requestsCover(events, reads, replies, unknown, inherited)
   -- A prior read in this login can have left a request even
   -- across a capture clear. It can only be consumed once.
-  local inherited = prefix.inherited
   local pending, missing = {}, {}
   local function available(id)
     return pending[id] or (inherited and pending[id] == nil)
@@ -2078,9 +2108,8 @@ local function requestsCover(w, reads, replies, unknown, prefix)
       if at > start then table.remove(missing, i) return end
     end
   end
-  for i = 1 - #prefix, #w.ev do
-    local e = i <= 0 and prefix[i + #prefix] or w.ev[i]
-    if (i <= 0 and lootRead(e.e)) or reads[i] then
+  for i, e in ipairs(events) do
+    if reads[i] then
       for _, slot in ipairs(e.slots) do
         local id = slot.itemID
         if positiveInteger(id) then
@@ -2112,17 +2141,60 @@ local function requestsCover(w, reads, replies, unknown, prefix)
   return #missing == 0 and unknown <= 0
 end
 
+-- A first window cannot inherit requests. On a timeout there was
+-- no close to reset the two-second duplicate guard. A silent pause
+-- may have primed it before the first read. Keep both explanations
+-- when the preceding replies do not tell us which read was used.
 local function repliesFit(w, replies, unknown, period)
   period.spells = period.spells or fishingSpells()
-  local prefix = requestPrefix(w, period)
-  if not prefix.hasReply and unknown == 0 and not next(replies) then
-    local active = false
-    for _, e in ipairs(w.ev) do
-      if e.e == "GET_ITEM_INFO_RECEIVED" then active = true break end
+  local events, all, inherited, active = requestHistory(w, period)
+  if not active and unknown == 0 and not next(replies) then return true end
+  -- Several groups of tied reads can give exponentially many
+  -- histories. Share one limit across all competing suffixes of
+  -- this window. A limit reached leaves the evidence unresolved.
+  period.remaining = period.remaining or 1024
+  local reads = {}
+  for i, r in pairs(all) do reads[i] = r end
+  -- Visit each combination once. Choosing the earliest possible
+  -- activation maximizes the remaining opportunities.
+  local function possible(start)
+    if period.remaining == 0 then
+      period.unresolved, period.history.unresolved = true, true
+      return true
     end
-    if not active then return true end
+    period.remaining = period.remaining - 1
+    if not requestsCover(events, reads, replies, unknown, inherited) then return false end
+    for i = start, #events do
+      local r = reads[i]
+      if r then
+        local nextAt = adjacent(repeatDeadline(r.low, 2), 1)
+        local changed = {}
+        for j = i + 1, #events do
+          local later = reads[j]
+          if later then
+            if r.block ~= later.block or later.low >= nextAt then break end
+            if later.high < nextAt or (r.joined and later.joined == r.joined) then
+              changed[j], reads[j] = later, nil
+            else
+              changed[j] = later
+              reads[j] = setmetatable({ low = nextAt }, { __index = later })
+            end
+          end
+        end
+        if next(changed) then
+          local fits = possible(i + 1)
+          if fits then return true end
+          for j, earlier in pairs(changed) do reads[j] = earlier end
+          reads[i] = nil
+          fits = possible(i + 1)
+          reads[i] = r
+          return fits
+        end
+      end
+    end
+    return true
   end
-  return requestsCover(w, requestReads(w, period.spells), replies, unknown, prefix)
+  return possible(1)
 end
 
 -- Probe still files receipts for a few seconds after a timeout.
@@ -2232,6 +2304,7 @@ local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, pe
         break
       end
     end
+    period.expires = latest
     possible = latest + Report.RECEIPT_TAIL
   end
   local function fits(at, lower)
@@ -2287,6 +2360,7 @@ local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, pe
   -- feasible prefix for loss before accepting the first fit.
   local match
   for at = logged, evicted and count or logged do
+    if period and period.unresolved then return nil end
     local lower = at == logged and floor or w.receipts[at].t
     local ok, overflow, stored, optional = fits(at, lower)
     if ok and not possible then return lower end
@@ -2303,6 +2377,7 @@ local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, pe
       if possibleAfterExpiry(w, ring, first, finish, read, period, nil, nil, stored) then match = lower end
     end
   end
+  if period and period.unresolved then return nil end
   return match
 end
 
@@ -2395,6 +2470,7 @@ local function evictedFloor(w, ring, finish, limit, period)
     -- Even then, it follows the last evicted handler if immediate.
     if fits and tailClocksFit(ring, index, finish, floor) then
       local valid, overflow = timeoutFloor(w, ring, index, finish, floor, false, previous, period)
+      if period and period.unresolved then return nil end
       if not conflict then
         -- An intact sequence can rule out loss inferred only
         -- from changed payloads, whichever match is longer.
@@ -2416,6 +2492,7 @@ local function evictedFloor(w, ring, finish, limit, period)
     end
   end
   local floor, overflow = timeoutFloor(w, ring, 1, finish, w.ev[last].t, true, nil, period)
+  if period and period.unresolved then return nil end
   -- Complete eviction can also explain a distinct later payload.
   if overflow or (uncertain and not confirmed and not floor) then return nil end
   return aligned or floor, matched
@@ -2971,6 +3048,7 @@ end
 local function timeoutFits(w, gap, first, last, history)
   if not gap or gap.window ~= w then return true end
   local period = { first = first, last = last, windows = history.windows }
+  period.deadlines, period.history = history.deadlines, history
   local floor = evictedFloor(w, gap.ring, gap.finish, gap.limit, period)
   return floor and floor <= gap.bound
 end
@@ -2996,6 +3074,7 @@ local function receiptPeriod(w, successor, history)
   history.readAt = earliestOpening(w, history)
   history.expiryAge = w.ev[1].channelAge
   local anchor, lastReadBy = history.readAt, latestOpening(w, history)
+  history.requestBounds[w.ev[1]] = { low = anchor, high = lastReadBy }
   local previous, deadline, lastClose = w.t0, w.t0 + Report.WINDOW_TIMEOUT
   local closeBy, active
   local closeRead, closeClock, finalRead
@@ -3016,8 +3095,18 @@ local function receiptPeriod(w, successor, history)
   -- Every following dispatch, including the one which splits this
   -- window, must follow the last read without the extra tick allowed
   -- between dispatch and WindowFor. Retain both channel bounds.
+  local closeEvent, lastRequest
   local function canDispatch(at, by)
     if at > by then return false end
+    -- A read can finish one tick after dispatch. If another
+    -- handler still ran before expiry, it followed that read.
+    if lastRequest then lastRequest.high = math.min(lastRequest.high, by) end
+    if closeEvent then
+      -- This dispatch still reached the window. Its close must
+      -- have occurred within the preceding five seconds.
+      local lower = previousTick(at, Report.WINDOW_TAIL, true)
+      history.closeAt[closeEvent] = math.max(history.closeAt[closeEvent] or 0, lower)
+    end
     if lastClose and baseAge then
       -- A later age can narrow this channel even after several closes.
       -- Keep the earliest START that still allows this dispatch.
@@ -3096,6 +3185,8 @@ local function receiptPeriod(w, successor, history)
       closeBy = math.min(closeBy, latestTime(e.t))
     end
     if e.e == "LOOT_CLOSED" then
+      closeEvent = e
+      history.lastClose[w] = e
       closed, lastClose, deadline = true, e.t, e.t + Report.WINDOW_TAIL
       -- After the window Log, Capture:Event timestamps the general ring
       -- before LOOT_CLOSED reads lastCloseAt. Allow one tick per read.
@@ -3186,6 +3277,8 @@ local function receiptPeriod(w, successor, history)
       if i > 1 then
         local clock = lastStart and lastStart.clock or history.clock
         local readBy = latestReading(history.readAt, latestTime(e.t), e.channelAge, clock, history.synthetic)
+        history.requestBounds[e] = { low = history.readAt, high = math.min(readBy, latestRead) }
+        lastRequest = history.requestBounds[e]
         if lastClose then
           closeBy = math.min(closeBy, readBy)
           -- A later repeat can narrow the time of the first repeat
@@ -3322,6 +3415,7 @@ local function receiptPeriod(w, successor, history)
     local latestExpiry = lastReadBy + Report.WINDOW_TIMEOUT
     local after = firstAfterExpiry(w, successor, lastSent, openingParts, channels, history.sample)
     if after < math.huge then latestExpiry = math.min(latestExpiry, adjacent(after, -1)) end
+    history.deadlines[w] = latestExpiry
     if latestExpiry < expires or not timeoutFits(w, history.sample.timeout, expires, latestExpiry, history) then return end
     return expires + Report.RECEIPT_TAIL, expires, latestExpiry + Report.RECEIPT_TAIL
   end
@@ -3424,6 +3518,34 @@ local function receiptsComplete(ws, i, history)
   -- Prefer the longest valid prefix. Otherwise an opening and its
   -- first receipt can be mistaken for a second, independent receipt.
   if not copies then return false end
+  -- Even the longest valid copy sequence leaves these receipts in
+  -- the gap. Their dispatch was strictly after timeout.
+  if timeout and last - copies >= first then
+    local beforeGap = adjacent(latestTime(w.receipts[first].t), -1)
+    history.deadlines[w] = math.min(history.deadlines[w], beforeGap)
+  end
+  -- With room left in the buffer, the first uncopied message
+  -- arrived strictly after the receipt tail. Invert the addition
+  -- before comparing the earlier window's selected requests.
+  if timeout and last < RECEIPT_CAP and messages[copies + 1] then
+    local at = latestTime(messages[copies + 1].t)
+    local by = adjacent(previousTick(at, Report.RECEIPT_TAIL, true), -1)
+    history.deadlines[w] = math.min(history.deadlines[w], by)
+  end
+  -- For a closed window the receipt tail begins at the close,
+  -- including when another window opens before the tail expires.
+  local close = history.lastClose[w]
+  if copies > 0 then
+    local lower = previousTick(earliestTime(w.receipts[last].t), Report.RECEIPT_TAIL, true)
+    if close then
+      history.closeAt[close] = math.max(history.closeAt[close] or 0, lower)
+    end
+    if w.ended == "next" then
+      -- The successor opened at or after the close. Without a
+      -- close, its opening was itself the end of this window.
+      history.openAfter[successor] = lower
+    end
+  end
   for k = 1, copies do
     if messages[k] == risk then return false end
   end
@@ -3462,10 +3584,17 @@ local function windows(out, cap, spells, indices, damaged)
     -- A part can be proven new (true), inherited (false) or unknown.
     -- Store the inference outside the captured tables.
     local history = { gained = {}, clock = {}, synthetic = type(list(cap.meta).synthetic) == "string" }
+    history.openAfter = {}
+    history.requestBounds = {}
+    history.deadlines = {}
+    history.closeAt, history.lastClose = {}, {}
     history.windows = ws
     history.sample = ringSamples(ws, cap.events, cap.sessions, spells)
     for i in ipairs(ws) do
       if not receiptsComplete(ws, i, history) then damaged = true; break end
+    end
+    if history.unresolved then
+      damaged, hiddenReason = false, "item request search limit reached"
     end
   end
   if damaged or hiddenReason then

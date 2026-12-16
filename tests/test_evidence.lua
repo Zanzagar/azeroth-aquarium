@@ -9883,6 +9883,26 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("expiry can force the final read inside the duplicate guard", function()
+    local w = window("1.1", 1004, { closes = 0, ended = "timeout",
+      ev = { ready(1004, true, 1, JUNK), ready(1006, true, 1, FISH) } })
+    w.cast = nil
+    for i = 1, 30 do
+      local r = { t = 1010, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 2] = r, chat(r)
+    end
+    local function message(text) return { t = 1125.999, e = "UI_ERROR_MESSAGE", message = text } end
+    w.ev[33] = message("A")
+    w.ev[34] = { e = "GET_ITEM_INFO_RECEIVED", t = 1125.999, itemID = JUNK }
+    w.ev[35] = message("B")
+    local ring = { message("B"), { e = "GET_ITEM_INFO_RECEIVED", t = 1125.999 },
+      message("B"), chat({ t = 1131.002, itemID = JUNK, count = 1 }), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    w.ev[1].t, w.t0 = 1003.999, 1003.999
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
   T.it("even an active reply needs a request in the first window", function()
     local opening = ready(1006, false, 1, JUNK)
     local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { opening } })
@@ -9925,18 +9945,85 @@ T.describe("The capture report", function()
     T.truthy(repeatRequest(3, nil, nil, true))
   end)
 
+  T.it("a suppressed second read cannot create a pending request", function()
+    T.truthy(repeatRequest(1, FISH2, FISH, true))
+    T.truthy(repeatRequest(1, FISH2, nil, true))
+    T.falsy(repeatRequest(3, FISH2, FISH, true))
+  end)
+
   T.it("a non-fishing read needs a recent Fishing cast to renew a request", function()
     T.truthy(repeatRequest(3, FISH, FISH, false))
     T.falsy(repeatRequest(3, FISH, FISH, false, { t = 1000, spell = 7620 })) -- Data/FishingSpells.lua
     T.truthy(repeatRequest(3, FISH, FISH, false, { t = 970, spell = 7620 }))
   end)
 
-  local function contestedReply(id, reads, consumed, prior, openingCast)
+  T.it("only one of many same-tick reads can have created requests", function()
+    local reads = {}
+    for i = 1, 24 do reads[i] = ready(1006, true, 1, i % 2 == 0 and FISH or JUNK) end
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = reads })
+    w.cast = nil
+    for i = 1, 30 do
+      local r = { t = i < 29 and 1010 or 1125.999, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 24] = r, chat(r)
+    end
+    table.insert(w.ev, 54, { e = "GET_ITEM_INFO_RECEIVED", t = 1125.999, itemID = JUNK })
+    local ring = { chat(w.receipts[29]), { e = "GET_ITEM_INFO_RECEIVED" }, chat(w.receipts[30]), closed(8, 0) }
+    ring[3].t = 1126
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    -- A pause before the window could have suppressed the earlier
+    -- reads. The last one alone can now account for both replies.
+    w.ev[24].n, w.ev[24].slots[2] = 2, w.ev[1].slots[1]
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an unresolved search for compatible requests cannot justify a score", function()
+    local reads = {}
+    for k = 1, 14 do
+      -- Competing requests at each timestamp, with the only
+      -- possible sources for these two replies together at the end.
+      local t = 1006 - (14 - k) * 3
+      reads[#reads + 1] = ready(t, true, 1, k == 14 and JUNK or FISH2)
+      reads[#reads + 1] = ready(t, true, 1, k == 14 and FISH or FISH2)
+      if k < 14 then reads[#reads + 1] = { e = "GET_ITEM_INFO_RECEIVED", t = t + 1, itemID = FISH2 } end
+    end
+    local w = window("1.1", reads[1].t, { closes = 0, ended = "timeout", ev = reads })
+    w.cast = nil
+    for i = 1, 30 do
+      local r = { t = i < 29 and 1010 or 1125.999, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 41] = r, chat(r)
+    end
+    table.insert(w.ev, 71, { e = "GET_ITEM_INFO_RECEIVED", t = 1125.999, itemID = JUNK })
+    local ring = { chat(w.receipts[29]), { e = "GET_ITEM_INFO_RECEIVED", itemID = FISH },
+      chat(w.receipts[30]), closed(8, 0) }
+    ring[3].t = 1126
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    local lines = Report.lines(db)
+    T.falsy(hasLine(lines, "score:"))
+    local row
+    for i, line in ipairs(lines) do
+      if line:find("window 1.1 at", 1, true) then row = i end
+    end
+    T.truthy(row)
+    for i, event in ipairs(w.ev) do T.truthy(lines[row + i]:find(event.e, 1, true)) end
+    for i, saved in ipairs(w.receipts) do
+      local line = lines[row + #w.ev + i]
+      T.truthy(line:find("  receipt ", 1, true) and line:find(saved.itemID .. "x1", 1, true))
+    end
+    T.truthy(hasLine(lines, "item request search limit reached, scoring and open questions skipped"))
+    T.falsy(hasLine(lines, "damaged window list"))
+    -- Without those earlier choices the conflict is conclusive.
+    for _ = 1, 39 do table.remove(w.ev, 1) end
+    w.t0 = 1006
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  local function contestedReply(id, reads, consumed, prior, openingCast, firstChat)
     local w = window(id, reads[1].t, { closes = 0, ended = "timeout", ev = reads })
     w.cast = openingCast
     local last = reads[#reads].t
     for i = 1, 30 do
-      local r = { t = last + 4, itemID = FISH, count = 1 }
+      local r = { t = i == 1 and firstChat or last + 6, itemID = FISH, count = 1 }
       w.receipts[i], w.ev[#w.ev + 1] = r, chat(r)
     end
     local at = last + 120
@@ -10036,6 +10123,164 @@ T.describe("The capture report", function()
     T.falsy(trial(FISH))
     T.truthy(trial(FISH2))
     T.truthy(trial(FISH, FISH))
+  end)
+
+  T.it("a rejoin keeps earlier requests in the same two-second interval", function()
+    local function trial(reset)
+      local ev = { ready(800, true, 1, FISH2), { e = "GET_ITEM_INFO_RECEIVED", t = 800.1, itemID = FISH2 } }
+      if reset then ev[#ev + 1] = closed(800.2, 0) end
+      ev[#ev + 1] = ready(802, true, 1, FISH)
+      ev[#ev + 1] = closed(802, 0)
+      ev[#ev + 1] = ready(802, false, 0)
+      local prior = window("1.1", 800, { closes = reset and 2 or 1, ev = ev })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK) }, FISH, prior)
+    end
+    T.falsy(trial(false))
+    T.truthy(trial(true))
+  end)
+
+  T.it("the next opening can force the prior requests inside the guard", function()
+    local function trial(start)
+      local ev = { ready(start, true, 1, FISH2), { e = "GET_ITEM_INFO_RECEIVED", t = 884.1, itemID = FISH2 },
+        ready(886.001, true, 1, FISH) }
+      local prior = window("1.1", start, { closes = 0, ended = "timeout", ev = ev })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK) }, FISH, prior)
+    end
+    T.falsy(trial(884.001))
+    T.truthy(trial(884))
+  end)
+
+  T.it("a receipt before the next opening can shorten the prior request interval", function()
+    local function trial(at)
+      local ev = { ready(883.001, true, 1, FISH2), { e = "GET_ITEM_INFO_RECEIVED", t = 883.1, itemID = FISH2 },
+        ready(885.001, true, 1, FISH) }
+      local prior = window("1.1", 883.001, { closes = 0, ended = "timeout", ev = ev })
+      prior.cast, prior.receipts[1] = nil, { t = at, itemID = FISH, count = 1 }
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK) }, FISH, prior)
+    end
+    T.falsy(trial(1005))
+    T.truthy(trial(1005.001))
+  end)
+
+  T.it("late dispatches after a close can force requests inside the guard", function()
+    local function trial(at)
+      local ev = { ready(800, false, 0), closed(800.5, 0), ready(800.501, true, 1, FISH2),
+        { e = "GET_ITEM_INFO_RECEIVED", t = 801, itemID = FISH2 }, ready(802.5, true, 1, FISH),
+        { e = "UI_ERROR_MESSAGE", t = at, message = "A" }, { e = "UI_ERROR_MESSAGE", t = at, message = "B" } }
+      local prior = window("1.1", 800, { ev = ev })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK) }, FISH, prior)
+    end
+    T.falsy(trial(805.501))
+    T.truthy(trial(805.5))
+  end)
+
+  T.it("a late read cannot renew the request beyond the final dispatch tick", function()
+    local function trial(at)
+      local ev = { ready(800, false, 0), closed(800, 0), ready(800, false, 0),
+        { e = "UI_ERROR_MESSAGE", t = at, message = "A" }, ready(803.002, true, 1, FISH2),
+        { e = "GET_ITEM_INFO_RECEIVED", t = 804, itemID = FISH2 }, ready(805.002, true, 1, FISH) }
+      local prior = window("1.1", 800, { ev = ev })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK) }, FISH, prior)
+    end
+    T.falsy(trial(803.002))
+    T.truthy(trial(803.001))
+  end)
+
+  T.it("the first uncopied receipt can shorten an earlier request interval", function()
+    local function trial(at)
+      local ev = { ready(883.001, true, 1, FISH2), { e = "GET_ITEM_INFO_RECEIVED", t = 883.1, itemID = FISH2 },
+        ready(885.001, true, 1, FISH) }
+      local prior = window("1.1", 883.001, { closes = 0, ended = "timeout", ev = ev })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK) }, FISH, prior, nil, at)
+    end
+    T.falsy(trial(1010))
+    T.truthy(trial(1010.001))
+  end)
+
+  T.it("a copied receipt can force a late close before the next request", function()
+    local function trial(at)
+      local ev = { ready(800, false, 0), closed(800.5, 0), ready(800.501, true, 1, FISH2),
+        { e = "GET_ITEM_INFO_RECEIVED", t = 801, itemID = FISH2 }, ready(802.5, true, 1, FISH) }
+      ev[5].n, ev[5].slots[2] = 2, ready(802.5, true, 1, JUNK).slots[1]
+      local prior = window("1.1", 800, { ended = "next", ev = ev })
+      prior.cast, prior.receipts[1] = nil, { t = at, itemID = FISH, count = 1 }
+      return contestedReply("1.2", { ready(803, false, 1, JUNK, "0BEEF1") }, FISH, prior, nil, at)
+    end
+    T.falsy(trial(805.501))
+    T.truthy(trial(805.5))
+  end)
+
+  T.it("a later dispatch must follow the last request before a tail expires", function()
+    local function trial(follow)
+      local ev = { ready(1020.002, false, 0), closed(1020.002, 0), ready(1020.002, false, 0),
+        { e = "UI_ERROR_MESSAGE", t = 1023.003, message = "A" }, ready(1023.003, true, 1, FISH2),
+        { e = "GET_ITEM_INFO_RECEIVED", t = 1024, itemID = FISH2 }, ready(1025.003, true, 1, FISH) }
+      if follow then ev[#ev + 1] = { e = "UI_ERROR_MESSAGE", t = 1025.003, message = "B" } end
+      local prior = window("1.1", 1020.002, { ev = ev })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1300, true, 1, JUNK) }, FISH, prior)
+    end
+    T.falsy(trial(true))
+    T.truthy(trial(false))
+  end)
+
+  T.it("a copied receipt can narrow the successor's opening with or without a close", function()
+    local function trial(at, withClose)
+      local prior = window("1.1", 1000, { closes = 0, ended = "next", ev = { ready(1000, false, 1, FISH2, "0BEEF1") } })
+      prior.cast, prior.receipts[1] = nil, { t = at, itemID = FISH, count = 1 }
+      if withClose then prior.closes, prior.ev[2] = 1, closed(1020.002, 0) end
+      local ev = { ready(1020.002, true, 1, JUNK), ready(1022.002, true, 1, FISH) }
+      return contestedReply("1.2", ev, FISH, prior, nil, at)
+    end
+    T.falsy(trial(1025.003))
+    T.truthy(trial(1025.002))
+    T.falsy(trial(1025.003, true))
+    T.truthy(trial(1025.002, true))
+  end)
+
+  T.it("a source change opens a new window without resetting the request guard", function()
+    local function trial(at)
+      local prior = window("1.1", at, { closes = 0, ended = "next",
+        ev = { ready(at, true, 1, FISH, "0BEEF1") } })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK) }, FISH, prior)
+    end
+    T.falsy(trial(1005))
+    T.truthy(trial(1003))
+  end)
+
+  T.it("a suppressed read in the previous window cannot supply another item", function()
+    local function trial(at, reset)
+      local ev = { ready(800, true, 1, FISH2), { e = "GET_ITEM_INFO_RECEIVED", t = 800.1, itemID = FISH2 } }
+      if reset then ev[#ev + 1] = closed(800.2, 0) end
+      ev[#ev + 1] = ready(at, true, 1, FISH)
+      local prior = window("1.1", 800, { closes = reset and 1 or 0, ended = reset and "tail" or "timeout", ev = ev })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK) }, FISH, prior)
+    end
+    T.falsy(trial(801, false))
+    T.truthy(trial(801, true))
+    T.truthy(trial(803, false))
+  end)
+
+  T.it("a close after expiry can reset the guard without another saved close", function()
+    local function trial(ending)
+      local ev = { ready(1000, false, 0), closed(1000.1, 0), ready(1001, false, 0), ready(1005, true, 1, FISH) }
+      local prior = window("1.1", 1000, { ended = ending, ev = ev })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK, "0BEEF1") }, FISH, prior)
+    end
+    T.truthy(trial("tail"))
+    -- A successor before expiry leaves no room for an unlogged close.
+    local prior = window("1.1", 1000, { ended = "next", ev = { ready(1000, false, 0), closed(1001.5, 0),
+      ready(1001.6, false, 0), ready(1005, true, 1, FISH) } })
+    prior.cast = nil
+    T.falsy(contestedReply("1.2", { ready(1006, true, 1, JUNK, "0BEEF1") }, FISH, prior))
   end)
 
   T.it("a shorter intact match can locate an error after expiry", function()
