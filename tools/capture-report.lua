@@ -2345,9 +2345,9 @@ local function requestIntervalFits(events, reads, i, j, limit, synthetic, split,
       -- preceding one. A mandatory split may raise its age again.
       clock.selected = priorTie.minimum
       local window = a.bounds[first].window
-      for _, entry in ipairs(priorTie.following or {}) do
-        if entry.window > window then break end
-        clock.selected = entry.minimum
+      local entry = priorTie.following
+      while entry and entry.window <= window do
+        clock.selected, entry = entry.minimum, entry.next
       end
     end
   end
@@ -2358,6 +2358,8 @@ local function requestIntervalFits(events, reads, i, j, limit, synthetic, split,
     -- intervals on a copy so other request choices stay independent.
     local bound = b.bounds[last]
     local minimum, following = clock.nextMinimum, {}
+    local cache = priorTie and priorTie.cache or {}
+    local checked = cache[lower] or {}
     -- If the window rejoined after a close, this earlier
     -- request also had to fit within two seconds of opening.
     -- A source change may have separated the opening from
@@ -2378,7 +2380,7 @@ local function requestIntervalFits(events, reads, i, j, limit, synthetic, split,
     if fits and bound.split then
       local tail = { sum = chain.sum, slack = chain.slack, edge = chain.edge }
       local history = { clock = clock, synthetic = synthetic, chain = tail }
-      local read = last
+      local read, cursor = last, following
       while fits and bound.split do
         local opening = bound.split
         if opening ~= read then
@@ -2393,17 +2395,35 @@ local function requestIntervalFits(events, reads, i, j, limit, synthetic, split,
         clock.minimum = before.minimum
         -- This suffix already passed the window checks. Replay
         -- only while our lower bound or alignment can tighten it.
-        if clock.tie == b.clock.tie and clock.lower == b.clock.lower then
-          local age = clockAge(opening.channelAge, -1, history)
-          local slack = ageError(age, -1, latestTime(opening.t), clock)
-          local old = clock.nextMinimum
-          if (age - old.sum) + old.slack > slack then break end
+        local age = clockAge(opening.channelAge, -1, history)
+        local slack = ageError(age, -1, latestTime(opening.t), clock)
+        local old = clock.nextMinimum
+        local independent = (age - old.sum) + old.slack > slack
+        if independent then
+          if clock.tie == b.clock.tie and clock.lower == b.clock.lower then break end
+          -- A request can force a different alignment. Reuse its
+          -- checked tail only after the incoming minimum has lost
+          -- all influence, on the same clock and in this pass.
+          local saved = checked[opening]
+          if saved and saved.tie == clock.tie then
+            cursor.next = saved
+            break
+          end
         end
         clock.nextMinimum = nil
         read = before.following
         fits = intervalFits(opening, read, before.low, before.span, history, true)
         bound = b.bounds[read]
-        if fits then following[#following + 1] = { window = bound.window, minimum = clock.nextMinimum } end
+        if fits then
+          cursor.next = { window = bound.window, minimum = clock.nextMinimum }
+          cursor = cursor.next
+          -- A failed interval ends this pass immediately.
+          if independent and clock.tie then
+            cursor.tie = clock.tie
+            cache[lower] = checked
+            checked[opening] = cursor
+          end
+        end
       end
     end
     if not fits and priorTie then
@@ -2411,7 +2431,7 @@ local function requestIntervalFits(events, reads, i, j, limit, synthetic, split,
       chain.forced = priorTie.forced
     elseif fits then
       local shared = priorTie or {}
-      shared.minimum, shared.following = minimum, following
+      shared.minimum, shared.following, shared.cache = minimum, following.next, cache
       shared.tie = clock.tie
       if shared[#shared] ~= i then shared[#shared + 1] = i end
       shared[#shared + 1] = j
@@ -2426,7 +2446,7 @@ local function requestIntervalFits(events, reads, i, j, limit, synthetic, split,
       local earliest = clockAge(last.channelAge, -1, ages)
       local slack = ageError(earliest, -1, latestTime(last.t), ages.clock)
       if (earliest - chain.sum) + chain.slack > slack then
-        shared = { j, tie = shared.tie, forced = shared.forced }
+        shared = { j, tie = shared.tie, forced = shared.forced, cache = cache }
         chain = {}
       end
       ties[a.clock] = shared

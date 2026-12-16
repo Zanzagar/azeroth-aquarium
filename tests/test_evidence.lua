@@ -11258,20 +11258,26 @@ T.describe("The capture report", function()
   end)
 
   T.it("a newer split can supersede earlier requests on the same channel", function()
+    local epoch, shift
     local function sample(t, id)
       local read = ready(t, true, 1, id)
       read.slots[1].srcKind, read.slots[1].srcId = nil, nil
-      read.channelSpell, read.channelAge = 7620, t - 900 -- Data/FishingSpells.lua
+      read.channelSpell, read.channelAge = 7620, t - epoch + shift -- Data/FishingSpells.lua
       return read
     end
     local function reply(t, id) return { t = t, e = "GET_ITEM_INFO_RECEIVED", itemID = id } end
-    local function work(n)
-      local t = 1000
+    local function work(n, tie, alternate)
+      local t = alternate and 505 or 1002
+      epoch, shift = alternate and 226 or 402, 0
       local windows = {}
       for i = 1, n do
+        -- Cross the next power of two, then alternate the low
+        -- bit of the age while keeping the initial halfway tie.
+        local gap = alternate and i <= 3 and 104 or 6
+        shift = alternate and i >= 6 and i % 2 == 0 and 2 ^ -43 or 0
         local w = window("1." .. i, t, { ended = "next", ev = { sample(t, JUNK), reply(t + 1, JUNK),
-          sample(t + 3, FISH2), reply(t + 3.5, FISH2), closed(t + 4, 0) } })
-        w.cast, windows[i], t = nil, w, t + 6
+          sample(t + (tie and i == 1 and 2 or 3), FISH2), reply(t + 3.5, FISH2), closed(t + gap - 2, 0) } })
+        w.cast, windows[i], t = nil, w, t + gap
       end
       local count = 0
       local function measure(db)
@@ -11284,11 +11290,17 @@ T.describe("The capture report", function()
         assert(ok, lines)
         return lines
       end
+      -- A later observation raises the lower bound for START.
+      if alternate then epoch, shift = epoch + 1 / 4096, 0 end
       local ev = { sample(t, JUNK), sample(t + 3, FISH) }
       T.truthy(contestedReply("1." .. (n + 1), ev, FISH, nil, nil, nil, nil, nil, { lines = measure }))
       return count
     end
-    local small, large = work(32), work(64)
+    for _, tie in ipairs({ false, true }) do
+      local small, large = work(32, tie), work(64, tie)
+      T.truthy(large < 2.5 * small)
+    end
+    local small, large = work(16, true, true), work(32, true, true)
     T.truthy(large < 2.5 * small)
   end)
 
