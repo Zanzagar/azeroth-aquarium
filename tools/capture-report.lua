@@ -2070,8 +2070,8 @@ end
 
 -- With a retained read the two event sequences have a fixed
 -- alignment. The general copy cannot predate its window entry.
-local function retainedRange(w, ring, j, last, opening, finish, detached, endAt)
-  local early = false
+local function retainedRange(w, ring, j, last, opening, finish, later, detached, endAt)
+  local early, timed = false, later
   local floor = j > 1 and w.ev[j - 1].t or 0
   local index = opening
   for k = j, last do
@@ -2085,7 +2085,11 @@ local function retainedRange(w, ring, j, last, opening, finish, detached, endAt)
       -- An earlier marker alone cannot replace the window clock.
       -- A timed follow-up locates it in a contradictory sequence.
       if early then return false end
-      if k == 1 and ring[index].t < w.ev[k].t then early = true end
+      if k == 1 and ring[index].t < w.ev[k].t then
+        if later then return false end
+        early = true
+      end
+      timed = true
       -- Check both calls together. Rounding the intervening Log
       -- cannot grant a second millisecond of rounding tolerance.
       if k == 1 and not withinTicks(latestTime(w.t0), earliestTime(ring[index].t), 2 * ONE_MS) then return false end
@@ -2098,11 +2102,26 @@ local function retainedRange(w, ring, j, last, opening, finish, detached, endAt)
     floor = timeRecorded(ring[index].t) and math.max(w.ev[k].t, ring[index].t) or w.ev[k].t
     index = index + 1
   end
-  return tailClocksFit(ring, index, endAt, floor)
+  return tailClocksFit(ring, index, endAt, floor), timed
+end
+
+-- Unmatched handlers between two assigned reads share a login.
+-- A delayed judgment constrains later events, not earlier ones.
+local function gapClocksFit(w, prior, nextRead, ring, first, last)
+  local floor, bound = w.ev[prior].t, w.ev[nextRead].t
+  for i = last, first, -1 do
+    local row = ring[i]
+    if timeRecorded(row.t) then
+      if row.t > bound then return false end
+      local judgment = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
+      if not judgment or immediateVerdict(row) then bound = row.t end
+    end
+  end
+  return bound >= floor
 end
 
 local function retainedClocksFit(w, ring, opening, finish, detached, endAt)
-  local j = #w.ev
+  local j, last, later = #w.ev, #w.ev, false
   while j > 1 and not lootRead(w.ev[j].e) do j = j - 1 end
   -- A window may include several reads. Walk back through the
   -- aligned prefix without crossing its first event or a gap.
@@ -2116,11 +2135,30 @@ local function retainedClocksFit(w, ring, opening, finish, detached, endAt)
       if row.e ~= w.ev[j - 1].e then detached = true end
       j, opening = j - 1, opening - 1
     else
+      -- A gap breaks this interval, but the preceding pair of
+      -- reads still anchors the earlier events. Never align
+      -- events through a gap or use a later login to split it.
       detached = true
-      break
+      local prior, copy = j - 1, opening - 1
+      while prior > 0 and not lootRead(w.ev[prior].e) do prior = prior - 1 end
+      while copy > 0 and not lootRead(ring[copy].e) do copy = copy - 1 end
+      if prior == 0 then break end
+      local before = skipVerdicts(ring, opening, finish) - 1
+      if not gapClocksFit(w, prior, j, ring, copy + 1, before) then return false end
+      -- A judgment in a gap may precede a missing handler. Keep
+      -- it with the last known sample, even if the read is gone.
+      opening = before + 1
+      if copy == 0 then break end
+      -- A gap separates the matches, but a timed copy still
+      -- locates the opening across every intervening gap.
+      local ok
+      ok, later = retainedRange(w, ring, j, last, opening, finish, later, detached, endAt)
+      if not ok then return false end
+      last, finish, endAt = j - 1, opening - 1, opening - 1
+      j, opening = prior, copy
     end
   end
-  return retainedRange(w, ring, j, #w.ev, opening, finish, detached, endAt)
+  return retainedRange(w, ring, j, last, opening, finish, later, detached, endAt)
 end
 
 -- Before the earliest saved read there can be at most one
