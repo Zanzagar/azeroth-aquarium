@@ -2094,14 +2094,16 @@ end
 local function requestHistory(w, period)
   local events, reads = {}, {}
   local inherited, anyReply, block, elapsed = true, false, 0, 0
-  local reset, gap, resetIn
+  local reset, gap, resetIn, resetCast, delayBy
   for k, record in ipairs(period.windows) do
+    local inside
     if session(record) == session(w) then
       if s(record.id):match("%.1$") then inherited = false end
       if not period.history.origin[record.cast] then elapsed = 0 end
       local split = period.history.split[record]
       local tail = record.ended == "tail" and period.history.lastClose[record]
-      local inside, renewal
+      local renewal
+      local current = period.history.origin[record.cast] or record.cast
       local expires = record == w and period.expires or period.deadlines[record]
       local eligible = requestReads(record, period.spells, period.windows[k + 1], expires, period.history)
       -- A repeat that rejoined after a close happened within two
@@ -2120,9 +2122,9 @@ local function requestHistory(w, period)
           block = block + 1
           if e == tail then inside = Report.WINDOW_TAIL end
           reset, gap = math.max(earliestTime(e.t), period.history.closeAt[e] or 0), nil
-          resetIn = record
+          resetIn, resetCast, delayBy = record, current, nil
         elseif e.e == "UNIT_SPELLCAST_SENT" then
-          elapsed, inside = 0, nil
+          elapsed, inside, current = 0, nil, e
         elseif e.e == "GET_ITEM_INFO_RECEIVED" then
           events[#events + 1], anyReply = e, true
         elseif eligible[i] then
@@ -2132,16 +2134,20 @@ local function requestHistory(w, period)
           -- at a rejoin still has its own distinct identity.
           if eligible[i].inferFrom then eligible[i].inferred = eligible[i].cast end
           eligible[i].block, eligible[i].reset, eligible[i].gap = block, reset, gap
-          eligible[i].resetIn = resetIn
+          eligible[i].resetIn, eligible[i].resetCast, eligible[i].delayBy = resetIn, resetCast, delayBy
           if rejoin and i < rejoin then eligible[i].joined = record end
           eligible[i].elapsed, eligible[i].inside = elapsed, split and i > 1 and Report.SAME_WINDOW_SECONDS or inside
           reads[#events] = eligible[i]
         end
         if period.history.renewal[e] then
           renewal, elapsed, inside = period.history.renewal[e], 0, nil
+          current = renewal
         end
       end
-      if split then elapsed = elapsed + Report.SAME_WINDOW_SECONDS end
+      if split then
+        elapsed = elapsed + Report.SAME_WINDOW_SECONDS
+        delayBy = latestTime(period.windows[k + 1].t0)
+      end
       if inside then elapsed = elapsed + inside end
     end
     if record == w then break end
@@ -2154,9 +2160,12 @@ local function requestHistory(w, period)
       local final = record.ev[#record.ev]
       local logged = math.max(final.t, period.history.sample[final] or 0)
       gap = math.max(adjacent(reset + Report.WINDOW_TAIL, 1), earliestTime(logged))
+      local close = period.history.lastClose[record]
+      -- A SENT after this close cleared the tail's contribution.
+      delayBy = inside and nextTick(latestTime(close.t), 2 * ONE_MS) + Report.WINDOW_TAIL
     elseif record.ended == "timeout" then
       block, reset, gap = block + 1, nil, nil
-      resetIn = nil
+      resetIn, resetCast, delayBy = nil, nil, nil
     end
   end
   return events, reads, inherited, anyReply
@@ -2211,6 +2220,38 @@ local function requestsCover(events, reads, replies, unknown, inherited)
   return #missing == 0 and unknown <= 0
 end
 
+-- Count strict seconds from the same SENT. Mandatory splits
+-- start at opening and tails at the last close. Either can span
+-- guard intervals already selected, even across a later rejoin.
+local function castConflict(sequence, reads, i, r, hidden)
+  if not r.cast then return end
+  local previous = sequence.previous
+  sequence.previous = i
+  local span = hidden or 0
+  if not previous or r.cast ~= reads[previous].cast then
+    sequence.elapsed, sequence.overlap, sequence.involved = r.elapsed, 0, {}
+  elseif r.elapsed > reads[previous].elapsed then
+    sequence.elapsed = sequence.elapsed + r.elapsed - reads[previous].elapsed - sequence.overlap
+    sequence.overlap = 0
+  elseif r.block == reads[previous].block and r.gap == reads[previous].gap and sequence.elapsed < Report.CAST_SECONDS then
+    span = math.max(span, 2)
+  end
+  if span > 0 and sequence.elapsed < Report.CAST_SECONDS then
+    sequence.elapsed = sequence.elapsed + span
+    if r.inside then sequence.overlap = math.min(r.inside, sequence.overlap + span) end
+    -- At most fifteen guard intervals are needed for proof.
+    local involved = sequence.involved
+    if previous and involved[#involved] ~= previous then involved[#involved + 1] = previous end
+    involved[#involved + 1] = i
+  end
+  if r.inferFrom and sequence.elapsed >= Report.CAST_SECONDS then
+    -- Even an isolated inference can itself be skipped.
+    local involved = sequence.involved
+    if involved[#involved] ~= i then involved[#involved + 1] = i end
+    return involved
+  end
+end
+
 -- Even an empty fishing read activates Probe:OnLoot's guard.
 local function skippedReadsFit(events, reads, all, replaced)
   local function afterGuard(at) return adjacent(repeatDeadline(at, 2), 1) end
@@ -2227,26 +2268,56 @@ local function skippedReadsFit(events, reads, all, replaced)
     end
   end
 
-  -- Each interval is a possible start time for the current guard.
-  -- To suppress a required read, the old guard must still cover it,
-  -- or a hidden activation must fit between expiry and the read.
-  -- A gap also permits a new activation after an unlogged close.
-  local function suppress(guards, mid, reset)
+  -- A guard can overlap a mandatory wait, but earlier requests
+  -- may already have consumed some or all of that wait.
+  local function unused(sequence, r)
+    if not r.delayBy then return 0 end
+    local prior = reads[sequence.previous]
+    local delay = r.elapsed
+    if prior and prior.cast == r.cast then delay = delay - prior.elapsed - sequence.overlap end
+    return math.max(0, math.min(delay, r.gap and Report.WINDOW_TAIL or Report.SAME_WINDOW_SECONDS))
+  end
+
+  -- Each interval describes possible start times for the active
+  -- guard. Its span includes the wait for this guard to expire.
+  -- For a skipped read the same guard can continue, or a new
+  -- activation must fit between expiry and the read.
+  local function suppress(sequence, guards, mid, reset)
     mid.coverFrom = mid.coverFrom or firstCovering(mid.low)
-    local first = mid.coverFrom
-    local nextGuards, earliest = {}, reset
+    local first, credit = mid.coverFrom, unused(sequence, mid)
+    local nextGuards, starts = {}, {}
+    -- All new intervals end at this read. Keep the earliest for
+    -- each cost, since a later start can spend less cast time.
+    local function add(low, span)
+      if low > mid.high then return end
+      -- More time than the whole cast plus any overlap cannot
+      -- rescue an inference, even if a later tail intervenes.
+      span = math.min(span, Report.CAST_SECONDS + Report.WINDOW_TAIL)
+      if not starts[span] or low < starts[span] then starts[span] = low end
+    end
+    if reset then
+      local low = math.max(first, reset)
+      -- A hidden close after expiry starts a new guard outside
+      -- the counted tail. Otherwise it may predate the SENT.
+      local same = mid.cast and mid.resetCast == mid.cast
+      if reset == mid.gap and guards[1] and guards[1].cast == mid.cast then same = true end
+      local span = same and 2 or 0
+      if same and (reset == mid.gap or (mid.delayBy and low > mid.delayBy)) then span = span + credit end
+      add(low, span)
+    end
     for _, g in ipairs(guards) do
       local low, high = math.max(first, g.low), math.min(g.high, mid.high)
+      local same = g.cast == mid.cast
       if low <= high then
-        nextGuards[#nextGuards + 1] = { low = low, high = high }
+        nextGuards[#nextGuards + 1] = { low = low, high = high, span = same and g.span or 0, cast = mid.cast }
       end
-      -- All new intervals end at the read. The earliest includes
-      -- every later alternative.
-      local after = afterGuard(g.low)
-      if not earliest or after < earliest then earliest = after end
+      local after = math.max(first, afterGuard(g.low))
+      local span = same and g.span + 2 or 0
+      if same and mid.delayBy and after > mid.delayBy then span = math.max(span, credit + 2) end
+      add(after, span)
     end
-    if earliest and earliest <= mid.high then
-      nextGuards[#nextGuards + 1] = { low = math.max(first, earliest), high = mid.high }
+    for span, low in pairs(starts) do
+      nextGuards[#nextGuards + 1] = { low = low, high = mid.high, span = span, cast = mid.cast }
     end
     return nextGuards
   end
@@ -2284,78 +2355,94 @@ local function skippedReadsFit(events, reads, all, replaced)
       end
     end
   end
+  -- Keep activation times paired with their own cast duration.
+  -- After a visible activation only the earliest start for each
+  -- duration and overlap matters. A later guard with that same
+  -- cost can only narrow the remaining choices.
+  local function activate(paths, i, r, reset)
+    local nextPaths, byCost, rejected = {}, {}, {}
+    local at, constrained = reads[i].low, false
+    local function attempt(previous, low, span)
+      if low > r.high then return end
+      local sequence = { previous = previous.previous, elapsed = previous.elapsed, overlap = previous.overlap }
+      if previous.involved then sequence.involved = { unpack(previous.involved) } end
+      local conflict = castConflict(sequence, reads, i, r, span)
+      if conflict then
+        for _, index in ipairs(conflict) do rejected[#rejected + 1] = index end
+        return
+      end
+      -- Durations at or beyond the limit all rule out inference.
+      local cost = math.min(sequence.elapsed or 0, Report.CAST_SECONDS)
+      local overlap = sequence.overlap or 0
+      byCost[cost] = byCost[cost] or {}
+      local best = byCost[cost][overlap]
+      if best then
+        best.low = math.min(best.low, low)
+      else
+        local guard = { low = low, high = r.high, span = 2, cast = r.cast }
+        byCost[cost][overlap] = guard
+        nextPaths[#nextPaths + 1] = { sequence = sequence, guards = { guard } }
+      end
+    end
+    for _, path in ipairs(paths) do
+      if reset then
+        attempt(path.sequence, at, 0)
+      else
+        local credit = unused(path.sequence, r)
+        for _, g in ipairs(path.guards) do
+          local after = afterGuard(g.low)
+          if after > at then constrained = true end
+          local span = g.cast == r.cast and math.max(0, g.span - credit) or 0
+          attempt(path.sequence, math.max(at, after), span)
+        end
+      end
+    end
+    return nextPaths, constrained, rejected
+  end
+
   -- Retry only activations that constrained a rejected path.
-  -- A run of suppressed reads can reach further than four seconds.
-  local guards, last, anchors = {}, nil, {}
+  local paths = { { sequence = {}, guards = {} } }
+  local last, anchors = nil, {}
   for i = 1, #events do
     local r = all[i]
     if r and (reads[i] or required[i]) then
-      local reset
+      local reset, closed
       if not last or r.block ~= last.block then
-        guards, reset = {}, r.reset or 0
+        closed, reset = true, r.reset or 0
       elseif r.gap ~= last.gap then
         reset = r.gap
       end
       if reads[i] then
-        local low = reads[i].low
-        if not reset then
-          -- Two activations following a close inside this window
-          -- would force its final rejoin past the two-second limit.
-          if r.joined and r.resetIn == r.joined then
-            anchors[#anchors + 1] = i
-            return nil, anchors
-          end
-          local earliest = math.huge
-          for _, g in ipairs(guards) do
-            earliest = math.min(earliest, afterGuard(g.low))
-          end
-          if earliest <= low then anchors = {} end
-          low = math.max(low, earliest)
-        else
-          anchors = {}
+        -- Two activations following a close inside this window
+        -- would force its final rejoin past the two-second limit.
+        if not reset and r.joined and r.resetIn == r.joined then
+          anchors[#anchors + 1] = i
+          return nil, anchors
         end
+        local constrained, rejected
+        paths, constrained, rejected = activate(paths, i, r, reset)
+        if not constrained then anchors = {} end
         anchors[#anchors + 1] = i
-        if low > r.high then return nil, anchors end
-        guards = { { low = low, high = r.high } }
+        if #paths == 0 then
+          if #rejected > 0 then return nil, nil, rejected end
+          return nil, anchors
+        end
       else
         -- Dropping the inference that forced this read can let
         -- both object reads fall after the cast expired.
         if not r.required then anchors[#anchors + 1] = required[i] end
-        guards = suppress(guards, r, reset)
-        if #guards == 0 then return nil, anchors end
+        local kept = {}
+        for _, path in ipairs(paths) do
+          path.guards = suppress(path.sequence, closed and {} or path.guards, r, reset)
+          if #path.guards > 0 then kept[#kept + 1] = path end
+        end
+        if #kept == 0 then return nil, anchors end
+        paths = kept
       end
       last = r
     end
   end
   return true
-end
-
--- Count strict seconds from the same SENT. Mandatory splits
--- start at opening and tails at the last close. Either can span
--- guard intervals already selected, even across a later rejoin.
-local function castConflict(sequence, reads, i, r)
-  if not r.cast then return end
-  local previous = sequence.previous
-  sequence.previous = i
-  if not previous or r.cast ~= reads[previous].cast then
-    sequence.elapsed, sequence.overlap, sequence.involved = r.elapsed, 0, {}
-  elseif r.elapsed > reads[previous].elapsed then
-    sequence.elapsed = sequence.elapsed + r.elapsed - reads[previous].elapsed - sequence.overlap
-    sequence.overlap = 0
-  elseif r.block == reads[previous].block and r.gap == reads[previous].gap and sequence.elapsed < Report.CAST_SECONDS then
-    sequence.elapsed = sequence.elapsed + 2
-    if r.inside then sequence.overlap = math.min(r.inside, sequence.overlap + 2) end
-    -- At most fifteen guard intervals are needed for proof.
-    local involved = sequence.involved
-    if involved[#involved] ~= previous then involved[#involved + 1] = previous end
-    involved[#involved + 1] = i
-  end
-  if r.inferFrom and sequence.elapsed >= Report.CAST_SECONDS then
-    -- Even an isolated inference can itself be skipped.
-    local involved = sequence.involved
-    if involved[#involved] ~= i then involved[#involved + 1] = i end
-    return involved
-  end
 end
 
 -- A first window cannot inherit requests. On a timeout there was
@@ -2398,7 +2485,7 @@ local function repliesFit(w, replies, unknown, period)
     end
     if next(changed) then
       chosen[i] = true
-      if possible(i + 1) then return true end
+      if possible(i + 1, true) then return true end
       chosen[i] = nil
       for j, earlier in pairs(changed) do reads[j] = earlier end
       return false
@@ -2437,7 +2524,18 @@ local function repliesFit(w, replies, unknown, period)
     end
     return false
   end
-  local function possible(start)
+  local function hiddenConflict(through)
+    -- A later read can itself force an inference. Only inspect
+    -- the selected prefix until those choices have been made.
+    local prefix = events
+    if through < #events then
+      prefix = {}
+      for i = 1, through do prefix[i] = events[i] end
+    end
+    local _, anchors, conflict = skippedReadsFit(prefix, reads, all, replaced)
+    return conflict, anchors
+  end
+  local function possible(start, checked)
     if period.remaining == 0 then
       period.unresolved, period.history.unresolved = true, true
       return true
@@ -2447,24 +2545,30 @@ local function repliesFit(w, replies, unknown, period)
     -- Rebuild the selected prefix before exploring later choices.
     -- A contradiction already forced by this inference cannot be
     -- resolved by decisions after it.
-    local sequence = {}
+    local sequence, skipped = {}, {}
     for i = 1, #events do
       local r = reads[i]
+      if not r and all[i] and all[i].cast then skipped[all[i].cast] = true end
       local conflict = r and castConflict(sequence, reads, i, r)
+      -- Descending past a choice leaves earlier decisions intact.
+      -- Reconsidering an earlier request invalidates that prefix.
+      if not conflict and r and r.inferFrom and skipped[r.cast] and i < #events
+        and (not checked or i >= start) then conflict = hiddenConflict(i) end
       if conflict then return reconsider(conflict, i, possible) end
       if r and i >= start then
         local fits = withRequest(i, r, possible)
         if fits then return true end
         if fits == false then
           reads[i] = nil
-          fits = possible(i + 1)
+          fits = possible(i + 1, true)
           reads[i] = r
           return fits
         end
       end
     end
-    local fits, anchors = skippedReadsFit(events, reads, all, replaced)
-    return fits or reconsider(anchors, #events + 1, possible)
+    local conflict, anchors = hiddenConflict(#events)
+    if anchors or conflict then return reconsider(anchors or conflict, #events + 1, possible) end
+    return true
   end
   return possible(1)
 end
