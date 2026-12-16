@@ -5,9 +5,11 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Agents (2026-12-13):** development continues in Codex (GPT-6.3 Astra) for now; Claude and Codex may both work here
   (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first. Both agents
   have the `wow-addon-dev` plugin and the `wow` MCP server (`codex.md`, WoW tools).
-- **W1 checkpoint (2026-12-16)** on `side/w1-lantern` at `7c0edc9` on GitHub. The snapshot, four
+- **W1 checkpoint (2026-12-16)** on `side/w1-lantern` at `9fe9943` on GitHub. The snapshot, four
   test-first takeover fixes, outdoor loading limit in both designs and three slice commits are complete.
-  W1 has 2,080 passing stub tests. Client checks are open. The branch is unmerged and the installed build remains `8b905a8`.
+  At this checkpoint 2,184 stub tests passed. The latest report changes use later observations
+  to check when a loot window closed. W1 is unmerged and has no client verification.
+  The installed build remains `8b905a8`.
   The Windows companion has a reader and animated tank on `side/dc1-spyglass`. The desktop shell
   and screensaver still have uncommitted changes, a missing report and four open findings.
 - **Open tasks in order** (W1 details in `docs/handoffs/2026-12-14-w1-keep-watch.md`,

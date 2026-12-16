@@ -26,11 +26,14 @@ of the game.
 You can open it with the lantern, or opt in to have it open while you’re AFK. The default is still
 **Pause the tank**. Watching gives no idle rewards.
 
-The [December 16 checkpoint](https://github.com/Zanzagar/azeroth-aquarium/commit/7c0edc9612bab3cc25f0236338faaefb19a76a4e)
-passed 2,080 automated tests outside WoW. When the loot log fills up, repeated messages can
-make it hard to tell which fish you actually caught. The offline report now checks the
-possible explanations and stops after a set number of attempts. If it still can’t tell,
-it shows the recorded loot and leaves the results unscored.
+The [December 16 checkpoint](https://github.com/Zanzagar/azeroth-aquarium/commit/9fe9943c9d566397ce6a270b2bcd3dd089fd49bc)
+passed 2,184 automated tests outside WoW. Keep watch still needs its first in-game test.
+
+The latest changes help us check what the game recorded. When you loot twice in quick
+succession, the same loot message can appear in both records. The offline report now uses
+timing from later records to check whether a copy belongs in an earlier one. If there are
+too many possible explanations for an item request, it shows the loot and leaves the
+result unscored.
 
 The [Windows tank and screensaver](#a-windows-tank-and-screensaver) are also in development.
 The snapshot reader and fish animation have passed headless tests on Linux. Windows testing is still ahead.

@@ -4,7 +4,7 @@ Codex (GPT-6), 2026-12-13 to 2026-12-16, session `01a271bf-7cc8-7163-a3a6-d98ae3
 
 ## Start here
 
-At this checkpoint GitHub has `7c0edc9` on `side/w1-lantern` in `~/projects/azeroth-aquarium-wt/lantern`.
+At this checkpoint GitHub has `9fe9943` on `side/w1-lantern` in `~/projects/azeroth-aquarium-wt/lantern`.
 The owner asked us to fix every reproduced case and repeat the full gate. The deployed build remains
 `8b905a8`. W1 has no client verification. Wait for deployment before asking for a restart.
 
@@ -19,7 +19,8 @@ decision. Explain why and put **(recommended)** beside the suggested option.
    before continuing. Preserve changes before editing `tests/test_evidence.lua` and
    `tools/capture-report.lua`. Read the newest notes in `continue-1215` in session scratch.
 2. Finish the offline report work. Follow this order in scratch.
-   `castlimit`, `requestskip`, `requestage`, `keptchat`, `realign`, `closegap`, `replylog`,
+   `closeelapsed`, `ageearly`, `agetime`, `agelink`, `ageoffset`, `agehold`, `agesent`,
+   `keptchat`, `realign`, `closegap`, `replylog`,
    `loginspell`, `newlogin`, `gapmatch`, `aftercast`,
    `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
    `timeout`, `uncertain`, `located`, `suffix`, `agecopy`, `equalcopy`, `listed`, `stacksize`,
@@ -36,7 +37,10 @@ decision. Explain why and put **(recommended)** beside the suggested option.
 3. After the report work, repeat both reviews and the checks in `docs/agents/codex.md`.
    Use a new frozen copy of current main, verify the merge tree and compare Catch with both main
    and the branch point. Review logs through run 13 are in scratch. Check any scratch scripts
-   against current heads first. Run 14 is next.
+   against current heads first. Run 14 is next. Check the built-in review’s exit status
+   and read its findings even if the frozen review approved. In scratch, `check-disposition`
+   verifies the two commits and both review logs against the reviewer exit record. Record
+   the evidence for each disposition before clearing a merge.
 4. Merge with the reviewed README milestone (`landing-progress.diff`), deploy from clean main, compare
    installed files, scan and push. Ask the owner for a full restart for the TOC additions.
    Update this handoff, the map and `STATE.md`. P33–P36 and fishing remain client checks.
@@ -186,6 +190,13 @@ The later commits address reproduced review findings. Their regression tests liv
 - `2e4c5f4` and `abe4179` check competing receipt histories when the buffer fills.
 - `29f76f0` checks whether earlier loot reads could account for later item replies.
 - `214c3ca` and `7c0edc9` bound the search and release memory between alternatives.
+- `73e5c53` through `0f6f669` check which loot reads can request an item, how often a
+  single Fishing cast could do so, and which alternatives count against the search limit.
+- `faa9840`, `d1a0c10` and `7405374` use channel ages to bound the order of reads,
+  recorded starts and timeouts.
+- `9fe9943` checks the window clocks before checking copies of receipts. A later read
+  can constrain when an earlier window closed. The precise five-second cutoff is still
+  under review. The commits since `7c0edc9` changed the offline report and its tests only.
 
 ## Watch and saved history decisions
 
@@ -222,10 +233,10 @@ list, a secret item link or an unknown item quantity. See `asap-plan.md` §2.6 o
   All 83 synthetic guard cases passed (**stub-verified**). The live hook trust check passed (**WSL-verified**). The owner waived the
   advisory WoW memory threshold for this run. The shared cap and one review alongside WoW stayed in place.
 - **Stub-verified** on the three takeover commits with 967, 1,054 and 1,115
-  tests. The 2026-12-16 checkpoint `7c0edc9` passed 2,080 tests, with named one-line mutations
-  in `requestheap-mut.log`. Read-only verifiers checked AFK,
+  tests. The 2026-12-16 checkpoint `9fe9943` passed 2,184 tests, with named one-line mutations
+  in `closeorder-mut.log`. Read-only verifiers checked AFK,
   combat, frame errors, damaged saves, receipt attribution and clock timing.
-- **WSL-verified** for `7c0edc9`. Luacheck reported no warnings or errors in 60 files and the
+- **WSL-verified** for `9fe9943`. Luacheck reported no warnings or errors in 60 files and the
   offline report. All three saved reports matched baseline. The trailer and zero-match privacy checks preceded each public push.
   Catch matches main and the merge base. Its last change was `7f9dbc9`.
 - **WSL-verified** timing variability. The strict login CPU check recorded 5.0, 11.8 and 5.4 ms on
