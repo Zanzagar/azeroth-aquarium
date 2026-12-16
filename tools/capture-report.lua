@@ -2037,7 +2037,26 @@ local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, pe
       chats[#chats + 1] = row
     end
   end
+  local possible
+  if count == RECEIPT_CAP and period then
+    -- Only the second pass knows the preceding window's upper
+    -- bound. A handler absent from the window also proves expiry
+    -- before its dispatch. An immediate judgment after that
+    -- handler bounds it even when the handler has no time.
+    local dispatched = false
+    for i = first, finish do
+      local row = ring[i]
+      local judgment = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
+      if not judgment then dispatched = true end
+      if dispatched and timeRecorded(row.t) and (not judgment or immediateVerdict(row)) then
+        latest = math.min(latest, adjacent(latestTime(row.t), -1))
+        break
+      end
+    end
+    possible = latest + Report.RECEIPT_TAIL
+  end
   local function fits(at, lower)
+    local overflow = false
     local deadline, copy = expires, chats[count - at]
     if copy and timeRecorded(copy.t) then
       local receipt = previousTick(earliestTime(copy.t))
@@ -2066,8 +2085,10 @@ local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, pe
           if r.itemID ~= row.itemID or r.count ~= row.count or r.t < lower
             or (timed and not copyTimeFits(r, row)) then return false end
           lower, at = r.t, at + 1
-        elseif i <= required then
-          return false
+        elseif i <= required or (possible and (not timed or previousTick(earliestTime(row.t)) <= possible)
+          and earliestTime(lower) <= possible) then
+          if not possible then return false end
+          overflow = true
         end
       end
       -- A deferred judgment bounds only later handlers. Even
@@ -2078,14 +2099,24 @@ local function timeoutFloor(w, ring, first, finish, floor, evicted, previous, pe
         lower = math.max(lower, row.t)
       end
     end
-    return at == count
+    return at == count, overflow
   end
   -- Missing receipts must form a prefix older than the first
   -- surviving row. Only possible if every active copy rolled out.
+  -- At capacity even an exact match can also be a second
+  -- message after the matching copy rolled out. Check every
+  -- feasible prefix for loss before accepting the first fit.
+  local match
   for at = logged, evicted and count or logged do
     local lower = at == logged and floor or w.receipts[at].t
-    if fits(at, lower) then return lower end
+    local ok, overflow = fits(at, lower)
+    if ok then
+      if overflow then return nil, true end
+      if not possible then return lower end
+      match = match or lower
+    end
   end
+  return match
 end
 
 -- A deferred judgment may describe an earlier handler. All
@@ -2134,6 +2165,10 @@ end
 local function evictedFloor(w, ring, finish, limit, period)
   finish = throughUntimed(ring, finish, limit)
   local last = #w.ev
+  -- The entire active interval can have rolled out. Even an
+  -- exact surviving copy cannot rule out a later identical chat.
+  local fallback, overflow = timeoutFloor(w, ring, 1, finish, w.ev[last].t, true, nil, period)
+  if overflow then return nil end
   local first = last
   while first > 0 and not lootRead(w.ev[first].e) do first = first - 1 end
   for start = math.max(first + 1, last - finish + 1), last do
@@ -2170,16 +2205,19 @@ local function evictedFloor(w, ring, finish, limit, period)
     end
     -- An unfiled judgment can precede the first surviving Log.
     -- Even then, it follows the last evicted handler if immediate.
-    if fits and tailClocksFit(ring, index, finish, floor)
-      and timeoutFloor(w, ring, index, finish, floor, false, previous, period) then
-      if not conflict then return w.ev[start - 1].t, index - 1 end
+    if fits and tailClocksFit(ring, index, finish, floor) then
+      local valid, lost = timeoutFloor(w, ring, index, finish, floor, false, previous, period)
+      -- A possible loss after an intact match cannot be dismissed
+      -- by moving that same handler outside the active window.
+      if lost and intact and not conflict then return nil end
+      if valid and not conflict then return w.ev[start - 1].t, index - 1 end
       -- A judgment within the window cannot establish another
       -- sequence. Keep the conflict until a later verdict or a
       -- different payload independently rules out this alignment.
-      if intact and not repeatAfter then return nil end
+      if valid and intact and not repeatAfter then return nil end
     end
   end
-  return timeoutFloor(w, ring, 1, finish, w.ev[last].t, true, nil, period)
+  return fallback
 end
 
 -- A changed payload makes the opening sample unavailable to

@@ -9330,11 +9330,12 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
-  T.it("the next handler can force an untimed chat into the active period", function()
+  T.it("an immediate judgment can force an untimed chat into the active period", function()
     local a = { t = 1010, itemID = FISH, count = 1 }
     local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0), chat(a) } })
     w.cast, w.receipts = nil, { a }
-    local ring = { chat(a), { t = 1010, e = "ZONE_CHANGED" }, closed(8, 0) }
+    local judgment = { t = 1010, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    local ring = { chat(a), judgment, closed(8, 0) }
     ring[1].t, ring[1].mine = nil, false
     local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
     T.falsy(hasLine(Report.lines(db), "score:"))
@@ -9443,6 +9444,122 @@ T.describe("The capture report", function()
     local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
     T.falsy(hasLine(Report.lines(db), "score:"))
     ring[1].itemID = nil
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a full list cannot exclude a receipt exactly at the timeout cutoff", function()
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0) } })
+    w.cast, w.receipts = nil, {}
+    for i = 1, 30 do
+      local r = { t = 1010, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 1] = r, chat(r)
+    end
+    local ring = { chat({ t = 1131, itemID = JUNK, count = 1 }), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1131.002
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1131.003
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  for _, case in ipairs({ { 29, 1 }, { 29, 2 }, { 30, 1 } }) do
+    local prior, late = case[1], case[2]
+    T.it("a chat at the cutoff may log two displayed ticks later, " .. prior .. "+" .. late, function()
+      local env, ctl, ns = setup()
+      local opening = 1006.0004999999999
+      ctl.clock, ctl.loot = opening, { isFishing = false, slots = {} }
+      ns.Probe:OnEvent("LOOT_READY")
+      local w = cap(env).windows[1]
+      local function receive()
+        ns.Probe:OnEvent("CHAT_MSG_LOOT", "You receive loot: " .. link(FISH) .. ".",
+          "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
+      end
+      ctl.clock = 1010
+      for _ = 1, prior do receive() end
+      ctl.clock = opening + 120 + 5
+      if late == 2 then receive() end
+      ns.capture.now = function() return 1131.0015000000001 end
+      receive()
+      local store = cap(env)
+      local events = store.events
+      T.eq(w.t0, 1006)
+      T.eq(#w.receipts, 30)
+      T.eq(w.receipts[30].t, prior == 29 and 1131 or 1010)
+      T.eq(events[#events - 1].t, late == 2 and 1131 or 1010)
+      T.eq(events[#events].t, 1131.002)
+      -- With only the last chat, 29+1 and 29+2 look identical.
+      -- Keeping the preceding copy distinguishes them.
+      store.events, store.sessions = { events[#events], closed(8, 0) }, 2
+      T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+      if prior == 29 then
+        table.insert(store.events, 1, events[#events - 1])
+        T.eq(not not hasLine(Report.lines(env.AzerothAquariumDB), "score:"), late == 1)
+      else
+        store.events[1].t = 1131.003
+        T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
+      end
+    end)
+  end
+
+  T.it("a split can rule out receipt loss before a full buffer is checked", function()
+    local a = window("1.1", 795.996, { closes = 0, ended = "next",
+      ev = { ready(795.996, false, 1, JUNK, "0B0B01") } })
+    local b = window("1.2", 915.998, { closes = 0, ended = "timeout",
+      ev = { ready(915.998, false, 1, JUNK, "0B0B02") } })
+    a.cast, b.cast = nil, nil
+    for i = 1, 30 do
+      local r = { t = 1010, itemID = FISH, count = 1 }
+      b.receipts[i], b.ev[i + 1] = r, chat(r)
+    end
+    local ring = { chat({ t = 1041, itemID = JUNK, count = 1 }), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { a, b }, events = ring, sessions = 2 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[1].t = 1040.998
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a handler after expiry can exclude a lost receipt at capacity", function()
+    local w = window("1.1", 1005, { closes = 0, ended = "timeout",
+      ev = { ready(1005, false, 0), ready(1006, false, 0) } })
+    w.cast = nil
+    for i = 1, 30 do
+      local r = { t = 1010, itemID = FISH, count = 1 }
+      w.receipts[i], w.ev[i + 2] = r, chat(r)
+    end
+    local ring = { { t = 1125.999, e = "ZONE_CHANGED" },
+      chat({ t = 1131.002, itemID = JUNK, count = 1 }), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    -- A copy in the window can still be an active handler.
+    -- Do not reuse it as proof that the receipt arrived too late.
+    table.insert(w.ev, ring[1])
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.remove(w.ev)
+    ring[2].t = 1131
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    ring[1] = { t = 1125.999, e = "CATCH_UNCONFIRMED", how = "none", confirmed = false, itemID = FISH }
+    ring[2].t = 1131.002
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 1, { e = "ZONE_CHANGED" })
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[2].catchUnitAt = ring[2].t
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a surviving zone and receipt can both follow evicted copies", function()
+    local w = window("1.1", 1006, { closes = 0, ended = "timeout", ev = { ready(1006, false, 0) } })
+    w.cast = nil
+    for i = 1, 29 do
+      local r = { t = 1010, itemID = JUNK, count = 1 }
+      w.receipts[i], w.ev[i + 1] = r, chat(r)
+    end
+    w.ev[31] = { t = 1126, e = "ZONE_CHANGED" }
+    w.receipts[30] = { t = 1126.001, itemID = FISH, count = 1 }
+    local ring = { { t = 1126.001, e = "ZONE_CHANGED" }, chat(w.receipts[30]), closed(8, 0) }
+    local db = { schema = 1, capture = { windows = { w }, events = ring, sessions = 2 } }
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    table.insert(ring, 1, chat(w.receipts[29]))
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
