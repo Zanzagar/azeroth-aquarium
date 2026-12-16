@@ -10013,6 +10013,18 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("recognizes the recorder's event names and both general verdicts", function()
+    local _, _, ns = setup()
+    local recordedNames, events = {}, {}
+    for _, keys in ipairs({ ns.Probe.EVENTS, ns.Probe.UNIT_EVENTS, { "CATCH_CONFIRMED", "CATCH_UNCONFIRMED" } }) do
+      for _, key in ipairs(keys) do
+        recordedNames[#recordedNames + 1] = key
+        events[#events + 1] = { e = key }
+      end
+    end
+    T.truthy(hasLine(Report.lines({ capture = { events = events } }), "last events: " .. table.concat(recordedNames, " > ")))
+  end)
+
   T.it("an unresolved search for compatible requests cannot justify a score", function()
     local reads = {}
     for k = 1, 14 do
@@ -10055,10 +10067,49 @@ T.describe("The capture report", function()
     end
     T.truthy(hasLine(lines, "item request search limit reached, scoring and open questions skipped"))
     T.falsy(hasLine(lines, "damaged window list"))
+    -- The middle reply and chat are the disputed suffix. The
+    -- earlier chat was matched and the close is from a new login.
+    local details = row + #w.ev + #w.receipts
+    T.eq(lines[details + 1], "  disputed general events for window 1.1")
+    T.eq(lines[details + 2], "    GetTime unknown GET_ITEM_INFO_RECEIVED itemID=" .. FISH)
+    T.eq(lines[details + 3], "    GetTime 1126.000 CHAT_MSG_LOOT itemID=" .. FISH .. " count=1")
+    T.falsy(hasLine(lines, "GetTime 8.000 LOOT_CLOSED"))
+    ring[2].itemID = "<secret>"
+    T.eq(Report.lines(db)[details + 2], "    GetTime unknown GET_ITEM_INFO_RECEIVED itemID=<secret>")
+    ring[2].itemID, ring[2].message = {}, "unrelated text"
+    T.eq(Report.lines(db)[details + 2], "    GetTime unknown GET_ITEM_INFO_RECEIVED itemID=unknown")
+    ring[2].itemID, ring[2].message = FISH, nil
+    -- A damaged name should not paste arbitrary text into the
+    -- new detail lines or the general summary underneath.
+    table.insert(ring, 4, { e = "EVENT\nunrelated text" })
+    local malformed = Report.lines(db)
+    T.eq(malformed[details + 4], "    GetTime unknown UNKNOWN")
+    T.falsy(hasLine(malformed, "unrelated text"))
+    ring[4].e = "UNRELATED_TEXT_123"
+    T.falsy(hasLine(Report.lines(db), "UNRELATED_TEXT_123"))
+    table.remove(ring, 4)
+    -- The window alone can consume the whole search budget.
+    local limited = assert(loadfile("tools/capture-report.lua"))()
+    limited.REQUEST_LIMIT = 1
+    db.capture.events = { ring[3], ring[4] }
+    local empty = limited.lines(db)
+    T.truthy(hasLine(empty, "item request search limit reached"))
+    T.falsy(hasLine(empty, "disputed general events"))
+    db.capture.events = ring
+    local later = window("2.1", 8, { ev = { ready(8, false, 1, JUNK), closed(8, 0) } })
+    later.cast = nil
+    db.capture.windows[2] = later
+    db.capture.events = { ring[1], ring[2], ring[3], later.ev[1], later.ev[2] }
+    local both = Report.lines(db)
+    T.eq(both[details + 1], "  disputed general events for window 1.1")
+    T.truthy(both[details + 4]:find("window 2.1 at", 1, true))
+    db.capture.windows[2] = nil
+    db.capture.events = ring
     -- Without those earlier choices the conflict is conclusive.
     for _ = 1, 39 do table.remove(w.ev, 1) end
     w.t0 = w.ev[1].t
     T.truthy(hasLine(Report.lines(db), "score:"))
+    T.falsy(hasLine(Report.lines(db), "disputed general events"))
   end)
 
   local function contestedLines(id, reads, consumed, prior, openingCast, firstChat, earlier, omitChat, report)

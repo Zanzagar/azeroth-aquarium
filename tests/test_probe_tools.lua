@@ -402,7 +402,7 @@ T.describe("Capture report: sparse lists", function()
   T.it("counts and prints the remaining events and errors in order without filling gaps", function()
     local function capture()
       return {
-        events = { [9] = { e = "END" }, [5] = false, [2] = { e = "START" }, [0] = {} },
+        events = { [9] = { e = "LOOT_CLOSED" }, [5] = false, [2] = { e = "LOOT_READY" }, [0] = {} },
         errors = { [8] = { msg = "Later" }, [4] = true, [2] = { msg = "Earlier" }, note = "damage" },
       }
     end
@@ -410,7 +410,7 @@ T.describe("Capture report: sparse lists", function()
     local lines = Report.lines({ capture = cap })
     T.truthy(lines[1]:find("events 3, catches 0, windows 0, errors 3", 1, true), lines[1])
     local text = table.concat(lines, "\n")
-    T.truthy(text:find("last events: START > (damaged event) > END", 1, true))
+    T.truthy(text:find("last events: LOOT_READY > (damaged event) > LOOT_CLOSED", 1, true))
     T.truthy(text:match("errors: 3.-Earlier.-%(damaged error%).-Later"))
     T.deepEq(cap, capture())
   end)

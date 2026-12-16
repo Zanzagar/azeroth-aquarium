@@ -3079,7 +3079,7 @@ local function possibleAfterExpiry(w, ring, first, finish, read, period, lost, c
   local by, replies, receipt, unknown = math.huge, {}, #w.receipts, 0
   for i = finish, first, -1 do
     local row = ring[i]
-    if lootRead(row.e) then break end
+    if lootRead(row.e) then first = i + 1; break end
     if row.e == "GET_ITEM_INFO_RECEIVED" and positiveInteger(row.itemID) then
       if replies[row.itemID] then return false end
       replies[row.itemID] = true
@@ -3108,7 +3108,11 @@ local function possibleAfterExpiry(w, ring, first, finish, read, period, lost, c
     local e = w.ev[i]
     if e.e == "GET_ITEM_INFO_RECEIVED" and replies[e.itemID] then return false end
   end
-  return repliesFit(w, replies, unknown, period)
+  local fits = repliesFit(w, replies, unknown, period)
+  if period.unresolved and first <= finish and not period.history.disputed then
+    period.history.disputed = { window = w.id, ring = ring, first = first, last = finish }
+  end
+  return fits
 end
 
 -- Read the surviving chats in order. A full buffer explains
@@ -4469,7 +4473,49 @@ local function receiptsComplete(ws, i, period, history)
   return true
 end
 
+-- Probe.EVENTS, Probe.UNIT_EVENTS and the two unfiled verdicts.
+-- Unknown strings in damaged data are not safe to echo as names.
+local generalEventName
+do
+  local recorded = {
+    LOOT_READY = true, LOOT_OPENED = true, LOOT_SLOT_CLEARED = true, LOOT_CLOSED = true,
+    CHAT_MSG_LOOT = true, ITEM_PUSH = true, BAG_UPDATE_DELAYED = true, SKILL_LINES_CHANGED = true,
+    CHAT_MSG_SKILL = true, ZONE_CHANGED_NEW_AREA = true, ZONE_CHANGED = true, PLAYER_EQUIPMENT_CHANGED = true,
+    GET_ITEM_INFO_RECEIVED = true, PLAYER_REGEN_DISABLED = true, PLAYER_REGEN_ENABLED = true,
+    UI_ERROR_MESSAGE = true, ADDON_ACTION_FORBIDDEN = true, ADDON_ACTION_BLOCKED = true,
+    ADDON_RESTRICTION_STATE_CHANGED = true, CHAT_MSG_ADDON = true,
+    CATCH_CONFIRMED = true, CATCH_UNCONFIRMED = true,
+  }
+  function generalEventName(e)
+    if type(e) ~= "table" then return "(damaged event)" end
+    if recorded[e.e] or CHANNEL_PART[e.e] or SPELL_EVENT[e.e] then return e.e end
+    return "UNKNOWN"
+  end
+end
+
 local function windows(out, cap, spells, indices, damaged)
+  -- Keep the raw clock of each disputed handler. It may not
+  -- have a matching window event. Never copy chat or item links.
+  local function disputedEvents(span)
+    local function value(v)
+      if v == "<secret>" then return v end
+      if positiveInteger(v) or v == 0 then return ("%.0f"):format(v) end
+      return "unknown"
+    end
+    out[#out + 1] = "  disputed general events for window " .. span.window
+    for i = span.first, span.last do
+      local e = span.ring[i]
+      local stamp = timeRecorded(e.t) and ("%.3f"):format(e.t) or "unknown"
+      local line = "    GetTime " .. stamp .. " " .. generalEventName(e)
+      if e.itemID ~= nil or e.e == "GET_ITEM_INFO_RECEIVED" or e.e == "CHAT_MSG_LOOT" then
+        line = line .. " itemID=" .. value(e.itemID)
+      end
+      if e.count ~= nil then line = line .. " count=" .. value(e.count) end
+      if e.qty ~= nil then line = line .. " qty=" .. value(e.qty) end
+      out[#out + 1] = line
+    end
+  end
+
   local ws = list(cap.windows)
   out[#out + 1] = ("windows: %d"):format(#indices)
   -- A missing window could have used a cast or claimed a receipt. Show the evidence
@@ -4477,7 +4523,7 @@ local function windows(out, cap, spells, indices, damaged)
   -- Probe numbers windows within a session. Evicting the oldest records
   -- can change the first number, but never leaves an internal gap.
   local recovered, lastSession, lastNumber = {}
-  local hiddenReason
+  local hiddenReason, disputed
   for _, i in ipairs(indices) do
     local w = ws[i]
     if type(w) == "table" then
@@ -4519,6 +4565,7 @@ local function windows(out, cap, spells, indices, damaged)
       end
     end
     if history.unresolved then
+      disputed = history.disputed
       damaged, hiddenReason = false, "item request search limit reached"
     end
   end
@@ -4531,6 +4578,7 @@ local function windows(out, cap, spells, indices, damaged)
       if type(w) ~= "table" or not pcall(windowDetails, out, w, recovered[i]) or recovered[i] then
         out[#out + 1] = ("%3d (damaged window)"):format(i)
       end
+      if disputed and w.id == disputed.window then disputedEvents(disputed) end
     end
     return
   end
@@ -4657,16 +4705,6 @@ local function catches(out, cap, indices, damaged)
   end
 end
 
-local function lastEvents(out, cap, indices, damaged)
-  if damaged then out[#out + 1] = "  (damaged event list)" end
-  local seq = {}
-  for _, i in ipairs(indices) do
-    local e = cap.events[i]
-    seq[#seq + 1] = type(e) == "table" and s(e.e) or "(damaged event)"
-  end
-  out[#out + 1] = "last events: " .. table.concat(seq, " > ", math.max(1, #seq - 40))
-end
-
 -- AFK records (capture.afk, account schema 4: AzerothAquarium/Adapters/Away.lua) ------------------------------------
 
 -- A value on one line; a table as {k=v,...} with its keys sorted, one level deep.
@@ -4734,7 +4772,12 @@ function Report.lines(db)
   local ws, all = windows(out, cap, spells, indices.windows, damaged.windows)
   if ws then questions(out, ws, all, spells) end
   catches(out, cap, indices.catches, damaged.catches)
-  lastEvents(out, cap, indices.events, damaged.events)
+  if damaged.events then out[#out + 1] = "  (damaged event list)" end
+  local seq = {}
+  for i = math.max(1, #indices.events - 40), #indices.events do
+    seq[#seq + 1] = generalEventName(cap.events[indices.events[i]])
+  end
+  out[#out + 1] = "last events: " .. table.concat(seq, " > ")
   afk(out, cap)
   return out
 end
