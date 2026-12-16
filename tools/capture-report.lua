@@ -1564,9 +1564,12 @@ local function samePayload(a, b, depth)
   return true
 end
 
+local function copyTimeFits(e, match)
+  return match.t >= e.t and withinTicks(latestTime(e.t), earliestTime(match.t), ONE_MS)
+end
+
 local function paired(e, match)
-  return match and samePayload(e, match, 0) and timeRecorded(match.t) and match.t >= e.t
-    and withinTicks(latestTime(e.t), earliestTime(match.t), ONE_MS)
+  return match and samePayload(e, match, 0) and timeRecorded(match.t) and copyTimeFits(e, match)
 end
 
 -- A hole or an unreadable event breaks alignment with older entries.
@@ -1968,6 +1971,90 @@ local function remainingCloses(w, read, last, ring, finish, sample, ctx)
   placeSamples(w, last + 1, final, ring, 1, through, through, ctx.order)
 end
 
+-- A deferred judgment may describe an earlier handler. All
+-- judgments must predate the handler that follows them.
+local function nextAlignedHandler(w, j, ring, index, finish, floor)
+  local nextHandler = skipVerdicts(ring, index, finish)
+  for i = index, nextHandler - 1 do
+    local row = ring[i]
+    if timeRecorded(row.t) then
+      if row.t > w.ev[j].t or (immediateVerdict(row) and row.t < floor) then return nil end
+      floor = math.max(floor, row.t)
+    end
+  end
+  return nextHandler
+end
+
+-- After an untimed event its recorded window time still bounds
+-- the first ordinary handler in that login. The backward scan
+-- already checks subsequent general times against one another.
+local function tailClocksFit(ring, index, finish, floor)
+  for i = index, finish do
+    local row = ring[i]
+    if timeRecorded(row.t) then
+      local verdict = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
+      if not verdict or immediateVerdict(row) then return row.t >= floor end
+    end
+  end
+  return true
+end
+
+local function sameKind(a, b)
+  return a.e == b.e or (lootRead(a.e) and lootRead(b.e))
+end
+
+-- The beginning of the ring can cut through the last interval
+-- of this window. If no suffix survived, even the final event
+-- was evicted before the first remaining handler ran.
+local function evictedFloor(w, ring, finish, limit)
+  -- The last timed row before the reset may not be the final
+  -- handler. Include untimed rows and deferred judgments when
+  -- looking for a possible surviving suffix.
+  while finish < limit do
+    local row = ring[finish + 1]
+    local verdict = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
+    if timeRecorded(row.t) and (not verdict or immediateVerdict(row)) then break end
+    finish = finish + 1
+  end
+  local last = #w.ev
+  local first = last
+  while first > 0 and not lootRead(w.ev[first].e) do first = first - 1 end
+  for start = math.max(first + 1, last - finish + 1), last do
+    local index, fits, floor = 1, true, w.ev[start - 1].t
+    local conflict, repeatAfter, intact = false, false, true
+    for j = start, last do
+      local nextIndex = nextAlignedHandler(w, j, ring, index, finish, floor)
+      if not nextIndex then
+        conflict = true
+        nextIndex = skipVerdicts(ring, index, finish)
+        for i = index, nextIndex - 1 do
+          if timeRecorded(ring[i].t) and ring[i].t > w.ev[last].t then repeatAfter = true end
+        end
+      end
+      index = nextIndex
+      if index > finish or not sameKind(w.ev[j], ring[index])
+        or (timeRecorded(ring[index].t) and (not copyTimeFits(w.ev[j], ring[index])
+          or (j < last and ring[index].t > w.ev[j + 1].t))) then
+        fits = false
+        break
+      end
+      if not samePayload(w.ev[j], ring[index], 0) then intact = false end
+      floor = timeRecorded(ring[index].t) and ring[index].t or w.ev[j].t
+      index = index + 1
+    end
+    -- An unfiled judgment can precede the first surviving Log.
+    -- Even then, it follows the last evicted handler if immediate.
+    if fits and tailClocksFit(ring, index, finish, floor) then
+      if not conflict then return w.ev[start - 1].t, index - 1 end
+      -- A judgment within the window cannot establish another
+      -- sequence. Keep the conflict until a later verdict or a
+      -- different payload independently rules out this alignment.
+      if intact and not repeatAfter then return nil end
+    end
+  end
+  return w.ev[last].t
+end
+
 -- Before the earliest saved read there can be at most one
 -- backward jump per previous login. A delayed judgment bounds
 -- later handlers only, just as it does between windows.
@@ -1996,7 +2083,7 @@ local function sessionEnd(w, successor, sessions, ring, finish, readAt)
   if session(w) == nextSession then return finish end
   local jumps = (tonumber(nextSession) or 0) - tonumber(session(w))
   local bound = successor and successor.t0 or math.huge
-  local endAt = 0
+  local endAt, retainedRead = 0, false
   for i = finish, 1, -1 do
     local row = ring[i]
     local timed = timeRecorded(row.t)
@@ -2009,7 +2096,7 @@ local function sessionEnd(w, successor, sessions, ring, finish, readAt)
     end
     -- The opening itself can establish the last jump. Older
     -- events may predate the window's login.
-    if lootRead(row.e) then break end
+    if lootRead(row.e) then retainedRead = i; break end
     -- Unfiled verdicts can be written on another frame. They
     -- predate the next event but need not follow the previous one.
     local judgment = row.e == "CATCH_CONFIRMED" or row.e == "CATCH_UNCONFIRMED"
@@ -2019,6 +2106,12 @@ local function sessionEnd(w, successor, sessions, ring, finish, readAt)
   -- Even if that copy is gone or damaged, the following handlers
   -- cannot predate the read without one more reset.
   if endAt > 0 and readAt > bound then return nil end
+  if endAt > 0 and not retainedRead then
+    local floor, matched = evictedFloor(w, ring, endAt, finish)
+    if not floor or floor > bound then return nil end
+    -- Keep untimed suffix rows with the closes they identified.
+    if matched and matched > endAt then endAt = matched end
+  end
   return endAt
 end
 
