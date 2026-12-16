@@ -2157,6 +2157,30 @@ local function repliesFit(w, replies, unknown, period)
   for i, r in pairs(all) do reads[i] = r end
   -- Visit each combination once. Choosing the earliest possible
   -- activation maximizes the remaining opportunities.
+  -- Keep the saved bounds in this call only. Restoring them
+  -- and returning frees the whole table before the alternative
+  -- search descends. A nil result means no choice was needed.
+  local function withRequest(i, r, possible)
+    local nextAt = adjacent(repeatDeadline(r.low, 2), 1)
+    local changed = {}
+    for j = i + 1, #events do
+      local later = reads[j]
+      if later then
+        if r.block ~= later.block or later.low >= nextAt then break end
+        if later.high < nextAt or (r.joined and later.joined == r.joined) then
+          changed[j], reads[j] = later, nil
+        else
+          changed[j] = later
+          reads[j] = setmetatable({ low = nextAt }, { __index = later })
+        end
+      end
+    end
+    if next(changed) then
+      if possible(i + 1) then return true end
+      for j, earlier in pairs(changed) do reads[j] = earlier end
+      return false
+    end
+  end
   local function possible(start)
     if period.remaining == 0 then
       period.unresolved, period.history.unresolved = true, true
@@ -2167,24 +2191,9 @@ local function repliesFit(w, replies, unknown, period)
     for i = start, #events do
       local r = reads[i]
       if r then
-        local nextAt = adjacent(repeatDeadline(r.low, 2), 1)
-        local changed = {}
-        for j = i + 1, #events do
-          local later = reads[j]
-          if later then
-            if r.block ~= later.block or later.low >= nextAt then break end
-            if later.high < nextAt or (r.joined and later.joined == r.joined) then
-              changed[j], reads[j] = later, nil
-            else
-              changed[j] = later
-              reads[j] = setmetatable({ low = nextAt }, { __index = later })
-            end
-          end
-        end
-        if next(changed) then
-          local fits = possible(i + 1)
-          if fits then return true end
-          for j, earlier in pairs(changed) do reads[j] = earlier end
+        local fits = withRequest(i, r, possible)
+        if fits then return true end
+        if fits == false then
           reads[i] = nil
           fits = possible(i + 1)
           reads[i] = r
