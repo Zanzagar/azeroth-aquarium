@@ -1137,7 +1137,7 @@ end
 -- Adding the age back to the channel time can round past a valid tie.
 local function earliestReading(low, high, age, clock, synthetic)
   if not age then return low end
-  age = math.max(ageEndpoint(age, -1, synthetic), clock.minimum or 0)
+  age = math.max(ageEndpoint(age, -1, synthetic), clock.minimum and clock.minimum.value or 0)
   if low - clock.lower >= age then return low end
   while true do
     local mid = low + (high - low) / 2
@@ -1203,7 +1203,7 @@ local function openingChannel(w, history)
   clock.minimum, clock.nextMinimum = clock.nextMinimum or clock.minimum, nil
   if not num(age) or not (age >= 0 and age < math.huge) then return false end
   local youngest, oldest = ageEndpoint(age, -1, history.synthetic), ageEndpoint(age, 1, history.synthetic)
-  youngest = math.max(youngest, clock.minimum or 0)
+  youngest = math.max(youngest, clock.minimum and clock.minimum.value or 0)
   if youngest > oldest or youngest > high or not spansStep(low, oldest) then return false end
   if not noteAge(clock, youngest, oldest) then return false end
   if not constrain(clock, channelBound(low, oldest, false), channelBound(high, youngest, true)) then return false end
@@ -1294,6 +1294,11 @@ local function channelContinues(w, successor, lastStart, history, gap, replaced)
   if gap and num(age) and age >= 0 and latestTime(successor.t0) - gap >= ageEndpoint(age, -1, history.synthetic) then
     local clock = history.clock
     -- A possible unlogged START may replace the previous alignment.
+    -- Leave the earlier reads with their original rounding
+    -- constraints even when a new alignment can start here.
+    local nextClock = {}
+    for key, value in pairs(clock) do nextClock[key] = value end
+    clock, history.clock = nextClock, nextClock
     clock.odd, clock.tie, clock.minimum = nil, nil, nil
     if not keep then
       history.clock = { lower = math.max(clock.lower or 0, gap), upper = math.huge }
@@ -1365,6 +1370,9 @@ end
 local function ageError(age, direction, latest, clock)
   if age == 0 or 2 * clock.lower >= latest then return 0, true end
   local spacing = math.abs(adjacent(age, direction) - age)
+  -- Half a coarser step is a whole number of these finer
+  -- steps. With that START the subtraction cannot round.
+  if clock.tie and clock.tie / 2 >= spacing then return 0, true end
   -- Both timestamps are multiples of START's smallest possible step.
   -- If the age grid is at least that fine, no rounding was possible.
   if clock.lower > 0 and adjacent(clock.lower, 1) - clock.lower >= spacing then return 0, true end
@@ -1376,7 +1384,12 @@ end
 -- represent neighbours that no actual clock pair could produce.
 local function clockAge(value, direction, history)
   local age = ageEndpoint(value, direction, history.synthetic)
-  if direction < 0 then age = math.max(age, history.clock.minimum or 0) end
+  if direction < 0 then age = math.max(age, history.clock.minimum and history.clock.minimum.value or 0) end
+  -- A forced half-step START can produce only even last
+  -- bits at this spacing, including at serialized endpoints.
+  if history.clock.tie == adjacent(age, 1) - age and math.frexp(age) * 2 ^ 53 % 2 ~= 0 then
+    age = adjacent(age, -direction)
+  end
   local first = history.clock.lower
   if first == 0 or age == 0 then return age end
   local step = adjacent(first, 1) - first
@@ -1442,9 +1455,50 @@ local function intervalFits(first, last, earlier, limit, history, split)
     local sum = age + limit
     local large, small = math.max(age, limit), math.min(age, limit)
     local error = small - (sum - large)
-    local minimum = sum + (error + threshold - left)
-    local clock = history.clock
-    clock.nextMinimum = math.max(clock.nextMinimum or 0, minimum)
+    -- One middle reading cannot round down to end a split and
+    -- up to justify a later request. Preserve any fraction of a
+    -- step beyond the stored minimum, even across a guard reset.
+    local clock, slack = history.clock, left
+    -- A lower bound also carries the rounding required to
+    -- reach it. False excludes the endpoint, zero is exact,
+    -- and a positive value requires that halfway spacing.
+    local edge = leftTie and left
+    local function common(a, b)
+      if not a or not b then return false end
+      if a == b or b == 0 then return a end
+      if a == 0 then return b end
+      return false
+    end
+    local function carry(bound)
+      local available = (age - bound.sum) + bound.slack
+      if available < slack then
+        slack, edge = available, bound.edge
+      elseif available == slack then
+        edge = common(edge, bound.edge)
+      end
+    end
+    if clock.minimum then carry(clock.minimum) end
+    if history.chain then
+      local chain = history.chain
+      if chain.sum then carry(chain) end
+      chain.sum, chain.slack, chain.edge = sum, slack - error - threshold, edge
+    end
+    slack = slack - error - threshold
+    local margin = (nextAge - sum) + right + slack
+    if margin < 0 then return false end
+    if margin == 0 then
+      if not edge then return false end
+      left, leftTie, excess = edge, true, threshold
+    end
+    -- A joined read and the original opening can both constrain
+    -- the successor. Keep whichever requires the later instant.
+    local prior = clock.nextMinimum
+    local difference = prior and (sum - prior.sum) + prior.slack
+    if not prior or difference > slack then
+      clock.nextMinimum = { value = sum - slack, sum = sum, slack = slack, edge = edge }
+    elseif difference == slack then
+      prior.edge = common(edge, prior.edge)
+    end
   end
   if excess == threshold then
     if not leftTie or not rightTie then return false end
@@ -2050,6 +2104,18 @@ local function requestReads(w, spells, successor, expires, history)
           high = math.min(high, repeatDeadline(latestTime(sent.t), Report.CAST_SECONDS))
         end
       end
+      -- Later observations can narrow START after this read
+      -- was saved. A request inferred from SENT has an earlier
+      -- deadline than a plain read, even if it is the only one.
+      local age, clock = e.channelAge, bound.clock
+      if age and low <= high then
+        local limits = { lower = clock.lower, minimum = bound.minimum }
+        low = earliestReading(low, high, age, limits, history.synthetic)
+        high = latestReading(low, high, age, clock, history.synthetic)
+        local youngest = math.max(ageEndpoint(age, -1, history.synthetic), bound.minimum and bound.minimum.value or 0)
+        if high - clock.lower < youngest
+          or low - (clock.gapEnd or clock.upper) > ageEndpoint(age, 1, history.synthetic) then high = -1 end
+      end
       if low <= high then
         reads[i] = { low = low, high = high, cast = history.origin[sent] or sent, required = required,
           inferred = e.isFishing ~= true and (hidden or sent) or nil }
@@ -2094,7 +2160,7 @@ end
 local function requestHistory(w, period)
   local events, reads = {}, {}
   local inherited, anyReply, block, elapsed = true, false, 0, 0
-  local reset, gap, resetIn, resetCast, delayBy
+  local reset, channel, gap, resetIn, resetCast, delayBy
   for k, record in ipairs(period.windows) do
     local inside
     if session(record) == session(w) then
@@ -2123,6 +2189,8 @@ local function requestHistory(w, period)
           if e == tail then inside = Report.WINDOW_TAIL end
           reset, gap = math.max(earliestTime(e.t), period.history.closeAt[e] or 0), nil
           resetIn, resetCast, delayBy = record, current, nil
+        elseif e.e == "UNIT_SPELLCAST_CHANNEL_START" then
+          channel = e
         elseif e.e == "UNIT_SPELLCAST_SENT" then
           elapsed, inside, current = 0, nil, e
         elseif e.e == "GET_ITEM_INFO_RECEIVED" then
@@ -2130,10 +2198,13 @@ local function requestHistory(w, period)
         elseif eligible[i] then
           events[#events + 1] = e
           if renewal then eligible[i].cast = renewal end
+          local bound = period.history.requestBounds[e]
+          eligible[i].clock, eligible[i].minimum = bound.clock, bound.minimum
           -- A split copies the same visible SENT. A silent cast
           -- at a rejoin still has its own distinct identity.
           if eligible[i].inferFrom then eligible[i].inferred = eligible[i].cast end
-          eligible[i].block, eligible[i].reset, eligible[i].gap = block, reset, gap
+          eligible[i].block, eligible[i].reset, eligible[i].channel = block, reset, channel
+          eligible[i].gap = gap
           eligible[i].resetIn, eligible[i].resetCast, eligible[i].delayBy = resetIn, resetCast, delayBy
           if rejoin and i < rejoin then eligible[i].joined = record end
           eligible[i].elapsed, eligible[i].inside = elapsed, split and i > 1 and Report.SAME_WINDOW_SECONDS or inside
@@ -2164,7 +2235,7 @@ local function requestHistory(w, period)
       -- A SENT after this close cleared the tail's contribution.
       delayBy = inside and nextTick(latestTime(close.t), 2 * ONE_MS) + Report.WINDOW_TAIL
     elseif record.ended == "timeout" then
-      block, reset, gap = block + 1, nil, nil
+      block, reset, channel, gap = block + 1, nil, nil, nil
       resetIn, resetCast, delayBy = nil, nil, nil
     end
   end
@@ -2220,6 +2291,110 @@ local function requestsCover(events, reads, replies, unknown, inherited)
   return #missing == 0 and unknown <= 0
 end
 
+-- Ages on an uninterrupted channel share one clock. Reuse the
+-- exact interval comparison without changing the scoring clock.
+local function requestIntervalFits(events, reads, i, j, limit, synthetic, split, chain, ties)
+  local a, b = reads[i], reads[j]
+  if b.high - a.low <= limit then return false end
+  local first, last = events[i], events[j]
+  if not last.channelAge then return true end
+  local youngest = ageEndpoint(last.channelAge, -1, synthetic)
+  if a.channel ~= b.channel or not first.channelAge then return true end
+  -- A paused START can replace even a channel of the same spell.
+  local latest = channelBound(b.high, youngest, true)
+  if latest >= earliestTime(first.t) then return true end
+  local lower = channelBound(a.low, ageEndpoint(first.channelAge, 1, synthetic), false)
+  -- Any read on this clock can rule out a halfway tie. Do not
+  -- let a tentative request write back into the window checks.
+  if a.clock == b.clock then lower = math.max(lower, a.clock.lower) end
+  local clock = { lower = lower, minimum = a.minimum }
+  local earliestRead = earliestReading(a.low, a.high, first.channelAge, clock, synthetic)
+  -- A later read can move START forward after the request
+  -- bounds were saved. Both requests still have to fit.
+  if lower > latest or b.high - earliestRead <= limit then return false end
+  -- A close resets the guard, but the same START still has to
+  -- explain every forced halfway rounding on this channel.
+  local priorTie = ties and ties[a.clock]
+  if a.clock == b.clock then
+    clock.odd, clock.tie = a.clock.odd, a.clock.tie or (priorTie and priorTie.tie)
+  end
+  local fits = intervalFits(first, last, earliestRead, limit, { clock = clock, synthetic = synthetic, chain = chain }, split)
+  if ties and a.clock == b.clock then
+    if not fits and priorTie then
+      for _, index in ipairs(priorTie) do chain[#chain + 1] = index end
+      chain.forced = priorTie.forced
+    elseif fits then
+      local shared = priorTie or {}
+      shared.tie = clock.tie
+      if shared[#shared] ~= i then shared[#shared + 1] = i end
+      shared[#shared + 1] = j
+      if clock.tie and not shared.forced then
+        shared.forced = {}
+        for k, index in ipairs(shared) do shared.forced[k] = index end
+      end
+      -- Forget earlier requests only once the later read's
+      -- own earliest age is strictly beyond the carried bound.
+      -- Two separated requests can still constrain the next one.
+      local bound = { clock = { lower = lower }, synthetic = synthetic }
+      local earliest = clockAge(last.channelAge, -1, bound)
+      local slack = ageError(earliest, -1, latestTime(last.t), bound.clock)
+      if (earliest - chain.sum) + chain.slack > slack then
+        shared = { j, tie = shared.tie, forced = shared.forced }
+        chain = {}
+      end
+      ties[a.clock] = shared
+    end
+  end
+  return fits, chain
+end
+
+-- The channel can rule out a time that fits the event logs.
+local function selectedChannelsFit(events, reads, all, synthetic, through, fixed, isolated)
+  local previous, chain
+  local ties = fixed or {}
+  for i = 1, through or #events do
+    if reads[i] then
+      local current = all[i]
+      local prior = previous and all[previous].block == current.block and previous
+      if prior and current.gap == all[prior].gap and events[i].channelAge then
+        local fits
+        chain = chain or { prior }
+        fits, chain = requestIntervalFits(events, reads, prior, i, 2, synthetic, true, chain, ties)
+        if chain then chain[#chain + 1] = i end
+        if not fits then
+          -- Retry the earlier requests which forced a tie only
+          -- if the later conflict needs their alignment. A
+          -- contradiction on its own survives those retries.
+          if chain and chain.forced and not isolated then
+            local subset = {}
+            for _, index in ipairs(chain) do subset[index] = reads[index] end
+            if selectedChannelsFit(events, subset, all, synthetic, i, {}, true) then
+              for _, index in ipairs(chain.forced) do chain[#chain + 1] = index end
+            end
+          end
+          return false, i, prior, chain
+        end
+      else
+        chain = nil
+      end
+      previous = i
+    end
+  end
+  -- A later request can establish how the very first age
+  -- rounded. Recheck each affected channel with that alignment
+  -- from the outset, keeping the requests that forced it.
+  if not fixed then
+    local known = {}
+    for clock, shared in pairs(ties) do
+      if shared.tie and not clock.tie then
+        known[clock] = { tie = shared.tie, forced = shared.forced }
+      end
+    end
+    if next(known) then return selectedChannelsFit(events, reads, all, synthetic, through, known) end
+  end
+  return true, ties
+end
+
 -- Count strict seconds from the same SENT. Mandatory splits
 -- start at opening and tails at the last close. Either can span
 -- guard intervals already selected, even across a later rejoin.
@@ -2253,7 +2428,7 @@ local function castConflict(sequence, reads, i, r, hidden)
 end
 
 -- Even an empty fishing read activates Probe:OnLoot's guard.
-local function skippedReadsFit(events, reads, all, replaced)
+local function skippedReadsFit(events, reads, all, replaced, synthetic)
   local function afterGuard(at) return adjacent(repeatDeadline(at, 2), 1) end
 
   -- Probe tests read - start <= 2. Near a change in clock
@@ -2354,6 +2529,11 @@ local function skippedReadsFit(events, reads, all, replaced)
         required[i] = earlier
       end
     end
+  end
+  local fits, latest, prior, chain = selectedChannelsFit(events, reads, all, synthetic)
+  if not fits then
+    local rejected = chain or (prior and { prior, latest } or { latest })
+    return nil, rejected
   end
   -- Keep activation times paired with their own cast duration.
   -- After a visible activation only the earliest start for each
@@ -2467,8 +2647,14 @@ local function repliesFit(w, replies, unknown, period)
       prefix = {}
       for i = 1, through do prefix[i] = events[i] end
     end
-    local _, anchors, conflict = skippedReadsFit(prefix, reads, all, replaced)
+    local _, anchors, conflict = skippedReadsFit(prefix, reads, all, replaced, period.synthetic)
     return conflict, anchors
+  end
+  -- Do not spend the budget on later choices if the selected
+  -- prefix already requires impossible channel ages.
+  local function channelConflict(through)
+    local fits, last, prior, chain = selectedChannelsFit(events, reads, all, period.synthetic, through)
+    if not fits then return chain or { prior, last } end
   end
   -- Visit each combination once. Choosing the earliest possible
   -- activation maximizes the remaining opportunities. Also allow
@@ -2486,7 +2672,8 @@ local function repliesFit(w, replies, unknown, period)
         -- A hidden close after expiry can separate the reads.
         -- Check continued guards across this gap in skippedReadsFit.
         if r.block ~= later.block or r.gap ~= later.gap or later.low - r.high > 2 then break end
-        if later.high < nextAt or (r.joined and later.joined == r.joined) then
+        if not requestIntervalFits(events, reads, i, j, 2, period.synthetic, true)
+          or (r.joined and later.joined == r.joined) then
           changed[j], reads[j] = later, nil
         elseif later.low < nextAt then
           changed[j] = later
@@ -2497,7 +2684,7 @@ local function repliesFit(w, replies, unknown, period)
     if next(changed) then
       -- Only later bounds have changed. Check the prefix once
       -- here, before exploring either alternative.
-      local conflict = through and hiddenConflict(through)
+      local conflict = through and hiddenConflict(through) or channelConflict(i)
       if not conflict then
         chosen[i] = true
         if possible(i + 1, true) then return true end
@@ -2560,14 +2747,14 @@ local function repliesFit(w, replies, unknown, period)
       if conflict then
         -- A retry is also a branch. Resolve any earlier hidden
         -- conflict before spending the budget on later reads.
-        local earlier = through and hiddenConflict(through)
-        if earlier then return reconsider(earlier, through, possible) end
+        local earlier = through and hiddenConflict(through) or channelConflict(i)
+        if earlier then return reconsider(earlier, through or i, possible) end
         return reconsider(conflict, i, possible)
       end
       if r and r.inferFrom and skipped[r.cast] and (not checked or i >= start) then through = i end
       if r and i >= start then
         local fits, rejected = withRequest(i, r, possible, through)
-        if rejected then return reconsider(rejected, through, possible) end
+        if rejected then return reconsider(rejected, through or i, possible) end
         if fits then return true end
         if fits == false then
           reads[i] = nil
@@ -3434,7 +3621,7 @@ end
 -- constrained its expiry, check that one alignment still fits.
 local function timeoutFits(w, gap, first, last, history)
   if not gap or gap.window ~= w then return true end
-  local period = { first = first, last = last, windows = history.windows }
+  local period = { first = first, last = last, windows = history.windows, synthetic = history.synthetic }
   period.deadlines, period.history = history.deadlines, history
   local floor = evictedFloor(w, gap.ring, gap.finish, gap.limit, period)
   return floor and floor <= gap.bound
@@ -3461,7 +3648,7 @@ local function receiptPeriod(w, successor, history)
   history.readAt = earliestOpening(w, history)
   history.expiryAge = w.ev[1].channelAge
   local anchor, lastReadBy = history.readAt, latestOpening(w, history)
-  history.requestBounds[w.ev[1]] = { low = anchor, high = lastReadBy }
+  history.requestBounds[w.ev[1]] = { low = anchor, high = lastReadBy, clock = history.clock, minimum = history.clock.minimum }
   local previous, deadline, lastClose = w.t0, w.t0 + Report.WINDOW_TIMEOUT
   local closeBy, active
   local closeRead, closeClock, finalRead
@@ -3664,7 +3851,8 @@ local function receiptPeriod(w, successor, history)
       if i > 1 then
         local clock = lastStart and lastStart.clock or history.clock
         local readBy = latestReading(history.readAt, latestTime(e.t), e.channelAge, clock, history.synthetic)
-        history.requestBounds[e] = { low = history.readAt, high = math.min(readBy, latestRead) }
+        history.requestBounds[e] = { low = history.readAt, high = math.min(readBy, latestRead),
+          clock = clock, minimum = clock.minimum }
         lastRequest = history.requestBounds[e]
         if lastClose then
           closeBy = math.min(closeBy, readBy)
