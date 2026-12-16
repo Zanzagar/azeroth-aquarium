@@ -1992,11 +1992,14 @@ local RECEIPT_CAP = 30 -- Probe.MAX_RECEIPTS
 -- sets sentSinceRead, so a repeat can follow it only after a
 -- close. That cast must have been replaced before the next
 -- snapshot, and the opening cast can no longer gain a part.
-local function silentFishingThrough(w, successor)
+local function silentFishingThrough(w, successor, history)
   if not successor or w.closes == 0 then return 0 end
   local last, closed = 0, nil
   for i, e in ipairs(w.ev) do
     if e.e == "UNIT_SPELLCAST_SENT" then last = i end
+    -- A silent replacement can follow this event in the
+    -- same millisecond, including after a non-Fishing SENT.
+    if history.renewal[e] then last = i + 1 end
     if e.e == "LOOT_CLOSED" then closed = e.t end
   end
   if closed and w.ended == "tail" and successor.cast
@@ -2010,7 +2013,7 @@ end
 -- infer one from its first source and the last SENT. A repeat
 -- after a close can follow a new cast in the same window.
 local function requestReads(w, spells, successor, expires, history)
-  local through = silentFishingThrough(w, successor)
+  local through = silentFishingThrough(w, successor, history)
   local closed, hidden, closeAt = false, false, 0
   local reads, sent = {}, w.cast
   local fishing = sent and spells[sent.spell]
@@ -2025,25 +2028,38 @@ local function requestReads(w, spells, successor, expires, history)
       closed = true
       closeAt = history.closeAt[e] or 0
     elseif lootRead(e.e) then
-      if closed and i < through and not channelAfter(w.cast, e.t) then hidden = true end
+      if i >= through then hidden = nil end
+      if closed and i < through and not channelAfter(w.cast, e.t) then hidden = e end
       closed = false
       local previous = i == 1 and w.t0 or w.ev[i - 1].t
       local low = math.max(closeAt, earliestTime(previous), previousTick(earliestTime(e.t)))
       local bound = history.requestBounds[e]
       local high = math.min(by, latestTime(i == 1 and w.t0 or e.t), bound.high)
       low = math.max(low, bound.low, history.openAfter[w] or 0)
-      local slot = e.slots[1]
-      if e.isFishing ~= true then
+      local slot, required = e.slots[1], e.isFishing == true
+      if not required then
         -- A hidden cast at a rejoin is at most two seconds old.
         if not slot or slot.srcKind ~= "GameObject" or not (fishing or hidden) then
           high = -1
         elseif not hidden then
+          -- An inferred read right on the thirty-second boundary
+          -- can be eligible without necessarily starting the guard.
+          local earliest = earliestTime(sent.t)
+          if sent ~= w.cast then earliest = previousTick(earliest) end
+          required = high - earliest <= Report.CAST_SECONDS
           high = math.min(high, repeatDeadline(latestTime(sent.t), Report.CAST_SECONDS))
         end
       end
       if low <= high then
-        reads[i] = { low = low, high = high, cast = history.origin[sent] or sent }
+        reads[i] = { low = low, high = high, cast = history.origin[sent] or sent, required = required,
+          inferred = e.isFishing ~= true and (hidden or sent) or nil }
         if e.isFishing ~= true and not hidden then reads[i].inferFrom = reads[i].cast end
+        if hidden and fishing and e.isFishing ~= true then
+          local earliest = earliestTime(sent.t)
+          if sent ~= w.cast then earliest = previousTick(earliest) end
+          reads[i].expires = repeatDeadline(earliest, Report.CAST_SECONDS)
+          reads[i].latest = repeatDeadline(latestTime(sent.t), Report.CAST_SECONDS)
+        end
       end
     end
   end
@@ -2078,6 +2094,7 @@ end
 local function requestHistory(w, period)
   local events, reads = {}, {}
   local inherited, anyReply, block, elapsed = true, false, 0, 0
+  local reset, gap, resetIn
   for k, record in ipairs(period.windows) do
     if session(record) == session(w) then
       if s(record.id):match("%.1$") then inherited = false end
@@ -2102,6 +2119,8 @@ local function requestHistory(w, period)
         if e.e == "LOOT_CLOSED" then
           block = block + 1
           if e == tail then inside = Report.WINDOW_TAIL end
+          reset, gap = math.max(earliestTime(e.t), period.history.closeAt[e] or 0), nil
+          resetIn = record
         elseif e.e == "UNIT_SPELLCAST_SENT" then
           elapsed, inside = 0, nil
         elseif e.e == "GET_ITEM_INFO_RECEIVED" then
@@ -2109,7 +2128,11 @@ local function requestHistory(w, period)
         elseif eligible[i] then
           events[#events + 1] = e
           if renewal then eligible[i].cast = renewal end
-          eligible[i].block = block
+          -- A split copies the same visible SENT. A silent cast
+          -- at a rejoin still has its own distinct identity.
+          if eligible[i].inferFrom then eligible[i].inferred = eligible[i].cast end
+          eligible[i].block, eligible[i].reset, eligible[i].gap = block, reset, gap
+          eligible[i].resetIn = resetIn
           if rejoin and i < rejoin then eligible[i].joined = record end
           eligible[i].elapsed, eligible[i].inside = elapsed, split and i > 1 and Report.SAME_WINDOW_SECONDS or inside
           reads[#events] = eligible[i]
@@ -2125,7 +2148,16 @@ local function requestHistory(w, period)
     -- After expiry a close while paused can reset the guard
     -- without appending to either log. A source change ending
     -- the record as "next" leaves no such gap.
-    if record.ended == "tail" or record.ended == "timeout" then block = block + 1 end
+    if record.ended == "tail" and reset then
+      -- Expire runs before the handler. An unlogged close
+      -- cannot interrupt its last Log, even past the deadline.
+      local final = record.ev[#record.ev]
+      local logged = math.max(final.t, period.history.sample[final] or 0)
+      gap = math.max(adjacent(reset + Report.WINDOW_TAIL, 1), earliestTime(logged))
+    elseif record.ended == "timeout" then
+      block, reset, gap = block + 1, nil, nil
+      resetIn = nil
+    end
   end
   return events, reads, inherited, anyReply
 end
@@ -2179,6 +2211,125 @@ local function requestsCover(events, reads, replies, unknown, inherited)
   return #missing == 0 and unknown <= 0
 end
 
+-- Even an empty fishing read activates Probe:OnLoot's guard.
+local function skippedReadsFit(events, reads, all, replaced)
+  local function afterGuard(at) return adjacent(repeatDeadline(at, 2), 1) end
+
+  -- Probe tests read - start <= 2. Near a change in clock
+  -- precision, adding two to start can round the other way.
+  local function firstCovering(at)
+    if at <= 2 then return 0 end
+    local low, high = 0, at
+    while true do
+      local mid = low + (high - low) / 2
+      if mid == low or mid == high then return high end
+      if at - mid <= 2 then high = mid else low = mid end
+    end
+  end
+
+  -- Each interval is a possible start time for the current guard.
+  -- To suppress a required read, the old guard must still cover it,
+  -- or a hidden activation must fit between expiry and the read.
+  -- A gap also permits a new activation after an unlogged close.
+  local function suppress(guards, mid, reset)
+    mid.coverFrom = mid.coverFrom or firstCovering(mid.low)
+    local first = mid.coverFrom
+    local nextGuards, earliest = {}, reset
+    for _, g in ipairs(guards) do
+      local low, high = math.max(first, g.low), math.min(g.high, mid.high)
+      if low <= high then
+        nextGuards[#nextGuards + 1] = { low = low, high = high }
+      end
+      -- All new intervals end at the read. The earliest includes
+      -- every later alternative.
+      local after = afterGuard(g.low)
+      if not earliest or after < earliest then earliest = after end
+    end
+    if earliest and earliest <= mid.high then
+      nextGuards[#nextGuards + 1] = { low = math.max(first, earliest), high = mid.high }
+    end
+    return nextGuards
+  end
+
+  -- An inference at the end of the thirty-second interval
+  -- also establishes eligibility for earlier object reads
+  -- using that same SENT, even if the clock rounded to a tie.
+  local inferred, required = {}, {}
+  -- Only a close allows a silent cast and a rejoin. A fresh
+  -- Fishing cast would cover the whole close tail, but the saved
+  -- cast could supply a request and then expire during that tail.
+  local original, retained = {}, {}
+  for i = 1, #events do
+    local read = reads[i]
+    if read and read.inferred and not read.inferFrom then
+      if read.latest and read.low <= read.latest and read.block < (replaced[read.cast] or math.huge) then
+        original[read.inferred], retained[read.cast] = i, i
+      else
+        inferred[read.inferred] = i
+      end
+    end
+  end
+  for i = #events, 1, -1 do
+    local r = all[i]
+    if r then
+      if r.inferred and reads[i] then inferred[r.inferred] = i end
+      required[i] = r.required or inferred[r.inferred]
+      -- Using the original cast at a later rejoin also preserves
+      -- its eligibility at every preceding object read.
+      local later = (r.latest or r.inferFrom) and retained[r.cast]
+      if later and i < later and not required[i] then required[i] = later end
+      local earlier = original[r.inferred]
+      if earlier and not required[i] and r.high <= math.max(r.expires, reads[earlier].low) then
+        required[i] = earlier
+      end
+    end
+  end
+  -- Retry only activations that constrained a rejected path.
+  -- A run of suppressed reads can reach further than four seconds.
+  local guards, last, anchors = {}, nil, {}
+  for i = 1, #events do
+    local r = all[i]
+    if r and (reads[i] or required[i]) then
+      local reset
+      if not last or r.block ~= last.block then
+        guards, reset = {}, r.reset or 0
+      elseif r.gap ~= last.gap then
+        reset = r.gap
+      end
+      if reads[i] then
+        local low = reads[i].low
+        if not reset then
+          -- Two activations following a close inside this window
+          -- would force its final rejoin past the two-second limit.
+          if r.joined and r.resetIn == r.joined then
+            anchors[#anchors + 1] = i
+            return nil, anchors
+          end
+          local earliest = math.huge
+          for _, g in ipairs(guards) do
+            earliest = math.min(earliest, afterGuard(g.low))
+          end
+          if earliest <= low then anchors = {} end
+          low = math.max(low, earliest)
+        else
+          anchors = {}
+        end
+        anchors[#anchors + 1] = i
+        if low > r.high then return nil, anchors end
+        guards = { { low = low, high = r.high } }
+      else
+        -- Dropping the inference that forced this read can let
+        -- both object reads fall after the cast expired.
+        if not r.required then anchors[#anchors + 1] = required[i] end
+        guards = suppress(guards, r, reset)
+        if #guards == 0 then return nil, anchors end
+      end
+      last = r
+    end
+  end
+  return true
+end
+
 -- Count strict seconds from the same SENT. Mandatory splits
 -- start at opening and tails at the last close. Either can span
 -- guard intervals already selected, even across a later rejoin.
@@ -2191,7 +2342,7 @@ local function castConflict(sequence, reads, i, r)
   elseif r.elapsed > reads[previous].elapsed then
     sequence.elapsed = sequence.elapsed + r.elapsed - reads[previous].elapsed - sequence.overlap
     sequence.overlap = 0
-  elseif r.block == reads[previous].block and sequence.elapsed < Report.CAST_SECONDS then
+  elseif r.block == reads[previous].block and r.gap == reads[previous].gap and sequence.elapsed < Report.CAST_SECONDS then
     sequence.elapsed = sequence.elapsed + 2
     if r.inside then sequence.overlap = math.min(r.inside, sequence.overlap + 2) end
     -- At most fifteen guard intervals are needed for proof.
@@ -2219,10 +2370,12 @@ local function repliesFit(w, replies, unknown, period)
   -- histories. Share one limit across all competing suffixes of
   -- this window. A limit reached leaves the evidence unresolved.
   period.remaining = period.remaining or 1024
-  local reads, chosen = {}, {}
+  local reads, chosen, replaced = {}, {}, {}
   for i, r in pairs(all) do reads[i] = r end
   -- Visit each combination once. Choosing the earliest possible
-  -- activation maximizes the remaining opportunities.
+  -- activation maximizes the remaining opportunities. Also allow
+  -- a hidden activation to suppress an earlier read when keeping
+  -- it would leave no time to suppress the next mandatory read.
   -- Keep the saved bounds in this call only. Restoring them
   -- and returning frees the whole table before the alternative
   -- search descends. A nil result means no choice was needed.
@@ -2232,10 +2385,12 @@ local function repliesFit(w, replies, unknown, period)
     for j = i + 1, #events do
       local later = reads[j]
       if later then
-        if r.block ~= later.block or later.low >= nextAt then break end
+        -- A hidden close after expiry can separate the reads.
+        -- Check continued guards across this gap in skippedReadsFit.
+        if r.block ~= later.block or r.gap ~= later.gap or later.low - r.high > 2 then break end
         if later.high < nextAt or (r.joined and later.joined == r.joined) then
           changed[j], reads[j] = later, nil
-        else
+        elseif later.low < nextAt then
           changed[j] = later
           reads[j] = setmetatable({ low = nextAt }, { __index = later })
         end
@@ -2248,6 +2403,32 @@ local function repliesFit(w, replies, unknown, period)
       for j, earlier in pairs(changed) do reads[j] = earlier end
       return false
     end
+  end
+  local function reconsider(conflict, i, possible)
+    -- Try skipping the latest activation before revisiting
+    -- earlier requests which may already have replies.
+    for n = #conflict, 1, -1 do
+      local index = conflict[n]
+      local read = reads[index]
+      -- Try a fresh cast before dropping a request that depended
+      -- on retaining an older one. A discarded SENT cannot return.
+      if i > #events and read.latest and read.block < (replaced[read.cast] or math.huge) then
+        local old = replaced[read.cast]
+        replaced[read.cast] = read.block
+        local fits = possible(i)
+        replaced[read.cast] = old
+        if fits then return true end
+      end
+      -- Higher choices already have their own skip path.
+      if not chosen[index] then
+        local saved = reads[index]
+        reads[index] = nil
+        local fits = possible(i)
+        reads[index] = saved
+        if fits then return true end
+      end
+    end
+    return false
   end
   local function possible(start)
     if period.remaining == 0 then
@@ -2263,22 +2444,7 @@ local function repliesFit(w, replies, unknown, period)
     for i = 1, #events do
       local r = reads[i]
       local conflict = r and castConflict(sequence, reads, i, r)
-      if conflict then
-        -- Try skipping the inference itself before revisiting
-        -- earlier requests which may already have replies.
-        for n = #conflict, 1, -1 do
-          local index = conflict[n]
-          -- Higher choices already have their own skip path.
-          if not chosen[index] then
-            local saved = reads[index]
-            reads[index] = nil
-            local fits = possible(i)
-            reads[index] = saved
-            if fits then return true end
-          end
-        end
-        return false
-      end
+      if conflict then return reconsider(conflict, i, possible) end
       if r and i >= start then
         local fits = withRequest(i, r, possible)
         if fits then return true end
@@ -2290,7 +2456,8 @@ local function repliesFit(w, replies, unknown, period)
         end
       end
     end
-    return true
+    local fits, anchors = skippedReadsFit(events, reads, all, replaced)
+    return fits or reconsider(anchors, #events + 1, possible)
   end
   return possible(1)
 end

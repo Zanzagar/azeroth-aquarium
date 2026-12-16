@@ -8827,7 +8827,6 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
-
   T.it("a spare login can contain a judgment earlier than an untimed final bag", function()
     local function bag(t) return { t = t, e = "BAG_UPDATE_DELAYED" } end
     local w = window("1.1", 1006, { closes = 0, ended = "timeout",
@@ -10606,6 +10605,26 @@ T.describe("The capture report", function()
     T.truthy(trial(803, false))
   end)
 
+  T.it("an empty fishing read can still suppress the final request", function()
+    local function trial(t, fishing)
+      return contestedReply("1.1", { ready(1002.5, true, 1, JUNK), ready(t, fishing, 0), ready(1006, true, 1, FISH) })
+    end
+    T.falsy(trial(1005, true))
+    T.truthy(trial(1005, false))
+    T.truthy(trial(1004, true))
+  end)
+
+  T.it("a close resets the earliest possible hidden activation", function()
+    local function trial(fishing)
+      local ev = { ready(800, false, 0), closed(800.1, 0), ready(800.2, fishing, 0), ready(801, true, 1, FISH) }
+      local prior = window("1.1", 800, { ev = ev })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK) }, FISH, prior)
+    end
+    T.falsy(trial(true))
+    T.truthy(trial(false))
+  end)
+
   T.it("a close after expiry can reset the guard without another saved close", function()
     local function trial(ending)
       local ev = { ready(1000, false, 0), closed(1000.1, 0), ready(1001, false, 0), ready(1005, true, 1, FISH) }
@@ -10619,6 +10638,311 @@ T.describe("The capture report", function()
       ready(1001.6, false, 0), ready(1005, true, 1, FISH) } })
     prior.cast = nil
     T.falsy(contestedReply("1.2", { ready(1006, true, 1, JUNK, "0BEEF1") }, FISH, prior))
+  end)
+
+  T.it("a rounded cast age can leave the inferred middle request optional", function()
+    local function trial(sent)
+      local ev = { ready(1002.5, true, 1, JUNK), ready(1005, false, 1, FISH2), ready(1006, true, 1, FISH) }
+      return contestedReply("1.1", ev, FISH, nil, { t = sent, spell = 7620 }) -- Data/FishingSpells.lua
+    end
+    T.truthy(trial(975))
+    T.falsy(trial(976))
+    T.truthy(trial(974))
+  end)
+
+  T.it("a hidden activation can suppress a read before the first competing pair", function()
+    local function trial(both)
+      local final = ready(1006, true, 1, FISH)
+      if both then final.n, final.slots[2] = 2, ready(1006, true, 1, JUNK).slots[1] end
+      return contestedReply("1.1", { ready(1002.5, true, 1, JUNK), ready(1005, true, 0), final }, FISH)
+    end
+    T.truthy(trial(true))
+    T.falsy(trial(false))
+  end)
+
+  T.it("a possible reset after expiry must precede the next opening", function()
+    local function trial(fishing)
+      local prior = window("1.1", 1000, { ev = { ready(1000, false, 0), closed(1000.1, 0),
+        ready(1001, false, 0), ready(1005, true, 1, FISH) } })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1005.5, fishing, 0), ready(1006, true, 1, JUNK) }, FISH, prior)
+    end
+    T.falsy(trial(true))
+    T.truthy(trial(false))
+  end)
+
+  T.it("a cast recent enough for the final read also covers the earlier object", function()
+    local function trial(object)
+      local first = ready(1006, false, object and 1 or 0, FISH2)
+      local ev = { ready(1003.5, true, 1, JUNK), first, ready(1006, false, 1, FISH) }
+      return contestedReply("1.1", ev, FISH, nil, { t = 976, spell = 7620 }) -- Data/FishingSpells.lua
+    end
+    T.falsy(trial(true))
+    T.truthy(trial(false))
+  end)
+
+  T.it("a silent activation can survive an expired tail without a close", function()
+    local function trial(relist)
+      local ev = { ready(1000, false, 0), closed(1000.1, 0), ready(1001, false, 0), ready(1005, true, 1, FISH) }
+      local prior = window("1.1", 1000, { ev = ev })
+      prior.cast = nil
+      local final = ready(1006, true, 1, JUNK)
+      if relist then final.n, final.slots[2] = 2, ready(1006, true, 1, FISH).slots[1] end
+      return contestedReply("1.2", { ready(1005.5, true, 0), final }, FISH, prior)
+    end
+    T.truthy(trial(true))
+    T.falsy(trial(false))
+  end)
+
+  T.it("a final inference can require suppression of both earlier reads", function()
+    local function trial(relist)
+      local final = ready(1006, false, 1, FISH)
+      if relist then final.n, final.slots[2] = 2, ready(1006, true, 1, JUNK).slots[1] end
+      local ev = { ready(1003.5, true, 1, JUNK), ready(1006, false, 1, FISH2), final }
+      return contestedReply("1.1", ev, FISH, nil, { t = 976, spell = 7620 }) -- Data/FishingSpells.lua
+    end
+    T.truthy(trial(true))
+    T.falsy(trial(false))
+  end)
+
+  T.it("a third guard interval has to fit after two confirmed requests", function()
+    local function trial(t)
+      local ev = { ready(1000, true, 1, FISH2), { e = "GET_ITEM_INFO_RECEIVED", t = 1000.1, itemID = FISH2 },
+        ready(1002, true, 1, JUNK), ready(1004.5, true, 0), ready(t, true, 1, FISH) }
+      return contestedReply("1.1", ev, FISH)
+    end
+    T.falsy(trial(1005.999))
+    T.truthy(trial(1006.001))
+  end)
+
+  T.it("separate rejoins can infer different casts during pauses", function()
+    local function trial(first)
+      local ev = { ready(800, false, 1, FISH2), closed(800.1, 0), ready(800.2, first, 1, FISH2),
+        ready(800.3, true, 1, FISH), closed(800.4, 0), ready(800.5, false, 1, JUNK) }
+      local prior = window("1.1", 800, { closes = 2, ev = ev })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1006, false, 0) }, FISH, prior, { t = 900, spell = FISHING })
+    end
+    T.truthy(trial(false))
+    T.falsy(trial(true))
+  end)
+
+  T.it("a hidden close after the tail can save one interval of cast time", function()
+    local function trial(tail)
+      local before = { ready(975.7, false, 0), closed(975.7, 0),
+        { t = 976, e = "UNIT_SPELLCAST_SENT", spellID = 7620 } } -- Data/FishingSpells.lua
+      for _, t in ipairs({ 976.1, 978.2, 980.3 }) do
+        local read = ready(t, true, 1, FISH2, "0BEEF1")
+        if #before == 3 then read.n, read.slots[2] = 2, ready(t, true, 1, JUNK, "0BEEF1").slots[1] end
+        before[#before + 1] = read
+        before[#before + 1] = { e = "GET_ITEM_INFO_RECEIVED", t = t, itemID = FISH2 }
+      end
+      local prior = window("1.1", 975.7, { ended = tail and "tail" or "next", ev = before })
+      prior.cast = nil
+      local ev = {}
+      for i = 0, 11 do
+        local t = ((tail and 98140 or 98060) + 205 * i) / 100
+        ev[#ev + 1] = ready(t, true, 1, FISH2)
+        ev[#ev + 1] = { e = "GET_ITEM_INFO_RECEIVED", t = t, itemID = FISH2 }
+      end
+      ev[#ev + 1] = ready(1006, false, 1, FISH)
+      return contestedReply("1.2", ev, FISH, prior, { t = 976, spell = 7620 })
+    end
+    T.truthy(trial(true))
+    T.falsy(trial(false))
+  end)
+
+  T.it("a source change preserves the same cast for inferred requests", function()
+    local function trial(object)
+      local before = { ready(1003.5, true, 1, JUNK, "0BEEF1"), ready(1006, false, 1, FISH2, "0BEEF1") }
+      if not object then before[2] = ready(1006, false, 0) end
+      local prior = window("1.1", 1003.5, { closes = 0, ended = "next", ev = before })
+      prior.cast = { t = 976, spell = 7620 } -- Data/FishingSpells.lua
+      return contestedReply("1.2", { ready(1006, false, 1, FISH) }, FISH, prior, { t = 976, spell = 7620 })
+    end
+    T.falsy(trial(true))
+    T.truthy(trial(false))
+  end)
+
+  T.it("the last dispatch can force a later reset before an empty fishing read", function()
+    local function trial(at)
+      local ev = { ready(800, false, 0), closed(800.5, 0), ready(800.501, true, 0), ready(802.5, true, 1, FISH),
+        { e = "UI_ERROR_MESSAGE", t = at, message = "A" }, { e = "UI_ERROR_MESSAGE", t = at, message = "B" } }
+      local prior = window("1.1", 800, { ev = ev })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK) }, FISH, prior)
+    end
+    T.falsy(trial(805.501))
+    T.truthy(trial(805.5))
+  end)
+
+  T.it("a hidden activation tightens the next two requests", function()
+    local function trial(t)
+      local ev = { ready(1000, true, 1, FISH2), { e = "GET_ITEM_INFO_RECEIVED", t = 1000.1, itemID = FISH2 },
+        ready(1002.5, true, 0), ready(1004, true, 1, JUNK), ready(t, true, 1, FISH) }
+      return contestedReply("1.1", ev, FISH)
+    end
+    T.falsy(trial(1005.999))
+    T.truthy(trial(1006.001))
+  end)
+
+  T.it("independent reads three seconds apart leave room for a tied request", function()
+    local ev = {}
+    for i = 1, 12 do ev[i] = ready(967 + i * 3, true, 0) end
+    ev[13], ev[14] = ready(1006, true, 1, JUNK), ready(1006, true, 1, FISH)
+    local lines = contestedLines("1.1", ev, FISH)
+    T.falsy(hasLine(lines, "item request search limit reached"))
+    T.falsy(hasLine(lines, "score:"))
+    ev[13].n, ev[13].slots[2] = 2, ev[14].slots[1]
+    T.truthy(hasLine(contestedLines("1.1", { unpack(ev, 1, 14) }, FISH), "score:"))
+  end)
+
+  T.it("two mandatory empty reads can require separate hidden activations", function()
+    local function trial(start, second)
+      local ev = { ready(start, true, 1, JUNK), ready(1002.75, true, 0), ready(second, true, 0),
+        ready(1006, true, 1, FISH) }
+      return contestedReply("1.1", ev, FISH)
+    end
+    T.falsy(trial(1000.5, 1005))
+    T.truthy(trial(1000, 1005))
+    T.truthy(trial(1000.5, 1004))
+  end)
+
+  T.it("a guard can continue across a possible reset between skipped reads", function()
+    local function trial(needed)
+      local before = { ready(999, false, 0), closed(999.5, 0), ready(1000, false, 0),
+        ready(1002.5, true, needed and 1 or 0, JUNK) }
+      local prior = window("1.1", 999, { ev = before })
+      prior.cast = nil
+      local final = ready(1006, true, 1, FISH)
+      if not needed then final.n, final.slots[2] = 2, ready(1006, true, 1, JUNK).slots[1] end
+      return contestedReply("1.2", { ready(1005, true, 0), final }, FISH, prior)
+    end
+    T.truthy(trial(false))
+    T.falsy(trial(true))
+  end)
+
+  T.it("suppression can require dropping an earlier isolated read", function()
+    local function trial(relist)
+      local final = ready(1006, true, 1, FISH)
+      if relist then final.n, final.slots[2] = 2, ready(1006, true, 1, JUNK).slots[1] end
+      local ev = { ready(1000.5, true, 0), ready(1003, true, 1, JUNK), ready(1005.25, true, 0), final }
+      return contestedReply("1.1", ev, FISH)
+    end
+    T.truthy(trial(true))
+    T.falsy(trial(false))
+  end)
+
+  T.it("a hidden guard after a close cannot expire before a required rejoin", function()
+    local function trial(closedFirst, rejoin)
+      local ev = { ready(800, false, 0), ready(800.1, true, 0), ready(802, true, 1, FISH), closed(802, 0) }
+      if closedFirst then table.insert(ev, 2, closed(800, 0)) end
+      if rejoin then ev[#ev + 1] = ready(802, false, 0) end
+      local prior = window("1.1", 800, { closes = closedFirst and 2 or 1, ev = ev })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1006, true, 1, JUNK) }, FISH, prior)
+    end
+    T.falsy(trial(true, true))
+    T.truthy(trial(false, true))
+    T.truthy(trial(true, false))
+  end)
+
+  T.it("two optional inferences can both expire before a tied explicit request", function()
+    local function trial(sent)
+      local ev = { ready(1003.5, true, 1, JUNK, "0BEEF1"), ready(1006, false, 1, FISH2, "0BEEF1"),
+        ready(1006, true, 1, FISH, "0BEEF1"), closed(1006, 0) }
+      local prior = window("1.1", 1003.5, { ended = "next", ev = ev })
+      prior.cast = { t = sent, spell = 7620 } -- Data/FishingSpells.lua
+      return contestedReply("1.2", { ready(1006, false, 1, FISH2) }, FISH, prior, { t = sent, spell = 7620 })
+    end
+    T.truthy(trial(976))
+    T.falsy(trial(977))
+  end)
+
+  T.it("an unlogged close must follow the last recorded handler", function()
+    local function trial(last)
+      local ev = { ready(1000, false, 0), closed(1000, 0), ready(1000, false, 0), ready(last, true, 1, FISH) }
+      local prior = window("1.1", 1000, { ev = ev })
+      prior.cast = nil
+      return contestedReply("1.2", { ready(1005.003, true, 0), ready(1007, true, 1, JUNK) }, FISH, prior)
+    end
+    T.falsy(trial(1005.002))
+    T.truthy(trial(1005))
+  end)
+
+  T.it("an inferred request after a silent cast also covers later objects", function()
+    local function trial(object, sent)
+      local ev = { ready(800, false, 0), closed(800.1, 0), ready(800.2, false, 1, JUNK),
+        ready(802.7, false, object and 1 or 0, FISH2), ready(803.7, true, 1, FISH) }
+      local prior = window("1.1", 800, { ev = ev })
+      prior.cast = sent and { t = sent, spell = 7620 } or nil -- Data/FishingSpells.lua
+      return contestedReply("1.2", { ready(1006, false, 0) }, FISH, prior, { t = 900, spell = FISHING })
+    end
+    T.falsy(trial(true))
+    T.truthy(trial(false))
+    -- The saved SENT can supply the first request, yet expire
+    -- before the next read. An older SENT forces a fresh cast.
+    T.truthy(trial(true, 771))
+    T.falsy(trial(true, 770))
+    T.falsy(trial(true, 773))
+    T.truthy(trial(true, 770.2))
+    T.truthy(trial(true, 772.7))
+  end)
+
+  T.it("the duplicate guard measures subtraction across a power of two", function()
+    local function trial(at)
+      local ev = { ready(1023.062, true, 1, JUNK), { e = "UI_ERROR_MESSAGE", t = at, message = "A" },
+        ready(at, true, 0), ready(1026, true, 1, FISH) }
+      return contestedReply("1.1", ev, FISH)
+    end
+    T.falsy(trial(1025.063))
+    T.truthy(trial(1025.062))
+  end)
+
+  T.it("a cast discarded on one rejoin cannot expire on a later rejoin", function()
+    local function trial(firstObject, laterObject)
+      local ev = { ready(800, false, 0), closed(800.1, 0), ready(800.2, false, firstObject and 1 or 0, JUNK),
+        ready(800.3, true, 1, FISH2), { t = 800.3, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 },
+        closed(800.4, 0), ready(800.5, false, 1, JUNK), ready(803, false, laterObject and 1 or 0, FISH2),
+        ready(804, true, 1, FISH) }
+      local prior = window("1.1", 800, { closes = 2, ev = ev })
+      prior.cast = { t = 771, spell = 7620 } -- Data/FishingSpells.lua
+      return contestedReply("1.2", { ready(1006, false, 0) }, FISH, prior, { t = 900, spell = FISHING })
+    end
+    T.falsy(trial(true, true))
+    T.truthy(trial(false, true))
+    T.truthy(trial(true, false))
+  end)
+
+  T.it("a tied renewal can follow a silent nonfishing cast on a rejoin", function()
+    local function trial(last)
+      local before = { ready(800, false, 0), closed(800, 0), ready(800, false, 1, FISH2, "0BEEF1"),
+        ready(last, true, 1, FISH, "0BEEF1") }
+      local prior = window("1.1", 800, { ended = "next", ev = before })
+      prior.cast = { t = 800, spell = 7620 } -- Data/FishingSpells.lua
+      return contestedReply("1.2", { ready(803, true, 1, JUNK) }, FISH, prior, { t = 800, spell = 7620 })
+    end
+    T.truthy(trial(800))
+    T.falsy(trial(800.001))
+  end)
+
+  T.it("an object before a close cannot outlive the cast reused after it", function()
+    local function trial(first, last)
+      local function snapshot() return { t = 770, spell = 7620 } end -- Data/FishingSpells.lua
+      local function reply(t) return { e = "GET_ITEM_INFO_RECEIVED", t = t, itemID = FISH2 } end
+      local start = first and 797.5 or 798
+      local previous = window("1.1", start, { cast = snapshot(), closes = 0, ended = "next",
+        ev = { ready(start, true, 1, FISH2, "0BEEF1"), reply(798) } })
+      local ev = { ready(800, false, 1, JUNK), ready(800, true, 1, FISH2), reply(800), closed(800, 0),
+        ready(800, false, 1, FISH), ready(802.5, false, last and 1 or 0, FISH),
+        ready(803.5, true, 1, FISH2), reply(804) }
+      local prior = window("1.2", 800, { cast = snapshot(), ev = ev })
+      local lines = disputedAfter({ previous, prior }, { t = 990, spell = 7620 }, false)
+      return hasLine(lines, "score:")
+    end
+    T.truthy(trial(true, true))
+    T.falsy(trial(true, false))
+    T.falsy(trial(false, true))
   end)
 
   T.it("a shorter intact match can locate an error after expiry", function()
