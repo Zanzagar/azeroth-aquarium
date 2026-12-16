@@ -9563,6 +9563,45 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
+  for _, replaced in ipairs({ false, true }) do
+    T.it("a silent Fishing cast renews the filter and replaces the saved cast, replaced=" .. tostring(replaced), function()
+      local env, ctl, ns = setup()
+      ctl.clock = 1000
+      ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", FISHING)
+      ctl.clock, ctl.loot = 1006, { isFishing = false, slots = {} }
+      ns.Probe:OnEvent("LOOT_READY")
+      local store = cap(env)
+      local opening = store.windows[1].cast
+      ctl.clock = 1126.1
+      ctl.slash("capture off")
+      local before = #store.events
+      if replaced then ns.Probe:OnEvent("UNIT_SPELLCAST_SENT", "player", "", "Cast-2", FISHING) end
+      T.eq(#store.events, before)
+      ctl.slash("capture on")
+      before = #store.events
+      ctl.clock = 1126.2
+      ns.Probe:OnEvent("BAG_UPDATE_DELAYED")
+      T.eq(#store.events, before + (replaced and 1 or 0))
+      if replaced then T.eq(store.events[#store.events].e, "BAG_UPDATE_DELAYED") end
+      ctl.clock = 1127
+      ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-1", FISHING)
+      T.eq(opening.stop and opening.stop.t, not replaced and 1127 or nil)
+    end)
+  end
+
+  T.it("an item reply consumes its pending request even if the load fails", function()
+    local env, ctl, ns = setup()
+    ctl.clock, ctl.loot = 1006, { isFishing = true, slots = { slot(FISH) } }
+    ns.Probe:OnEvent("LOOT_READY")
+    local store = cap(env)
+    local before = #store.events
+    ns.Probe:OnEvent("GET_ITEM_INFO_RECEIVED", FISH, false)
+    T.eq(#store.events, before + 1)
+    T.eq(store.events[#store.events].itemID, FISH)
+    ns.Probe:OnEvent("GET_ITEM_INFO_RECEIVED", FISH, true)
+    T.eq(#store.events, before + 1)
+  end)
+
   -- The close timestamp is logged before the general ring and lastCloseAt.
   -- Messages at the edge can be copied or absent depending on those reads.
   for _, delay in ipairs({ 0, 1, 2 }) do
