@@ -10025,7 +10025,7 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
-  local function contestedLines(id, reads, consumed, prior, openingCast, firstChat, omitChat, report)
+  local function contestedLines(id, reads, consumed, prior, openingCast, firstChat, earlier, omitChat, report)
     local w = window(id, reads[1].t, { closes = 0, ended = "timeout", ev = reads })
     w.cast = openingCast
     local last = reads[#reads].t
@@ -10042,6 +10042,7 @@ T.describe("The capture report", function()
       message("B"), chat({ t = last + 125.002, itemID = JUNK, count = 1 }), closed(8, 0) }
     if omitChat then table.remove(ring, 4) end
     local windows = prior and { prior, w } or { w }
+    if earlier then table.insert(windows, 1, earlier) end
     report = report or Report
     return report.lines({ schema = 1, capture = { windows = windows, events = ring, sessions = id == "2.1" and 3 or 2 } })
   end
@@ -11009,7 +11010,7 @@ T.describe("The capture report", function()
         ev[#ev + 1] = { t = at, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
       end
       ev[#ev + 1] = ready(13 + 3 * n, true, 1, FISH)
-      return contestedLines("1.1", ev, repeated and FISH2 or FISH, nil, nil, nil, repeated, report)
+      return contestedLines("1.1", ev, repeated and FISH2 or FISH, nil, nil, nil, nil, repeated, report)
     end
     T.truthy(hasLine(trial(16), "score:"))
     -- Excluding impossible candidates now resolves the long
@@ -11236,6 +11237,120 @@ T.describe("The capture report", function()
     T.falsy(hasLine(lines, "score:"))
   end)
 
+  T.it("an item request before a rejoin must fit the opening deadline", function()
+    local function trial(openingAge)
+      local first, second = ready(220, true, 1, JUNK), ready(220, false, 1, FISH2, "0BEEF1")
+      local request, rejoin = ready(222, true, 1, FISH, "0BEEF1"), ready(222, false, 0)
+      local ages = { 99.5, openingAge, 101.5, 101.5 }
+      for i, read in ipairs({ first, second, request, rejoin }) do
+        read.channelSpell, read.channelAge = 7620, ages[i] -- Data/FishingSpells.lua
+      end
+      local a = window("1.1", 220, { ended = "next", closes = 0, ev = { first } })
+      local b = window("1.2", 220, { ended = "next", closes = 2,
+        ev = { second, request, closed(222, 0), rejoin, closed(222, 0) } })
+      a.cast, b.cast = nil, nil
+      local last = ready(222.25, false, 0)
+      last.channelAge, last.channelSpell = 101.75, first.channelSpell
+      return contestedReply("1.3", { last }, FISH, b, nil, nil, a)
+    end
+    T.truthy(trial(99.500244140625))
+    T.falsy(trial(99.5))
+  end)
+
+  T.it("a newer split can supersede earlier requests on the same channel", function()
+    local function sample(t, id)
+      local read = ready(t, true, 1, id)
+      read.slots[1].srcKind, read.slots[1].srcId = nil, nil
+      read.channelSpell, read.channelAge = 7620, t - 900 -- Data/FishingSpells.lua
+      return read
+    end
+    local function reply(t, id) return { t = t, e = "GET_ITEM_INFO_RECEIVED", itemID = id } end
+    local function work(n)
+      local t = 1000
+      local windows = {}
+      for i = 1, n do
+        local w = window("1." .. i, t, { ended = "next", ev = { sample(t, JUNK), reply(t + 1, JUNK),
+          sample(t + 3, FISH2), reply(t + 3.5, FISH2), closed(t + 4, 0) } })
+        w.cast, windows[i], t = nil, w, t + 6
+      end
+      local count = 0
+      local function measure(db)
+        windows[n + 1] = db.capture.windows[1]
+        db.capture.windows = windows
+        local hook, mask, interval = debug.gethook()
+        debug.sethook(function() count = count + 1 end, "", 1000)
+        local ok, lines = pcall(Report.lines, db)
+        debug.sethook(hook, mask, interval)
+        assert(ok, lines)
+        return lines
+      end
+      local ev = { sample(t, JUNK), sample(t + 3, FISH) }
+      T.truthy(contestedReply("1." .. (n + 1), ev, FISH, nil, nil, nil, nil, nil, { lines = measure }))
+      return count
+    end
+    local small, large = work(32), work(64)
+    T.truthy(large < 2.5 * small)
+  end)
+
+  T.it("a single request after a close carries the earlier minimum into the split", function()
+    local function trial(age, selected)
+      local first, second = ready(1002, true, 1, JUNK), ready(1004, true, 1, FISH2)
+      local third, last = ready(1004, selected, 1, FISH, "0BEEF1"), ready(1006, false, 0)
+      local ages = { 600, 602, 602, age }
+      for i, read in ipairs({ first, second, third, last }) do
+        read.channelSpell, read.channelAge = 7620, ages[i] -- Data/FishingSpells.lua
+      end
+      local a = window("1.1", 1002, { ended = "next", ev = { first, second,
+        { t = 1004, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }, closed(1004, 0) } })
+      local b = window("1.2", 1004, { ended = "next", ev = { third, closed(1005, 0) } })
+      a.cast, b.cast = nil, nil
+      if not selected then table.remove(a.ev, 3) end
+      return contestedReply("1.3", { last }, selected and FISH or FISH2, b, nil, nil, a)
+    end
+    T.truthy(trial(604.000244140625, true))
+    T.truthy(trial(604.000244140625, false))
+    T.falsy(trial(604, false))
+    T.falsy(trial(604, true))
+  end)
+
+  T.it("a close cannot reverse the age of two selected requests", function()
+    local function trial(age)
+      local first, second = ready(1002, true, 1, JUNK), ready(1004, true, 1, FISH2)
+      local third, last = ready(1004, true, 1, FISH2, "0BEEF1"), ready(1006, true, 1, FISH, "0BEEF1")
+      local ages = { 600, 602, 602, age }
+      for i, read in ipairs({ first, second, third, last }) do
+        read.channelSpell, read.channelAge = 7620, ages[i] -- Data/FishingSpells.lua
+      end
+      local prior = window("1.1", 1002, { ended = "next", ev = { first, second,
+        { t = 1004, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }, closed(1004, 0) } })
+      prior.cast = nil
+      local reply = { t = 1005, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
+      return contestedReply("1.2", { third, reply, last }, FISH, prior)
+    end
+    T.truthy(trial(604.000244140625))
+    T.falsy(trial(604))
+  end)
+
+  T.it("a mandatory split carries the selected minimum into the following request", function()
+    local function trial(age)
+      local first, second = ready(1102, true, 1, JUNK), ready(1104, true, 1, FISH2, "0BEEF1")
+      local third, last = ready(1106, true, 1, FISH2), ready(1108, true, 1, FISH)
+      third.slots[1].srcKind, third.slots[1].srcId, third.slots[1].srcTag = nil, nil, nil
+      local ages = { 998, 1000, 1002, age }
+      for i, read in ipairs({ first, second, third, last }) do
+        read.channelSpell, read.channelAge = 7620, ages[i] -- Data/FishingSpells.lua
+      end
+      local a = window("1.1", 1102, { ended = "next", closes = 0, ev = { first } })
+      local b = window("1.2", 1104, { ended = "next", ev = { second,
+        { t = 1105, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }, closed(1105, 0) } })
+      a.cast, b.cast = nil, nil
+      local reply = { t = 1107, e = "GET_ITEM_INFO_RECEIVED", itemID = FISH2 }
+      return contestedReply("1.3", { third, reply, last }, FISH, b, nil, nil, a)
+    end
+    T.truthy(trial(1004.000244140625))
+    T.falsy(trial(1004))
+  end)
+
   T.it("an odd lower endpoint cannot supply two consecutive request intervals", function()
     local function trial(age)
       local first, middle, last = ready(45, true, 1, JUNK), ready(47, true, 1, FISH2), ready(49, true, 1, FISH)
@@ -11246,6 +11361,21 @@ T.describe("The capture report", function()
     end
     T.truthy(trial(40))
     T.falsy(trial(40.00000000000001))
+  end)
+
+  T.it("the request before a close also bounds the following mandatory split", function()
+    local function trial(age)
+      local first, middle = ready(1002, true, 1, JUNK), ready(1004, true, 1, FISH, "0BEEF1")
+      local last = ready(1006, false, 0)
+      first.channelAge, middle.channelAge, last.channelAge = 600, 602, age
+      first.channelSpell, middle.channelSpell, last.channelSpell = 7620, 7620, 7620 -- Data/FishingSpells.lua
+      local a = window("1.1", 1002, { ended = "next", closes = 0, ev = { first } })
+      local b = window("1.2", 1004, { ended = "next", ev = { middle, closed(1005, 0) } })
+      a.cast, b.cast = nil, nil
+      return contestedReply("1.3", { last }, FISH, b, nil, nil, a)
+    end
+    T.truthy(trial(604.000244140625))
+    T.falsy(trial(604))
   end)
 
   T.it("a carried minimum can force the first age onto an excluded midpoint", function()

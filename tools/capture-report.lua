@@ -1479,6 +1479,7 @@ local function intervalFits(first, last, earlier, limit, history, split)
       end
     end
     if clock.minimum then carry(clock.minimum) end
+    if clock.selected then carry(clock.selected) end
     if history.chain then
       local chain = history.chain
       if chain.sum then carry(chain) end
@@ -1551,8 +1552,15 @@ local function possibleSplit(w, successor, lastStart, earlier, history)
   if first > latest then return false end
   history.clock.arrival = first
   local joined = history.joined
-  if joined and not intervalFits(joined.read, successor.ev[1], joined.at, 0, history, true) then return false end
-  if age and not lastStart then return intervalFits(w.ev[1], successor.ev[1], earlier, limit, history, true) end
+  -- WindowFor imposes this interval even if the callback
+  -- search later finds a stricter minimum for its first read.
+  local function splitAfter(read, at, span)
+    local bound = history.requestBounds[read]
+    bound.following, bound.span = successor.ev[1], span
+    return intervalFits(read, successor.ev[1], at, span, history, true)
+  end
+  if joined and not splitAfter(joined.read, joined.at, 0) then return false end
+  if age and not lastStart then return splitAfter(w.ev[1], earlier, limit) end
   if lastStart then
     -- The latest channel must permit the new opening to occur after
     -- the split. Keep this lower bound for later reads of that channel.
@@ -2159,7 +2167,7 @@ end
 -- Earlier windows can leave pending item callbacks, but a new
 -- window does not itself reset the two-second guard. A close does.
 local function requestHistory(w, period)
-  local events, reads = {}, {}
+  local events, reads, timed = {}, {}, {}
   local inherited, anyReply, block, elapsed = true, false, 0, 0
   local reset, channel, gap, resetIn, resetCast, delayBy
   for k, record in ipairs(period.windows) do
@@ -2185,6 +2193,10 @@ local function requestHistory(w, period)
         end
       end
       for i, e in ipairs(record.ev) do
+        if lootRead(e.e) then
+          period.history.requestBounds[e].window = k
+          if e.channelAge then timed[#timed + 1] = e end
+        end
         if e.e == "LOOT_CLOSED" then
           block = block + 1
           if e == tail then inside = Report.WINDOW_TAIL end
@@ -2201,6 +2213,7 @@ local function requestHistory(w, period)
           if renewal then eligible[i].cast = renewal end
           local bound = period.history.requestBounds[e]
           eligible[i].clock, eligible[i].minimum = bound.clock, bound.minimum
+          eligible[i].bounds = period.history.requestBounds
           -- A split copies the same visible SENT. A silent cast
           -- at a rejoin still has its own distinct identity.
           if eligible[i].inferFrom then eligible[i].inferred = eligible[i].cast end
@@ -2239,6 +2252,15 @@ local function requestHistory(w, period)
       block, reset, channel, gap = block + 1, nil, nil, nil
       resetIn, resetCast, delayBy = nil, nil, nil
     end
+  end
+  local split = {}
+  for i = #timed, 1, -1 do
+    local e = timed[i]
+    local bound = period.history.requestBounds[e]
+    -- A later window can split on this same channel even
+    -- without a second request between two closes.
+    if bound.following then split[bound.clock] = e end
+    bound.split = split[bound.clock]
   end
   return events, reads, inherited, anyReply
 end
@@ -2318,14 +2340,78 @@ local function requestIntervalFits(events, reads, i, j, limit, synthetic, split,
   local priorTie = ties and ties[a.clock]
   if a.clock == b.clock then
     clock.odd, clock.tie = a.clock.odd, a.clock.tie or (priorTie and priorTie.tie)
+    if priorTie then
+      -- A close cannot make the next request younger than the
+      -- preceding one. A mandatory split may raise its age again.
+      clock.selected = priorTie.minimum
+      local window = a.bounds[first].window
+      for _, entry in ipairs(priorTie.following or {}) do
+        if entry.window > window then break end
+        clock.selected = entry.minimum
+      end
+    end
   end
   local fits = intervalFits(first, last, earliestRead, limit, { clock = clock, synthetic = synthetic, chain = chain }, split)
   if ties and a.clock == b.clock then
+    -- A close resets the request guard, but cannot erase the
+    -- elapsed time required to split this window. Follow those
+    -- intervals on a copy so other request choices stay independent.
+    local bound = b.bounds[last]
+    local minimum, following = clock.nextMinimum, {}
+    -- If the window rejoined after a close, this earlier
+    -- request also had to fit within two seconds of opening.
+    -- A source change may have separated the opening from
+    -- the request that started the guard on the same channel.
+    local start = b.joined and b.joined.ev[1]
+    if fits and start and start.channelAge and b.bounds[start].clock == b.clock then
+      local age = clockAge(start.channelAge, 1, { clock = clock, synthetic = synthetic })
+      local extra, included = ageError(age, 1, latestTime(start.t), clock)
+      local span = Report.SAME_WINDOW_SECONDS
+      local deadline = age + span
+      local error = math.min(age, span) - (deadline - math.max(age, span))
+      local at = b.bounds[start].low
+      local midpoint = (adjacent(span, 1) - span) / 2
+      if adjacent(at, 1) - at > midpoint then midpoint = 0 end
+      local margin = (deadline - minimum.sum) + minimum.slack + error + extra + midpoint
+      fits = margin > 0 or (margin == 0 and included and minimum.edge ~= false)
+    end
+    if fits and bound.split then
+      local tail = { sum = chain.sum, slack = chain.slack, edge = chain.edge }
+      local history = { clock = clock, synthetic = synthetic, chain = tail }
+      local read = last
+      while fits and bound.split do
+        local opening = bound.split
+        if opening ~= read then
+          -- A source change can introduce a later opening
+          -- before the next forced split. Its age cannot fall.
+          history.chain = {}
+          clock.selected = clock.nextMinimum
+        else
+          clock.selected = nil
+        end
+        local before = b.bounds[opening]
+        clock.minimum = before.minimum
+        -- This suffix already passed the window checks. Replay
+        -- only while our lower bound or alignment can tighten it.
+        if clock.tie == b.clock.tie and clock.lower == b.clock.lower then
+          local age = clockAge(opening.channelAge, -1, history)
+          local slack = ageError(age, -1, latestTime(opening.t), clock)
+          local old = clock.nextMinimum
+          if (age - old.sum) + old.slack > slack then break end
+        end
+        clock.nextMinimum = nil
+        read = before.following
+        fits = intervalFits(opening, read, before.low, before.span, history, true)
+        bound = b.bounds[read]
+        if fits then following[#following + 1] = { window = bound.window, minimum = clock.nextMinimum } end
+      end
+    end
     if not fits and priorTie then
       for _, index in ipairs(priorTie) do chain[#chain + 1] = index end
       chain.forced = priorTie.forced
     elseif fits then
       local shared = priorTie or {}
+      shared.minimum, shared.following = minimum, following
       shared.tie = clock.tie
       if shared[#shared] ~= i then shared[#shared + 1] = i end
       shared[#shared + 1] = j
@@ -2336,9 +2422,9 @@ local function requestIntervalFits(events, reads, i, j, limit, synthetic, split,
       -- Forget earlier requests only once the later read's
       -- own earliest age is strictly beyond the carried bound.
       -- Two separated requests can still constrain the next one.
-      local bound = { clock = { lower = lower }, synthetic = synthetic }
-      local earliest = clockAge(last.channelAge, -1, bound)
-      local slack = ageError(earliest, -1, latestTime(last.t), bound.clock)
+      local ages = { clock = { lower = lower }, synthetic = synthetic }
+      local earliest = clockAge(last.channelAge, -1, ages)
+      local slack = ageError(earliest, -1, latestTime(last.t), ages.clock)
       if (earliest - chain.sum) + chain.slack > slack then
         shared = { j, tie = shared.tie, forced = shared.forced }
         chain = {}
