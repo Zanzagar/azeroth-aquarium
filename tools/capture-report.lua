@@ -2405,10 +2405,7 @@ local function repliesFit(w, replies, unknown, period)
     end
   end
   local function reconsider(conflict, i, possible)
-    -- Try skipping the latest activation before revisiting
-    -- earlier requests which may already have replies.
-    for n = #conflict, 1, -1 do
-      local index = conflict[n]
+    local function retry(index)
       local read = reads[index]
       -- Try a fresh cast before dropping a request that depended
       -- on retaining an older one. A discarded SENT cannot return.
@@ -2426,6 +2423,16 @@ local function repliesFit(w, replies, unknown, period)
         local fits = possible(i)
         reads[index] = saved
         if fits then return true end
+      end
+    end
+    -- Several inferred reads can depend on one activation.
+    -- Try each alternative once, in reverse conflict order.
+    local tried = {}
+    for n = #conflict, 1, -1 do
+      local index = conflict[n]
+      if not tried[index] then
+        tried[index] = true
+        if retry(index) then return true end
       end
     end
     return false

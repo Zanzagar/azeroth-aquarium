@@ -10870,6 +10870,17 @@ T.describe("The capture report", function()
     T.truthy(trial(1005))
   end)
 
+  T.it("repeated objects do not retry the same inference", function()
+    local ev = { ready(800, false, 0), closed(800.1, 0), ready(800.2, false, 1, JUNK) }
+    for _ = 1, 32 do ev[#ev + 1] = ready(802.7, false, 1, FISH2) end
+    ev[#ev + 1] = ready(803.7, true, 1, FISH)
+    local prior = window("1.1", 800, { ev = ev })
+    prior.cast = { t = 773, spell = 7620 } -- Data/FishingSpells.lua
+    local lines = contestedLines("1.2", { ready(1006, false, 0) }, FISH, prior, { t = 900, spell = FISHING })
+    T.falsy(hasLine(lines, "item request search limit reached"))
+    T.falsy(hasLine(lines, "score:"))
+  end)
+
   T.it("an inferred request after a silent cast also covers later objects", function()
     local function trial(object, sent)
       local ev = { ready(800, false, 0), closed(800.1, 0), ready(800.2, false, 1, JUNK),
