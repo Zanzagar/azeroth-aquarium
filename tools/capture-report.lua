@@ -4581,13 +4581,16 @@ local function windows(out, cap, spells, indices, damaged)
   local function openingLimit(latest, elapsed)
     local parts = { latest }
     for _, part in ipairs(elapsed) do add(parts, -part) end
+    -- Cancellation can leave a whole opening tick in a smaller
+    -- part. Combine the parts again before rounding down.
+    add(parts, 0)
     local at = parts[#parts] or 0
     if at > 0 and (parts[#parts - 1] or 0) < 0 then at = adjacent(at, -1) end
     return at
   end
 
   -- Find the first attainable duration on the earlier reading's
-  -- time grid. Round an excluded midpoint to the next step.
+  -- time grid. At most four terms contribute a fractional step.
   local function duration(parts, step, inclusive)
     if step <= 0 then return parts end
     local whole, fraction = {}, {}
@@ -4643,7 +4646,8 @@ local function windows(out, cap, spells, indices, damaged)
       -- Retain that deadline. Reuse the earlier witness only if
       -- it fits the stronger constraint as well.
       a.spent = a.spent or b.spent
-      if reads.start >= lower and (not a.spent or budgetStart(a.at, a.spent) <= reads.start) then
+      local origin = reads.inherited and reads[1].at or reads.start
+      if reads.start >= lower and (not a.spent or budgetStart(a.at, a.spent) <= origin) then
         return reads.start <= upper
       end
     end
@@ -4715,7 +4719,22 @@ local function windows(out, cap, spells, indices, damaged)
         later = retry
       else
         if at - start > row.oldest then later = channelBound(at, row.oldest, false) end
-        if row.spent then later = math.max(later, budgetStart(at, row.spent)) end
+        if row.spent then
+          local needed = budgetStart(at, row.spent)
+          if reads.inherited then
+            -- Only time since the opening counts. An intermediate
+            -- age can fix the alignment of START, ruling out an
+            -- otherwise possible opening at the required time.
+            if needed > reads[1].high then
+              if not retry then return false end
+              later = retry
+            elseif needed - start > reads[1].oldest then
+              later = math.max(later, channelBound(needed, reads[1].oldest, false))
+            end
+          else
+            later = math.max(later, needed)
+          end
+        end
         if retry then later = math.min(later, retry) end
       end
       if later > start then
@@ -4733,6 +4752,15 @@ local function windows(out, cap, spells, indices, damaged)
     return true
   end
 
+  local function copyReads(reads)
+    local trial = {}
+    for i, row in ipairs(reads) do
+      trial[i] = { low = row.low, high = row.high, age = row.age, oldest = row.oldest,
+        saved = row.saved, spent = row.spent, checked = true }
+    end
+    return trial
+  end
+
   -- The last rejoin leaves the least time for completed channels.
   -- For each one, allow all remaining time plus its own lower bound.
   -- If even that is too little, no choice of the other STARTs helps.
@@ -4744,12 +4772,10 @@ local function windows(out, cap, spells, indices, damaged)
       for _, part in ipairs(cost.before) do add(spent, part) end
       for _, part in ipairs(cost.after) do add(spent, -part) end
       local tail = reads[#reads]
-      if budgetStart(tail.at, spent) > reads.start then
-        local trial = { free = reads.free }
-        for i, row in ipairs(reads) do
-          trial[i] = { low = row.low, high = row.high, age = row.age, oldest = row.oldest,
-            saved = row.saved, spent = row.spent, checked = true }
-        end
+      local origin = cost.inherited and reads[1].at or reads.start
+      if budgetStart(tail.at, spent) > origin then
+        local trial = copyReads(reads)
+        trial.inherited, trial.free = cost.inherited, reads.free
         trial[#trial].spent = spent
         if not commonStart(trial, reads.start, reads.upper) then return false end
       end
@@ -4770,6 +4796,20 @@ local function windows(out, cap, spells, indices, damaged)
     return last
   end
 
+  -- Before discarding a channel, find its earliest attainable
+  -- final read. A later START can separate two distinct ages on
+  -- an earlier tick. Retrying consumes the same shared budget.
+  local function earliestTail(reads, low, upper)
+    local tail = reads[#reads]
+    local at = tail.at
+    while tail.retry and at > tail.low do
+      reads.start, tail.high = nil, adjacent(at, -1)
+      if not commonStart(reads, low, upper) then break end
+      at = tail.at
+    end
+    return at
+  end
+
   -- When a later START might separate two ages, the earliest
   -- bounds alone are not a witness. Test this particular opening
   -- with every rejoin capped at its deadline. The next channel
@@ -4778,22 +4818,13 @@ local function windows(out, cap, spells, indices, damaged)
     local after, constrained = opening, false
     for i = 1, last do
       local reads = channels[i]
-      if after > reads.upper then return false, constrained end
+      if not reads.inherited and after > reads.upper then return false, constrained end
       if reads.start then
-        local trial = { by = by }
-        for j, row in ipairs(reads) do
-          trial[j] = { low = row.low, high = row.high, age = row.age, oldest = row.oldest,
-            saved = row.saved, spent = row.spent, checked = true }
-        end
-        local low = math.max(after, reads.start)
+        local trial = copyReads(reads)
+        trial.by, trial.inherited, trial.free = by, reads.inherited, reads.free
+        local low = reads.inherited and reads.start or math.max(after, reads.start)
         if not commonStart(trial, low, reads.upper) then return false, constrained or trial.missed end
-        local tail = trial[#trial]
-        after = tail.at
-        while i < last and tail.retry and after > tail.low do
-          trial.start, tail.high = nil, adjacent(after, -1)
-          if not commonStart(trial, low, reads.upper) then break end
-          after = tail.at
-        end
+        if i < last then after = earliestTail(trial, low, reads.upper) end
         if startLimited then return false end
         constrained = constrained or trial.missed
       end
@@ -4808,7 +4839,7 @@ local function windows(out, cap, spells, indices, damaged)
     -- A START after the last rejoin still has to follow it.
     -- Only the reads tagged with spent have a rejoin deadline.
     local last, charge = #channels, 0
-    if last < 2 then return true end
+    if last == 0 or (last == 1 and not channels[1].inherited) then return true end
     for _, reads in ipairs(channels) do charge = charge + #reads + 1 end
     -- Move the opening only when a rejoin requires it. Each move
     -- must either settle the chain or shift a START and consume
@@ -4821,15 +4852,34 @@ local function windows(out, cap, spells, indices, damaged)
       local actual, firstStart = opening, openingBy
       for i = 1, last do
         local reads = channels[i]
-        if nextStart > reads.upper then return false end
-        if actual and actual > reads.upper then actual = nil end
+        if reads.inherited then
+          -- This START came before the opening. It is the first
+          -- read, not START, that has to move with the deadline.
+          local first = reads[1]
+          if opening > first.high then return false end
+          if opening > first.at then
+            local lower = math.max(reads.start, channelBound(opening, first.oldest, false))
+            first.low, reads.start = opening, nil
+            if opening - lower > first.age then
+              reads.free = math.max(reads.free or 0, channelBound(opening, first.age, false))
+            end
+            if not commonStart(reads, lower, reads.upper) then return false end
+          end
+          firstStart = first.at
+          if firstStart > openingBy then return false end
+          needed = firstStart
+        else
+          if nextStart > reads.upper then return false end
+          if actual and actual > reads.upper then actual = nil end
+        end
         if reads.start then
-          if nextStart > reads.start and not commonStart(reads, nextStart, reads.upper) then return false end
-          if actual and actual > reads.start then actual = nil end
-          -- A later opening can leave every observed timestamp
-          -- intact until it crosses the first START. Test the full
-          -- available interval before charging for another pass.
-          firstStart = math.min(firstStart, reads.start)
+          if not reads.inherited then
+            if nextStart > reads.start and not commonStart(reads, nextStart, reads.upper) then return false end
+            if actual and actual > reads.start then actual = nil end
+            -- An unconstrained opening may move up to the first
+            -- START without disturbing the observed timestamps.
+            firstStart = math.min(firstStart, reads.start)
+          end
           for j, row in ipairs(reads) do
             local at = row.at
             if actual then
@@ -4878,9 +4928,9 @@ local function windows(out, cap, spells, indices, damaged)
     return false
   end
 
-  -- A later rejoin can move the START across a power of two.
-  -- Validate earlier ages on that channel's final clock grid.
-  local function channelLength(e, bound, floor, synthetic, previous, spent, openingBy)
+  -- A later rejoin can move START onto a coarser clock.
+  -- Check every reading against one attainable START.
+  local function channelLength(e, bound, floor, inherited, synthetic, opened, previous, spent, openingBy)
     local lower = math.max(bound.clock.observed, bound.clock.lower)
     local clock = { lower = lower, minimum = bound.minimum, tie = bound.clock.tie }
     local context = { clock = clock, synthetic = synthetic }
@@ -4898,7 +4948,16 @@ local function windows(out, cap, spells, indices, damaged)
     previous.upper = upper
     if not commonStart(previous, lower, upper) then return nil end
     local right, rightTie = ageError(age, -1, bound.high, clock)
-    local step = clock.lower > 0 and adjacent(clock.lower, 1) - clock.lower or 0
+    local origin = inherited and math.max(opened, previous[1].low) or clock.lower
+    local step = origin > 0 and adjacent(origin, 1) - origin or 0
+    if inherited then
+      -- This is a lower bound. commonStart has already checked
+      -- that all the observed ages can coexist. fitsRemainder
+      -- checks their alignment with later channels' deadlines.
+      local first = previous[1].oldest
+      local left, leftTie = ageError(first, 1, previous[1].high, clock)
+      return duration({ age, -first, -left, -right }, step, leftTie and rightTie)
+    end
     return duration({ age, -right }, step, rightTie)
   end
 
@@ -4959,10 +5018,11 @@ local function windows(out, cap, spells, indices, damaged)
     local earliestEvent = 0
     for i, w in ipairs(ws) do
       if i == 1 or session(ws[i - 1]) ~= session(w) then earliestEvent = 0 end
-      local elapsed, beforeStart, closed, previous = {}
+      local elapsed, beforeStart, closed, inherited, previous = {}
       local channels = {}
       local openingBy = latestTime(w.t0)
       earliestEvent = math.max(earliestEvent, history.requestBounds[w.ev[1]].openFloor)
+      previous = {}
       local rejoin, costs = lastRejoin(w, history), {}
       for index, e in ipairs(w.ev) do
         local start, bound = history.channelStarts[e], history.requestBounds[e]
@@ -4970,10 +5030,10 @@ local function windows(out, cap, spells, indices, damaged)
           closed = true
           earliestEvent = math.max(earliestEvent, history.closeAt[e] or 0)
         elseif start then
-          if index < rejoin and previous and previous.start then
-            costs[#costs + 1] = { reads = previous, before = beforeStart, after = elapsed }
+          if index < rejoin and previous.start then
+            costs[#costs + 1] = { reads = previous, before = beforeStart, after = elapsed, inherited = inherited }
           end
-          beforeStart, previous = elapsed, {}
+          beforeStart, inherited, previous = elapsed, nil, {}
           previous.upper = start.gapEnd or start.upper
           channels[#channels + 1] = previous
           -- WindowFor preceded every recorded START. The time
@@ -4996,9 +5056,25 @@ local function windows(out, cap, spells, indices, damaged)
           local youngest = ageEndpoint(e.channelAge, -1, history.synthetic, clock.lower)
           local age = math.max(youngest, bound.minimum and bound.minimum.value or 0)
           if floor > bound.high or bound.high - clock.observed < age then return false end
-          -- Multiple reads on one channel count from the same START.
-          if beforeStart then
-            local length = channelLength(e, bound, floor, history.synthetic, previous, closed and beforeStart, openingBy)
+          -- The first channel can already be running. Only count
+          -- the time that elapsed after WindowFor. Repeated reads
+          -- of one channel all start at the same prior duration.
+          if e == w.ev[1] then
+            inherited, beforeStart = e.channelAge, {}
+          elseif beforeStart then
+            -- The opening is the first reading of a continuing
+            -- channel. Test it with the repeats on the same START.
+            if inherited and not previous.start then
+              previous.inherited = true
+              channels[1] = previous
+              local first = history.requestBounds[w.ev[1]]
+              if not channelLength(w.ev[1], first, first.openFloor, nil, history.synthetic, nil, previous) then
+                return false
+              end
+            end
+            local spent = closed and beforeStart
+            local length = channelLength(e, bound, floor, inherited, history.synthetic, earliestTime(w.t0),
+              previous, spent, openingBy)
             if not length then return false end
             local total = { unpack(beforeStart) }
             for _, part in ipairs(length) do add(total, part) end
@@ -5008,7 +5084,7 @@ local function windows(out, cap, spells, indices, damaged)
           end
           -- A later age can further constrain a recorded START.
           -- An opening on an inherited clock has no such START.
-          local from = beforeStart and math.max(clock.observed, clock.lower) or clock.observed
+          local from = beforeStart and not inherited and math.max(clock.observed, clock.lower) or clock.observed
           local original = { lower = from, minimum = bound.minimum }
           local readFrom = earliestReading(floor, bound.high, e.channelAge, original, history.synthetic)
           if closed and beforeStart and readFrom - openingBy > Report.SAME_WINDOW_SECONDS then return false end

@@ -5478,12 +5478,16 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
-  local function rejoinDuration(t, at, firstAge, joinAge)
+  local function rejoinDuration(t, at, firstAge, joinAge, priorAge)
     local function start(when) return { t = when, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
     local opening, first, join = ready(t, false, 0), ready(at, false, 0), ready(t + 2, false, 0)
     first.channelAge, first.channelSpell = firstAge, FISHING
     join.channelAge, join.channelSpell = joinAge, FISHING
     local ev = { opening, start(t), first, closed(at, 0), start(at), join }
+    if priorAge then
+      opening.channelAge, opening.channelSpell = priorAge, FISHING
+      table.remove(ev, 2)
+    end
     local w = window("1.1", t, { ev = ev })
     w.cast = nil
     return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
@@ -5497,6 +5501,11 @@ T.describe("The capture report", function()
     T.falsy(rejoinDuration(630495.015, 630496.788, age, rest + 2 ^ -33))
   end)
 
+  T.it("preserves the exact elapsed portion of a continuing channel", function()
+    T.truthy(rejoinDuration(5, 6, 1.25, 1, 0.25))
+    T.falsy(rejoinDuration(5, 6, 1.25, 1 + 2 ^ -50, 0.25))
+  end)
+
   T.it("exact early clock differences do not buy an extra step", function()
     T.truthy(rejoinDuration(1.5, 3, 1.5, 0.5))
     T.falsy(rejoinDuration(1.5, 3, 1.5, 0.5 + 2 ^ -50))
@@ -5507,9 +5516,51 @@ T.describe("The capture report", function()
     T.falsy(rejoinDuration(0.875, 1.625, 0.7499999999999997, 1.250000000000001))
   end)
 
+  T.it("an odd age cannot use a halfway endpoint of the opening clock", function()
+    T.truthy(rejoinDuration(5, 6, 5.25, 1, 4.25))
+    T.falsy(rejoinDuration(5, 6, 5.250000000000001, 1, 4.25))
+  end)
+
+  T.it("both ages on an inherited channel share the same START spacing", function()
+    T.truthy(rejoinDuration(5, 6, 4.5, 1, 3.5))
+    T.falsy(rejoinDuration(5, 6, 4.500000000000001, 1, 3.5))
+  end)
+
   T.it("a later short channel cannot rescue an age between clock steps", function()
     T.truthy(rejoinDuration(20, 21, 1 + 2 ^ -48, 1 - 2 ^ -48))
     T.falsy(rejoinDuration(20, 21, 1.000000000000002, 1 - 2 ^ -48))
+  end)
+
+  T.it("the inherited repeat forces the opening past a power of two", function()
+    T.truthy(rejoinDuration(16, 17.002, 7.000244140625, 0.99853515625, 6))
+    T.falsy(rejoinDuration(16, 17.002, 7.000244140625 + 2 ^ -49, 0.99853515625, 6))
+  end)
+
+  T.it("the middle inherited age fixes the alignment of both endpoints", function()
+    local function trial(rest)
+      local function read(t, age)
+        local e = ready(t, false, 0)
+        e.channelAge, e.channelSpell = age, FISHING
+        return e
+      end
+      local w = window("1.1", 8.75, { ev = { read(8.75, 1.250000000000004), read(9, 1.5),
+        read(9.25, 1.750000000000012), closed(9.25, 0),
+        { t = 9.25, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }, read(10.75, rest) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(1.5 - 5 * 2 ^ -49))
+    T.falsy(trial(1.5 - 4 * 2 ^ -49))
+  end)
+
+  T.it("the inherited age itself must be attainable on the START grid", function()
+    T.truthy(rejoinDuration(20, 21, 2, 1, 1))
+    T.falsy(rejoinDuration(20, 21, 2, 1, 1.000000000000002))
+  end)
+
+  T.it("inherited ages must admit a difference on the opening grid", function()
+    T.truthy(rejoinDuration(17, 18, 7 + 2 ^ -48, 1 - 2 ^ -48, 6))
+    T.falsy(rejoinDuration(17, 18, 7 + 2 ^ -49, 1 - 2 ^ -48, 6))
   end)
 
   T.it("carries half a clock step through a later START", function()
@@ -5533,6 +5584,23 @@ T.describe("The capture report", function()
     end
     T.truthy(trial(0))
     T.falsy(trial(2 ^ -53))
+  end)
+
+  T.it("an intermediate odd age rules out a half-step on the inherited clock", function()
+    local function trial(extra)
+      local function timed(t, age)
+        local e = ready(t, false, 0)
+        e.channelAge, e.channelSpell = age, FISHING
+        return e
+      end
+      local w = window("1.1", 5, { ev = { timed(5, 4.25), timed(5.5, 4.75 + extra), timed(6, 5.25),
+        closed(6, 0), { t = 6, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING },
+        timed(7, 1 + 2 ^ -50) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(0))
+    T.falsy(trial(2 ^ -50))
   end)
 
   T.it("a successor can move the whole channel above a power of two", function()
@@ -6000,8 +6068,43 @@ T.describe("The capture report", function()
     T.falsy(trial(6))
   end)
 
+  for _, saved in ipairs({ false, true }) do
+    T.it("keeps the extra opening tick after subtracting a longer duration, saved " .. tostring(saved), function()
+      local function ms(t) return math.floor(t * 1000 + 0.5) / 1000 end
+      local function read(t, start)
+        local e = ready(ms(t), false, 0)
+        local age = t - start
+        e.channelSpell, e.channelAge = FISHING, saved and tonumber(("%.16g"):format(age)) or age
+        return e
+      end
+      local start = 0.1875 + 3 * 2 ^ -55
+      local opening = 0.4375 + 2 ^ -54
+      local last = 1.9375 - 2 ^ -51
+      local w = window("1.1", ms(opening), { ev = { read(opening, start), read((opening + last) / 2, start),
+        read(last, start), closed(ms(last), 0), { t = ms(last), e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING },
+        read(opening + 2, last) } })
+      w.cast = nil
+      T.truthy(hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:"))
+    end)
+  end
+
+  T.it("an identical inherited read across a close needs no new START search", function()
+    local function read()
+      local r = ready(5, false, 0)
+      r.channelSpell, r.channelAge = FISHING, 4.25
+      return r
+    end
+    local w = window("1.1", 5, { ev = { read(), closed(5, 0), read() } })
+    w.cast = nil
+    local limited = assert(loadfile("tools/capture-report.lua"))()
+    limited.START_LIMIT = 0
+    local lines = limited.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score:"), showLines(lines))
+    T.falsy(hasLine(lines, "timing search limit reached"))
+  end)
+
   T.it("a first channel can pin the opening before a later rejoin", function()
-    local function trial(age)
+    local function trial(age, inherited)
       local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
       local function read(t, elapsed)
         local r = ready(t, false, 0)
@@ -6010,11 +6113,33 @@ T.describe("The capture report", function()
       end
       local w = window("1.1", 3.563, { ev = { ready(3.563, false, 0), start(3.563), read(4, 0.4375 - 2 ^ -51),
         read(4.313, 0.75), closed(4.563, 0), start(4.563), read(5.563, 1), read(8.063, age) } })
+      if inherited then
+        w.ev[1] = read(3.563, 0)
+        table.remove(w.ev, 2)
+      end
       w.cast = nil
       return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
     end
     T.truthy(trial(3.5))
     T.falsy(trial(3.5 + 2 ^ -50))
+    T.truthy(trial(3.5, true))
+    T.falsy(trial(3.5 + 2 ^ -50, true))
+  end)
+
+  T.it("an inherited rejoin must meet the deadline on the shared START", function()
+    local function trial(age)
+      local function read(t, elapsed)
+        local r = ready(t, false, 0)
+        r.channelSpell, r.channelAge = FISHING, elapsed
+        return r
+      end
+      local w = window("1.1", 7.5, { ev = { read(7.5, 0.5000000000000036), read(8.5, 1.500000000000001),
+        closed(8.5, 0), read(9.5, age) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(2.500000000000003))
+    T.falsy(trial(2.500000000000004))
   end)
 
   T.it("a later alignment can move the rejoin beyond every feasible opening", function()
@@ -6035,9 +6160,25 @@ T.describe("The capture report", function()
     T.falsy(trial(0.9375))
   end)
 
+  T.it("a repeat can move the inherited opening onto a coarser clock", function()
+    local function trial(ticks)
+      local first, second = ready(2, false, 0), ready(2.063, false, 0)
+      first.channelSpell, first.channelAge = FISHING, 0.5
+      second.channelSpell, second.channelAge = FISHING, 0.5625 - ticks * 2 ^ -52
+      local w = window("1.1", 2, { ev = { first, { e = "ZONE_CHANGED", t = 2.063 }, second, closed(2.063, 0) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    -- The second read is at least 2.0625. A shorter duration
+    -- forces the opening past two, where both times use even ticks.
+    T.truthy(trial(-1))
+    T.falsy(trial(1))
+    T.truthy(trial(2))
+  end)
+
   for _, reopened in ipairs({ false, true }) do
     T.it("a later deadline cannot fix incompatible STARTs, early rejoin " .. tostring(reopened), function()
-      local function trial(ticks, later)
+      local function trial(ticks, later, inherited)
         local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
         local function read(t, age)
           local r = ready(t, false, 0)
@@ -6051,6 +6192,11 @@ T.describe("The capture report", function()
           { e = "ZONE_CHANGED", t = 1.563 }, read(1.563, 1.249999999999980), read(1.563, 1.249999999999981),
           start(1.563), read(2.062, 0.5 - ticks * 2 ^ -52), closed(2.062, 0) }
         if reopened then table.insert(ev, 5, closed(1.063, 0)) end
+        if inherited then
+          -- The opening records the same channel, already active.
+          ev[1] = read(0.938, 0.625 - 177 * 2 ^ -53)
+          table.remove(ev, 2)
+        end
         local closes = reopened and 2 or 1
         if later == "same channel" then
           -- The first read can land just below two. At or above
@@ -6067,10 +6213,13 @@ T.describe("The capture report", function()
           ev[#ev + 1] = closed(2.188, 0)
           closes = closes + 1
         end
-        local w = window("1.1", 0.188, { ev = ev, closes = closes })
+        local w = window("1.1", ev[1].t, { ev = ev, closes = closes })
         w.cast = nil
         return Report.lines({ schema = 1, capture = { windows = { w } } })
       end
+      T.truthy(hasLine(trial(4, false, true), "score:"))
+      T.falsy(hasLine(trial(3, false, true), "score:"))
+      T.falsy(hasLine(trial(2, "same channel", true), "score:"))
       for _, later in ipairs({ false, "new channel", "same channel" }) do
         T.truthy(hasLine(trial(4, later), "score:"))
         local lines = trial(later == "same channel" and 2 or 3, later)
@@ -6401,6 +6550,15 @@ T.describe("The capture report", function()
         closed(t + 1, 0), start(t + 1), join } })
       if kind == "pair" then
         join.channelAge = 1 - 1 / 4096 + (conflict and 2 ^ -50 or 0)
+      elseif kind == "running" or kind == "old" then
+        w.ev[1].channelAge, w.ev[1].channelSpell = 1, FISHING
+        first.channelAge = first.channelAge + 1
+        if kind == "old" then
+          w.ev[1].channelAge = 4500
+          first.channelAge = 4501
+          join.channelAge = 1 + (conflict and 2 ^ -39 or 0)
+        end
+        table.remove(w.ev, 2)
       elseif kind == "tiny" then
         join.channelAge = 1 - 1 / 4096 + (conflict and 2 ^ -51 or 0)
       elseif kind ~= "double" then
@@ -6417,7 +6575,7 @@ T.describe("The capture report", function()
       if conflict then T.falsy(hasLine(lines, "score:")) else T.truthy(hasLine(lines, "score:")) end
       return count
     end
-    for _, kind in ipairs({ "edge", "pair", "single", "double", "tiny" }) do
+    for _, kind in ipairs({ "edge", "pair", "single", "double", "tiny", "running", "old" }) do
       work(16, false, kind)
       local small, large = work(16, true, kind), work(32, true, kind)
       T.truthy(large < 2.5 * small, small .. " / " .. large)
