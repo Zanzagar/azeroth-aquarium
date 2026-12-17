@@ -1,0 +1,956 @@
+'use strict';
+// The shell (src/main/launch.js, shell.js, tank-window.js and windows.js): modes, windows, tray, options and the data behind the two pages, on a stand-in for
+// Electron with fake time and a Windows file system in memory (asap-plan.md sections 3.1, 3.2 and 3.5). Evidence:
+// WSL-verified logic. What Windows does with these windows (focus, always on top, the tray, two displays at different
+// scales) is desktop-verified only by the owner.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { win32 } = require('node:path');
+const { launch } = require('../../src/main/launch.js');
+const { createElectron } = require('../helpers/fake-electron.js');
+const { createMemoryFs, unknownCalls } = require('../helpers/memory-fs.js');
+const { createTime } = require('../helpers/fake-time.js');
+const { frame, clientFile } = require('../helpers/frame.js');
+const { G2 } = require('../helpers/golden.js');
+
+// The shell imports the palette when it starts. Loaded once here, that takes no real time in the tests.
+test.before(() => import('../../src/renderer/palette.js'));
+test.afterEach(() => assert.deepEqual(unknownCalls(), [], 'test/helpers/memory-fs.js does not have these calls'));
+
+const LOCAL = 'C:\\Users\\Keeper\\AppData\\Local';
+const HOME = `${LOCAL}\\AzerothAquarium`;
+const WOW = 'C:\\Program Files (x86)\\World of Warcraft\\_forever_';
+const EXE = 'C:\\Apps\\AzerothAquarium\\AzerothAquarium.exe';
+const SCR = 'C:\\Apps\\AzerothAquarium\\Azeroth Aquarium.scr';
+const APP = 'C:\\Apps\\AzerothAquarium\\resources\\app.asar';
+const saveOf = (account) => `${WOW}\\WTF\\Account\\${account}\\SavedVariables\\AzerothAquarium.lua`;
+const fileOf = (payload) => clientFile(frame(JSON.stringify(payload)));
+const payloadOf = (seq, savedAt = 1795000000 + seq) => ({ ...G2.payload, seq, savedAt });
+
+// time and memory are another copy's, for two copies of the app on one PC.
+function setUp({ execPath = EXE, args = [], settings, saves = {}, lastGood, toc, tasklist = '"Wow.exe","1"\r\n', time = createTime(1000000),
+  memory = createMemoryFs(time.clock), ...electronOptions } = {}) {
+  for (const [account, payload] of Object.entries(saves)) memory.put(saveOf(account), fileOf(payload));
+  if (settings !== undefined) memory.put(`${HOME}\\settings.json`, typeof settings === 'string' ? settings : JSON.stringify(settings));
+  if (lastGood !== undefined) memory.put(`${HOME}\\last-good.json`, typeof lastGood === 'string' ? lastGood : JSON.stringify(lastGood));
+  if (toc) memory.put(`${WOW}\\Interface\\AddOns\\AzerothAquarium\\AzerothAquarium.toc`, toc);
+  const e = createElectron({ appPath: APP, exists: memory.hasFolder, ...electronOptions });
+  const asked = []; // when tasklist was asked
+  const run = async (file) => {
+    asked.push([file, time.clock()]);
+    const stdout = await tasklist;
+    if (stdout === null) throw new Error('no tasklist');
+    return { stdout };
+  };
+  const warnings = [];
+  const start = async () => {
+    launch(e.electron, { env: { LOCALAPPDATA: LOCAL }, platform: 'win32', execPath, argv: [execPath, ...args], fs: memory.fs, path: win32,
+      clock: time.clock, timers: time.timers, run, warn: (text) => warnings.push(text) });
+    await time.advance(0);
+    assert.deepEqual([e.windows.length, e.log.some(([what]) => what === 'filter')], [0, false], 'nothing opens before Electron is ready');
+    e.ready();
+    await time.advance(0);
+  };
+  const load = async (win) => { win.webContents.emit('did-finish-load'); await time.settle(); };
+  const settingsNow = () => JSON.parse(memory.text(`${HOME}\\settings.json`));
+  return { ...e, time, memory, asked, warnings, start, load, settingsNow,
+    tank: () => e.windows.filter((w) => !w.isDestroyed() && w.webContents.mainFrame.url.startsWith('app://aquarium/index.html')).at(-1),
+    panel: () => e.windows.filter((w) => !w.isDestroyed() && w.webContents.mainFrame.url === 'app://aquarium/status.html').at(-1) };
+}
+
+test('the screensaver preview exits at once with code 0 and touches nothing', async () => {
+  for (const args of [['/p', '1234'], ['/P:1234']]) {
+    const t = setUp({ execPath: SCR, args });
+    await t.start();
+    assert.equal(t.app.exitCode, 0);
+    assert.deepEqual(t.log, [['exit', 0]]);
+    assert.deepEqual(t.windows, []);
+    assert.deepEqual(t.memory.changes, []);
+  }
+});
+
+test('the screensaver itself is slice 4\'s: until then /s also exits at once, with code 0', async () => {
+  const t = setUp({ execPath: SCR, args: ['/s'] });
+  await t.start();
+  assert.deepEqual(t.log, [['exit', 0]]);
+  assert.deepEqual(t.windows, []);
+});
+
+test('before Electron is ready: the viewer\'s own data folder, then the lock, the scheme and no name lookups', async () => {
+  const t = setUp();
+  await t.start();
+  const before = t.log.slice(0, t.log.findIndex(([what]) => what === 'whenReady'));
+  assert.deepEqual(before.map(([what]) => what), ['setPath', 'switch', 'schemes', 'lock']);
+  assert.deepEqual(before[0], ['setPath', 'userData', `${HOME}\\viewer`]);
+  assert.deepEqual(before[1], ['switch', 'host-resolver-rules', 'MAP * ~NOTFOUND']);
+  assert.deepEqual(before[2], ['schemes', [{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]]);
+});
+
+test('a second viewer opens nothing and quits', async () => {
+  const t = setUp({ lock: false });
+  await t.start();
+  assert.equal(t.app.hasQuit, true);
+  assert.deepEqual(t.windows, []);
+  assert.deepEqual(t.trays, []);
+  assert.deepEqual(t.memory.changes, [['mkdir', `${HOME}\\viewer`]], 'it has to ask for the lock in the viewer\'s folder');
+});
+
+test('the .scr with no argument is the settings: its own data folder, no lock, the panel alone; closing it quits', async () => {
+  const t = setUp({ execPath: SCR, args: [] });
+  await t.start();
+  assert.deepEqual(t.log.find(([what]) => what === 'setPath'), ['setPath', 'userData', `${HOME}\\settings`]);
+  assert.ok(!t.log.some(([what]) => what === 'lock'));
+  assert.equal(t.windows.length, 1);
+  assert.ok(t.panel());
+  assert.deepEqual(t.trays, []);
+  t.panel().close();
+  assert.equal(t.app.hasQuit, true);
+});
+
+test('the viewer opens the tank page in a resizable window of its own, in the middle of the primary display', async () => {
+  const t = setUp();
+  await t.start();
+  assert.equal(t.windows.length, 1);
+  const win = t.tank();
+  assert.equal(win.webContents.mainFrame.url, 'app://aquarium/index.html');
+  assert.deepEqual(win.bounds, { x: 480, y: 220, width: 960, height: 600 });
+  assert.equal(win.isVisible(), true);
+  const { resizable, frame: framed, alwaysOnTop, focusable, minWidth, minHeight, title, icon, backgroundColor } = win.options;
+  assert.deepEqual({ resizable, framed, alwaysOnTop, focusable, minWidth, minHeight, title }, { resizable: true, framed: true, alwaysOnTop: false,
+    focusable: true, minWidth: 240, minHeight: 160, title: 'Azeroth Aquarium' });
+  assert.equal(icon, `${APP}\\assets\\icon.ico`);
+  assert.equal(backgroundColor, '#051A33', 'the deep water of palette.js, so the window never flashes white');
+});
+
+test('every window is sandboxed and isolated, with the preload and no Node', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  assert.ok(t.tank() && t.panel());
+  for (const win of t.windows) {
+    assert.deepEqual(win.options.webPreferences, { preload: `${APP}\\src\\main\\preload.js`, contextIsolation: true, sandbox: true,
+      nodeIntegration: false, webviewTag: false, devTools: false, spellcheck: false });
+    assert.equal(win.options.show, false, 'shown by the shell, so a window that must not take the focus never does');
+  }
+});
+
+test('no page can open a window, go anywhere or embed another page', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  for (const win of t.windows) {
+    assert.deepEqual(win.openHandler({ url: 'https://example.com/' }), { action: 'deny' });
+    for (const name of ['will-navigate', 'will-frame-navigate', 'will-redirect', 'will-attach-webview']) {
+      assert.equal(t.prevented(win.webContents, name, 'https://example.com/'), true, name);
+    }
+  }
+});
+
+test('a page\'s requests are filtered, its files served from the app\'s page folder, and every permission refused', async () => {
+  const t = setUp();
+  await t.start();
+  assert.equal(t.request('app://aquarium/tank.js'), true);
+  assert.equal(t.request('file:///C:/Apps/AzerothAquarium/resources/app.asar/page/tank.js'), true);
+  for (const url of ['https://unpkg.com/wasmoon-lua5.1@1.18.13/dist/liblua5.1.wasm', 'http://example.com/', 'file:///C:/Windows/win.ini',
+    'file:///C:/Apps/AzerothAquarium/resources/app.asar.unpacked/x.js', 'file:///C:/Apps/AzerothAquarium/resources/x.js']) {
+    assert.equal(t.request(url), false, url);
+  }
+  t.memory.put(`${APP}\\page\\tank.js`, 'export {};');
+  t.memory.put(`${APP}\\src\\main\\main.js`, 'secret');
+  const serve = t.pages.get('app');
+  assert.equal(await (await serve({ method: 'GET', url: 'app://aquarium/tank.js' })).text(), 'export {};');
+  assert.equal((await serve({ method: 'GET', url: 'app://aquarium/%2e%2e%5csrc%5cmain%5cmain.js' })).status, 403);
+  let granted;
+  t.electron.session.onPermission({}, 'notifications', (answer) => { granted = answer; });
+  assert.equal(granted, false);
+  assert.equal(t.electron.session.onPermissionCheck({}, 'geolocation'), false);
+});
+
+test('before any window opens: no spelling dictionary to download, the filter on, and no application menu', async () => {
+  const t = setUp({ args: ['--status'] });
+  const made = [];
+  t.app.on('web-contents-created', () => made.push(t.log.length));
+  await t.start();
+  const before = t.log.slice(0, made[0]);
+  for (const step of [['spellcheck', []], ['filter'], ['protocol', 'app'], ['menu', null]]) {
+    assert.ok(before.some((entry) => JSON.stringify(entry) === JSON.stringify(step)), JSON.stringify(step));
+  }
+});
+
+test('a page that does not load is reported, and the app goes on', async () => {
+  const t = setUp({ loadError: 'ERR_FAILED (-2)' });
+  await t.start();
+  assert.deepEqual(t.warnings, ['index.html did not load: ERR_FAILED (-2)']);
+  assert.equal(t.app.exitCode, null);
+  assert.deepEqual(t.errors, []);
+});
+
+test('the tray has our icon and exactly Show tank, Status and Quit; a click on it shows the tank', async () => {
+  const t = setUp();
+  await t.start();
+  assert.equal(t.trays.length, 1);
+  const [tray] = t.trays;
+  assert.equal(tray.icon, `${APP}\\assets\\icon.ico`);
+  assert.equal(tray.tooltip, 'Azeroth Aquarium');
+  assert.deepEqual(tray.menu.items.map((item) => item.label), ['Show tank', 'Status', 'Quit']);
+  t.tank().close();
+  assert.equal(t.tank().isVisible(), false);
+  tray.emit('click');
+  assert.equal(t.tank().isVisible(), true);
+});
+
+test('closing the tank hides it to the tray, and Show tank brings the same window back', async () => {
+  const t = setUp();
+  await t.start();
+  const win = t.tank();
+  win.close();
+  assert.equal(win.isDestroyed(), false);
+  assert.equal(win.isVisible(), false);
+  assert.equal(t.app.hasQuit, false);
+  t.trays[0].pick('Show tank');
+  assert.equal(win.isVisible(), true);
+  assert.equal(win.focused, true);
+  assert.equal(t.windows.length, 1);
+});
+
+test('a minimised tank comes back with Show tank', async () => {
+  const t = setUp();
+  await t.start();
+  t.tank().minimized = true;
+  t.trays[0].pick('Show tank');
+  assert.equal(t.tank().isMinimized(), false);
+});
+
+test('Status opens the panel once, and brings it forward after that; closing it closes it and leaves the app running', async () => {
+  const t = setUp();
+  await t.start();
+  t.trays[0].pick('Status');
+  const panel = t.panel();
+  assert.ok(panel.isVisible());
+  panel.focused = false;
+  t.trays[0].pick('Status');
+  assert.equal(t.panel(), panel);
+  assert.equal(panel.focused, true);
+  panel.close();
+  assert.equal(panel.isDestroyed(), true);
+  assert.equal(t.app.hasQuit, false);
+  t.trays[0].pick('Status');
+  assert.ok(t.panel() && t.panel() !== panel);
+});
+
+test('Quit quits: nothing hides itself on the way out, and no timer is left', async () => {
+  const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  t.trays[0].pick('Quit');
+  assert.equal(t.app.hasQuit, true);
+  assert.deepEqual(t.alive(), []);
+  await t.time.settle();
+  assert.equal(t.time.pending(), 0);
+});
+
+test('quitting right after the panel opens leaves no timer either, with its search still under way', async () => {
+  const t = setUp({ saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  t.trays[0].pick('Status');
+  t.trays[0].pick('Quit');
+  await t.time.settle();
+  await t.time.settle();
+  assert.equal(t.time.pending(), 0);
+});
+
+test('the app stays alive in the tray with every window closed', async () => {
+  const t = setUp();
+  await t.start();
+  t.tank().destroy();
+  assert.equal(t.app.hasQuit, false);
+  t.trays[0].pick('Show tank');
+  assert.ok(t.tank().isVisible(), 'and a new tank window opens');
+});
+
+test('starting the viewer again shows the first one\'s tank, and its status when asked for', async () => {
+  const t = setUp();
+  await t.start();
+  t.tank().close();
+  t.app.emit('second-instance', {}, [], 'C:\\', { showStatus: false });
+  assert.equal(t.tank().isVisible(), true);
+  assert.equal(t.panel(), undefined);
+  t.app.emit('second-instance', {}, [], 'C:\\', { showStatus: true });
+  assert.ok(t.panel());
+  assert.equal(t.windows.length, 2);
+});
+
+test('--status is told to the first viewer through the lock', async () => {
+  for (const [args, showStatus] of [[[], false], [['--status'], true]]) {
+    const t = setUp({ args });
+    await t.start();
+    assert.deepEqual(t.log.find(([what]) => what === 'lock'), ['lock', { showStatus }]);
+  }
+});
+
+const DEFAULTS = { v: 1, wowFolder: null, account: null, alwaysOnTop: false, borderless: false, noFocus: false, window: { display: null, bounds: {} } };
+
+test('the first start leaves a whole settings.json, because the panel sends a player there to set the WoW folder', async () => {
+  const t = setUp();
+  await t.start();
+  assert.deepEqual(t.settingsNow(), DEFAULTS);
+});
+
+test('starting changes nothing in a settings.json that is there, readable or not', async () => {
+  for (const settings of [{ noFocus: true }, '{ "wowFolder": "D:/WoW", }']) {
+    const t = setUp({ settings });
+    const before = t.memory.text(`${HOME}\\settings.json`);
+    await t.start();
+    assert.equal(t.memory.text(`${HOME}\\settings.json`), before);
+  }
+  const t = setUp({ settings: { noFocus: true } });
+  t.memory.fail('readFileSync', 'EACCES');
+  await t.start();
+  t.memory.fail('readFileSync', null);
+  await t.time.advance(120000);
+  assert.deepEqual(t.settingsNow(), { noFocus: true }, 'nor later, for a file that could not be read is not a file that is not there');
+});
+
+test('always on top applies to the open window at once, and is kept in settings.json', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  const win = t.tank();
+  assert.equal(await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true), true);
+  assert.equal(win.onTop, true);
+  assert.equal(t.tank(), win, 'the same window');
+  assert.equal(t.settingsNow().alwaysOnTop, true);
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', false);
+  assert.equal(win.onTop, false);
+  assert.equal(t.settingsNow().alwaysOnTop, false);
+});
+
+test('borderless and do-not-take-focus make the window again in the same place, without taking the focus from the panel', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  const first = t.tank();
+  const bounds = { x: 1700, y: 90, width: 700, height: 500 }; // hanging off the right edge, as the player left it
+  first.setBounds(bounds);
+  t.panel().focus();
+  assert.equal(await t.ask(t.panel(), 'setOption', 'borderless', true), true);
+  const second = t.tank();
+  assert.notEqual(second, first);
+  assert.equal(first.isDestroyed(), true);
+  assert.equal(second.options.frame, false);
+  assert.equal(second.webContents.mainFrame.url, 'app://aquarium/index.html?drag=1', 'a window with no title bar is dragged by its water');
+  assert.deepEqual(second.bounds, bounds);
+  assert.equal(second.isVisible(), true);
+  assert.equal(second.focused, false);
+  assert.equal(await t.ask(t.panel(), 'setOption', 'noFocus', true), true);
+  const third = t.tank();
+  assert.equal(second.isDestroyed(), true);
+  assert.equal(third.options.focusable, false);
+  assert.equal(third.options.frame, false);
+  assert.equal(third.focused, false);
+  assert.deepEqual(t.settingsNow(), { ...DEFAULTS, borderless: true, noFocus: true, window: { display: '5', bounds: { 5: bounds } } }, 'its place is kept too, though it had not come to rest');
+});
+
+test('an option changed while the tank is hidden leaves it hidden, and holds when it is shown', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  t.tank().close();
+  await t.ask(t.panel(), 'setOption', 'borderless', true);
+  assert.ok(!t.tank() || !t.tank().isVisible());
+  t.trays[0].pick('Show tank');
+  assert.equal(t.tank().isVisible(), true);
+  assert.equal(t.tank().options.frame, false);
+  assert.equal(t.windows.filter((w) => !w.isDestroyed()).length, 2);
+});
+
+test('the panel stays in front of the tank while its options change: always on top, and made again', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  assert.ok(t.inFront(t.panel(), t.tank()));
+  for (const [name, value] of [['alwaysOnTop', true], ['borderless', true], ['noFocus', true], ['alwaysOnTop', false], ['noFocus', false]]) {
+    assert.equal(await t.ask(t.panel(), 'setOption', name, value), true);
+    assert.ok(t.inFront(t.panel(), t.tank()), `${name} ${value}`);
+  }
+  assert.equal(t.panel().onTop, false, 'above other programs only while the tank is');
+});
+
+test('Status opens the panel in front of a tank that is always on top, and Show tank brings the tank forward again', async () => {
+  const t = setUp({ settings: { alwaysOnTop: true } });
+  await t.start();
+  for (let turn = 1; turn <= 2; turn += 1) { // a new panel, then one that was open
+    t.trays[0].pick('Status');
+    assert.ok(t.inFront(t.panel(), t.tank()), `Status, time ${turn}`);
+    t.trays[0].pick('Show tank');
+    assert.ok(t.inFront(t.tank(), t.panel()), `Show tank, time ${turn}`);
+  }
+});
+
+test('setting an option to what it already is leaves the window alone', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  const win = t.tank();
+  for (const name of ['borderless', 'noFocus', 'alwaysOnTop']) assert.equal(await t.ask(t.panel(), 'setOption', name, false), true);
+  assert.equal(t.tank(), win);
+  assert.equal(win.isDestroyed(), false);
+});
+
+test('with do-not-take-focus, showing the tank never takes the focus, but brings it to the top', async () => {
+  const t = setUp({ settings: { noFocus: true, alwaysOnTop: true, borderless: true } });
+  await t.start();
+  const win = t.tank();
+  assert.deepEqual([win.options.focusable, win.options.alwaysOnTop, win.options.frame], [false, true, false]);
+  assert.deepEqual([win.isVisible(), win.focused, win.raised], [true, false, true]);
+  win.close();
+  win.raised = false;
+  t.trays[0].pick('Show tank');
+  assert.deepEqual([win.isVisible(), win.focused, win.raised], [true, false, true]);
+});
+
+test('an option the page may not set changes nothing', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  const win = t.tank();
+  for (const [name, value] of [['borderless', 'yes'], ['wowFolder', 'C:\\x'], ['frame', false]]) {
+    assert.equal(await t.ask(t.panel(), 'setOption', name, value), false, name);
+  }
+  assert.equal(t.tank(), win);
+  assert.deepEqual(t.settingsNow(), DEFAULTS);
+});
+
+test('the window\'s place is kept per display once it has come to rest, and used the next time', async () => {
+  const t = setUp();
+  await t.start();
+  for (let x = 0; x < 50; x += 1) { t.tank().setBounds({ x: -2000 + x, y: 400, width: 800, height: 500 }); await t.time.advance(20); }
+  assert.deepEqual(t.settingsNow().window, DEFAULTS.window, 'not at every step of a drag');
+  await t.time.advance(1000);
+  const bounds = { x: -1951, y: 400, width: 800, height: 500 };
+  assert.deepEqual(t.settingsNow().window, { display: '1', bounds: { 1: bounds } });
+  const again = setUp({ settings: t.settingsNow() });
+  await again.start();
+  assert.deepEqual(again.tank().bounds, bounds);
+});
+
+test('a window only resized, or only moved, is kept too, and the other display\'s place stays', async () => {
+  const left = { x: -2000, y: 400, width: 800, height: 500 };
+  const right = { x: 100, y: 100, width: 800, height: 500 };
+  const t = setUp({ settings: { window: { display: '5', bounds: { 1: left, 5: right } } } });
+  await t.start();
+  for (const change of [{ width: 900 }, { height: 600 }, { x: 110 }, { y: 120 }]) {
+    Object.assign(right, change);
+    t.tank().setBounds(right);
+    await t.time.advance(1000);
+    assert.deepEqual(t.settingsNow().window, { display: '5', bounds: { 1: left, 5: right } }, JSON.stringify(change));
+  }
+});
+
+test('a window gone before it came to rest is nothing to keep, and no error', async () => {
+  const t = setUp();
+  await t.start();
+  t.tank().setBounds({ x: 10, y: 20, width: 800, height: 500 });
+  t.tank().destroy();
+  await t.time.advance(1000);
+  assert.deepEqual(t.settingsNow().window, DEFAULTS.window);
+});
+
+test('a window moved just before quitting is kept too', async () => {
+  const t = setUp();
+  await t.start();
+  t.tank().setBounds({ x: 10, y: 20, width: 800, height: 500 });
+  t.trays[0].pick('Quit');
+  assert.deepEqual(t.settingsNow().window.bounds, { 5: { x: 10, y: 20, width: 800, height: 500 } });
+});
+
+test('a tank left on a display that is gone comes back on one that is there', async () => {
+  const t = setUp({ settings: { window: { display: '1', bounds: { 1: { x: -2000, y: 400, width: 800, height: 500 } } } } });
+  await t.start();
+  t.tank().close();
+  t.electron.screen.displays = t.electron.screen.displays.filter((d) => d.id === 5);
+  t.trays[0].pick('Show tank');
+  assert.deepEqual(t.tank().bounds, { x: 480, y: 220, width: 960, height: 600 });
+});
+
+test('a setting changed by another copy of the app is not undone: each change is made to the file as it is now', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  t.memory.put(`${HOME}\\settings.json`, JSON.stringify({ account: 'SECOND', noFocus: false }));
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  assert.equal(t.settingsNow().account, 'SECOND');
+  assert.equal(t.settingsNow().alwaysOnTop, true);
+  t.memory.put(`${HOME}\\settings.json`, JSON.stringify({ ...t.settingsNow(), alwaysOnTop: false }));
+  await t.ask(t.panel(), 'setOption', 'borderless', true);
+  assert.deepEqual([t.settingsNow().alwaysOnTop, t.settingsNow().borderless], [false, true], 'nor is a change of our own made twice');
+});
+
+test('a settings.json broken by hand while the app runs does not reset the other options', async () => {
+  const t = setUp({ args: ['--status'], settings: { noFocus: true, account: 'SECOND' } });
+  await t.start();
+  t.memory.put(`${HOME}\\settings.json`, '{ "wowFolder": "D:\\Games\\WoW", }'); // unescaped backslashes and a stray comma
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  const { noFocus, account, alwaysOnTop } = t.settingsNow();
+  assert.deepEqual({ noFocus, account, alwaysOnTop }, { noFocus: true, account: 'SECOND', alwaysOnTop: true });
+});
+
+test('settings that cannot be stored, or even read, still apply, and the failure is reported', async () => {
+  for (const call of ['renameSync', 'readFileSync']) {
+    const t = setUp({ args: ['--status'] });
+    await t.start();
+    t.memory.fail(call, 'EPERM');
+    assert.equal(await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true), true);
+    assert.equal(t.tank().onTop, true, call);
+    assert.ok(t.warnings.some((w) => /settings\.json/.test(w) && /EPERM/.test(w)), t.warnings.join('; '));
+  }
+});
+
+test('the viewer and the .scr\'s settings side by side: neither undoes the other\'s changes, and each shows its own until it starts again', async () => {
+  const viewer = setUp({ args: ['--status'], saves: { FIRST: payloadOf(500), SECOND: payloadOf(3) } });
+  await viewer.start();
+  await viewer.load(viewer.panel());
+  const { time, memory } = viewer;
+  const last = (t) => t.sentTo(t.panel(), 'aaq:status').at(-1);
+  const [tank, { save }] = [viewer.tank(), last(viewer)];
+  const scr = setUp({ execPath: SCR, args: ['/c'], time, memory });
+  await scr.start();
+  await scr.load(scr.panel());
+  await scr.ask(scr.panel(), 'setOption', 'noFocus', true);
+  await scr.ask(scr.panel(), 'chooseSave', saveOf('SECOND'));
+  tank.setBounds({ x: 10, y: 20, width: 800, height: 500 });
+  await time.advance(1000);
+  await viewer.ask(viewer.panel(), 'setOption', 'alwaysOnTop', true);
+  const { noFocus, account, alwaysOnTop, window } = viewer.settingsNow();
+  assert.deepEqual({ noFocus, account, alwaysOnTop, window }, { noFocus: true, account: 'SECOND', alwaysOnTop: true,
+    window: { display: '5', bounds: { 5: { x: 10, y: 20, width: 800, height: 500 } } } });
+  assert.equal(viewer.tank(), tank, 'the viewer\'s window is the same');
+  assert.deepEqual([last(viewer).options, last(viewer).save], [{ alwaysOnTop: true, borderless: false, noFocus: tank.options.focusable === false }, save],
+    'and its panel says what it does');
+  assert.deepEqual([last(scr).options, last(scr).save.account], [{ alwaysOnTop: false, borderless: false, noFocus: true }, 'SECOND']);
+  viewer.trays[0].pick('Quit');
+  scr.panel().close();
+  const again = setUp({ time, memory });
+  await again.start();
+  const { focusable, alwaysOnTop: onTop } = again.tank().options;
+  assert.deepEqual([focusable, onTop, again.tank().bounds], [false, true, { x: 10, y: 20, width: 800, height: 500 }]);
+});
+
+test('a change that could not be stored is kept, and stored with the next one, within a minute, or on quitting', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  t.memory.fail('renameSync', 'EPERM'); // as a virus scanner that holds the file for a moment
+  assert.equal(await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true), true);
+  t.memory.fail('renameSync', null);
+  assert.equal(await t.ask(t.panel(), 'setOption', 'borderless', true), true);
+  assert.equal(t.tank().onTop, true);
+  assert.deepEqual([t.settingsNow().alwaysOnTop, t.settingsNow().borderless], [true, true]);
+  t.memory.fail('renameSync', 'EPERM');
+  await t.ask(t.panel(), 'setOption', 'borderless', false);
+  t.memory.fail('renameSync', null);
+  await t.time.advance(60000); // Windows ends the app with no word to it at a shutdown, so it does not wait for quitting
+  assert.equal(t.settingsNow().borderless, false);
+  t.memory.fail('renameSync', 'EPERM');
+  await t.ask(t.panel(), 'setOption', 'noFocus', true);
+  t.memory.fail('renameSync', null);
+  t.trays[0].pick('Quit');
+  assert.equal(t.settingsNow().noFocus, true);
+});
+
+test('however many changes could not be stored, they are tried again once a minute; and quitting still quits, with no timer left', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  const timers = t.time.pending();
+  t.memory.fail('renameSync', 'EPERM');
+  for (const value of [true, false, true]) await t.ask(t.panel(), 'setOption', 'alwaysOnTop', value);
+  assert.equal(t.time.pending(), timers + 1);
+  const said = () => t.warnings.filter((w) => /settings\.json/.test(w)).length;
+  const before = said();
+  await t.time.advance(180000);
+  assert.equal(said(), before + 3);
+  t.trays[0].pick('Quit');
+  await t.time.settle();
+  assert.deepEqual([t.app.hasQuit, t.alive(), t.time.pending()], [true, [], 0]);
+});
+
+test('a place stored late is still that of the display the window was on, though it has been unplugged since', async () => {
+  const right = { x: 100, y: 100, width: 800, height: 500 };
+  const left = { x: -2000, y: 400, width: 800, height: 500 };
+  const t = setUp({ settings: { window: { display: '5', bounds: { 5: right } } } });
+  await t.start();
+  t.memory.fail('renameSync', 'EPERM');
+  t.tank().setBounds(left);
+  await t.time.advance(1000);
+  t.memory.fail('renameSync', null);
+  t.electron.screen.displays = t.electron.screen.displays.filter((d) => d.id === 5);
+  await t.time.advance(60000);
+  assert.deepEqual(t.settingsNow().window, { display: '1', bounds: { 1: left, 5: right } });
+});
+
+test('a lock on settings.json that cannot be removed is reported, and the change it was for is stored', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  t.memory.fail('rmdirSync', 'EPERM');
+  assert.equal(await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true), true);
+  assert.equal(t.settingsNow().alwaysOnTop, true);
+  assert.deepEqual(t.warnings, [`${HOME}\\settings.json.lock could not be removed: EPERM: rmdirSync`]);
+});
+
+test('a late word from a window that was replaced does not lose the new one', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  const first = t.tank();
+  await t.ask(t.panel(), 'setOption', 'borderless', true);
+  const second = t.tank();
+  first.emit('closed');
+  first.emit('move');
+  t.trays[0].pick('Show tank');
+  assert.equal(t.tank(), second);
+  assert.equal(t.windows.length, 3, 'the first tank, the panel and the second tank');
+  second.close();
+  assert.equal(second.isVisible(), false, 'it still hides to the tray');
+});
+
+test('the tank page gets the snapshot and { state } when it loads, and again at every change', async () => {
+  const t = setUp({ saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  const win = t.tank();
+  await t.load(win);
+  assert.deepEqual(t.sentTo(win, 'aaq:snapshot'), [null]);
+  assert.deepEqual(t.sentTo(win, 'aaq:status'), [{ state: null }]);
+  await t.time.advance(1500);
+  assert.deepEqual(t.sentTo(win, 'aaq:snapshot').slice(1), [payloadOf(7)]);
+  assert.deepEqual(t.sentTo(win, 'aaq:status').at(-1), { state: 'ok' });
+  t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(8)));
+  await t.time.advance(3500);
+  assert.deepEqual(t.sentTo(win, 'aaq:snapshot').at(-1), payloadOf(8));
+  await t.load(win); // a page that loads again gets the latest again
+  assert.deepEqual(t.sentTo(win, 'aaq:snapshot').at(-1), payloadOf(8));
+  for (const status of t.sentTo(win, 'aaq:status')) assert.deepEqual(Object.keys(status), ['state'], 'the tank page is told no more than it draws');
+});
+
+test('while nothing changes, nothing is sent: no search starts the watch over', async () => {
+  const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  await t.load(t.tank());
+  await t.time.advance(1500);
+  const before = t.tank().webContents.sent.length;
+  await t.time.advance(600000);
+  assert.equal(t.tank().webContents.sent.length, before);
+});
+
+test('a tank made again by an option gets the snapshot too', async () => {
+  const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  await t.time.advance(1500);
+  await t.ask(t.panel(), 'setOption', 'borderless', true);
+  await t.load(t.tank());
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [payloadOf(7)]);
+});
+
+test('the last good copy shows before the save is read, and a new one replaces it in the companion\'s folder only', async () => {
+  const t = setUp({ saves: { KEEPER: payloadOf(8) }, lastGood: { v: 1, account: 'KEEPER', payload: payloadOf(7) } });
+  await t.start();
+  await t.load(t.tank());
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [payloadOf(7)]);
+  await t.time.advance(1500);
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot').at(-1), payloadOf(8));
+  assert.deepEqual(JSON.parse(t.memory.text(`${HOME}\\last-good.json`)), { v: 1, account: 'KEEPER', payload: payloadOf(8) });
+  assert.ok(t.memory.changes.length > 0);
+  assert.ok(t.memory.changes.every(([, p]) => p === HOME || p.startsWith(`${HOME}\\`)), JSON.stringify(t.memory.changes));
+});
+
+test('a last-good.json that is damaged, or not a tank, is ignored', async () => {
+  for (const lastGood of ['{', '[]', { v: 2, account: 'KEEPER', payload: payloadOf(7) }, { v: 1, account: 7, payload: payloadOf(7) },
+    { v: 1, account: 'KEEPER', payload: { ...payloadOf(7), residents: 'none' } }, { v: 1, account: 'KEEPER' }]) {
+    const t = setUp({ lastGood });
+    await t.start();
+    await t.load(t.tank());
+    assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [null], JSON.stringify(lastGood));
+  }
+});
+
+test('a torn save never blanks the tank, in this run or the next', async () => {
+  const t = setUp({ saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  await t.load(t.tank());
+  await t.time.advance(1500);
+  t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(8)).slice(0, -40));
+  await t.time.advance(20000);
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot').at(-1), payloadOf(7));
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'torn' });
+  const again = setUp({ lastGood: t.memory.text(`${HOME}\\last-good.json`) });
+  again.memory.put(saveOf('KEEPER'), t.memory.text(saveOf('KEEPER')));
+  await again.start();
+  await again.load(again.tank());
+  await again.time.advance(20000);
+  assert.deepEqual(again.sentTo(again.tank(), 'aaq:snapshot'), [payloadOf(7)]);
+  assert.deepEqual(again.sentTo(again.tank(), 'aaq:status').at(-1), { state: 'torn' });
+});
+
+test('with several accounts the newest save shows, until the player picks one; the pick is kept', async () => {
+  const t = setUp({ args: ['--status'], saves: { FIRST: payloadOf(500) } });
+  await t.time.advance(1000);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+  await t.start();
+  await t.load(t.tank());
+  await t.time.advance(1500);
+  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 3);
+  assert.equal(await t.ask(t.panel(), 'chooseSave', saveOf('FIRST')), true);
+  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1), null, 'the other account\'s tank is taken down');
+  await t.time.advance(1500);
+  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 500);
+  assert.equal(t.settingsNow().account, 'FIRST');
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(4)));
+  await t.time.advance(120000);
+  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 500, 'a pick holds, however new the other save');
+  assert.equal(await t.ask(t.panel(), 'chooseSave', saveOf('THIRD')), false);
+  assert.equal(await t.ask(t.panel(), 'chooseSave', 'C:\\Windows\\win.ini'), false);
+  assert.equal(t.settingsNow().account, 'FIRST');
+});
+
+test('a save that has gone since the panel offered it is refused', async () => {
+  const t = setUp({ args: ['--status'], saves: { FIRST: payloadOf(500), SECOND: payloadOf(3) } });
+  await t.start();
+  t.memory.remove(saveOf('SECOND'));
+  assert.equal(await t.ask(t.panel(), 'chooseSave', saveOf('SECOND')), false);
+  assert.equal(t.settingsNow().account, null);
+});
+
+test('without a pick, the tank follows the account that saved last', async () => {
+  const t = setUp({ saves: { FIRST: payloadOf(500) } });
+  await t.start();
+  await t.load(t.tank());
+  await t.time.advance(1500);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+  await t.time.advance(60000 + 1500);
+  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 3);
+});
+
+test('a picked account whose save is not there yet is waited for; another\'s is never shown in its place', async () => {
+  const t = setUp({ settings: { account: 'SECOND' }, saves: { FIRST: payloadOf(500) } });
+  await t.start();
+  await t.load(t.tank());
+  t.trays[0].pick('Status');
+  await t.load(t.panel());
+  await t.time.advance(70000);
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [null]);
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'missing' });
+  assert.deepEqual(t.sentTo(t.panel(), 'aaq:status').at(-1).save, { account: 'SECOND', file: saveOf('SECOND') }, 'the panel names the one it waits for');
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+  await t.time.advance(3500);
+  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 3);
+});
+
+test('with no save anywhere, the first one to appear is found within seconds', async () => {
+  const t = setUp();
+  await t.start();
+  await t.load(t.tank());
+  await t.time.advance(30000);
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'missing' });
+  t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(7)));
+  await t.time.advance(2000 + 1500);
+  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 7);
+});
+
+test('with a save to watch, the accounts are looked for once a minute, and at once when the panel opens, by one timer', async () => {
+  const t = setUp({ settings: { account: 'KEEPER' }, saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  const started = t.memory.listings[0];
+  await t.time.advance(125000);
+  assert.deepEqual(t.memory.listings.map((at) => at - started), [0, 60000, 120000]);
+  const timers = t.time.pending();
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+  t.trays[0].pick('Status');
+  await t.load(t.panel());
+  assert.deepEqual(t.sentTo(t.panel(), 'aaq:status').at(-1).saves.map((s) => s.account).toSorted(), ['KEEPER', 'SECOND']);
+  t.panel().close();
+  await t.time.settle();
+  assert.equal(t.time.pending(), timers);
+});
+
+test('a WoW folder set in settings.json is the one searched', async () => {
+  const t = setUp({ settings: { wowFolder: 'D:\\WoW\\_forever_' }, saves: { KEEPER: payloadOf(7) } });
+  t.memory.put('D:\\WoW\\_forever_\\WTF\\Account\\OTHER\\SavedVariables\\AzerothAquarium.lua', fileOf(payloadOf(9)));
+  await t.start();
+  await t.load(t.tank());
+  await t.time.advance(1500);
+  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 9);
+});
+
+const TOC = '## Interface: 16001\r\n## Version: v0.1.0-beta1\r\n';
+
+test('the status panel is told all it shows when it loads', async () => {
+  const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(7) }, toc: TOC, settings: { noFocus: true } });
+  await t.start();
+  await t.time.advance(1500);
+  await t.load(t.panel());
+  assert.deepEqual(t.sentTo(t.panel(), 'aaq:status').at(-1), {
+    state: 'ok',
+    stale: false,
+    copy: { savedAt: 1795000007, clockOffset: -3, seq: 7 },
+    save: { account: 'KEEPER', file: saveOf('KEEPER') },
+    saves: [{ account: 'KEEPER', file: saveOf('KEEPER') }],
+    wowFolder: WOW,
+    settingsFile: `${HOME}\\settings.json`,
+    wow: true,
+    addon: 'v0.1.0-beta1',
+    options: { alwaysOnTop: false, borderless: false, noFocus: true },
+  });
+  assert.deepEqual(t.sentTo(t.panel(), 'aaq:snapshot'), [], 'the fish are the tank page\'s');
+});
+
+test('the panel follows every change: the save, an option, the accounts', async () => {
+  const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  await t.load(t.panel());
+  const last = () => t.sentTo(t.panel(), 'aaq:status').at(-1);
+  assert.equal(last().copy, null);
+  await t.time.advance(1500);
+  assert.equal(last().copy.seq, 7);
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  assert.equal(last().options.alwaysOnTop, true);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+  await t.time.advance(60000);
+  assert.deepEqual(last().saves.map((s) => s.account), ['SECOND', 'KEEPER']);
+  await t.ask(t.panel(), 'chooseSave', saveOf('KEEPER'));
+  assert.equal(last().save.account, 'KEEPER');
+  t.memory.put(saveOf('THIRD'), fileOf(payloadOf(1)));
+  await t.time.advance(59000); // the next search; whether WoW runs is asked a little later
+  await t.time.advance(1000);
+  assert.deepEqual(last().saves.map((s) => s.account), ['THIRD', 'SECOND', 'KEEPER'], 'also when another save stays on show');
+});
+
+test('whether WoW runs is asked when the panel opens and every 60 s while it is open, and never in the background', async () => {
+  const t = setUp({ saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  await t.time.advance(300000);
+  assert.deepEqual(t.asked, []);
+  t.trays[0].pick('Status');
+  const opened = t.time.clock();
+  await t.time.advance(180000);
+  assert.deepEqual(t.asked, [0, 60000, 120000, 180000].map((ms) => ['tasklist.exe', opened + ms]));
+  t.panel().close();
+  await t.time.advance(300000);
+  assert.equal(t.asked.length, 4);
+  t.trays[0].pick('Status');
+  await t.time.advance(0);
+  assert.equal(t.asked.length, 5, 'and asked again at once when it opens again');
+});
+
+test('the panel says when WoW stops, and that it cannot tell when tasklist fails', async () => {
+  for (const [tasklist, wow] of [['"Wow.exe","1"\r\n', true], ['INFO: No tasks are running which match the specified criteria.\r\n', false], [null, null]]) {
+    const t = setUp({ args: ['--status'], tasklist });
+    await t.start();
+    await t.load(t.panel());
+    assert.equal(t.sentTo(t.panel(), 'aaq:status').at(-1).wow, wow);
+  }
+});
+
+test('a panel that is open is told as soon as tasklist answers', async () => {
+  let answer;
+  const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(7) }, tasklist: new Promise((resolve) => { answer = resolve; }) });
+  await t.start();
+  await t.load(t.panel());
+  await t.time.advance(1500);
+  assert.equal(t.sentTo(t.panel(), 'aaq:status').at(-1).wow, null);
+  answer('"Wow.exe","1"\r\n');
+  await t.time.settle();
+  assert.equal(t.sentTo(t.panel(), 'aaq:status').at(-1).wow, true);
+});
+
+test('the addon\'s version is read again every 60 s, so an update shows', async () => {
+  const t = setUp({ args: ['--status'], toc: '## Version: @project-version@\n' });
+  await t.start();
+  await t.load(t.panel());
+  assert.equal(t.sentTo(t.panel(), 'aaq:status').at(-1).addon, 'dev');
+  t.memory.put(`${WOW}\\Interface\\AddOns\\AzerothAquarium\\AzerothAquarium.toc`, TOC);
+  await t.time.advance(60000);
+  assert.equal(t.sentTo(t.panel(), 'aaq:status').at(-1).addon, 'v0.1.0-beta1');
+  t.memory.remove(`${WOW}\\Interface\\AddOns\\AzerothAquarium\\AzerothAquarium.toc`);
+  await t.time.advance(60000);
+  assert.equal(t.sentTo(t.panel(), 'aaq:status').at(-1).addon, null);
+});
+
+test('Open save folder opens the folder of the save being watched, and nothing a page names', async () => {
+  const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  assert.equal(await t.ask(t.panel(), 'openSaveFolder', 'C:\\Windows\\System32\\cmd.exe'), true);
+  assert.deepEqual(t.opened, [`${WOW}\\WTF\\Account\\KEEPER\\SavedVariables`]);
+  const none = setUp({ args: ['--status'] });
+  await none.start();
+  assert.equal(await none.ask(none.panel(), 'openSaveFolder'), false);
+  assert.deepEqual(none.opened, []);
+  const gone = setUp({ args: ['--status'], settings: { account: 'SECOND' }, openProblem: 'Failed to open path' });
+  await gone.start();
+  assert.equal(await gone.ask(gone.panel(), 'openSaveFolder'), false, 'a folder that is not there did not open');
+});
+
+test('the panel\'s own calls show the tank and quit the app', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  t.tank().close();
+  assert.equal(await t.ask(t.panel(), 'showTank'), true);
+  assert.equal(t.tank().isVisible(), true);
+  assert.equal(await t.ask(t.tank(), 'openStatus'), true);
+  assert.equal(await t.ask(t.panel(), 'quit'), true);
+  assert.equal(t.app.hasQuit, true);
+});
+
+test('in the .scr\'s settings, the same panel works without a tray: the tank closes for good and quitting waits for both', async () => {
+  const t = setUp({ execPath: SCR, args: ['/c'], saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  await t.load(t.panel());
+  await t.time.advance(1500);
+  assert.equal(t.sentTo(t.panel(), 'aaq:status').at(-1).state, 'ok');
+  await t.ask(t.panel(), 'showTank');
+  t.panel().close();
+  assert.equal(t.app.hasQuit, false, 'the tank is still open');
+  t.tank().close();
+  assert.equal(t.app.hasQuit, true);
+});
+
+test('nothing is ever written outside the companion\'s folder, whatever happens in a run', async () => {
+  const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(7), SECOND: payloadOf(3) }, toc: TOC });
+  const before = t.memory.list();
+  await t.start();
+  await t.load(t.tank());
+  await t.load(t.panel());
+  await t.time.advance(5000);
+  await t.ask(t.panel(), 'chooseSave', saveOf('KEEPER'));
+  await t.ask(t.panel(), 'setOption', 'borderless', true);
+  t.tank().setBounds({ x: 5, y: 5, width: 500, height: 400 });
+  await t.time.advance(5000);
+  t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(8)).slice(0, -40));
+  await t.time.advance(20000);
+  t.trays[0].pick('Quit');
+  assert.ok(t.memory.changes.length > 0);
+  for (const [what, p] of t.memory.changes) assert.ok(p === HOME || p.startsWith(`${HOME}\\`), `${what} ${p}`);
+  assert.deepEqual(t.memory.list(), [...before, `${HOME}\\last-good.json`, `${HOME}\\settings.json`].sort());
+});
+
+test('a start that fails says why and ends with code 1', async () => {
+  const t = setUp();
+  t.electron.session.defaultSession.setSpellCheckerLanguages = () => { throw new Error('no session'); };
+  await t.start();
+  assert.deepEqual(t.errors, [['Azeroth Aquarium', 'The companion could not start: no session']]);
+  assert.equal(t.app.exitCode, 1);
+});
+
+test('a start that fails before Electron is ready says why and ends too, instead of staying on with no window and no tray', async () => {
+  // A WoW folder typed so short that the companion's own folder lies inside it.
+  const t = setUp({ settings: { wowFolder: 'C:/' } });
+  await t.start();
+  assert.deepEqual(t.errors, [['Azeroth Aquarium', `The companion could not start: ${HOME}\\viewer is inside the WoW folder (C:/), where the companion never writes`]]);
+  assert.equal(t.app.exitCode, 1);
+  assert.deepEqual(t.windows, []);
+  assert.deepEqual(t.memory.changes, []);
+});
+
+test('settings that cannot be read at start are the defaults for this run, with a warning', async () => {
+  const t = setUp({ settings: { noFocus: true } });
+  t.memory.fail('readFileSync', 'EACCES');
+  await t.start();
+  assert.equal(t.tank().options.focusable, true);
+  assert.ok(t.warnings.some((w) => /settings\.json/.test(w)), t.warnings.join('; '));
+});
+
+test('without a tray the app is an ordinary window: closing the tank quits instead of hiding it where nobody can reach it', async () => {
+  const t = setUp();
+  t.electron.Tray = class { constructor() { throw new Error('no tray here'); } };
+  await t.start();
+  assert.ok(t.warnings.some((w) => /no tray here/.test(w)), t.warnings.join('; '));
+  assert.equal(t.tank().isVisible(), true);
+  t.tank().close();
+  assert.equal(t.app.hasQuit, true);
+});

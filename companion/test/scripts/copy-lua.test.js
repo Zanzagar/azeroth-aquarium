@@ -82,3 +82,17 @@ test('copy-lua refuses an addon whose TOC loads the six in another order', (t) =
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /order/);
 });
+
+test('a copy takes the old one\'s place whole, so a build reading it at that moment never sees half a file', async (t) => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-lua-'));
+  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+  const { copyLua } = await import(path.join(COMPANION, 'scripts', 'copy-lua.mjs'));
+  const [first] = copyLua({ outDir: out });
+  fs.writeFileSync(first, 'the copy another build is reading');
+  const reading = fs.openSync(first, 'r');
+  t.after(() => fs.closeSync(reading));
+  const written = copyLua({ outDir: out });
+  assert.equal(fs.readFileSync(reading, 'utf8'), 'the copy another build is reading');
+  assert.notEqual(fs.readFileSync(first, 'utf8'), 'the copy another build is reading');
+  assert.deepEqual(fs.readdirSync(out, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).length, written.length, 'nothing else is left behind');
+});

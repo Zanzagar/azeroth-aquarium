@@ -1,7 +1,7 @@
 'use strict';
-// The tank page and its build (src/renderer/index.html, tank.js, lodash-shim.js; scripts/bundle.mjs; asap-plan.md
-// sections 3.4 and 3.5, Appendix A S9). Evidence: WSL-verified build output; the page runs for real only in slice 3's
-// headless Electron smoke test.
+// The two pages and their build (src/renderer/index.html, tank.js, status.html, lodash-shim.js; scripts/bundle.mjs;
+// asap-plan.md sections 3.1, 3.4 and 3.5, Appendix A S9). Evidence: WSL-verified build output; the pages run for real in
+// the headless Electron smoke (scripts/smoke.mjs). status.html's own policy is checked in status-panel.test.js.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,6 +13,8 @@ const RENDERER = path.join(COMPANION, 'src', 'renderer');
 const ADDON = path.resolve(COMPANION, '..', 'AzerothAquarium');
 const WASM = require.resolve('wasmoon-lua5.1/dist/liblua5.1.wasm', { paths: [COMPANION] });
 const WASMOON_ESM = require.resolve('wasmoon-lua5.1', { paths: [COMPANION] }).replace(/index\.js$/, 'index.mjs');
+
+const PAGE_FILES = ['index.html', 'liblua5.1.wasm', 'status.css', 'status.html', 'status.js', 'tank.css', 'tank.js'];
 
 const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src 'self' data:";
 
@@ -28,8 +30,9 @@ test('index.html carries the page\'s CSP and loads only its own script and style
   assert.match(html, /<canvas id="tank"/);
 });
 
-test('tank.css loads nothing either: no url() or @import', () => {
+test('tank.css loads nothing either: no url() or @import; and only ?drag=1 makes the water drag the window', () => {
   const css = fs.readFileSync(path.join(RENDERER, 'tank.css'), 'utf8');
+  assert.deepEqual([...css.matchAll(/([^{}]+)\{[^{}]*-webkit-app-region:\s*drag;[^{}]*\}/g)].map((m) => m[1].trim().split('\n').at(-1)), ['.drag canvas']);
   assert.doesNotMatch(css, /url\(|@import|@font-face/i);
 });
 
@@ -49,6 +52,9 @@ test('wasmoon-lua5.1 takes only isArray and isPlainObject from lodash, and the s
   }
 });
 
+// URLs, as these tests find them in text.
+const urlsIn = (text) => new Set([...text.matchAll(/(?:https?|wss?|ftp):\/\/[^\s"'`)\\]+/gi)].map((m) => m[0]));
+
 async function buildPage(t) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-page-'));
   t.after(() => fs.rmSync(out, { recursive: true, force: true }));
@@ -56,22 +62,31 @@ async function buildPage(t) {
   return { out, result: await bundlePage({ outDir: out }) };
 }
 
-test('bundle.mjs builds the page: index.html, tank.css, tank.js and the bundled liblua5.1.wasm, and nothing else', async (t) => {
+test('bundle.mjs builds both pages, each with its style and script, and the bundled liblua5.1.wasm, and nothing else', async (t) => {
   const { out } = await buildPage(t);
-  assert.deepEqual(fs.readdirSync(out).sort(), ['index.html', 'liblua5.1.wasm', 'tank.css', 'tank.js']);
-  for (const [built, source] of [['index.html', path.join(RENDERER, 'index.html')], ['tank.css', path.join(RENDERER, 'tank.css')],
-    ['liblua5.1.wasm', WASM]]) {
-    assert.equal(Buffer.compare(fs.readFileSync(path.join(out, built)), fs.readFileSync(source)), 0, built);
+  assert.deepEqual(fs.readdirSync(out).sort(), PAGE_FILES);
+  for (const built of ['index.html', 'tank.css', 'status.html', 'status.css']) {
+    assert.equal(Buffer.compare(fs.readFileSync(path.join(out, built)), fs.readFileSync(path.join(RENDERER, built))), 0, built);
   }
+  assert.equal(Buffer.compare(fs.readFileSync(path.join(out, 'liblua5.1.wasm')), fs.readFileSync(WASM)), 0);
 });
 
-test('bundle.mjs rebuilds over its own four files, but refuses a folder holding anything else, and leaves it alone', async (t) => {
+test('the status page\'s script is its own few modules: no Lua, no WASM and no remote address', async (t) => {
+  const { out, result } = await buildPage(t);
+  const [output] = Object.values(result.metafile.outputs).filter((o) => o.entryPoint === 'src/renderer/status.js');
+  assert.deepEqual(Object.keys(output.inputs).sort(), ['src/renderer/banner.js', 'src/renderer/palette.js', 'src/renderer/status-panel.js',
+    'src/renderer/status-text.js', 'src/renderer/status.js']);
+  assert.deepEqual(output.imports, []);
+  assert.deepEqual([...urlsIn(fs.readFileSync(path.join(out, 'status.js'), 'utf8'))], []);
+});
+
+test('bundle.mjs rebuilds over its own files, but refuses a folder holding anything else, and leaves it alone', async (t) => {
   // An old file kept in the output would ship beside the page (Codex review pass 1). Deleting what it did not write
   // could delete the wrong folder's files, so the build stops instead.
   const { out } = await buildPage(t);
   const { bundlePage } = await import(path.join(COMPANION, 'scripts', 'bundle.mjs'));
   await bundlePage({ outDir: out });
-  assert.deepEqual(fs.readdirSync(out).sort(), ['index.html', 'liblua5.1.wasm', 'tank.css', 'tank.js']);
+  assert.deepEqual(fs.readdirSync(out).sort(), PAGE_FILES);
   fs.writeFileSync(path.join(out, 'stale.png'), 'old');
   fs.mkdirSync(path.join(out, 'old'));
   await assert.rejects(bundlePage({ outDir: out }), /stale\.png/);
@@ -89,13 +104,10 @@ test('the bundle carries the six copied Lua files and the lodash shim, keeps nod
   assert.ok(inputs.some(([p]) => p === 'src/renderer/lodash-shim.js'), 'the shim is bundled');
   assert.ok(!inputs.some(([p]) => p.includes('node_modules/lodash/')), 'lodash itself is bundled');
   assert.ok(inputs.some(([p]) => p.endsWith('node_modules/wasmoon-lua5.1/dist/index.mjs')), 'wasmoon\'s ES module build is bundled');
-  const [output] = Object.values(result.metafile.outputs).filter((o) => o.entryPoint);
+  const [output] = Object.values(result.metafile.outputs).filter((o) => o.entryPoint === 'src/renderer/tank.js');
   const external = output.imports.filter((i) => i.external).map((i) => i.path);
   assert.ok(external.length > 0 && external.every((p) => p.startsWith('node:')), `external imports: ${external}`);
 });
-
-// URLs, as this test finds them in text.
-const urlsIn = (text) => new Set([...text.matchAll(/(?:https?|wss?|ftp):\/\/[^\s"'`)\\]+/gi)].map((m) => m[0]));
 
 test('the bundle names no remote address but wasmoon\'s own two and those quoted in the addon\'s Lua comments', async (t) => {
   const { out } = await buildPage(t);

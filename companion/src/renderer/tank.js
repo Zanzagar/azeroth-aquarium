@@ -2,8 +2,9 @@
 // host-agnostic: only the page's own canvas, frame callback and visibility, plus the host object window.aaq when there
 // is one (slice 3's preload bridge). It uses two of the bridge's calls:
 //   onSnapshot(cb): cb(payload), the AAQ 1 payload to show (the last good one), or null when there is none;
-//   onStatus(cb):   cb({ state }), the reader's status for the export as last read.
-// URL flags: ?night=1 draws the screensaver's night water; ?water=1 draws water only (its other monitors).
+//   onStatus(cb):   cb({ state }), the reader's status for the export as last read, or null before the first read.
+// URL flags: ?night=1 draws the screensaver's night water; ?water=1 draws water only (its other monitors); ?drag=1 lets
+// the water drag the window, for a host window with no title bar.
 // The addon's six Lua files arrive inside the bundle as text (scripts/bundle.mjs), so the page reads no file itself.
 
 import { Lua } from 'wasmoon-lua5.1';
@@ -16,7 +17,7 @@ import visualsLua from '../../lua/Data/Visuals.lua';
 import { createSim } from './sim.js';
 import { drawTank } from './draw.js';
 import { createLoop } from './loop.js';
-import { bannerFor } from './banner.js';
+import { tankView } from './banner.js';
 
 const LUA_TEXT = new Map([
   ['Core/Init.lua', initLua],
@@ -34,6 +35,7 @@ const flags = new URLSearchParams(location.search);
 const night = flags.get('night') === '1';
 const waterOnly = flags.get('water') === '1';
 const host = window.aaq || null;
+document.documentElement.classList.toggle('drag', flags.get('drag') === '1');
 
 let size = { width: 0, height: 0, ratio: 0 };
 let sim = null;
@@ -56,19 +58,13 @@ function measure() {
   }
 }
 
-function banner() {
-  if (failure) return { text: 'The tank could not start', tone: 'error' };
-  if (state === null && payload === null) return null;
-  return bannerFor({ state: state ?? 'ok', savedAt: payload ? payload.savedAt : null });
-}
-
 function frame(dt) {
   time += dt;
   if (sim && residents.length > 0) positions = sim.step(dt);
   measure();
   ctx.setTransform(size.ratio, 0, 0, size.ratio, 0, 0);
   drawTank(ctx, { width: size.width, height: size.height, night, time, residents, positions,
-    waterOnly: waterOnly || failure !== null, banner: waterOnly ? null : banner() });
+    ...tankView({ water: waterOnly, hosted: host !== null, ready: sim !== null, failed: failure !== null, state, payload }) });
 }
 
 // Shows a snapshot's residents once the sim is ready; until then the latest one waits.
@@ -77,6 +73,7 @@ function show(next) {
   if (!sim) return;
   residents = payload ? sim.setResidents(payload.residents) : sim.setResidents([]);
   positions = sim.step(0);
+  canvas.dataset.residents = String(residents.length); // how many fish it draws, for a host to check
 }
 
 const loop = createLoop({

@@ -1,0 +1,110 @@
+'use strict';
+// Main's side of the bridge (src/main/bridge.js): it checks every call and every argument, so a page can ask only for
+// what the eight calls name (asap-plan.md section 3.5). A chosen save must be one that paths.js finds now; an option
+// must exist and be true or false; no path or command a page sends is ever used. Evidence: WSL-verified.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createCalls, registerBridge } = require('../../src/main/bridge.js');
+
+const SAVES = [
+  { account: 'KEEPER', file: 'C:\\WoW\\WTF\\Account\\KEEPER\\SavedVariables\\AzerothAquarium.lua', mtimeMs: 2, size: 10 },
+  { account: 'SECOND', file: 'C:\\WoW\\WTF\\Account\\SECOND\\SavedVariables\\AzerothAquarium.lua', mtimeMs: 1, size: 10 },
+];
+
+function setUp({ findSaves = async () => SAVES } = {}) {
+  const did = [];
+  const shell = {
+    showTank: (...args) => did.push(['showTank', ...args]),
+    openStatus: (...args) => did.push(['openStatus', ...args]),
+    quit: (...args) => did.push(['quit', ...args]),
+    openSaveFolder: (...args) => did.push(['openSaveFolder', ...args]),
+    findSaves,
+    chooseAccount: (...args) => did.push(['chooseAccount', ...args]),
+    setOption: (...args) => did.push(['setOption', ...args]),
+  };
+  const handlers = new Map();
+  const warnings = [];
+  const ipcMain = { handle: (channel, handler) => { assert.ok(!handlers.has(channel)); handlers.set(channel, handler); } };
+  registerBridge(ipcMain, createCalls(shell), (text) => warnings.push(text));
+  const mainFrame = { url: 'app://aquarium/status.html' };
+  const page = { senderFrame: mainFrame, sender: { mainFrame } };
+  return { did, warnings, handlers, page, ask: (name, ...args) => handlers.get(`aaq:${name}`)(page, ...args) };
+}
+
+test('main answers the six calls that ask for something, and no others', () => {
+  const { handlers } = setUp();
+  assert.deepEqual([...handlers.keys()], ['aaq:showTank', 'aaq:openStatus', 'aaq:quit', 'aaq:chooseSave', 'aaq:openSaveFolder', 'aaq:setOption']);
+});
+
+test('the calls without arguments do their one thing, whatever a page sends along', async () => {
+  const { did, ask } = setUp();
+  for (const name of ['showTank', 'openStatus', 'quit', 'openSaveFolder']) assert.equal(await ask(name, 'C:\\Windows', { run: 'cmd.exe' }), true, name);
+  assert.deepEqual(did, [['showTank'], ['openStatus'], ['quit'], ['openSaveFolder']]);
+});
+
+test('chooseSave takes a save that paths.js finds, and passes on its account, not the page\'s path', async () => {
+  const { did, ask } = setUp();
+  assert.equal(await ask('chooseSave', SAVES[1].file), true);
+  assert.deepEqual(did, [['chooseAccount', 'SECOND']]);
+});
+
+test('chooseSave refuses any other path, and anything that is not a path', async () => {
+  const { did, warnings, ask } = setUp();
+  for (const bad of ['C:\\WoW\\WTF\\Account\\THIRD\\SavedVariables\\AzerothAquarium.lua', SAVES[0].file.toLowerCase(), `${SAVES[0].file} `,
+    'C:\\WoW\\WTF\\Account\\KEEPER\\SavedVariables\\..\\SavedVariables\\AzerothAquarium.lua', 'KEEPER', '', null, undefined, 0, SAVES[0], [SAVES[0].file]]) {
+    assert.equal(await ask('chooseSave', bad), false, JSON.stringify(bad));
+  }
+  assert.deepEqual(did, []);
+  assert.equal(warnings.length, 11);
+  assert.ok(warnings.every((w) => /chooseSave refused/.test(w)), warnings[0]);
+});
+
+test('of two saves chosen one after the other, the later holds, whichever is looked up first; the earlier is no refusal', async () => {
+  for (const order of [[0, 1], [1, 0]]) {
+    const lookups = [];
+    const { did, warnings, ask } = setUp({ findSaves: () => new Promise((resolve) => { lookups.push(() => resolve(SAVES)); }) });
+    const answers = [ask('chooseSave', SAVES[1].file), ask('chooseSave', SAVES[0].file)];
+    for (const i of order) { lookups[i](); await answers[i]; }
+    assert.deepEqual([did, await Promise.all(answers), warnings], [[['chooseAccount', 'KEEPER']], [true, true], []], order.join());
+  }
+});
+
+test('setOption passes on one of the viewer\'s three options with true or false', async () => {
+  const { did, ask } = setUp();
+  assert.equal(await ask('setOption', 'alwaysOnTop', true), true);
+  assert.equal(await ask('setOption', 'borderless', false), true);
+  assert.equal(await ask('setOption', 'noFocus', true), true);
+  assert.deepEqual(did, [['setOption', 'alwaysOnTop', true], ['setOption', 'borderless', false], ['setOption', 'noFocus', true]]);
+});
+
+test('setOption refuses an unknown name and a wrong-typed value', async () => {
+  const { did, ask } = setUp();
+  for (const [name, value] of [['account', true], ['wowFolder', true], ['__proto__', true], ['constructor', true], ['ALWAYSONTOP', true], ['', true],
+    [undefined, true], [['noFocus'], true], [{ toString: () => 'noFocus' }, true], ['noFocus', 'true'], ['noFocus', 1], ['noFocus', null], ['noFocus', undefined],
+    ['screensaverDisplay', true]]) {
+    assert.equal(await ask('setOption', name, value), false, JSON.stringify([name, value]));
+  }
+  assert.deepEqual(did, []);
+});
+
+test('only our own pages\' top frames are answered', async () => {
+  const { did, handlers } = setUp();
+  const ours = { url: 'app://aquarium/index.html' };
+  for (const event of [{ senderFrame: { url: 'https://example.com/' }, sender: {} }, { senderFrame: { url: 'app://aquarium.example.com/' }, sender: {} },
+    { senderFrame: { url: 'app://elsewhere/index.html' }, sender: {} }, { senderFrame: null, sender: { mainFrame: null } }, { senderFrame: ours, sender: { mainFrame: {} } }]) {
+    if (event.senderFrame && event.senderFrame !== ours) event.sender.mainFrame = event.senderFrame;
+    assert.equal(await handlers.get('aaq:quit')(event), false, JSON.stringify(event.senderFrame));
+  }
+  assert.deepEqual(did, []);
+  assert.equal(await handlers.get('aaq:quit')({ senderFrame: ours, sender: { mainFrame: ours } }), true);
+});
+
+test('a call that fails inside main answers false, and the page learns nothing else', async () => {
+  const warnings = [];
+  const handlers = new Map();
+  const shell = { openSaveFolder: () => { throw new Error('C:\\Users\\Keeper is secret'); } };
+  registerBridge({ handle: (channel, handler) => handlers.set(channel, handler) }, createCalls(shell), (text) => warnings.push(text));
+  const mainFrame = { url: 'app://aquarium/status.html' };
+  assert.equal(await handlers.get('aaq:openSaveFolder')({ senderFrame: mainFrame, sender: { mainFrame } }), false);
+  assert.equal(warnings.length, 1);
+});

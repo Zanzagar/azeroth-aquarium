@@ -1,0 +1,182 @@
+'use strict';
+// A stand-in for Electron's main process, for the shell's tests: the calls the shell makes, each recorded, with the
+// behaviour that matters here as Electron 45.6.1 showed it headless on this box (or as its documentation states it):
+// close can be prevented and otherwise destroys the window; quitting emits before-quit, then closes every window; when the
+// last window is gone the app quits unless it listens to window-all-closed; app.exit asks nobody; setPath takes only a
+// folder that exists (its documentation; the Linux build takes any). Windows stack as Windows stacks them [I]: a new one
+// on top, the always-on-top ones above all others, and within each kind the one raised last.
+const { EventEmitter } = require('node:events');
+
+function createElectron({ isPackaged = true, lock = true, displays, primaryId, appPath = 'C:\\Apps\\AzerothAquarium\\resources\\app.asar',
+  exists = () => true, loads = false, loadError = null, openProblem = '', runInPage = () => { throw new Error('no page here'); } } = {}) {
+  const log = []; // the order in which things were set up
+  const windows = []; // every window ever made
+  const stack = []; // the same, the topmost last
+  const trays = [];
+  const opened = []; // what shell.openPath was given
+  const errors = []; // what dialog.showErrorBox was given
+  const handlers = new Map(); // ipcMain.handle
+  const pages = new Map(); // protocol.handle
+  let onBeforeRequest = null;
+  let openReady;
+  const ready = new Promise((resolve) => { openReady = resolve; });
+  const prevented = (emitter, name, ...args) => {
+    let stopped = false;
+    emitter.emit(name, { preventDefault: () => { stopped = true; } }, ...args);
+    return stopped;
+  };
+  const alive = () => windows.filter((w) => !w.isDestroyed());
+
+  const app = Object.assign(new EventEmitter(), {
+    isPackaged,
+    exitCode: null,
+    hasQuit: false,
+    commandLine: { appendSwitch: (name, value) => log.push(['switch', name, value]) },
+    getAppPath: () => appPath,
+    getPath: (name) => { log.push(['getPath', name]); return `C:\\Users\\Keeper\\AppData\\Roaming\\${name}`; },
+    setPath(name, value) {
+      if (!exists(value)) throw new Error('Failed to set path');
+      log.push(['setPath', name, value]);
+    },
+    requestSingleInstanceLock: (data) => { log.push(['lock', data]); return lock; },
+    whenReady: () => { log.push(['whenReady']); return ready; },
+    exit(code) { app.exitCode = code; log.push(['exit', code]); },
+    quit() {
+      if (prevented(app, 'before-quit')) return;
+      for (const w of alive()) w.close();
+      if (alive().length === 0) { app.hasQuit = true; app.emit('will-quit', {}); }
+    },
+  });
+
+  class BrowserWindow extends EventEmitter {
+    constructor(options) {
+      super();
+      this.options = options;
+      this.destroyed = false;
+      this.visible = options.show !== false;
+      this.focused = this.visible;
+      this.onTop = options.alwaysOnTop === true;
+      this.bounds = { x: options.x ?? 0, y: options.y ?? 0, width: options.width, height: options.height };
+      this.webContents = Object.assign(new EventEmitter(), {
+        mainFrame: { url: '' },
+        sent: [],
+        send: (channel, value) => {
+          if (this.destroyed) throw new Error('Object has been destroyed');
+          this.webContents.sent.push([channel, structuredClone(value)]);
+        },
+        setWindowOpenHandler: (handler) => { this.openHandler = handler; },
+        // What the window's page would answer; a test gives the pages.
+        executeJavaScript: async (code) => { this.live(); return runInPage(this, code); },
+      });
+      windows.push(this);
+      stack.push(this);
+      app.emit('web-contents-created', {}, this.webContents);
+    }
+
+    raise() { stack.push(...stack.splice(stack.indexOf(this), 1)); }
+
+    live() { if (this.destroyed) throw new Error('Object has been destroyed'); }
+    isDestroyed() { return this.destroyed; }
+    isVisible() { this.live(); return this.visible; }
+    isMinimized() { return this.minimized === true; }
+    restore() { this.minimized = false; }
+    show() { this.live(); this.visible = true; this.focus(); }
+    showInactive() { this.live(); this.visible = true; }
+    focus() { this.live(); this.focused = true; this.raise(); }
+    hide() { this.live(); this.visible = false; this.focused = false; }
+    moveTop() {
+      this.live();
+      if (!this.visible) throw new Error('moveTop would show a hidden window'); // SWP_SHOWWINDOW, Electron's NativeWindowViews::MoveTop [L]
+      this.raised = true;
+      this.raise();
+    }
+    setAlwaysOnTop(flag) { this.live(); if (flag || this.onTop) this.raise(); this.onTop = flag; }
+    setBounds(bounds) {
+      this.live();
+      const was = this.bounds;
+      this.bounds = { ...bounds };
+      if (was.width !== bounds.width || was.height !== bounds.height) this.emit('resize');
+      if (was.x !== bounds.x || was.y !== bounds.y) this.emit('move');
+    }
+    getNormalBounds() { this.live(); return { ...this.bounds }; }
+    // With loads, a page loads by itself a moment later; without, a test says when.
+    loadURL(url) {
+      this.live();
+      this.webContents.mainFrame.url = url;
+      if (loadError) return Promise.reject(new Error(loadError));
+      if (loads) setImmediate(() => { if (!this.destroyed) this.webContents.emit('did-finish-load'); });
+      return Promise.resolve();
+    }
+    close() { this.live(); if (!prevented(this, 'close')) this.destroy(); }
+    destroy() {
+      if (this.destroyed) return;
+      this.destroyed = true;
+      this.emit('closed');
+      if (alive().length === 0 && !app.emit('window-all-closed')) app.quit();
+    }
+  }
+
+  class Tray extends EventEmitter {
+    constructor(icon) { super(); this.icon = icon; trays.push(this); }
+    setToolTip(text) { this.tooltip = text; }
+    setContextMenu(menu) { this.menu = menu; }
+    pick(label) { this.menu.items.find((item) => item.label === label).click(); }
+  }
+
+  const overlap = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
+    * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+  const screen = {
+    displays: displays ?? [{ id: 5, workArea: { x: 0, y: 0, width: 1920, height: 1040 } }, { id: 1, workArea: { x: -2560, y: 226, width: 2560, height: 1440 } }],
+    getAllDisplays: () => screen.displays,
+    getPrimaryDisplay: () => screen.displays.find((d) => d.id === (primaryId ?? 5)),
+    getDisplayMatching: (rect) => screen.displays.toSorted((a, b) => overlap(rect, b.workArea) - overlap(rect, a.workArea))[0],
+  };
+
+  const session = {
+    defaultSession: {
+      setSpellCheckerLanguages: (list) => log.push(['spellcheck', list]),
+      setPermissionRequestHandler: (handler) => { session.onPermission = handler; },
+      setPermissionCheckHandler: (handler) => { session.onPermissionCheck = handler; },
+      webRequest: { onBeforeRequest: (listener) => { log.push(['filter']); onBeforeRequest = listener; } },
+    },
+  };
+
+  const electron = {
+    app,
+    BrowserWindow,
+    Tray,
+    screen,
+    session,
+    Menu: { buildFromTemplate: (items) => ({ items }), setApplicationMenu: (menu) => log.push(['menu', menu]) },
+    protocol: {
+      registerSchemesAsPrivileged: (schemes) => log.push(['schemes', schemes]),
+      handle: (scheme, handler) => { log.push(['protocol', scheme]); pages.set(scheme, handler); },
+    },
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    shell: { openPath: async (p) => { opened.push(p); return openProblem; } },
+    dialog: { showErrorBox: (title, text) => errors.push([title, text]) },
+  };
+
+  return {
+    electron,
+    app,
+    log,
+    windows,
+    trays,
+    opened,
+    errors,
+    pages,
+    alive,
+    inFront: (a, b) => (a.onTop === b.onTop ? stack.indexOf(a) > stack.indexOf(b) : a.onTop),
+    ready: () => openReady(),
+    // A page's request, answered as Electron would: true when it went through.
+    request: (url) => { let answer; onBeforeRequest({ url }, (a) => { answer = a; }); return !answer.cancel; },
+    // A call from a window's page, as the preload sends it.
+    ask: (win, name, ...args) => handlers.get(`aaq:${name}`)({ senderFrame: win.webContents.mainFrame, sender: win.webContents }, ...args),
+    // What the window's page was sent on a channel since it was made.
+    sentTo: (win, channel) => win.webContents.sent.filter(([c]) => c === channel).map(([, value]) => value),
+    prevented,
+  };
+}
+
+module.exports = { createElectron };

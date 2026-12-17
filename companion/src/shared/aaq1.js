@@ -23,7 +23,8 @@ const isWhole = Number.isSafeInteger;
 const isObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 
 // The v1 shape (Appendix B). Only these fields are checked; any others, top-level or per resident, are allowed (later
-// rungs add fields without a version bump) and left in the payload as written. Returns what is wrong, or null.
+// rungs add fields without a version bump) and left in the payload as written. Returns what is wrong, or null. Exported for
+// the companion's own copy of a payload (src/main/last-good.js), which is checked the same way when it is read back.
 function v1ShapeProblem(p) {
   if (!isObject(p)) return 'the payload is not a JSON object';
   if (p.v !== 1) return 'v is not 1';
@@ -120,4 +121,4 @@ function decode(file) {
   return result('ok', 1, payload, null);
 }
 
-module.exports = { decode };
+module.exports = { decode, v1ShapeProblem };

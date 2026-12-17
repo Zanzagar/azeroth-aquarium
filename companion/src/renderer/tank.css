@@ -12,3 +12,8 @@ canvas {
   width: 100%;
   height: 100%;
 }
+
+/* With ?drag=1 the whole tank drags its window, as a title bar would. Only a host that has windows heeds this. */
+.drag canvas {
+  -webkit-app-region: drag;
+}

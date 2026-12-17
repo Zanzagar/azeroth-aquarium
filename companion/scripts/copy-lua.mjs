@@ -29,13 +29,16 @@ export function checkTocOrder(tocText) {
   }
 }
 
-// copyLua({ addonDir, outDir }) copies the six files byte for byte and returns the paths written.
+// copyLua({ addonDir, outDir }) copies the six files byte for byte and returns the paths written. Each copy is made
+// beside its target and then renamed over it, so two builds at once (the tests run several) never read half a file.
 export function copyLua({ addonDir = ADDON_DIR, outDir = LUA_DIR } = {}) {
   checkTocOrder(fs.readFileSync(path.join(addonDir, 'AzerothAquarium.toc'), 'utf8'));
   return LUA_FILES.map((f) => {
     const target = path.join(outDir, f);
+    const part = `${target}.${process.pid}.part`;
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(path.join(addonDir, f), target);
+    fs.copyFileSync(path.join(addonDir, f), part);
+    fs.renameSync(part, target);
     return target;
   });
 }

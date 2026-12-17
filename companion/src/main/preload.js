@@ -1,0 +1,26 @@
+'use strict';
+// What the pages can ask of the app: one object, window.aaq, with exactly these calls (asap-plan.md section 3.5). It
+// runs in the page's sandbox, where no module but Electron's loads, so the channel names are spelled out here and in
+// bridge.js, which answers them and checks every argument. Each call that asks for something returns a promise: true
+// when main did it, false when main refused.
+//   onSnapshot(cb)  cb(payload): the AAQ 1 payload to show, or null, when the page has loaded and at every change.
+//   onStatus(cb)    cb(status): { state } for the tank page; the whole of shell.js's panelStatus for the status panel.
+//   chooseSave(path)          one of the status panel's saves, by its file.
+//   setOption(name, value)    alwaysOnTop, borderless or noFocus, true or false.
+const { contextBridge, ipcRenderer } = require('electron');
+
+const listen = (channel) => (cb) => {
+  if (typeof cb !== 'function') throw new TypeError(`${channel} takes a function`);
+  ipcRenderer.on(channel, (_event, value) => cb(value));
+};
+
+contextBridge.exposeInMainWorld('aaq', {
+  onSnapshot: listen('aaq:snapshot'),
+  onStatus: listen('aaq:status'),
+  showTank: () => ipcRenderer.invoke('aaq:showTank'),
+  openStatus: () => ipcRenderer.invoke('aaq:openStatus'),
+  quit: () => ipcRenderer.invoke('aaq:quit'),
+  chooseSave: (path) => ipcRenderer.invoke('aaq:chooseSave', path),
+  openSaveFolder: () => ipcRenderer.invoke('aaq:openSaveFolder'),
+  setOption: (name, value) => ipcRenderer.invoke('aaq:setOption', name, value),
+});

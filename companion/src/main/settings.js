@@ -1,0 +1,79 @@
+'use strict';
+// The companion's settings, kept in settings.json (store.js). Whatever the file holds, parseSettings returns a whole,
+// valid set: each bad value becomes its default and the good ones stay. Pure.
+//   wowFolder   the WoW Forever folder when it is not the default one (paths.js), else null. The app has no control for
+//               it, so a player sets it by hand (the status panel says how; shell.js leaves the file there to edit).
+//   account     the WTF\Account folder the player picked, else null for the newest save.
+//   alwaysOnTop, borderless, noFocus: the viewer's three options (asap-plan.md section 3.1).
+//   window      the tank window's last display, and its bounds on each display (placement.js).
+// `v` numbers the file's shape from the start, so a later change can be told apart.
+const nodePath = require('node:path');
+
+const VERSION = 1;
+const OPTIONS = Object.freeze(['alwaysOnTop', 'borderless', 'noFocus']);
+// The tank window is never smaller than this.
+const MIN_SIZE = Object.freeze({ width: 240, height: 160 });
+const FARTHEST = 100000; // no desktop reaches this many pixels from its origin
+
+const isObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+const get = (object, name) => (isObject(object) ? object[name] : undefined);
+const hasControl = (text) => [...text].some((c) => c.codePointAt(0) < 32);
+const isFolder = (x, path) => typeof x === 'string' && x.trim() !== '' && path.isAbsolute(x) && !hasControl(x);
+// One folder name, as Windows allows them, so joining it to a path can never lead out of WTF\Account.
+const isFolderName = (x) => typeof x === 'string' && x.length > 0 && x.length < 256 && !/^\.+$/.test(x)
+  && !/[\\/:*?"<>|]/.test(x) && !hasControl(x);
+const isDisplay = (x) => typeof x === 'string' && /^\d{1,20}$/.test(x);
+
+function boundsOf(value) {
+  const [x, y, width, height] = ['x', 'y', 'width', 'height'].map((name) => get(value, name));
+  if (![x, y, width, height].every((n) => Number.isInteger(n) && Math.abs(n) <= FARTHEST)) return null;
+  return width >= MIN_SIZE.width && height >= MIN_SIZE.height ? { x, y, width, height } : null;
+}
+
+function windowOf(value) {
+  const display = get(value, 'display');
+  const bounds = {};
+  for (const [id, rect] of Object.entries(get(value, 'bounds') ?? {})) {
+    const good = isDisplay(id) ? boundsOf(rect) : null;
+    if (good) bounds[id] = good;
+  }
+  return { display: isDisplay(display) ? display : null, bounds };
+}
+
+// parseSettings(text) -> the settings; text is the file's, or null when there is no file. When it holds no settings at
+// all (a typing slip in a file changed by hand, say), they are `known`, or the defaults.
+function parseSettings(text, path = nodePath, known = null) {
+  let file;
+  try {
+    file = JSON.parse(text.trim()); // a byte-order mark, which some editors put first, goes too
+  } catch {
+    file = null;
+  }
+  if (known !== null && !isObject(file)) return known;
+  const settings = { v: VERSION, wowFolder: null, account: null };
+  if (isFolder(get(file, 'wowFolder'), path)) settings.wowFolder = file.wowFolder;
+  if (isFolderName(get(file, 'account'))) settings.account = file.account;
+  for (const name of OPTIONS) settings[name] = get(file, name) === true;
+  settings.window = windowOf(get(file, 'window'));
+  return settings;
+}
+
+const formatSettings = (settings) => `${JSON.stringify(settings, null, 2)}\n`;
+
+// The page's setOption may name one of the viewer's options and give it true or false. Anything else throws.
+function checkOption(name, value) {
+  if (!OPTIONS.includes(name)) throw new TypeError(`no such option: ${String(name)}`);
+  if (typeof value !== 'boolean') throw new TypeError(`${name} must be true or false`);
+}
+
+// withOption(settings, name, value) -> new settings with that option changed.
+function withOption(settings, name, value) {
+  checkOption(name, value);
+  return { ...settings, [name]: value };
+}
+
+const withAccount = (settings, account) => ({ ...settings, account });
+const withWindow = (settings, window) => ({ ...settings, window });
+const optionsOf = (settings) => Object.fromEntries(OPTIONS.map((name) => [name, settings[name]]));
+
+module.exports = { MIN_SIZE, parseSettings, formatSettings, checkOption, withOption, withAccount, withWindow, optionsOf };

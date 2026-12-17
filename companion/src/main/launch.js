@@ -1,0 +1,76 @@
+'use strict';
+// How the companion starts: the mode, then everything that must be settled before Electron is ready (asap-plan.md
+// section 3.5). Everything it uses can be passed in, so tests run it on a stand-in for Electron.
+const nodeFs = require('node:fs');
+const nodePath = require('node:path');
+const { SCHEME } = require('./app-protocol.js');
+const { dataDir } = require('./dirs.js');
+const { modeOf } = require('./mode.js');
+const { wowFolder } = require('./paths.js');
+const { createRun } = require('./programs.js');
+const { parseSettings } = require('./settings.js');
+const { startShell } = require('./shell.js');
+const { smokeFile, runSmoke } = require('./smoke.js');
+const { SETTINGS, createStore } = require('./store.js');
+
+function launch(electron, {
+  env = process.env, platform = process.platform, execPath = process.execPath, argv = process.argv, fs = nodeFs, path = nodePath,
+  clock = () => performance.now(), timers = { setTimeout, clearTimeout }, run = createRun(), warn = (text) => console.warn(text),
+  out = process.stdout,
+} = {}) {
+  const { app, dialog, protocol } = electron;
+  const { mode, showStatus } = modeOf(execPath, argv.slice(app.isPackaged ? 1 : 2));
+  // Windows' preview thumbnail stays blank in DC1. The screensaver itself is slice 4's; until then it ends at once too.
+  if (mode === 'preview' || mode === 'screensaver') {
+    app.exit(0);
+    return;
+  }
+
+  // The smoke keeps the app's own files beside its app.asar, in the build folder. A packaged app has no smoke.
+  const smoke = app.isPackaged ? null : smokeFile(argv);
+
+  async function start() {
+    const requests = [];
+    const dir = smoke ? path.join(path.dirname(app.getAppPath()), 'data') : dataDir({ env, fallback: () => app.getPath('appData'), path });
+    let folder = wowFolder();
+    const store = createStore({ dir, wowFolder: () => folder, warn, fs, path });
+    let text = null;
+    let firstRun = false;
+    try {
+      text = store.read(SETTINGS);
+      firstRun = text === null;
+    } catch (err) {
+      warn(`${SETTINGS} could not be read, so this run uses the defaults: ${err.message}`);
+    }
+    const settings = parseSettings(text, path);
+    folder = wowFolder(settings.wowFolder);
+
+    // Everything down to whenReady() happens at once, while Electron still takes it. Its folder must exist first
+    // (Electron's documentation of setPath).
+    app.setPath('userData', store.makeFolder(mode));
+    // No page of ours names a remote host, so no name needs looking up. This stops Chromium's own background requests,
+    // which no request filter sees, at the first step.
+    app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND');
+    protocol.registerSchemesAsPrivileged([SCHEME]);
+    // One viewer at a time. The lock lives in the viewer's data folder, so it comes after that is set.
+    if (mode === 'viewer' && !app.requestSingleInstanceLock({ showStatus })) {
+      app.quit();
+      return;
+    }
+
+    await app.whenReady();
+    const shell = await startShell(electron, { mode, showStatus, firstRun, settings, folder, dir, store, platform, fs, path, clock, timers, run, warn,
+      smoke, onRequest: smoke ? (url) => requests.push(url) : () => {} });
+    if (smoke) await runSmoke({ app, shell, requests, clock, timers, out });
+  }
+
+  // A companion that did not start has no window and no tray, so it must not stay on. It says why, then ends. The smoke
+  // runs with no display, where a message box would crash instead.
+  start().catch((err) => {
+    const why = `The companion could not start: ${err.message}`;
+    if (smoke) warn(why); else dialog.showErrorBox('Azeroth Aquarium', why);
+    app.exit(1);
+  });
+}
+
+module.exports = { launch };

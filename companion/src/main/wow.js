@@ -2,7 +2,7 @@
 // Whether WoW is running, for the status panel, from the process list alone: never by opening the process or reading
 // its memory (companion-data-channel.md sections 8.3 and 8.5). Forever's client is Wow.exe in _forever_. Curator's app
 // polls tasklist /FO CSV /NH for the same purpose (curator-standalone-client.md section 6). Pure apart from the
-// injected execFile, which the shell passes (a promisified child_process.execFile); this module starts nothing itself.
+// injected execFile, which the shell passes (programs.js's run); this module starts nothing itself.
 
 // tasklist's arguments: CSV rows, no header, only images named Wow.exe (the filter matches in any case).
 const TASKLIST = { file: 'tasklist.exe', args: ['/FO', 'CSV', '/NH', '/FI', 'IMAGENAME eq Wow.exe'] };

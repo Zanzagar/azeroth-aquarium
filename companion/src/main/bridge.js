@@ -1,0 +1,53 @@
+'use strict';
+// Main's side of the preload's calls (preload.js; asap-plan.md section 3.5). A page can only ask: every call is answered
+// for our own pages alone, every argument is checked here, and nothing a page sends is used as a path or a command. A
+// chosen save is matched against the saves paths.js finds at that moment, and only its account goes further.
+const { ORIGIN } = require('./app-protocol.js');
+const { checkOption } = require('./settings.js');
+
+// createCalls(shell) -> the calls, by the names the preload gives them. shell does the work: { showTank, openStatus,
+// quit, openSaveFolder, findSaves, chooseAccount, setOption } (shell.js).
+function createCalls(shell) {
+  let picks = 0;
+  return {
+    showTank: () => shell.showTank(),
+    openStatus: () => shell.openStatus(),
+    quit: () => shell.quit(),
+    async chooseSave(file) {
+      picks += 1;
+      const pick = picks;
+      const save = (await shell.findSaves()).find((s) => s.file === file);
+      if (!save) throw new TypeError('not one of the saves found');
+      if (pick === picks) shell.chooseAccount(save.account); // else a later pick has taken its place meanwhile
+    },
+    openSaveFolder: () => shell.openSaveFolder(),
+    setOption(name, value) {
+      checkOption(name, value);
+      return shell.setOption(name, value);
+    },
+  };
+}
+
+// The top frame of one of our own pages.
+function isOurs({ senderFrame, sender }) {
+  return Boolean(senderFrame) && senderFrame === sender.mainFrame && senderFrame.url.startsWith(`${ORIGIN}/`);
+}
+
+// registerBridge(ipcMain, calls, warn) answers each call on its channel: true when it was done, false when it was
+// refused or failed. Why goes to warn, never to the page.
+function registerBridge(ipcMain, calls, warn) {
+  for (const [name, call] of Object.entries(calls)) {
+    ipcMain.handle(`aaq:${name}`, async (event, ...args) => {
+      try {
+        if (!isOurs(event)) throw new Error('asked by a page that is not ours');
+        await call(...args);
+        return true;
+      } catch (err) {
+        warn(`${name} refused: ${err.message}`);
+        return false;
+      }
+    });
+  }
+}
+
+module.exports = { createCalls, registerBridge };

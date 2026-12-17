@@ -42,3 +42,53 @@ test('the save time reads as HH:MM on the PC\'s own clock', async () => {
   process.env.TZ = 'Asia/Kolkata';
   assert.equal(localTime(1795010700), '19:35'); // UTC+05:30
 });
+
+test('a save time past any date reads as no time, never "NaN:NaN"', async () => {
+  // Slice 2's open finding (Codex pass 3 there): JavaScript dates end at 8,640,000,000,000 s.
+  const { bannerFor, localTime } = await loadBanner();
+  for (const savedAt of [8640000000001, -8640000000001, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(localTime(savedAt), null);
+    assert.equal(bannerFor({ state: 'ok', savedAt }), null);
+    assert.deepEqual(bannerFor({ state: 'torn', savedAt }), { text: 'Damaged: keeping the copy', tone: 'error' });
+  }
+});
+
+test('a save that cannot be opened says so, and keeps its copy', async () => {
+  const { bannerFor } = await loadBanner();
+  assert.deepEqual(bannerFor({ state: 'unreadable', savedAt: 1795000000 }, at), { text: 'Cannot open the save: keeping the copy from T1795000000', tone: 'error' });
+  assert.deepEqual(bannerFor({ state: 'unreadable', savedAt: null }, at), { text: 'Cannot open the save', tone: 'error' });
+});
+
+// What the page knows once its sim runs and a host has told it something.
+const READY = { water: false, hosted: true, ready: true, failed: false };
+
+test('the tank\'s banner tells the save\'s time as the PC\'s clock showed it, the same time as the status panel', async () => {
+  const { tankView } = await loadBanner();
+  const { panelText } = await import(path.resolve(__dirname, '..', '..', 'src', 'renderer', 'status-text.js'));
+  process.env.TZ = 'UTC';
+  const payload = { seq: 12, savedAt: 1795010820, clockOffset: 120 }; // the server's clock ran 2 minutes ahead of the PC's
+  assert.deepEqual(tankView({ ...READY, state: 'ok', payload }), { waterOnly: false, banner: { text: 'As of 14:05', tone: 'info' } });
+  assert.deepEqual(tankView({ ...READY, state: 'torn', payload }).banner, { text: 'Damaged: keeping the copy from 14:05', tone: 'error' });
+  assert.deepEqual(tankView({ ...READY, state: null, payload }).banner, { text: 'As of 14:05', tone: 'info' }, 'the last good copy, before the save is read');
+  const status = { state: 'ok', stale: false, copy: payload, save: null, saves: [], wowFolder: '', settingsFile: '', wow: null, addon: null };
+  assert.equal(panelText(status).asOf, 'As of 14:05 (save 12)');
+});
+
+test('the page never calls a tank empty before it knows: only water until the sim runs and the save has been read', async () => {
+  const { tankView } = await loadBanner();
+  const payload = { seq: 12, savedAt: 1795010700, clockOffset: 0 };
+  assert.deepEqual(tankView({ ...READY, state: null, payload: null }), { waterOnly: true, banner: null }, 'nothing read yet');
+  assert.equal(tankView({ ...READY, ready: false, state: 'ok', payload }).waterOnly, true, 'the fish are still being made');
+  assert.deepEqual(tankView({ ...READY, state: 'missing', payload: null }),
+    { waterOnly: false, banner: { text: 'Log out or /reload once with the new addon', tone: 'warn' } }, 'read, and there is no tank');
+  assert.deepEqual(tankView({ ...READY, hosted: false, state: null, payload: null }), { waterOnly: false, banner: null }, 'a page with no host');
+});
+
+test('a page whose sim could not start says so over its water, and a water-only page shows nothing else', async () => {
+  const { tankView } = await loadBanner();
+  const payload = { seq: 12, savedAt: 1795010700, clockOffset: 0 };
+  assert.deepEqual(tankView({ ...READY, ready: false, failed: true, state: 'ok', payload }),
+    { waterOnly: true, banner: { text: 'The tank could not start', tone: 'error' } });
+  assert.deepEqual(tankView({ ...READY, water: true, state: 'torn', payload }), { waterOnly: true, banner: null });
+  assert.deepEqual(tankView({ ...READY, water: true, failed: true, state: null, payload: null }), { waterOnly: true, banner: null });
+});

@@ -14,19 +14,25 @@ function wowFolder(override) {
   return typeof override === 'string' && override.trim() !== '' ? override : DEFAULT_WOW_FOLDER;
 }
 
+const accountsFolder = (folder, path) => path.join(folder, 'WTF', 'Account');
+
+// saveFile(folder, account) -> where that account's save is, or will be.
+function saveFile(folder, account, { path = nodePath } = {}) {
+  return path.join(accountsFolder(folder, path), account, 'SavedVariables', 'AzerothAquarium.lua');
+}
+
 // findSaves(folder, { fs, path }) -> [{ account, file, mtimeMs, size }], newest first, ties by account name. A
 // missing folder gives []; an account whose save cannot be read is left out.
 async function findSaves(folder, { fs = fsPromises, path = nodePath } = {}) {
-  const accounts = path.join(folder, 'WTF', 'Account');
   let names;
   try {
-    names = await fs.readdir(accounts);
+    names = await fs.readdir(accountsFolder(folder, path));
   } catch {
     return [];
   }
   const found = [];
   for (const account of names) {
-    const file = path.join(accounts, account, 'SavedVariables', 'AzerothAquarium.lua');
+    const file = saveFile(folder, account, { path });
     try {
       const st = await fs.stat(file);
       if (st.isFile()) found.push({ account, file, mtimeMs: st.mtimeMs, size: st.size });
@@ -37,4 +43,4 @@ async function findSaves(folder, { fs = fsPromises, path = nodePath } = {}) {
   return found.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.account < b.account ? -1 : a.account > b.account ? 1 : 0));
 }
 
-module.exports = { DEFAULT_WOW_FOLDER, wowFolder, findSaves };
+module.exports = { DEFAULT_WOW_FOLDER, wowFolder, saveFile, findSaves };

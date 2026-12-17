@@ -1,0 +1,248 @@
+'use strict';
+// The running companion: the tank window, the tray icon, the status panel and the poller behind them (asap-plan.md
+// sections 3.1 and 3.2). It ties the modules together and holds what they share: the settings, the saves found, and what
+// the panel shows. launch.js starts it once Electron is ready.
+//
+// No balloons, no notifications and no starting with Windows (brief.md#decided-lean-progression-2026-12-01).
+const { createCalls, registerBridge } = require('./bridge.js');
+const { readAddonVersion } = require('./addon-version.js');
+const { parseCopy, formatCopy } = require('./last-good.js');
+const { saveFile, findSaves } = require('./paths.js');
+const { POLL_MS, createPoller } = require('./poller.js');
+const { parseSettings, formatSettings, withOption, withAccount, withWindow, optionsOf } = require('./settings.js');
+const { SETTINGS, LAST_GOOD } = require('./store.js');
+const { createTankWindow } = require('./tank-window.js');
+const { createOpener, hardenSession, reveal } = require('./windows.js');
+const { wowRunning } = require('./wow.js');
+
+// How often it looks for new accounts, asks whether WoW runs while the panel is open, and tries again to store a change.
+const SLOW_MS = 60000;
+
+// startShell(electron, { ... }) -> { tank, panel, copy }, which give the two windows and the copy on show now. firstRun
+// says that there is no settings.json yet. smoke is the one save file the headless smoke watches (smoke.js), else null:
+// then there is no tray, and the WoW folder is left alone. onRequest hears of every address a page asks for.
+async function startShell(electron, {
+  mode, showStatus, firstRun, settings: firstSettings, folder, dir, store, platform, fs, path, clock, timers, run, warn, smoke, onRequest,
+}) {
+  const { app, Menu, Tray, screen } = electron;
+  const appPath = app.getAppPath();
+  const icon = path.join(appPath, 'assets', platform === 'win32' ? 'icon.ico' : 'icon.png');
+  const files = { fs: fs.promises, path };
+
+  let settings = firstSettings;
+  let saves = []; // every account's save, newest first
+  let watched; // the file the poller watches: undefined before the first search, null when there is none
+  let wow = null; // whether WoW runs; null when nobody can tell
+  let addon = null; // the installed addon's version
+  let panel = null;
+  let tray = null;
+  let quitting = false;
+  let nextSearch = null;
+  let nextCheck = null;
+
+  hardenSession(electron, { appPath, fs, path, onRequest });
+  Menu.setApplicationMenu(null);
+  const { WATER } = await import('../renderer/palette.js');
+  const { openPage, tell } = createOpener(electron, { appPath, icon, background: WATER.day.bottom, path, warn });
+
+  // --- Settings. This copy of the app follows its own: what settings.json held when it started, and the changes made here
+  // since. The file gets each change too, made to what it holds at that moment, because the viewer and the .scr's settings
+  // can both be open, and neither may undo the other's. A change that could not be stored holds here all the same, and is
+  // stored with the next one, within a minute, or on quitting.
+  let unsaved = [];
+  let nextStore = null;
+
+  function change(edit) {
+    settings = edit(settings);
+    unsaved.push(edit);
+    storeChanges();
+  }
+
+  function storeChanges() {
+    timers.clearTimeout(nextStore);
+    try {
+      store.change(SETTINGS, (text) => formatSettings(unsaved.reduce((all, edit) => edit(all), parseSettings(text, path, settings))));
+      unsaved = [];
+    } catch (err) {
+      warn(`${SETTINGS} could not be stored: ${err.message}`);
+      nextStore = timers.setTimeout(storeChanges, SLOW_MS);
+    }
+  }
+
+  // The panel sends a player whose WoW is elsewhere to this file, so it is there to edit from the first run.
+  if (firstRun) change((s) => s);
+
+  // --- The save and its snapshots.
+  function lastGood() {
+    try {
+      return parseCopy(store.read(LAST_GOOD));
+    } catch (err) {
+      warn(`${LAST_GOOD} could not be read: ${err.message}`);
+      return null;
+    }
+  }
+
+  const poller = createPoller({
+    fs: fs.promises,
+    clock,
+    timers,
+    copies: { save: (copy) => store.write(LAST_GOOD, formatCopy(copy)) },
+    copy: lastGood(),
+    onSnapshot: (payload) => tell(tank.win(), 'aaq:snapshot', payload),
+    onStatus: ({ state }) => {
+      tell(tank.win(), 'aaq:status', { state });
+      tellPanel();
+    },
+    warn,
+  });
+
+  // The save to watch: the picked account's, there yet or not, else the one saved last.
+  function watchChosen() {
+    const { account } = settings;
+    const save = account === null ? saves[0] : { account, file: saveFile(folder, account, { path }) };
+    const file = save ? save.file : null;
+    if (file === watched) return;
+    watched = file;
+    poller.watch(save ? { account: save.account, file } : null);
+  }
+
+  async function search() {
+    saves = await findSaves(folder, files);
+    if (quitting) return;
+    watchChosen();
+    tellPanel();
+    timers.clearTimeout(nextSearch);
+    // With nothing to watch yet, the first save shows within seconds.
+    nextSearch = timers.setTimeout(search, watched === null ? POLL_MS : SLOW_MS);
+  }
+
+  function chooseAccount(account) {
+    change((s) => withAccount(s, account));
+    watchChosen();
+  }
+
+  // --- The tank window.
+  const tank = createTankWindow({
+    openPage,
+    screen,
+    timers,
+    settings: () => settings,
+    keepWindow: (edit) => change((s) => withWindow(s, edit(s.window))),
+    hides: () => tray !== null && !quitting,
+    onLoad() {
+      const { copy, state } = poller.view();
+      tell(tank.win(), 'aaq:snapshot', copy && copy.payload);
+      tell(tank.win(), 'aaq:status', { state });
+    },
+  });
+
+  // An always-on-top tank would cover the panel where its options are, and so would a tank just made again. So the panel
+  // is on top whenever the tank is, and comes forward after each change.
+  function setOption(name, value) {
+    change((s) => withOption(s, name, value));
+    tank.applyOptions();
+    if (panel) {
+      panel.setAlwaysOnTop(settings.alwaysOnTop);
+      panel.moveTop();
+    }
+    tellPanel();
+  }
+
+  // --- The status panel. What it is told; renderer/status-text.js puts it in words.
+  function panelStatus() {
+    const { save, state, stale, copy } = poller.view();
+    return {
+      state,
+      stale,
+      copy: copy && { savedAt: copy.payload.savedAt, clockOffset: copy.payload.clockOffset, seq: copy.payload.seq },
+      save,
+      saves: saves.map(({ account, file }) => ({ account, file })),
+      wowFolder: folder,
+      settingsFile: path.join(dir, SETTINGS),
+      wow,
+      addon,
+      options: optionsOf(settings),
+    };
+  }
+
+  function tellPanel() {
+    tell(panel, 'aaq:status', panelStatus());
+  }
+
+  // Asked only while the panel is open to show the answers.
+  async function check() {
+    timers.clearTimeout(nextCheck);
+    nextCheck = timers.setTimeout(check, SLOW_MS);
+    [wow, addon] = await Promise.all([wowRunning(run), readAddonVersion(folder, files)]);
+    tellPanel();
+  }
+
+  function openStatus() {
+    if (!panel) {
+      panel = openPage('status.html', { width: 520, height: 640, minWidth: 380, minHeight: 360 }, tellPanel);
+      panel.on('closed', () => {
+        panel = null;
+        timers.clearTimeout(nextCheck);
+      });
+      if (!smoke) check();
+      if (!smoke && watched !== undefined) search();
+    }
+    panel.setAlwaysOnTop(settings.alwaysOnTop);
+    reveal(panel, true);
+  }
+
+  async function openSaveFolder() {
+    const { save } = poller.view();
+    if (!save) throw new Error('there is no save yet');
+    const problem = await electron.shell.openPath(path.dirname(save.file));
+    if (problem) throw new Error(problem);
+  }
+
+  // --- The app.
+  const quit = () => app.quit();
+
+  app.on('before-quit', () => {
+    quitting = true;
+    tank.rest();
+    if (unsaved.length > 0) storeChanges();
+    poller.stop();
+    for (const timer of [nextSearch, nextStore]) timers.clearTimeout(timer);
+  });
+  app.on('window-all-closed', () => { if (tray === null) quit(); });
+
+  registerBridge(electron.ipcMain, createCalls({
+    showTank: tank.show, openStatus, quit, openSaveFolder, findSaves: () => findSaves(folder, files), chooseAccount, setOption,
+  }), warn);
+
+  // Without a tray icon to bring it back, closing the tank quits the app instead of hiding it.
+  function makeTray() {
+    try {
+      tray = new Tray(icon);
+    } catch (err) {
+      warn(`no tray icon: ${err.message}`);
+      return;
+    }
+    tray.setToolTip('Azeroth Aquarium');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Show tank', click: () => tank.show() },
+      { label: 'Status', click: () => openStatus() },
+      { label: 'Quit', click: () => quit() },
+    ]));
+    tray.on('click', () => tank.show());
+  }
+
+  if (mode === 'viewer') {
+    if (!smoke) makeTray();
+    app.on('second-instance', (_event, _argv, _cwd, data) => {
+      tank.show();
+      if (data && data.showStatus === true) openStatus();
+    });
+    tank.show();
+  }
+  if (showStatus || smoke) openStatus();
+  if (smoke) poller.watch({ account: 'smoke', file: smoke });
+  else await search();
+  return { tank: tank.win, panel: () => panel, copy: () => poller.view().copy };
+}
+
+module.exports = { startShell };

@@ -7,14 +7,19 @@
 // destructured or looked up), not only a direct call. The patterns are deliberately broad: a false alarm costs an
 // allowlist line with its reason; a miss could put game data in a code path. The planted cases at the end prove each
 // rule can fail. A text scan raises the bar and forces review; it cannot prove that no capability is reachable.
+// Slice 3 added two rules of its own: what the companion never does to the desktop (balloons, notifications, starting
+// with Windows, sending input, capturing the screen), and windows made anywhere but in the one hardened opener.
 //
 // Later slices that need more add it here, each with its reason:
 //   ALLOWED_PACKAGES: each package with the files that may import it: 'wasmoon-lua5.1' for the page's entry (slice 2,
-//     added), 'electron' for the shell (slice 3).
-//   CHILD_PROCESS_FILES: the one main-process module that starts tasklist.exe or rundll32.exe. Such a file may not
-//     use exec, execSync, fork or shell: true, and may not read files itself.
-//   WRITER_FILES: the modules that write the companion's own files (userData, the app's folder). Each must refuse a
-//     target inside the WoW folder.
+//     added), 'electron' for the app's entry, which hands it on, and the preload (slice 3, added).
+//   CHILD_PROCESS_FILES: the one main-process module that starts tasklist.exe (slice 3, added) or rundll32.exe. Such a
+//     file may not use exec, execSync, fork or shell: true, and may not read files itself.
+//   WRITERS: the modules that write the companion's own files, each with the exact names it may use: the store
+//     (settings.json, last-good.json and the folders for Chromium's data), which refuses any place inside the WoW folder,
+//     and the app's start, which tells Electron the folder the store made (slice 3, added).
+//   PAGE_SCRIPT_FILES: the one module that asks a page of ours a question by script: the headless smoke's part of the
+//     app, which a packaged app never runs (slice 3, added).
 //   LUA_RUNNER_FILES: the page module that runs the addon's bundled pure Lua in wasmoon (slice 2, added). It runs only
 //     those bundled files: never the save file, nor any text read from it.
 //   BUNDLED_LUA: the one page module that imports the addon's six pure Lua files, as text, from the build copy in
@@ -31,11 +36,15 @@ const SRC = path.resolve(__dirname, '..', 'src');
 const destructured = (names) =>
   new RegExp(`\\{[^{}]*\\b(?:${names})\\b[^{}]*\\}(?:\\s*\\})*\\s*(?:=|\\)|,|\\bof\\b|\\bin\\b)`);
 
-const ALLOWED_BUILTINS = new Set(['fs', 'path']);
+// url: its fileURLToPath tells the request filter which file a file:// address names. It reaches nothing by itself.
+const ALLOWED_BUILTINS = new Set(['fs', 'path', 'url']);
 // wasmoon-lua5.1: PUC Lua 5.1 in WASM. Only the page's entry imports it, and gives it to the sim with the bundled WASM.
-const ALLOWED_PACKAGES = new Map([['wasmoon-lua5.1', new Set(['renderer/tank.js'])]]);
-const CHILD_PROCESS_FILES = new Set([]);
-const WRITER_FILES = new Set([]);
+// electron: the entry hands it to launch.js, so every other module gets only the parts it is given.
+const ALLOWED_PACKAGES = new Map([['wasmoon-lua5.1', new Set(['renderer/tank.js'])], ['electron', new Set(['main/main.js', 'main/preload.js'])]]);
+const CHILD_PROCESS_FILES = new Set(['main/programs.js']);
+const WRITERS = new Map([['main/store.js', new Set(['mkdirSync', 'writeFileSync', 'renameSync', 'rmSync', 'rmdirSync'])], ['main/launch.js', new Set(['setPath'])]]);
+const PAGE_SCRIPT_FILES = new Set(['main/smoke.js']);
+const WINDOW_FILES = new Set(['main/windows.js']);
 // renderer/sim.js runs its own driver text and the six files its caller hands it (renderer/tank.js: the bundled copies).
 const LUA_RUNNER_FILES = new Set(['renderer/sim.js']);
 // The six files of renderer/lua-files.js, each by its one exact specifier, and only from renderer/tank.js.
@@ -58,6 +67,8 @@ const EVAL_LIKE = [
   // string. The backslash must not itself be escaped, so 'C:\\users' is fine.
   /(?<!\\)(?:\\\\)*\\u/, /(?<!\\)(?:\\\\)*\\x[0-9A-Fa-f]{2}/, /(?<!\\)(?:\\\\)*\\(?:[1-7]|0[0-7])/,
 ];
+// Running a script in a page from outside it.
+const PAGE_SCRIPTS = /\bexecuteJavaScript(?:InIsolatedWorld)?\b/;
 // Running Lua (wasmoon's runners, and Lua's own loaders named from JS), outside LUA_RUNNER_FILES.
 const LUA_RUNNERS = /\b(?:doString|doStringSync|doFile|doFileSync|loadString|loadstring|dostring|dofile|loadfile)\b/;
 // Module loaders other than a literal require or import: Node's process.getBuiltinModule (by name, so destructuring is
@@ -82,6 +93,12 @@ const NETWORK = [
   /\.\s*net\b/, /\[\s*(['"`])net\1\s*\]/, /\bnet\s*\.\s*(?:request|fetch)\b/, destructured('net'),
   /['"`](?:https?|wss?|ftp):\/\//i,
 ];
+// What the companion never does to the desktop or the game (brief.md#decided-lean-progression-2026-12-01; companion-data-
+// channel.md section 8.5), by the names Electron gives it: tray balloons, notifications, starting with Windows, hot keys,
+// sending input, reading the screen or the clipboard, and keeping the display on.
+const DESKTOP = /\b(?:displayBalloon|Notification|setLoginItemSettings|openAtLogin|globalShortcut|sendInputEvent|desktopCapturer|clipboard|powerSaveBlocker)\b/;
+// A window made outside the one opener that sandboxes every page (main/windows.js).
+const NEW_WINDOW = /\bnew\s+(?:[\w.]+\.)?(?:BrowserWindow|BrowserView|WebContentsView|BaseWindow)\b/;
 // child_process named anywhere as a string (a require, getBuiltinModule, or a name kept for later).
 const CHILD_PROCESS_NAME = /['"`](?:node:)?child_process['"`]/;
 const SHELL_EXEC = [/\bexec\s*\(/, /\bexecSync\s*\(/, /\bfork\s*\(/, /\bshell\s*:\s*true\b/];
@@ -118,13 +135,16 @@ function violations(rel, text) {
   const out = [];
   const lineOf = (index) => text.slice(0, index).split('\n').length;
   const add = (rule, index, what) => out.push({ rule, line: lineOf(index), text: what });
-  const scan = (rule, pattern) => {
+  const scan = (rule, pattern, allowed = () => false) => {
     const re = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
-    for (const m of text.matchAll(re)) add(rule, m.index, m[0]);
+    for (const m of text.matchAll(re)) if (!allowed(m[0])) add(rule, m.index, m[0]);
   };
 
   for (const pattern of EVAL_LIKE) scan('eval', pattern);
   if (!LUA_RUNNER_FILES.has(rel)) scan('eval', LUA_RUNNERS);
+  if (!PAGE_SCRIPT_FILES.has(rel)) scan('eval', PAGE_SCRIPTS);
+  scan('desktop', DESKTOP);
+  if (!WINDOW_FILES.has(rel)) scan('window', NEW_WINDOW);
 
   const { found, dynamic } = specifiers(text);
   for (const d of dynamic) add('require', d.index, `not a literal module: ${d.text}`);
@@ -150,7 +170,8 @@ function violations(rel, text) {
     scan('child_process', FS_READS);
   }
 
-  if (!WRITER_FILES.has(rel)) for (const pattern of FS_WRITES) scan('write', pattern);
+  const mayUse = WRITERS.get(rel) ?? new Set();
+  for (const pattern of FS_WRITES) scan('write', pattern, (what) => mayUse.has(what));
   for (const pattern of NETWORK) scan('network', pattern);
   return out;
 }
@@ -168,16 +189,19 @@ const FILES = sourceFiles(SRC).map((full) => ({
   text: fs.readFileSync(full, 'utf8'),
 }));
 
-test('the scan reads every source file this slice adds', () => {
+test('the scan reads every source file the slices add', () => {
   const rels = FILES.map((f) => f.rel);
   for (const rel of ['shared/aaq1.js', 'shared/snapshot.js', 'main/mode.js', 'main/paths.js', 'main/wow.js', 'cli/read-export.js',
     'renderer/lua-files.js', 'renderer/sim.js', 'renderer/palette.js', 'renderer/draw.js', 'renderer/loop.js',
-    'renderer/banner.js', 'renderer/tank.js', 'renderer/lodash-shim.js']) {
+    'renderer/banner.js', 'renderer/tank.js', 'renderer/lodash-shim.js', 'main/main.js', 'main/launch.js', 'main/shell.js',
+    'main/windows.js', 'main/tank-window.js', 'main/preload.js', 'main/bridge.js', 'main/poller.js', 'main/store.js', 'main/last-good.js',
+    'main/settings.js', 'main/dirs.js', 'main/placement.js', 'main/inside.js', 'main/app-protocol.js', 'main/request-filter.js',
+    'main/programs.js', 'main/addon-version.js', 'main/smoke.js', 'renderer/status.js', 'renderer/status-panel.js', 'renderer/status-text.js']) {
     assert.ok(rels.includes(rel), `the scan missed ${rel}`);
   }
 });
 
-for (const rule of ['eval', 'require', 'child_process', 'write', 'network']) {
+for (const rule of ['eval', 'require', 'child_process', 'write', 'network', 'desktop', 'window']) {
   test(`nothing under src/ breaks the ${rule} rule`, () => {
     const found = FILES.flatMap((f) => violations(f.rel, f.text).filter((v) => v.rule === rule)
       .map((v) => `src/${f.rel}:${v.line}: ${v.text}`));
@@ -204,7 +228,8 @@ const PLANTED = {
     'const { dlopen: load } = process; load(module, savePath)', 'const { _linkedBinding: b } = process;',
     "const { binding: b } = process; b('fs')", "const get = process.binding; get('fs')",
     'const run = fn.constructor(code)\n{ }', 'const load = ({ binding }) => binding;', 'execScript(text)',
-    'Module._load(file, null, true)'],
+    'Module._load(file, null, true)', 'win.webContents.executeJavaScript(text)', 'const { executeJavaScript: run } = contents;',
+    'contents.executeJavaScriptInIsolatedWorld(1, [{ code }])'],
   require: ['require(savePath)', "require('../../../AzerothAquarium/Core/Codec.lua')", "require('./data.json')",
     "require('../../package.json')", "require('vm')", "require('node:vm')", "require('node:worker_threads')",
     "require('http')", "require('node:https')", "require('ffi-napi')", "import('./x.js' + n)",
@@ -237,6 +262,10 @@ const PLANTED = {
     "require('electron')['net'].request(u)", 'shell.openExternal(link)', 'autoUpdater.checkForUpdates()',
     'new RTCPeerConnection(config)', 'new WebTransport(u)', "navigator.serviceWorker.register('sw.js')",
     'const pick = ({ net: n }) => n;', "new EventSource('/stream')", 'navigator.sendBeacon(u, data)'],
+  desktop: ['tray.displayBalloon({ title })', 'new Notification(title)', 'app.setLoginItemSettings(login)', 'const login = { openAtLogin: true };',
+    'globalShortcut.register(key, f)', 'contents.sendInputEvent(e)', 'desktopCapturer.getSources(o)', 'clipboard.readText()',
+    "powerSaveBlocker.start('prevent-display-sleep')", 'const { Notification: Note } = electron;'],
+  window: ['new BrowserWindow({})', 'new electron.BrowserWindow(options)', 'new BrowserView()', 'new WebContentsView(o)', 'const w = new\n BaseWindow();'],
 };
 
 for (const [rule, snippets] of Object.entries(PLANTED)) {
@@ -297,6 +326,37 @@ test('only the page\'s entry may import wasmoon-lua5.1, and nothing else from no
   // Elsewhere it could start a VM without the bundled WASM, which makes wasmoon load its own (Codex review pass 1).
   for (const rel of ['renderer/banner.js', 'renderer/sim.js', 'renderer/draw.js', 'shared/aaq1.js', 'main/planted.js']) {
     assert.ok(rulesOf("import { Lua } from 'wasmoon-lua5.1';", rel).includes('require'), `missed in ${rel}`);
+  }
+});
+
+// Slice 3's allowances, the same.
+test('only the store writes files, and only launch.js tells Electron a folder, each by its own few names', () => {
+  assert.deepEqual(rulesOf("fs.mkdirSync(dir); fs.writeFileSync(temp, text); fs.renameSync(temp, file); fs.rmSync(temp); fs.rmdirSync(lock);", 'main/store.js'), []);
+  assert.deepEqual(rulesOf("app.setPath('userData', store.makeFolder(mode));", 'main/launch.js'), []);
+  for (const [text, rel] of [['fs.appendFileSync(f, t)', 'main/store.js'], ["fs.openSync(f, 'w')", 'main/store.js'], ['fs.promises.writeFile(f, t)', 'main/store.js'],
+    ["app.setPath('userData', x)", 'main/store.js'], ['fs.writeFileSync(f, t)', 'main/launch.js'], ['app.setAppLogsPath(x)', 'main/launch.js'],
+    ['fs.writeFileSync(f, t)', 'main/poller.js'], ["app.setPath('userData', x)", 'main/dirs.js']]) {
+    assert.ok(rulesOf(text, rel).includes('write'), `missed in ${rel}: ${text}`);
+  }
+});
+
+test('only the entry and the preload may load Electron, and only programs.js may start a program', () => {
+  for (const rel of ['main/main.js', 'main/preload.js']) assert.deepEqual(rulesOf("const electron = require('electron');", rel), [], rel);
+  for (const rel of ['main/shell.js', 'main/bridge.js', 'renderer/tank.js', 'renderer/status-panel.js', 'shared/aaq1.js', 'cli/read-export.js']) {
+    assert.ok(rulesOf("const electron = require('electron');", rel).includes('require'), `missed in ${rel}`);
+  }
+  assert.deepEqual(rulesOf("const cp = require('node:child_process');", 'main/programs.js'), []);
+  for (const rel of ['main/shell.js', 'main/wow.js', 'main/preload.js']) {
+    assert.ok(rulesOf("const cp = require('node:child_process');", rel).includes('child_process'), `missed in ${rel}`);
+  }
+});
+
+test('only windows.js may make a window, and only the smoke may put a question to a page', () => {
+  assert.deepEqual(rulesOf('const win = new BrowserWindow(options);', 'main/windows.js'), []);
+  assert.deepEqual(rulesOf('win.webContents.executeJavaScript(question);', 'main/smoke.js'), []);
+  for (const rel of ['main/shell.js', 'main/tank-window.js', 'main/launch.js']) {
+    assert.ok(rulesOf('const win = new BrowserWindow(options);', rel).includes('window'), `missed in ${rel}`);
+    assert.ok(rulesOf('win.webContents.executeJavaScript(question);', rel).includes('eval'), `missed in ${rel}`);
   }
 });
 

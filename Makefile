@@ -5,7 +5,7 @@ WOW      ?= /mnt/c/Program Files (x86)/World of Warcraft/_forever_
 ADDONS   := $(WOW)/Interface/AddOns
 SV_DIR   := $(WOW)/WTF/Account
 
-.PHONY: all setup test lint check gen deploy captures replay package companion-test companion-page clean
+.PHONY: all setup test lint check gen deploy captures replay package companion-test companion-page companion-smoke clean
 
 all: check
 
@@ -63,11 +63,19 @@ package: check
 companion-test: $(LUA)
 	cd companion && npm ci --ignore-scripts --no-audit --no-fund && LUA51=$(abspath $(LUA)) npm test
 
-# The companion's tank page (asap-plan.md section 3.4): copies the addon's six pure Lua files into companion/lua/, then
-# bundles the page into companion/out/page/ (index.html, tank.css, tank.js and wasmoon-lua5.1's liblua5.1.wasm). Both
-# folders are gitignored. Kept out of `check`, as companion-test is.
+# The companion's pages (asap-plan.md section 3.4): copies the addon's six pure Lua files into companion/lua/, then
+# bundles the tank page and the status page into companion/out/page/, with wasmoon-lua5.1's liblua5.1.wasm. Both folders
+# are gitignored. Kept out of `check`, as companion-test is.
 companion-page:
 	cd companion && npm ci --ignore-scripts --no-audit --no-fund && node scripts/bundle.mjs
+
+# The companion's headless smoke (asap-plan.md section 3.8; Linux x64 only): runs the real app in a real Electron with no
+# display, packed into an app.asar as the Windows app is, on a fixture save. It fails unless the tank page draws the
+# fixture's two fish, every request is the app's own, Chromium itself used no network, and the app keeps its settings and
+# its last good copy, under companion/out/smoke/ only. Electron's Linux build comes through @electron/get, which keeps it
+# in ~/.cache/electron.
+companion-smoke:
+	cd companion && npm ci --ignore-scripts --no-audit --no-fund && npm run smoke
 
 clean:
 	rm -rf dist .release

@@ -34,6 +34,11 @@ test('npm test runs node --test over the quoted glob', () => {
   assert.equal(pkg.scripts.test, 'node --test "test/**/*.test.js"');
 });
 
+test('npm run smoke runs the headless smoke', () => {
+  assert.equal(pkg.scripts.smoke, 'node scripts/smoke.mjs');
+  assert.ok(fs.existsSync(path.join(ROOT, 'scripts', 'smoke.mjs')));
+});
+
 test('every dependency is pinned to the brief\'s exact version', () => {
   assert.deepEqual(pkg.dependencies, DEPENDENCIES);
   assert.deepEqual(pkg.devDependencies, DEV_DEPENDENCIES);

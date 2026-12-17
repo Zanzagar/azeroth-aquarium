@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Azeroth Aquarium: status</title>
+<link rel="stylesheet" href="status.css">
+<script type="module" src="status.js"></script>
+</head>
+<body>
+<h1>Azeroth Aquarium</h1>
+<section>
+<h2>Your tank</h2>
+<dl>
+<dt>Showing</dt><dd id="as-of"></dd>
+<dt>Export</dt><dd id="export" role="status"></dd>
+<dt>Save file</dt><dd id="save"></dd>
+<dt>WoW</dt><dd id="wow"></dd>
+<dt>Addon</dt><dd id="addon"></dd>
+</dl>
+<p id="accounts" hidden><label for="account">Account</label> <select id="account"></select></p>
+<p><button type="button" id="show-tank">Show tank</button> <button type="button" id="open-folder">Open save folder</button></p>
+</section>
+<section>
+<h2>Tank window</h2>
+<p><label><input type="checkbox" id="alwaysOnTop"> Always on top</label></p>
+<p><label><input type="checkbox" id="borderless"> Borderless</label></p>
+<p><label><input type="checkbox" id="noFocus"> Do not take focus (a click on the tank leaves WoW in front)</label></p>
+</section>
+<footer>Not affiliated with or endorsed by Blizzard Entertainment.</footer>
+</body>
+</html>

@@ -1,0 +1,109 @@
+'use strict';
+// A small file system in memory, with Windows paths, for tests of the whole shell. It holds the calls these tests come to,
+// and nothing more. Any other call throws, and is listed by unknownCalls(): a test file that uses this asks for the list
+// after each test, or a catch in the code under test would hide the call. Every change is logged with the path it
+// touched.
+const { win32 } = require('node:path');
+
+const fail = (code, p) => Object.assign(new Error(`${code}: ${p}`), { code });
+
+const unknown = [];
+// The calls made, since it was last asked, that are not here.
+const unknownCalls = () => unknown.splice(0);
+
+function createMemoryFs(clock) {
+  const files = new Map(); // lower-cased path -> { path, bytes, mtimeMs }
+  const folders = new Set(); // lower-cased paths
+  const changes = [];
+  const listings = []; // when a folder was listed
+  const failing = new Map(); // call name -> error code
+  const key = (p) => win32.normalize(p).toLowerCase();
+  const addFolders = (p) => {
+    for (let d = win32.dirname(p); d !== win32.dirname(d); d = win32.dirname(d)) folders.add(key(d));
+  };
+  const put = (p, text) => {
+    addFolders(p);
+    files.set(key(p), { path: win32.normalize(p), bytes: Buffer.from(text, 'utf8'), mtimeMs: clock() });
+  };
+  const take = (p) => {
+    const file = files.get(key(p));
+    if (!file) throw fail('ENOENT', p);
+    return file;
+  };
+  const realpath = (p) => {
+    if (!files.has(key(p)) && !folders.has(key(p))) throw fail('ENOENT', p);
+    return win32.normalize(p);
+  };
+  const strict = (api, name) => new Proxy(api, {
+    get(target, property) {
+      if (failing.has(property)) return () => { throw fail(failing.get(property), property); };
+      if (Object.hasOwn(target, property)) return target[property];
+      unknown.push(`${name}.${String(property)}`);
+      throw new Error(`${name}.${String(property)} is not in test/helpers/memory-fs.js`);
+    },
+  });
+  const namesIn = (p) => {
+    if (!folders.has(key(p))) throw fail('ENOENT', p);
+    const all = [...[...files.values()].map((f) => f.path), ...folders];
+    return all.filter((q) => key(win32.dirname(q)) === key(p)).map((q) => win32.basename(q));
+  };
+  const promises = strict({
+    async readdir(p) {
+      listings.push(clock());
+      return namesIn(p).map((name) => name.toUpperCase());
+    },
+    async stat(p) {
+      const file = take(p);
+      return { isFile: () => true, size: file.bytes.length, mtimeMs: file.mtimeMs };
+    },
+    async readFile(p, encoding) {
+      const { bytes } = take(p);
+      return encoding ? bytes.toString(encoding) : Buffer.from(bytes);
+    },
+  }, 'fs.promises');
+  const fs = strict({
+    promises,
+    readFileSync: (p) => take(p).bytes.toString('utf8'),
+    readdirSync: namesIn,
+    mkdirSync(p, { recursive = false } = {}) {
+      if (!recursive && (folders.has(key(p)) || files.has(key(p)))) throw fail('EEXIST', p);
+      changes.push(['mkdir', p]);
+      folders.add(key(p));
+      addFolders(p);
+    },
+    rmdirSync(p) {
+      if (namesIn(p).length > 0) throw fail('ENOTEMPTY', p);
+      changes.push(['remove', p]);
+      folders.delete(key(p));
+    },
+    writeFileSync(p, text, { flag }) {
+      if (!folders.has(key(win32.dirname(p)))) throw fail('ENOENT', p);
+      if (flag === 'wx' && files.has(key(p))) throw fail('EEXIST', p);
+      if (flag === 'r+') take(p);
+      changes.push(['write', p]);
+      put(p, text);
+    },
+    renameSync(from, to) {
+      const { bytes } = take(from);
+      changes.push(['rename', to]);
+      put(to, bytes.toString('utf8'));
+      files.delete(key(from));
+    },
+    rmSync(p) { changes.push(['remove', p]); files.delete(key(p)); },
+    realpathSync: Object.assign(realpath, { native: realpath }),
+  }, 'fs');
+  return {
+    fs,
+    changes,
+    listings,
+    put,
+    remove: (p) => files.delete(key(p)),
+    // Makes one call fail with this error code until told otherwise (null).
+    fail(call, code) { if (code) failing.set(call, code); else failing.delete(call); },
+    text: (p) => (files.has(key(p)) ? take(p).bytes.toString('utf8') : null),
+    list: () => [...files.values()].map((f) => f.path).sort(),
+    hasFolder: (p) => folders.has(key(p)),
+  };
+}
+
+module.exports = { createMemoryFs, unknownCalls };

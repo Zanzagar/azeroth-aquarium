@@ -1,0 +1,145 @@
+'use strict';
+// The status panel's page (src/renderer/status.html, status.css, status.js and status-panel.js): what it shows of each
+// status, and which call of the preload's bridge each control makes (asap-plan.md section 3.1). The controls run on a
+// stand-in for the document; a static test ties their ids to the HTML, and the headless smoke opens the real page.
+// Evidence: WSL-verified; how it looks on Windows is desktop-verified only.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const RENDERER = path.resolve(__dirname, '..', '..', 'src', 'renderer');
+const read = (name) => fs.readFileSync(path.join(RENDERER, name), 'utf8');
+const load = () => import(path.join(RENDERER, 'status-panel.js'));
+
+const FILE = 'C:\\WoW\\WTF\\Account\\KEEPER\\SavedVariables\\AzerothAquarium.lua';
+const SECOND = FILE.replace('KEEPER', 'SECOND');
+const STATUS = { state: 'ok', stale: false, copy: { savedAt: 1795010703, clockOffset: 3, seq: 12 }, save: { account: 'KEEPER', file: FILE },
+  saves: [{ account: 'KEEPER', file: FILE }], wowFolder: 'C:\\WoW', settingsFile: 'C:\\settings.json', wow: false, addon: 'dev',
+  options: { alwaysOnTop: true, borderless: false, noFocus: false } };
+
+class FakeElement {
+  constructor(tag) { Object.assign(this, { tag, textContent: '', hidden: false, disabled: false, checked: false, value: '', selected: false,
+    dataset: {}, children: [], listeners: {}, rebuilt: 0, style: { set: {}, setProperty(name, value) { this.set[name] = value; } } }); }
+
+  addEventListener(name, listener) { this.listeners[name] = listener; }
+  replaceChildren(...children) { this.children = children; this.rebuilt += 1; this.value = children.find((c) => c.selected)?.value ?? ''; }
+  fire(name) { return this.listeners[name]({ target: this }); }
+}
+
+async function setUp({ answer = true } = {}) {
+  process.env.TZ = 'UTC';
+  const ids = new Map();
+  const document = {
+    documentElement: new FakeElement('html'),
+    getElementById: (id) => { if (!ids.has(id)) ids.set(id, new FakeElement(id)); return ids.get(id); },
+    createElement: (tag) => new FakeElement(tag),
+  };
+  const calls = [];
+  let onStatus;
+  const host = { onStatus: (cb) => { onStatus = cb; } };
+  for (const name of ['showTank', 'openStatus', 'quit', 'chooseSave', 'openSaveFolder', 'setOption']) {
+    host[name] = async (...args) => { calls.push([name, ...args]); return answer; };
+  }
+  const { createPanel } = await load();
+  createPanel(document, host);
+  return { get: document.getElementById, root: document.documentElement, ids, calls, show: (status) => onStatus(status) };
+}
+
+test('a status fills every line of the panel', async () => {
+  const { get, show } = await setUp();
+  show(STATUS);
+  assert.equal(get('as-of').textContent, 'As of 14:05 (save 12)');
+  assert.equal(get('export').textContent, 'Up to date. It changes each time you log out or /reload.');
+  assert.deepEqual(get('export').dataset, { state: 'ok', tone: 'info' });
+  assert.equal(get('save').textContent, FILE);
+  assert.equal(get('wow').textContent, 'Not running');
+  assert.equal(get('addon').textContent, 'dev');
+  assert.deepEqual(['alwaysOnTop', 'borderless', 'noFocus'].map((id) => get(id).checked), [true, false, false]);
+  assert.equal(get('open-folder').disabled, false);
+  show({ ...STATUS, state: 'torn', save: null, saves: [], copy: null, options: { alwaysOnTop: false, borderless: true, noFocus: true } });
+  assert.deepEqual(get('export').dataset, { state: 'torn', tone: 'error' });
+  assert.deepEqual(['alwaysOnTop', 'borderless', 'noFocus'].map((id) => get(id).checked), [false, true, true]);
+  assert.equal(get('open-folder').disabled, true, 'there is no folder to open');
+});
+
+test('the account picker is hidden until there is a choice, then names every account with the chosen one picked', async () => {
+  const { get, show } = await setUp();
+  show(STATUS);
+  assert.equal(get('accounts').hidden, true);
+  const several = { ...STATUS, saves: [{ account: 'SECOND', file: SECOND }, { account: 'KEEPER', file: FILE }] };
+  show(several);
+  assert.equal(get('accounts').hidden, false);
+  const options = get('account').children;
+  assert.deepEqual(options.map((o) => [o.tag, o.value, o.textContent, o.selected]), [['option', SECOND, 'SECOND', false], ['option', FILE, 'KEEPER', true]]);
+  const { rebuilt } = get('account');
+  show({ ...several, wow: true });
+  assert.equal(get('account').rebuilt, rebuilt, 'an unchanged list is left alone, so an open picker does not close');
+  show({ ...several, save: { account: 'SECOND', file: SECOND } });
+  assert.equal(get('account').rebuilt, rebuilt + 1);
+});
+
+test('picking an account asks for its save; the buttons ask for theirs', async () => {
+  const { get, calls, show } = await setUp();
+  show({ ...STATUS, saves: [{ account: 'SECOND', file: SECOND }, { account: 'KEEPER', file: FILE }] });
+  get('account').value = SECOND;
+  await get('account').fire('change');
+  await get('show-tank').fire('click');
+  await get('open-folder').fire('click');
+  assert.deepEqual(calls, [['chooseSave', SECOND], ['showTank'], ['openSaveFolder']]);
+});
+
+test('each option\'s box sends its own name and whether it is ticked', async () => {
+  const { get, calls, show } = await setUp();
+  show(STATUS);
+  for (const [id, checked] of [['alwaysOnTop', false], ['borderless', true], ['noFocus', true]]) {
+    get(id).checked = checked;
+    await get(id).fire('change');
+  }
+  assert.deepEqual(calls, [['setOption', 'alwaysOnTop', false], ['setOption', 'borderless', true], ['setOption', 'noFocus', true]]);
+});
+
+test('a change that main refuses is put back as it was', async () => {
+  const { get, show } = await setUp({ answer: false });
+  show({ ...STATUS, saves: [{ account: 'SECOND', file: SECOND }, { account: 'KEEPER', file: FILE }] });
+  get('borderless').checked = true;
+  await get('borderless').fire('change');
+  assert.equal(get('borderless').checked, false);
+  get('account').value = SECOND;
+  await get('account').fire('change');
+  assert.equal(get('account').value, FILE);
+});
+
+test('the page has exactly the elements the code fills, each once', async () => {
+  const { ids, show } = await setUp();
+  show(STATUS);
+  const inPage = [...read('status.html').matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(inPage.toSorted(), [...ids.keys()].toSorted());
+  assert.equal(new Set(inPage).size, inPage.length);
+});
+
+test('the page says what it must, under a policy that lets it load its own script and style and nothing else', () => {
+  const html = read('status.html');
+  assert.match(html, />\s*Not affiliated with or endorsed by Blizzard Entertainment\.\s*</);
+  for (const words of ['Show tank', 'Open save folder', 'Always on top', 'Borderless', 'Do not take focus']) assert.ok(html.includes(words), words);
+  const policies = [...html.matchAll(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"\s*\/?>/gi)].map((m) => m[1]);
+  assert.deepEqual(policies, ["default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'"]);
+  assert.deepEqual([...html.matchAll(/<script\b[^>]*>/gi)].map((m) => m[0]), ['<script type="module" src="status.js">']);
+  assert.deepEqual([...html.matchAll(/<link\b[^>]*>/gi)].map((m) => m[0]), ['<link rel="stylesheet" href="status.css">']);
+  assert.doesNotMatch(html, /<style\b|\sstyle=|\son[a-z]+=|javascript:|https?:|<img\b/i);
+});
+
+test('the style holds no colour and no font file: the colours are palette.js\'s, set by name, and the fonts the system\'s', async () => {
+  const css = read('status.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|color|color-mix)\(|url\(|@import|@font-face/i);
+  const { root } = await setUp();
+  const { FONT_COLORS, WATER } = await import(path.join(RENDERER, 'palette.js'));
+  assert.deepEqual(root.style.set, { '--gold': FONT_COLORS.normal, '--text': FONT_COLORS.highlight, '--red': FONT_COLORS.red,
+    '--water-top': WATER.day.top, '--water-bottom': WATER.day.bottom });
+  const used = new Set([...css.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]));
+  assert.deepEqual([...used].toSorted(), Object.keys(root.style.set).toSorted());
+  for (const [, property, value] of css.matchAll(/([\w-]*color|background|border(?!-radius)(?:-\w+)?|outline)\s*:\s*([^;]+);/g)) {
+    assert.match(value.trim(), /^(?:var\(--[\w-]+\)|(?:\d+px solid )var\(--[\w-]+\)|dark|inherit|none|0)$/, `${property}: ${value}`);
+  }
+  assert.match(css, /font(?:-family)?:[^;]*system-ui/);
+});
