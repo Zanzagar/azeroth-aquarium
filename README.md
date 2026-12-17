@@ -32,7 +32,7 @@ There’s no release date yet.
 | # | Milestone | What it adds | Status |
 |---|---|---|---|
 | 0 | Evidence | A test build that records how the game reports fishing and loot and how well it draws 3D fish, plus a basic tank window that shows your recent catches as icons | **Partly confirmed in Forever.** The December 10 log showed no false catches across 400 loot windows. The first fishing session is still ahead. |
-| W1 | Keep watch | A full-screen tank outside combat and instances. With Keep watch enabled, a new AFK period can open it after five minutes of inactivity. | **Partly confirmed in Forever.** The five-minute AFK timer fired in game. Testing the full-screen view is next. |
+| W1 | Keep watch | A full-screen tank outside combat and instances. With Keep watch enabled, a new AFK period can open it after five minutes of inactivity. | **Partly confirmed in Forever.** The five-minute AFK timer fired in two Forever sessions. Testing the full-screen view is next. |
 | 1 | Living Barrel | **First playable.** Your catches live in a small tank that grows from a rain barrel to a cask. Every fish rolls its own grade, weight and rarity. Feeding and care, with happy fish making the currency you spend on the tank. Keeper levels 1 to 10 and a starter fish journal. | **Planned.** Some parts have passed automated tests. The first fishing session will help us check catch detection. |
 | 2 | Keeper's Ledger | A fish journal for every zone, junk as decor, a coin hoard and a trophy wall, a rested bonus, weekly orders, achievements and talents | Planned |
 | 3 | Guild Waters | See which guildmates keep a tank and how far they've got, weekly guild leaderboards, guild fishing derbies, an opt-in feed of rare catches, and fish you can share in chat | Planned |
@@ -78,7 +78,8 @@ standalone Windows companion in development alongside Keep watch. The plan is to
 your fish in an animated desktop window or use the tank as a screensaver, even with WoW closed.
 
 The test build is designed to save a snapshot when you log out or type `/reload`. Spyglass will
-show the time of that save so you can tell how current the tank is. The reader has opened two empty tanks saved by Forever.
+show the time of that save so you can tell how current the tank is.
+The reader has opened three empty tank snapshots saved by Forever.
 Next up are a tank with fish and tests of the desktop window and screensaver on Windows.
 
 ## What it will do

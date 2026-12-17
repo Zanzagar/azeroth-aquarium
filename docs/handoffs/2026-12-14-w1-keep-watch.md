@@ -20,14 +20,14 @@ Pull again after logout and repeat the AAQ 1 check with a populated tank.
 
 ## December 16 client evidence
 
-- **Client-verified** on Forever 71427. Sessions 61 and 62 passed all eight login checks each,
-  including both codec vectors. The timer marked Away after 300.022 seconds. Neither save
-  shows a Watch view. Both use Pause the tank. P33 and P34 have partial evidence only.
+- **Client-verified** on Forever 71427. Sessions 61–63 passed all eight login checks each,
+  including both codec vectors. The timer marked Away at 300.022 and 300.008 seconds.
+  All three saves use Pause the tank. None recorded Watch. P33 and P34 remain partial.
   See `fixtures/captures/README.md` for the observed events and the open questions.
-- **WSL-verified** with the Spyglass reader on the two private saves in session scratch
-  `live-1829`. P36 passed for an empty tank. The sequence advanced from 1 to 2 and matched
-  the saved counter both times. Keep both files private.
-- **Stub-verified** replay of the later save returned 400 NO-VERDICT and no mismatches.
+- **WSL-verified** with the Spyglass reader on three private saves in session scratch
+  `live-1829` and `live-1953`. P36 passed for an empty tank. The sequence advanced from 1 to 3
+  and matched the saved counter each time. Keep the files private.
+- **Stub-verified** replays of sessions 62 and 63 each returned 400 NO-VERDICT and no mismatches.
 
 ## Client gate 14
 
@@ -71,15 +71,19 @@ Continue from the live branch head
 1. Check the latest scratch notes in `continue-1215`, the branch head, cumulative diff and review verdict.
    Save the tree before editing. The December 16 interruption preserved the working files and the
    snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
-2. The timing work split after five passes. `ageorder` is on Lantern as `e9adfe9`.
-   Continue `agesplit` in the worktree. Two stub cases required carrying a later close through
-   an earlier rejoin. The second review found that a tiny contradiction could trigger repeated
-   scans of unrelated windows. See `work-one-start-red` and `agesplit-perf` in scratch.
-   The new draft checks the total elapsed time of consecutive channels directly. Recheck
-   the smallest differences in `time-tiny.lua` before accepting the performance fix.
-   In the queued `copyevent` draft keep timing constraints separate from the earlier evidence
-   used to detect a lost receipt during a pause. See `overflow-split-red` in scratch.
-   Follow the latest scratch order after `agesplit`.
+2. After `ageorder`, the timing checks split again at the five-pass limit. Check for each
+   published commit and its approval before resuming in this order.
+   - `freshspan` checks the time spent on channels started after the window opened.
+   - `priorgrid` checks a continuing channel against the clock spacing of the two reads.
+   - `splitflow` carries close and rejoin deadlines through preceding windows. The owner
+     wants a bounded search. If unresolved, show all rows with “timing search limit reached”
+     and withhold scores and fishing conclusions. A stub recorder produced 2,049 events
+     needing two retries. The draft allows those two passes even for a full buffer.
+     Stub stress results in `budget-clock` cover 400 windows. Recheck on the final branch.
+   - In `copyevent`, keep the timing constraints separate from the earlier evidence used
+     to detect a lost receipt during a pause. See `overflow-split-red` in scratch. Use
+     actual differences between simulated GetTime readings for fractional channel ages.
+   Continue in the order recorded in `continue-1215` after `splitflow`.
    `copyevent`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`,
    `agelink`, `ageoffset`, `agehold`,
    `agesent`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`,
