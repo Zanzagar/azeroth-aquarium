@@ -32,10 +32,15 @@ the Catch changes wait for P1. DC2 needs the DC1 desktop report.
 - **Stub-verified.** Lantern `8b3d0a7` passed 2,281 tests, including a lone
   opening with an impossible age. All four named mutations failed as intended.
   **WSL-verified** with clean lint and 17,416 identical lines from three captures.
-  The request work split after five passes. The unpublished window and snapshot
-  draft passed 2,287 stub tests and 32 named mutations in pass D. Its review
-  raised further questions about time bounds and sharing a spare request between
-  two receipt copies. See the report queue below.
+  The window and snapshot draft split after five passes. The remaining work
+  separates channel timing, spending a request once and requests visible only
+  in the general log. See the report queue below.
+- **Stub-verified.** At `1299bbb` only loot reads may carry `channelAge` and
+  `channelSpell` in the window log. `75f95b2` checks all six event rows in order
+  against the complete clean text, both clean scores and the absence of
+  scores, pipeline totals and open questions on damage. Each passed 2,283
+  tests. The two slices caught four and twelve named mutations respectively.
+  **WSL-verified** with clean lint and all 17,416 capture lines unchanged.
 - **WSL-verified.** Spyglass `76af6c8` passed 611 companion tests. `0f3e1b0`
   passed 614. The app preserves unreadable settings on startup, including
   invalid UTF-8, a double byte-order mark and a file created by an editor during
@@ -50,23 +55,54 @@ the Catch changes wait for P1. DC2 needs the DC1 desktop report.
   sets the Node minimum to 22.12.0 based on the lockfile. `a8e83c9` checks
   the same 40 app files in clean and cluttered builds. Each passed 615 tests on
   Node 26 and killed six named mutations. No test on Node 22 or Windows yet.
+- **WSL-verified.** At `9e2d13b` a successful file check updates the time and
+  modification stamp for the active watch, even if the contents stayed the same.
+  A late check on the previous account cannot update its replacement. All 619
+  Node tests passed with no skips and six named mutations failed as intended.
+  **Stub-verified** with 1,253 Lua tests. Lint was clean across 60 files.
+- **WSL-verified.** At `e009a61` the directory reader distinguishes a failed
+  listing or a denied lookup of the watched file from a missing save. The
+  old callers still get the sorted list. All 621 Node tests passed with
+  zero skips. Five named mutations failed as intended. **Stub-verified**
+  with 1,253 Lua tests. Lint was clean across 60 files. The automatic
+  account switch still needs the separate scheduling and selection changes.
 - **DC1 follow-up.** Read the last findings in `frozen-trial1.txt` and
   `frozen-trial1.builtin`. Reproduce before changing code. Check automatic
   account discovery within five seconds, the account picker, future settings
   versions and the existing screensaver after a failed installation. For
   removal, check both identity and local paths, recheck the selection, and
   preserve unverified settings with advice in Status.
-- **WSL-verified** on unpublished drafts. Automatic discovery failed if opening
-  Status delayed a search or published a stale timestamp. All 99 shell tests
-  passed on `rapid-c`. The installer also needs to recheck files changed while
-  it waits for the disk. The 49 installer tests under `afternoon/gate/placement`
-  passed with disposable files, simulated Windows responses and 17 named
-  mutations. Use the latest branch and review results before applying any draft.
+- **WSL-verified** on unpublished drafts. After the fifth discovery review,
+  four cases reproduced in `afternoon/gate/late-search.red`. The first
+  `refresh-a` draft passed 634 Node tests and 22 named mutations. Through
+  `refresh-d` the companion passed 646 Node tests and caught 36 named mutations.
+  The new tests include denied folder and file reads, delayed searches and
+  alphabetical ties. A static verifier traced manual selection of a readable
+  account while the active file is inaccessible.
+- **WSL-verified** on the fifth draft only. `refresh-e` passed 650 Node tests
+  and caught 40 mutations. All three findings reproduced in `refresh-split-red.log`.
+  A later search could still switch to a vanished account. A pinned search
+  could discard readable alternatives. The backup test failed to stall the
+  intended file read. The directory reader is now a separate reviewed commit.
+  The next draft passed 654 Node tests with no skips in a disposable copy of
+  `e009a61` under `afternoon/gate/scan-ready`. See `next-milestones/scan-ready.log`.
+  The three changed files are `companion/src/main/{poller,shell}.js` and
+  `companion/test/main/shell.test.js`. Split scheduling from account selection.
+  Preserve the interleaving tests. Repeat mutation checks and reviews before
+  committing. Do not apply the older complete diff over the directory reader.
+- **WSL-verified** on the separate installer draft. `fallback-e` passed
+  642 Node tests and 17 named mutations with disposable files and simulated
+  Windows responses. All four findings from the fifth review reproduced in
+  `afternoon/gate/placement/installer-races.red`. Split this work before
+  continuing. Serialize repair and installation in each process. Verify
+  ownership before cleaning up a temporary file. Confirm the owner's policy
+  for concurrent placement and restoring an earlier screensaver if the final
+  file cannot be read. Keep Windows settings unchanged during these checks.
 - **Stub-verified** in `session-1217/afternoon/gate`. If settings disappear
   or become damaged while two windows are open, a later edit can restore the
   older account. A borderless tank with no tray can be left without an exit.
-  Two windows can overwrite one another’s fallback. See `updates.red` and
-  `picker.red`. Confirm the owner’s choices for these cases, the automatic
+  Two windows can overwrite one another’s fallback. See `red`, `delete.red`,
+  `updates.red` and `picker.red`. Confirm the owner’s choices for these cases, the automatic
   picker option and concurrent removal before the next full gate.
 - **Stub-verified.** The unpublished `next-milestones/deliver-d.diff` retries a failed
   tank update separately from the save reader. The four failures in `gate/repro-d.result`
@@ -243,7 +279,22 @@ Continue from the live branch head
 1. Check the latest scratch notes in `continue-1215`, the branch head, cumulative diff and review verdict.
    Save the tree before editing. The December 16 interruption preserved the working files and the
    snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
-2. The separate report commits have reached `8b3d0a7`. Check the live branch for newer work.
+2. The separate report commits have reached `75f95b2`. Check the live branch for newer work.
+   - Start in `session-1217/afternoon/gate/ledger`. The fifth timing review
+     `channelspan.review.e` found five further cases. All reproduced in
+     `dispatch-mc-check`. The two recovery commits above are already on the
+     branch. Split the remaining changes into absolute timeout bounds and
+     elapsed durations across starts. Check the late split, a hidden start
+     between two requests, successive channels after close, a start after
+     the last read and a source change without a close. Retain the owner's
+     rule for disputed histories. In particular, verify the two-request
+     interpretation before allowing any score on that evidence.
+   - **Stub-verified** on disposable drafts only. `dispatch-nc` and `dispatch-nt`
+     passed 1,123 focused cases. `window-nc` and `window-nt` passed 1,129.
+     `prefix-nc` and `prefix-nt` passed 1,131. The corresponding `-ns.result`
+     files record each run. Reconcile the metadata comment and clean up
+     the five new test cases before splitting. These drafts have no approval
+     or full gate. Keep the earlier snapshots below for comparison.
    - Save the diff in Lantern before editing. The combined `pairedrequest` draft
      split after its fifth review. Under `session-1217/afternoon/gate/ledger`,
      `window-fc` and `window-et` are the paired code and tests for pass D of
@@ -254,7 +305,17 @@ Continue from the live branch head
      reproduced in stubs. The new cases check two durations in succession,
      a start retained by an expired window, two copies on the same clock
      and all 16 combinations of a full buffer and available requests.
-     `prefix-gc` and `prefix-gt` add general log requests. Check the positive
+     The four pass E findings reproduced in `window-it.red`. The timing
+     change is now a separate slice called `channelspan`. In the ledger
+     folder, `dispatch-mc` and `dispatch-mt` contain pass E. It passed
+     2,298 stub tests and caught 27 named mutations. Lint was clean and the
+     three capture reports were unchanged. `window-mc` and `window-mt` add
+     the request count. `prefix-mc` and `prefix-mt` add general log requests.
+     The last two combinations passed 1,124 and 1,126 focused stub tests.
+     A rejoin with age 2 minus 1/2,048 seconds and a read aged 7 seconds
+     cannot be five seconds apart. Use the corrected controls in these files.
+     Rebase both after any timing change
+     and repeat their own reviews and full suites. Check the positive
      control involving an earlier request, a start at 598 and a later start at 605.
      One spare may already have been used. Keep the 600-event eviction coverage.
      For upper bounds retain both `afternoon/eligibility/chain/end-code-e` and
@@ -282,7 +343,7 @@ Continue from the live branch head
      windows with zero mismatches. This rehearsal is separate from the
      required report merge gate.
    Continue in the order recorded in `continue-1215` after `copydirect`.
-   `singleage` (pushed), `windowrequests`, general log prefixes, `windowbounds`, `copychoices`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`,
+   `singleage` (pushed), `channelspan`, request counts, general log prefixes, `windowbounds`, `copychoices`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`,
    `agelink`, `ageoffset`, `agehold`,
    `agesent`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`,
    `aftercast`, `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
@@ -296,6 +357,22 @@ Continue from the live branch head
    `docs/design/asap-plan.md` §2.6. The client split deliberately excluded the loot-window changes.
    Verify the combined tree, including the pending interruption marker in the addon, and repeat the
    full merge gate on a fresh frozen copy. Keep its logs separate from the client gate.
+5. On December 17 I reused the scratch name `dispatch` and overwrote the original
+   review transcript, mutation driver and check logs for `858d546`. No commit
+   relied on the stale verdict. I recovered the patch and tree from Git.
+   **Stub-verified.** A fresh review of that historical tree found two cases.
+   Both reproduced there. Later commits `f2da864` and `cead973` already reject
+   the impossible post-close and timeout readings respectively. Both regressions
+   still passed at `8b3d0a7`. A second review of `cead973` found two more
+   variants involving the next window. Both failed there. Only the timeout
+   variant still failed at `8b3d0a7`. Pass E of `channelspan` passed all four
+   local controls. Both historical reviews require follow-up. See
+   `afternoon/gate/ledger/archive-dispatch/{README,CONTINUED}` and the
+   `hist-six*` and `redo-*.out` files in the ledger folder. The W1 scratch
+   folder has `dispatch-858d546.review` and `dispatch-recovery.review`.
+   Keep this evidence separate from `channelspan`. The old gate script predates
+   the client split. Refresh the commit list and recheck all four historical cases on the
+   final tree before the report merge.
 
 ## Report decisions
 
