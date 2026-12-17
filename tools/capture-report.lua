@@ -1098,15 +1098,39 @@ end
 -- neighbours that serialize to exactly the same saved number.
 -- The replay fixture generator uses Lua 5.1 tostring instead. Only
 -- accept its shorter round trip on explicitly marked synthetic data.
-local function ageEndpoint(age, direction, synthetic)
+local function ageEndpoint(age, direction, synthetic, first)
   if age == 0 then return 0 end
+  local function matches(raw)
+    if synthetic then return tonumber(tostring(raw)) == age end
+    if tonumber(("%.16g"):format(raw)) == age then return true end
+    -- Both December mob captures include decimal ties that match
+    -- rounding to 17 significant digits, then rounding a final 5 up
+    -- to 16. The 15 digits after the point fit exactly in a double.
+    local whole, fraction, power = ("%.16e"):format(raw):match("^(%d)%.(%d+)5e(.+)$")
+    if not whole then return false end
+    local tail = tonumber(fraction) + 1
+    if tail == 1e15 then whole, tail = tonumber(whole) + 1, 0 end
+    return tonumber(("%d.%015.0fe%s"):format(whole, tail, power)) == age
+  end
   local value = age
   while true do
     local nearby = adjacent(value, direction)
-    local written = synthetic and tostring(nearby) or ("%.16g"):format(nearby)
-    if nearby == value or tonumber(written) ~= age then return value end
+    if nearby == value or not matches(nearby) then break end
     value = nearby
   end
+  -- Both clock readings are multiples of the START spacing.
+  -- Round each endpoint inward. The closest step to the saved
+  -- number need not be the one that produced it.
+  if first and first > 0 then
+    local step = adjacent(first, 1) - first
+    if step > adjacent(value, 1) - value then
+      local round = direction < 0 and math.ceil or math.floor
+      local candidate = round(value / step) * step
+      if candidate ~= age and not matches(candidate) then return age, false end
+      return candidate
+    end
+  end
+  return value
 end
 
 -- A forced halfway tie places START half a step off the time grid.
@@ -1138,7 +1162,7 @@ end
 -- Adding the age back to the channel time can round past a valid tie.
 local function earliestReading(low, high, age, clock, synthetic)
   if not age then return low end
-  age = math.max(ageEndpoint(age, -1, synthetic), clock.minimum and clock.minimum.value or 0)
+  age = math.max(ageEndpoint(age, -1, synthetic, clock.lower), clock.minimum and clock.minimum.value or 0)
   if low - clock.lower >= age then return low end
   while true do
     local mid = low + (high - low) / 2
@@ -1339,12 +1363,22 @@ local function repeatChannel(e, previous, lastStart, history, readBy)
   local last = math.min(latestTime(e.t), readBy)
   if first > last then return false end
   local clock = lastStart and lastStart.clock or history.clock
-  local youngest, oldest = ageEndpoint(age, -1, history.synthetic), ageEndpoint(age, 1, history.synthetic)
-  if youngest > last or not spansStep(first, oldest) then return false end
+  -- The repeat itself can move START across a power of two.
+  -- Recheck both endpoints until narrowing the interval leaves
+  -- the lower bound unchanged. Each move can only remove ages.
+  local youngest, oldest, lower
+  repeat
+    lower = clock.lower
+    local possible, possibleEnd
+    youngest, possible = ageEndpoint(age, -1, history.synthetic, lower)
+    oldest, possibleEnd = ageEndpoint(age, 1, history.synthetic, lower)
+    if possible == false or possibleEnd == false or youngest > oldest then return false end
+    if youngest > last or not spansStep(first, oldest) then return false end
+    if not constrain(clock, channelBound(first, oldest, false), channelBound(last, youngest, true)) then
+      return false
+    end
+  until lower == clock.lower
   if not noteAge(clock, youngest, oldest) then return false end
-  if not constrain(clock, channelBound(first, oldest, false), channelBound(last, youngest, true)) then
-    return false
-  end
   history.readAt = earliestReading(first, last, age, clock, history.synthetic)
   return true
 end
@@ -1355,7 +1389,7 @@ end
 local function latestReading(low, high, age, clock, synthetic)
   if not age then return high end
   local upper = clock.gapEnd or clock.upper
-  local oldest = ageEndpoint(age, 1, synthetic)
+  local oldest = ageEndpoint(age, 1, synthetic, clock.lower)
   if high - upper <= oldest then return high end
   while true do
     local mid = low + (high - low) / 2
@@ -1389,7 +1423,7 @@ end
 -- spacing. Their difference is on that grid too. A saved age may
 -- represent neighbours that no actual clock pair could produce.
 local function clockAge(value, direction, history)
-  local age = ageEndpoint(value, direction, history.synthetic)
+  local age = ageEndpoint(value, direction, history.synthetic, history.clock.lower)
   if direction < 0 then age = math.max(age, history.clock.minimum and history.clock.minimum.value or 0) end
   -- A forced half-step START can produce only even last
   -- bits at this spacing, including at serialized endpoints.
@@ -1399,15 +1433,6 @@ local function clockAge(value, direction, history)
   local first = history.clock.lower
   if first == 0 or age == 0 then return age end
   local step = adjacent(first, 1) - first
-  local unit = adjacent(value, 1) - value
-  -- The December 7 and 10 client captures contain 103 read ages
-  -- where formatting the nearest possible difference with Lua's
-  -- %.16g misses the saved number by up to three doubles. Include
-  -- that difference only when the clock grid makes it unique.
-  if not history.synthetic and step > 6 * unit then
-    local nearest = math.floor(value / step + 0.5) * step
-    if math.abs(nearest - value) <= 3 * unit then return nearest end
-  end
   if step <= adjacent(age, 1) - age then return age end
   if direction < 0 then return math.ceil(age / step) * step end
   return math.floor(age / step) * step
@@ -1539,7 +1564,7 @@ local function possibleRepeat(w, read, lastStart, history)
     return intervalFits(w.ev[1], read, earliestOpening(w, history), limit, history, false)
   end
   local deadline = repeatDeadline(latest, limit)
-  local youngest = ageEndpoint(read.channelAge, -1, history.synthetic)
+  local youngest = ageEndpoint(read.channelAge, -1, history.synthetic, lastStart.clock.lower)
   return constrain(lastStart.clock, 0, channelBound(deadline, youngest, true))
 end
 
@@ -4101,6 +4126,9 @@ local function receiptPeriod(w, successor, history)
       local key = CHANNEL_PART[e.e]
       if key == "start" then
         local lower = previousTick(earliestTime(e.t), 2 * ONE_MS)
+        -- The general event follows the window Log by at most one
+        -- more tick. Bound all three intervals from the same START.
+        if sample then lower = math.max(lower, previousTick(earliestTime(sample), 3 * ONE_MS)) end
         lastStart = { event = e, afterClose = lastClose ~= nil, earliest = math.max(earliestTime(previous), lower) }
         -- START resets the channel clock, not the active deadline.
         -- Subtract the time already witnessed on the previous channel
@@ -4573,11 +4601,12 @@ local function windows(out, cap, spells, indices, damaged)
           -- Use the independent dispatch floor to avoid importing
           -- a later age through rejoinFloor.
           local floor = math.max(earliestEvent, bound.openFloor or bound.dispatch or bound.low)
-          local oldest = ageEndpoint(e.channelAge, 1, history.synthetic)
+          local oldest = ageEndpoint(e.channelAge, 1, history.synthetic, clock.lower)
           clock.observed = math.max(lower, channelBound(floor, oldest, false))
           -- earliestReading searches a feasible interval. Without
           -- this check it can return the end of an empty one.
-          local age = math.max(ageEndpoint(e.channelAge, -1, history.synthetic), bound.minimum and bound.minimum.value or 0)
+          local youngest = ageEndpoint(e.channelAge, -1, history.synthetic, clock.lower)
+          local age = math.max(youngest, bound.minimum and bound.minimum.value or 0)
           if floor > bound.high or bound.high - clock.observed < age then return false end
           local original = { lower = clock.observed, minimum = bound.minimum }
           local readFrom = earliestReading(floor, bound.high, e.channelAge, original, history.synthetic)

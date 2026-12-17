@@ -5387,6 +5387,97 @@ T.describe("The capture report", function()
     T.falsy(trial(5, 1 - 1 / 1024, "tail"))
   end)
 
+  T.it("an exact clock duration cannot serialize as a nearby age", function()
+    local start = { t = 100.003, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local join = ready(102, false, 0)
+    join.channelAge, join.channelSpell = 2, FISHING
+    local w = window("1.1", 100, { ev = { ready(100, false, 0), closed(100, 0), start, join } })
+    w.cast = nil
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    join.channelAge = 2.000000000000001
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    start.t = 100.503
+    join.channelAge = 1.5
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    join.channelAge = 1.5000000000000004
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a repeat with time to spare still needs a possible serialized age", function()
+    local start = { t = 100.002, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local join = ready(102, false, 0)
+    join.channelAge, join.channelSpell = 2, FISHING
+    local w = window("1.1", 100, { ev = { ready(100, false, 0), closed(100, 0), start, join } })
+    w.cast = nil
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    join.channelAge = 2.000000000000001
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("an age halfway between steps can round from the earlier candidate", function()
+    local start = { t = 600, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local first, again = ready(600, false, 0), ready(700.07, false, 0)
+    again.channelSpell = FISHING
+    again.channelAge = tonumber(("%.16g"):format(700.07 - 600))
+    local w = window("1.1", 600, { ev = { first, start, again, closed(700.071, 0) } })
+    w.cast = nil
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("the serialized age must reach even a four-step clock grid", function()
+    local start = { t = 10.002, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local join = ready(12, false, 0)
+    join.channelAge, join.channelSpell = 2, FISHING
+    local w = window("1.1", 10, { ev = { ready(10, false, 0), closed(10, 0), start, join } })
+    w.cast = nil
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    join.channelAge = 2.000000000000001
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a repeat can move its own START across a clock boundary", function()
+    local start = { t = 16.001, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local first, again = ready(15.5, false, 0), ready(17.002, false, 0)
+    again.channelSpell, again.channelAge = FISHING, 1 + 2 ^ -48
+    local w = window("1.1", 15.5, { ev = { first, closed(15.6, 0), start, again } })
+    w.cast = nil
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    again.channelAge = 1.000000000000002
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a paired START must leave time to reach the general log", function()
+    local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+    local join = ready(9.008, false, 0)
+    join.channelAge, join.channelSpell = 1 + 1 / 4096, FISHING
+    local w = window("1.1", 7.007, { ev = { ready(7.007, false, 0), closed(8, 0), start(8.009), join } })
+    w.cast = nil
+    local ring = { w.ev[1], w.ev[2], start(8.010), join }
+    local db = { schema = 1, capture = { windows = { w }, events = ring } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    ring[3].t = 8.011
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a serialized age keeps its clock step at a rejoin deadline", function()
+    local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+    local first, join = ready(100.227, false, 0), ready(102.001, false, 0)
+    first.channelAge, first.channelSpell = 0.2269999999552823, FISHING
+    join.channelAge, join.channelSpell = 1.773000000044704, FISHING
+    local w = window("1.1", 100, { ev = { ready(100.001, false, 0), start(100.001), first,
+      closed(100.227, 0), start(100.227), join } })
+    w.cast = nil
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    first.channelAge = first.channelAge + 2 ^ -46
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
   T.it("uses the sampled STOP to bound the final active dispatch", function()
     local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0), ready(101.001, false, 0),
       { e = "UNIT_SPELLCAST_CHANNEL_STOP", t = 221.002, spellID = FISHING, name = "Fishing" } } })
