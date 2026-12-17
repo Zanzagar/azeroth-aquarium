@@ -5342,6 +5342,26 @@ T.describe("The capture report", function()
     return a, opening, r, start
   end
 
+  for _, key in ipairs({ "channelAge", "channelSpell" }) do
+    T.it("each recorded START keeps the close carrying an unexpected " .. key, function()
+      local a, opening, _, start = replacementWindow()
+      local close = closed(605, 0)
+      close[key] = key == "channelAge" and 0 or FISHING
+      local b = window("1.2", opening.t, { ev = { opening, start, close } })
+      a.cast, b.cast = nil, nil
+      local lines = Report.lines({ schema = 1, capture = { windows = { a, b } } })
+      local inSecond, seen
+      for _, line in ipairs(lines) do
+        if line:find("window 1.2 at", 1, true) then inSecond = true end
+        if inSecond and line:find("LOOT_CLOSED", 1, true) then seen = true end
+      end
+      T.truthy(seen)
+      T.falsy(hasLine(lines, "score:"))
+      close[key] = nil
+      T.truthy(hasLine(Report.lines({ schema = 1, capture = { windows = { a, b } } }), "score:"))
+    end)
+  end
+
   local function checkTimingLimit(limited, db)
     -- Keep the expected rows independent of any in-place changes
     -- the report might make, including the loss of repeated events.

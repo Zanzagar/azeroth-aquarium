@@ -797,6 +797,8 @@ local function recoverWindow(w)
     if not timeRecorded(e.t) or type(e.e) ~= "string" or e.e == "" then badEvents = true end
     -- A preceding window may consult this age before openingChannel.
     local age = e.channelAge
+    -- Probe records channel details only when sampling loot slots.
+    if not lootRead(e.e) and (age ~= nil or e.channelSpell ~= nil) then badEvents = true end
     if age ~= nil and not (num(age) and age >= 0 and age < math.huge) then badEvents = true end
     if SPELL_EVENT[e.e] or CHANNEL_PART[e.e] then
       if not onlyFields(e, SPELL_FIELDS) or not spellFields(e.spellID, e.name) then badEvents = true end
