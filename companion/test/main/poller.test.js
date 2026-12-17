@@ -473,3 +473,63 @@ test('the view says which save is watched', async () => {
   assert.deepEqual(t.states.at(-1), { save: SAVE, state: 'ok', stale: false, copy: { account: 'KEEPER', payload: G2.payload } });
   assert.deepEqual(t.poller.view(), t.states.at(-1));
 });
+
+test('account discovery can distinguish a successful look at unchanged bytes from a missing file', async () => {
+  const t = setUp();
+  t.file.write(fileOf(G2.payload), 42);
+  t.start();
+  await t.time.advance(1500);
+  const first = t.poller.lastSeen();
+  assert.deepEqual(first, { at: t.time.clock(), mtimeMs: 42 });
+  await t.time.advance(2000);
+  const second = t.poller.lastSeen();
+  assert.deepEqual(second, { at: t.time.clock(), mtimeMs: 42 });
+  assert.equal(t.file.reads(), 1);
+  t.file.remove();
+  await t.time.advance(4000);
+  assert.deepEqual(t.poller.lastSeen(), second);
+  assert.equal(t.state(), 'missing');
+  t.file.write(fileOf(G2.payload), 45);
+  await t.time.advance(1500);
+  assert.deepEqual(t.poller.lastSeen(), { at: t.time.clock(), mtimeMs: 45 });
+  t.poller.stop();
+  assert.equal(t.poller.lastSeen(), null);
+});
+
+test('a change observed after a read reaches discovery before the next quiet interval', async () => {
+  const t = setUp();
+  t.file.write(fileOf(G2.payload), 42);
+  const release = t.file.hold();
+  t.start();
+  await t.time.advance(1600);
+  t.file.write(fileOf(G2.payload), 46);
+  release();
+  await t.time.settle();
+  assert.deepEqual(t.poller.lastSeen(), { at: t.time.clock(), mtimeMs: 46 });
+  assert.deepEqual(t.snapshots, []);
+});
+
+test('a previous account cannot supply the next account’s observation', async () => {
+  const t = setUp();
+  t.file.write(fileOf(G2.payload), 42);
+  const release = t.file.holdStats();
+  t.start();
+  await t.time.advance(100);
+  t.poller.watch({ account: 'SECOND', file: FILE + '.second' });
+  release();
+  await t.time.settle();
+  assert.equal(t.poller.lastSeen(), null);
+});
+
+test('a directory or denied stat does not count as seeing the save', async () => {
+  const t = setUp();
+  t.file.write(fileOf(G2.payload));
+  const stat = t.file.fs.stat;
+  t.file.fs.stat = async (file) => ({ ...await stat(file), isFile: () => false });
+  t.start();
+  await t.time.advance(100);
+  assert.equal(t.poller.lastSeen(), null);
+  t.file.failStats('EPERM');
+  await t.time.advance(2000);
+  assert.equal(t.poller.lastSeen(), null);
+});

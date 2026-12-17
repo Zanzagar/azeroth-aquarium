@@ -18,7 +18,7 @@ const RETRIED = new Set(['torn', 'checksum', 'unreadable']);
 
 const GONE = 'gone';
 
-// createPoller({ fs, clock, timers, copies, copy, onSnapshot, onStatus, warn }) -> { watch, stop, view }
+// createPoller({ fs, clock, timers, copies, copy, onSnapshot, onStatus, warn }) -> { watch, stop, view, lastSeen }
 //   fs          { stat, readFile }, as fs.promises;
 //   clock       () -> milliseconds, never going back (performance.now);
 //   timers      { setTimeout, clearTimeout };
@@ -31,6 +31,8 @@ const GONE = 'gone';
 // account, so another account's copy is dropped rather than compared.
 // view() -> { save, state, stale, copy }: state is aaq1.js's status for the save as last read, plus 'unreadable', or
 // null before the first read. stale says the save on disk is older than the copy shown (snapshot.js).
+// lastSeen() gives account discovery the last successful stat of the current file,
+// even when it did not change. Failed checks leave that observation intact.
 function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSnapshot, onStatus, warn }) {
   let run = null; // the watch under way. Each watch() makes a new one, and work still in flight for an old one is dropped.
   let copy = firstCopy;
@@ -41,9 +43,11 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
   const view = () => ({ save: run && run.save, state, stale, copy });
 
   // What tells one state of the file from another: its size and time, or why they cannot be read.
-  async function marksOf(file) {
+  async function marksOf(mine) {
     try {
-      const { size, mtimeMs } = await fs.stat(file);
+      const stat = await fs.stat(mine.save.file);
+      const { size, mtimeMs } = stat;
+      if (stat.isFile()) mine.seen = { at: clock(), mtimeMs };
       return `${size} bytes at ${mtimeMs}`;
     } catch (err) {
       return err.code === 'ENOENT' || err.code === 'ENOTDIR' ? GONE : `error ${err.code}`;
@@ -85,7 +89,7 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
 
   // One look at the file. Returns how long to wait before the next.
   async function look(mine) {
-    const marks = await marksOf(mine.save.file);
+    const marks = await marksOf(mine);
     if (mine !== run) return 0;
     if (marks !== mine.marks) Object.assign(mine, { marks, changedAt: clock(), settled: false, retries: 0 });
     if (mine.settled) return POLL_MS;
@@ -94,7 +98,7 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
     const result = marks === GONE ? { status: 'missing' } : await read(mine.save.file);
     if (mine !== run) return 0;
     // Changed while it was being read: the next look sees that, and the wait starts again.
-    const after = await marksOf(mine.save.file);
+    const after = await marksOf(mine);
     if (mine !== run || after !== marks) return 0;
     if (RETRIED.has(result.status) && mine.retries < RETRIES) {
       mine.retries += 1;
@@ -138,7 +142,8 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
     onStatus(view());
   }
 
-  return { watch, stop, view };
+  const lastSeen = () => run?.seen ? { ...run.seen } : null;
+  return { watch, stop, view, lastSeen };
 }
 
 module.exports = { POLL_MS, createPoller };
