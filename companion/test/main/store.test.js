@@ -390,3 +390,24 @@ test('a file that is there but cannot be read is an error, not an empty one', (t
   fs.mkdirSync(path.join(dir, 'settings.json'));
   assert.throws(() => storeIn(dir).read('settings.json'), /EISDIR/);
 });
+
+test('the Windows test drive treats a folder as an occupied name during a settings save', () => {
+  const { createMemoryFs, unknownCalls } = require('../helpers/memory-fs.js');
+  const memory = createMemoryFs(() => 0);
+  const file = 'C:\\AzerothAquarium\\settings.json';
+  const temp = file + '.tmp';
+  memory.put(temp, '{}');
+  memory.fs.mkdirSync(file + '\\');
+  assert.throws(() => memory.fs.readFileSync(file), { code: 'EISDIR' });
+  memory.fail('statSync', 'EACCES');
+  assert.throws(() => memory.fs.statSync(file), { code: 'EACCES' });
+  const entry = memory.fs.lstatSync(file, { throwIfNoEntry: false });
+  assert.equal(entry?.isFile(), false);
+  assert.equal(entry?.isDirectory(), true);
+  assert.throws(() => memory.fs.linkSync(temp, file), { code: 'EEXIST' });
+  assert.throws(() => memory.fs.renameSync(temp, file), { code: 'EISDIR' });
+  assert.equal(memory.text(temp), '{}');
+  assert.equal(memory.text(file), null);
+  assert.equal(memory.hasFolder(file), true);
+  assert.deepEqual(unknownCalls(), []);
+});

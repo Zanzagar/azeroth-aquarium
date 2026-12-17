@@ -17,7 +17,10 @@ function createMemoryFs(clock) {
   const changes = [];
   const listings = []; // when a folder was listed
   const failing = new Map(); // call name -> error code
-  const key = (p) => win32.normalize(p).toLowerCase();
+  const key = (p) => {
+    const name = win32.normalize(p).toLowerCase();
+    return name.endsWith(win32.sep) && name !== win32.parse(name).root ? name.slice(0, -1) : name;
+  };
   const addFolders = (p) => {
     for (let d = win32.dirname(p); d !== win32.dirname(d); d = win32.dirname(d)) folders.add(key(d));
   };
@@ -61,9 +64,19 @@ function createMemoryFs(clock) {
       return encoding ? bytes.toString(encoding) : Buffer.from(bytes);
     },
   }, 'fs.promises');
+  function stat(p, { throwIfNoEntry = true } = {}) {
+    if (folders.has(key(p))) return { isFile: () => false, isDirectory: () => true };
+    if (!throwIfNoEntry && !files.has(key(p))) return undefined;
+    const { bytes, mtimeMs } = take(p);
+    return { isFile: () => true, size: bytes.length, mtimeMs, atime: new Date(mtimeMs), mtime: new Date(mtimeMs) };
+  }
   const fs = strict({
     promises,
-    readFileSync: (p) => take(p).bytes.toString('utf8'),
+    readFileSync(p, encoding) {
+      if (folders.has(key(p))) throw fail('EISDIR', p);
+      const { bytes } = take(p);
+      return encoding ? bytes.toString(encoding) : Buffer.from(bytes);
+    },
     readdirSync: namesIn,
     mkdirSync(p, { recursive = false } = {}) {
       if (!recursive && (folders.has(key(p)) || files.has(key(p)))) throw fail('EEXIST', p);
@@ -84,22 +97,20 @@ function createMemoryFs(clock) {
       put(p, text);
     },
     renameSync(from, to) {
+      if (folders.has(key(to))) throw fail('EISDIR', to);
       const file = take(from);
       changes.push(['rename', to]);
       files.delete(key(from));
       files.set(key(to), { ...file, path: win32.normalize(to) }); // its time stays
     },
     linkSync(from, to) {
-      if (files.has(key(to))) throw fail('EEXIST', to);
+      if (files.has(key(to)) || folders.has(key(to))) throw fail('EEXIST', to);
       const file = take(from);
       changes.push(['link', to]);
       files.set(key(to), { ...file, path: win32.normalize(to) });
     },
-    statSync(p, { throwIfNoEntry = true } = {}) {
-      if (!throwIfNoEntry && !files.has(key(p))) return undefined;
-      const { bytes, mtimeMs } = take(p);
-      return { isFile: () => true, size: bytes.length, mtimeMs, atime: new Date(mtimeMs), mtime: new Date(mtimeMs) };
-    },
+    lstatSync: stat,
+    statSync: stat,
     rmSync(p) { changes.push(['remove', p]); files.delete(key(p)); },
     unlinkSync(p) { take(p); changes.push(['remove', p]); files.delete(key(p)); },
     realpathSync: Object.assign(realpath, { native: realpath }),
