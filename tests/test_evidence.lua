@@ -5344,21 +5344,33 @@ T.describe("The capture report", function()
 
   for _, key in ipairs({ "channelAge", "channelSpell" }) do
     T.it("each recorded START keeps the close carrying an unexpected " .. key, function()
-      local a, opening, _, start = replacementWindow()
-      local close = closed(605, 0)
-      close[key] = key == "channelAge" and 0 or FISHING
-      local b = window("1.2", opening.t, { ev = { opening, start, close } })
-      a.cast, b.cast = nil, nil
-      local lines = Report.lines({ schema = 1, capture = { windows = { a, b } } })
-      local inSecond, seen
-      for _, line in ipairs(lines) do
-        if line:find("window 1.2 at", 1, true) then inSecond = true end
-        if inSecond and line:find("LOOT_CLOSED", 1, true) then seen = true end
+      local function trial(value)
+        local a, opening, _, start = replacementWindow()
+        local close = closed(605, 0)
+        close[key] = value
+        local b = window("1.2", opening.t, { ev = { opening, start, close } })
+        a.cast, b.cast = nil, nil
+        local lines = Report.lines({ schema = 1, capture = { windows = { a, b } } })
+        local rows, details = {}, {}
+        for _, line in ipairs(lines) do
+          local id = line:match("^window (%S+) at")
+          local event = line:match("^  (%+[%d.]+ [%u_]+)")
+          if event then details[#details + 1] = line end
+          rows[#rows + 1] = id or event or line:match("^  (score:.*)")
+        end
+        return table.concat(rows, " | "), lines, table.concat(details, "\n")
       end
-      T.truthy(seen)
+      local first = "1.1 | +0.000 LOOT_READY | +1.000 LOOT_CLOSED | +1.000 LOOT_READY"
+      local second = "1.2 | +0.000 LOOT_READY | +0.500 UNIT_SPELLCAST_CHANNEL_START | +0.500 LOOT_CLOSED"
+      local rows, lines, recovered = trial(key == "channelAge" and 0 or FISHING)
+      T.eq(rows, first .. " | " .. second)
       T.falsy(hasLine(lines, "score:"))
-      close[key] = nil
-      T.truthy(hasLine(Report.lines({ schema = 1, capture = { windows = { a, b } } }), "score:"))
+      T.falsy(hasLine(lines, "pipeline:"))
+      T.falsy(hasLine(lines, "open questions:"))
+      local ok = " | score: ok (not fishing loot)"
+      local control, _, original = trial(nil)
+      T.eq(control, first .. ok .. " | " .. second .. ok)
+      T.eq(recovered, original)
     end)
   end
 
