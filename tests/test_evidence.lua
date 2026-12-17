@@ -5478,6 +5478,220 @@ T.describe("The capture report", function()
     T.falsy(hasLine(Report.lines(db), "score:"))
   end)
 
+  local function rejoinDuration(t, at, firstAge, joinAge)
+    local function start(when) return { t = when, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+    local opening, first, join = ready(t, false, 0), ready(at, false, 0), ready(t + 2, false, 0)
+    first.channelAge, first.channelSpell = firstAge, FISHING
+    join.channelAge, join.channelSpell = joinAge, FISHING
+    local ev = { opening, start(t), first, closed(at, 0), start(at), join }
+    local w = window("1.1", t, { ev = ev })
+    w.cast = nil
+    return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+  end
+
+  T.it("uses the client's serialized duration at the two-second rejoin boundary", function()
+    -- First age from capture-20261207-161832-1.lua:6609. The second
+    -- is the remaining portion of two seconds on the same clock.
+    local age, rest = 1.773000000044704, 0.2269999999552965
+    T.truthy(rejoinDuration(630495.015, 630496.788, age, rest))
+    T.falsy(rejoinDuration(630495.015, 630496.788, age, rest + 2 ^ -33))
+  end)
+
+  T.it("exact early clock differences do not buy an extra step", function()
+    T.truthy(rejoinDuration(1.5, 3, 1.5, 0.5))
+    T.falsy(rejoinDuration(1.5, 3, 1.5, 0.5 + 2 ^ -50))
+  end)
+
+  T.it("compares the rounded sum before discarding a fractional step", function()
+    T.truthy(rejoinDuration(0.875, 1.625, 0.7499999999999997, 1.25))
+    T.falsy(rejoinDuration(0.875, 1.625, 0.7499999999999997, 1.250000000000001))
+  end)
+
+  T.it("a later short channel cannot rescue an age between clock steps", function()
+    T.truthy(rejoinDuration(20, 21, 1 + 2 ^ -48, 1 - 2 ^ -48))
+    T.falsy(rejoinDuration(20, 21, 1.000000000000002, 1 - 2 ^ -48))
+  end)
+
+  T.it("carries half a clock step through a later START", function()
+    T.truthy(rejoinDuration(0.375, 1.125, 0.75, 1.25))
+    T.falsy(rejoinDuration(0.375, 1.125, 0.7500000000000008, 1.25))
+  end)
+
+  T.it("carries the rounding remainder across three recorded STARTs", function()
+    local function trial(extra)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function timed(t, age)
+        local e = ready(t, false, 0)
+        e.channelAge, e.channelSpell = age, FISHING
+        return e
+      end
+      local w = window("1.1", 0.625, { ev = { ready(0.625, false, 0), start(0.625),
+        timed(1.25, 0.625 + extra), start(1.25), timed(1.875, 0.625), closed(1.875, 0),
+        start(1.875), timed(2.625, 0.75 + 2 ^ -52) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(0))
+    T.falsy(trial(2 ^ -53))
+  end)
+
+  T.it("a successor can move the whole channel above a power of two", function()
+    local function trial(age)
+      local first, later = ready(17, false, 0), ready(18.501, false, 0)
+      first.channelAge, first.channelSpell = age, FISHING
+      later.channelAge, later.channelSpell = 2.500244140625, FISHING
+      local start = { t = 16, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+      local w = window("1.1", 16, { ended = "next", ev = { ready(16, false, 0), start, first, closed(17, 0) } })
+      local b = window("1.2", 18.501, { ev = { later, closed(19, 0) } })
+      w.cast, b.cast = nil, nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w, b } } }), "score:")
+    end
+    T.truthy(trial(1 + 2 ^ -48))
+    T.falsy(trial(1.000000000000002))
+  end)
+
+  T.it("the opening cannot move past the first START to make a late rejoin fit", function()
+    local function trial(age)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local first, join = ready(100.5, false, 0), ready(102, false, 0)
+      first.channelAge, first.channelSpell = 0.500244140625, FISHING
+      join.channelAge, join.channelSpell = age, FISHING
+      local w = window("1.1", 100, { ev = { ready(100, false, 0), start(100), first, closed(101.001, 0),
+        start(101.001), join } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(1 - 3 / 8192))
+    T.falsy(trial(1 - 1 / 8192))
+  end)
+
+  T.it("time before an intermediate START still counts against the opening", function()
+    local function trial(age)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read(t, elapsed)
+        local event = ready(t, false, 0)
+        event.channelAge, event.channelSpell = elapsed, FISHING
+        return event
+      end
+      local w = window("1.1", 100, { ev = { ready(100, false, 0), start(100), read(100.25, 0.25),
+        start(100.25), read(100.5, 0.250244140625), closed(101.001, 0), start(101.001), read(102, age) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(1 - 3 / 8192))
+    T.falsy(trial(1 - 1 / 8192))
+  end)
+
+  T.it("a later read on the same channel can date the earlier rejoin", function()
+    local function trial(age)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read(t, elapsed)
+        local event = ready(t, false, 0)
+        event.channelAge, event.channelSpell = elapsed, FISHING
+        return event
+      end
+      local w = window("1.1", 100, { ev = { ready(100, false, 0), start(100), read(100.5, 0.500244140625),
+        closed(101, 0), start(101), read(102, 1), read(102.502, age) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(1.5 + 3 / 8192))
+    T.falsy(trial(1.5 + 1 / 8192))
+  end)
+
+  T.it("a rejoin can move an earlier START onto a coarser clock grid", function()
+    T.truthy(rejoinDuration(16, 17.001, 1 + 2 ^ -48, 1 - 1 / 4096))
+    T.falsy(rejoinDuration(16, 17.001, 1.000000000000002, 1 - 1 / 4096))
+  end)
+
+  T.it("a read without a channel can rejoin before the next START", function()
+    local start = { t = 102, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local last = ready(103, false, 0)
+    last.channelAge, last.channelSpell = 1, FISHING
+    local w = window("1.1", 100, { ev = { ready(100, false, 0), closed(100.5, 0),
+      ready(101, false, 0), start, last } })
+    w.cast = nil
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    table.remove(w.ev, 3)
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a serialized age leaves room for the minimum gap before a late rejoin", function()
+    local function trial(age)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local first, join = ready(630496.788, false, 0), ready(630497.015, false, 0)
+      first.channelAge, first.channelSpell = 1.773000000044704, FISHING
+      join.channelAge, join.channelSpell = age, FISHING
+      local w = window("1.1", 630495.015, { ev = { ready(630495.015, false, 0), start(630495.015), first,
+        closed(630496.790, 0), start(630496.790), join } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    local remaining = 0.2259999999077991
+    T.truthy(trial(remaining))
+    T.falsy(trial(remaining + 2 ^ -33))
+  end)
+
+  T.it("a late dispatch can move a post-close START and its rejoin together", function()
+    local function trial(age)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read(t, elapsed)
+        local event = ready(t, false, 0)
+        event.channelAge, event.channelSpell = elapsed, FISHING
+        return event
+      end
+      local w = window("1.1", 16, { ev = { ready(16, false, 0), start(16), read(17, age), closed(17, 0),
+        start(17), read(18, 1 - 1 / 8192), start(21.002), read(22, 1 + 3 / 4096),
+        { t = 22, e = "ZONE_CHANGED" } } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(1 + 2 ^ -48))
+    T.falsy(trial(1.000000000000002))
+  end)
+
+  T.it("a contradictory rejoin does not keep rescanning unrelated windows", function()
+    local function work(n, conflict, kind)
+      local ws = {}
+      local edge = kind == "edge" or kind == "pair"
+      for i = 1, n do
+        local t = i * 10
+        local w = window(edge and i .. ".1" or "1." .. i, t, { ev = { ready(t, false, 0), closed(t + 1, 0) } })
+        w.cast, ws[i] = nil, w
+      end
+      local function start(at) return { t = at, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local t = edge and 5 or 5000
+      local first, join = ready(t + 1, false, 0), ready(t + 2, false, 0)
+      first.channelAge, first.channelSpell = 1 + 1 / 4096, FISHING
+      join.channelAge, join.channelSpell = 1 - 1 / 4096 + (conflict and 2 ^ -33 or 0), FISHING
+      local w = window(edge and (n + 1) .. ".1" or "1." .. (n + 1), t, { ev = { ready(t, false, 0), start(t), first,
+        closed(t + 1, 0), start(t + 1), join } })
+      if kind == "pair" then
+        join.channelAge = 1 - 1 / 4096 + (conflict and 2 ^ -50 or 0)
+      elseif kind == "tiny" then
+        join.channelAge = 1 - 1 / 4096 + (conflict and 2 ^ -51 or 0)
+      elseif kind ~= "double" then
+        join.channelAge = 2 + (conflict and (kind == "edge" and 2 ^ -50 or 2 ^ -30) or 0)
+        w.ev = { ready(t, false, 0), closed(t, 0), start(t), join }
+      end
+      w.cast, ws[n + 1] = nil, w
+      local count = 0
+      local hook, mask, interval = debug.gethook()
+      debug.sethook(function() count = count + 1 end, "", 1000)
+      local ok, lines = pcall(Report.lines, { schema = 1, capture = { windows = ws } })
+      debug.sethook(hook, mask, interval)
+      assert(ok, lines)
+      if conflict then T.falsy(hasLine(lines, "score:")) else T.truthy(hasLine(lines, "score:")) end
+      return count
+    end
+    for _, kind in ipairs({ "edge", "pair", "single", "double", "tiny" }) do
+      work(16, false, kind)
+      local small, large = work(16, true, kind), work(32, true, kind)
+      T.truthy(large < 2.5 * small, small .. " / " .. large)
+    end
+  end)
+
   T.it("uses the sampled STOP to bound the final active dispatch", function()
     local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0), ready(101.001, false, 0),
       { e = "UNIT_SPELLCAST_CHANNEL_STOP", t = 221.002, spellID = FISHING, name = "Fishing" } } })

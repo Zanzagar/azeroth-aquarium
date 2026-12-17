@@ -4549,6 +4549,74 @@ do
 end
 
 local function windows(out, cap, spells, indices, damaged)
+  -- Keep a sum as non-overlapping doubles, smallest first. FastTwoSum
+  -- recovers the remainder of each addition exactly. A later START
+  -- can turn a remainder below half a step into a missed deadline.
+  local function add(parts, value)
+    local n = 0
+    for i = 1, #parts do
+      local small = parts[i]
+      if math.abs(value) < math.abs(small) then value, small = small, value end
+      local sum = value + small
+      local remainder = small - (sum - value)
+      if remainder ~= 0 then n = n + 1; parts[n] = remainder end
+      value = sum
+    end
+    if value ~= 0 then n = n + 1; parts[n] = value end
+    for i = #parts, n + 1, -1 do parts[i] = nil end
+  end
+
+  local function greater(a, b)
+    local diff = { unpack(a) }
+    for _, part in ipairs(b) do add(diff, -part) end
+    return (diff[#diff] or 0) > 0
+  end
+
+  -- START must leave room for every preceding channel. Subtract
+  -- their exact sum before rounding down to a possible opening.
+  local function openingLimit(latest, elapsed)
+    local parts = { latest }
+    for _, part in ipairs(elapsed) do add(parts, -part) end
+    local at = parts[#parts] or 0
+    if at > 0 and (parts[#parts - 1] or 0) < 0 then at = adjacent(at, -1) end
+    return at
+  end
+
+  -- Find the first attainable duration on the earlier reading's
+  -- time grid. Round an excluded midpoint to the next step.
+  local function duration(parts, step, inclusive)
+    if step <= 0 then return parts end
+    local whole, fraction = {}, {}
+    for _, part in ipairs(parts) do
+      local tail = math.fmod(part, step)
+      add(whole, part - tail)
+      add(fraction, tail)
+    end
+    while (fraction[#fraction] or 0) > 0 do add(whole, step); add(fraction, -step) end
+    while not greater(fraction, { -step }) do add(whole, -step); add(fraction, step) end
+    if #fraction == 0 and not inclusive then add(whole, step) end
+    return whole
+  end
+
+  -- A later rejoin can move the START across a power of two.
+  -- Validate earlier ages on that channel's final clock grid.
+  local function channelLength(e, bound, synthetic)
+    local lower = math.max(bound.clock.observed, bound.clock.lower)
+    local clock = { lower = lower, minimum = bound.minimum, tie = bound.clock.tie }
+    local context = { clock = clock, synthetic = synthetic }
+    local age = clockAge(e.channelAge, -1, context)
+    local oldest = clockAge(e.channelAge, 1, context)
+    if age > oldest then return nil end
+    local right, rightTie = ageError(age, -1, bound.high, clock)
+    local step = clock.lower > 0 and adjacent(clock.lower, 1) - clock.lower or 0
+    return duration({ age, -right }, step, rightTie)
+  end
+
+  -- SameWindow compares a rounded subtraction to two seconds.
+  -- Exactly halfway to the next double still rounds to two.
+  local limit = Report.SAME_WINDOW_SECONDS
+  local deadline = { (adjacent(limit, 1) - limit) / 2, limit }
+
   -- A later dispatch can move the earliest possible close. Replay
   -- the readings only after those limits are known. A replacement
   -- can move START later, but never erase an earlier dispatch.
@@ -4557,40 +4625,68 @@ local function windows(out, cap, spells, indices, damaged)
     -- Work back from the handlers in each tail before testing
     -- the order of the recorded channel ages.
     for _, w in ipairs(ws) do
-      local dispatch = 0
+      local dispatch, joined = 0, 0
+      local repeatAt, repeatRead, afterStart
       for j = #w.ev, 2, -1 do
         local e = w.ev[j]
         local bound = history.requestBounds[e]
         if e.e == "LOOT_CLOSED" then
           local lower = previousTick(dispatch, Report.WINDOW_TAIL, true)
           history.closeAt[e] = math.max(history.closeAt[e] or 0, lower)
-          dispatch = 0
+          -- Only the first read after a close had to rejoin.
+          -- It constrains the opening even across another START.
+          if repeatAt then
+            local close = history.closeAt[e]
+            -- A channel started after the close must still run
+            -- for its recorded duration if a later handler moves
+            -- that close forward. A continuing channel need not.
+            if afterStart then
+              local read = history.requestBounds[repeatRead]
+              local clock = { lower = close, minimum = read.minimum }
+              repeatAt = earliestReading(repeatAt, read.high, repeatRead.channelAge, clock, history.synthetic)
+            end
+            joined = math.max(joined, repeatAt, close)
+          end
+          dispatch, repeatAt = 0, nil
         elseif history.channelStarts[e] then
+          afterStart = true
           -- A later opening can date the last START even after
           -- expiry. Dispatch preceded that sample by at most one
           -- tick. Any following handler had to wait for it.
           local first = history.channelStarts[e].lower
           local followed = j < #w.ev or w.ended == "next"
           dispatch = math.max(dispatch, followed and first or previousTick(first))
-        elseif bound and e.channelAge then
+        elseif bound then
           local clock = { lower = bound.clock.lower, minimum = bound.minimum }
           local read = earliestReading(bound.low, bound.high, e.channelAge, clock, history.synthetic)
+          repeatAt, repeatRead, afterStart = read, e, false
           -- Dispatch may precede WindowFor by one tick. A second
           -- dispatch in the same tail must follow the read itself.
           local followed = j < #w.ev or w.ended == "next"
           dispatch = math.max(dispatch, followed and read or previousTick(read))
         end
       end
+      local opening = history.requestBounds[w.ev[1]]
+      if joined - opening.high > limit then return false end
+      opening.openFloor = math.max(opening.openFloor, channelBound(joined, limit, false))
     end
 
     local earliestEvent = 0
     for i, w in ipairs(ws) do
       if i == 1 or session(ws[i - 1]) ~= session(w) then earliestEvent = 0 end
+      local elapsed, beforeStart, closed = {}
+      local openingBy = latestTime(w.t0)
+      earliestEvent = math.max(earliestEvent, history.requestBounds[w.ev[1]].openFloor)
       for _, e in ipairs(w.ev) do
         local start, bound = history.channelStarts[e], history.requestBounds[e]
         if e.e == "LOOT_CLOSED" then
+          closed = true
           earliestEvent = math.max(earliestEvent, history.closeAt[e] or 0)
         elseif start then
+          beforeStart = elapsed
+          -- WindowFor preceded every recorded START. The time
+          -- between channels still counts towards SameWindow.
+          openingBy = math.min(openingBy, openingLimit(start.gapEnd or start.upper, beforeStart))
           -- A new channel cannot start before the preceding
           -- read, even when both Logs share one millisecond.
           start.observed = math.max(start.observed, earliestEvent)
@@ -4608,10 +4704,24 @@ local function windows(out, cap, spells, indices, damaged)
           local youngest = ageEndpoint(e.channelAge, -1, history.synthetic, clock.lower)
           local age = math.max(youngest, bound.minimum and bound.minimum.value or 0)
           if floor > bound.high or bound.high - clock.observed < age then return false end
-          local original = { lower = clock.observed, minimum = bound.minimum }
+          -- Multiple reads on one channel count from the same START.
+          if beforeStart then
+            local length = channelLength(e, bound, history.synthetic)
+            if not length then return false end
+            local total = { unpack(beforeStart) }
+            for _, part in ipairs(length) do add(total, part) end
+            if greater(total, elapsed) then elapsed = total end
+            if closed and greater(elapsed, deadline) then return false end
+          end
+          -- A later age can further constrain a recorded START.
+          -- An opening on an inherited clock has no such START.
+          local from = beforeStart and math.max(clock.observed, clock.lower) or clock.observed
+          local original = { lower = from, minimum = bound.minimum }
           local readFrom = earliestReading(floor, bound.high, e.channelAge, original, history.synthetic)
+          if closed and beforeStart and readFrom - openingBy > Report.SAME_WINDOW_SECONDS then return false end
           earliestEvent = math.max(earliestEvent, readFrom)
         end
+        if bound then closed = false end
         earliestEvent = math.max(earliestEvent, earliestTime(history.sample[e] or e.t))
       end
     end
