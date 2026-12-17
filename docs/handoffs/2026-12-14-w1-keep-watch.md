@@ -63,17 +63,29 @@ Published on Lantern, separately from the installed client build
 - `e9adfe9` checks the order of the separate channels recorded after a close. A later
   handler can show that two consecutive channels could not both fit before a loot read.
   Stub-verified with 2,190 tests and eight mutations.
-- WSL-verified for all three commits. The pinned reviews approved, lint was clean, all 17,416
-  saved report lines matched, private scans found zero matches and GitHub matched all three pushes.
+- `adcd81d` checks the time of a channel start against both logs. It checks saved channel
+  ages against the clock spacing again when the repeat moves the earliest possible start.
+  Stub-verified with 2,197 tests and 15 named mutations. The login CPU test took 6.4 ms
+  during an earlier run under load. The committed revision passed the unchanged 5 ms limit.
+- WSL-verified for all four commits. The pinned reviews approved, lint was clean, all 17,416
+  saved report lines matched, private scans found zero matches and GitHub matched all four pushes.
+
+The two published mob captures contain 2,268 channel ages including the general event copies.
+A stub check of both endpoints matched the raw clock candidate for each field. Ordinary 16-digit
+formatting alone missed 54 fields on December 7 and 51 on December 10. Those cases fit rounding
+to 17 significant digits and then rounding a final 5 up to 16. That is evidence for reading
+these files. Forever’s internal formatting process remains unverified.
 
 Continue from the live branch head
 
 1. Check the latest scratch notes in `continue-1215`, the branch head, cumulative diff and review verdict.
    Save the tree before editing. The December 16 interruption preserved the working files and the
    snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
-2. After `ageorder`, the timing checks split again at the five-pass limit. Check for each
-   published commit and its approval before resuming in this order.
-   - `freshspan` checks the time spent on channels started after the window opened.
+2. After `ageorder`, the timing checks split again at the five-pass limit.
+   `starttime` landed on Lantern as `adcd81d`. Check each later commit and its approval
+   before resuming the remaining slices in this order.
+   - `channelcost` checks the time spent on channels started after the window opened.
+   - `samegrid` checks whether all the reads on a channel admit a common start time.
    - `priorgrid` checks a continuing channel against the clock spacing of the two reads.
    - `splitflow` carries close and rejoin deadlines through preceding windows. The owner
      wants a bounded search. If unresolved, show all rows with “timing search limit reached”
