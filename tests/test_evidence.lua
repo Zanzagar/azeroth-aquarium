@@ -5982,6 +5982,177 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score:"))
   end)
 
+  T.it("a rounded first age can constrain the duration before switching channels", function()
+    local function trial(ticks)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read(t, age)
+        local r = ready(t, false, 0)
+        r.channelSpell, r.channelAge = FISHING, age
+        return r
+      end
+      local d = 2 ^ -52
+      local w = window("1.1", 0.375, { ev = { ready(0.375, false, 0), start(0.375), read(1.125, 0.75 + d / 2),
+        read(1.5, 1.125000000000002), closed(1.5, 0), start(1.5), read(2.375, 0.875 - ticks * d) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(8))
+    T.falsy(trial(6))
+  end)
+
+  T.it("a first channel can pin the opening before a later rejoin", function()
+    local function trial(age)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read(t, elapsed)
+        local r = ready(t, false, 0)
+        r.channelSpell, r.channelAge = FISHING, elapsed
+        return r
+      end
+      local w = window("1.1", 3.563, { ev = { ready(3.563, false, 0), start(3.563), read(4, 0.4375 - 2 ^ -51),
+        read(4.313, 0.75), closed(4.563, 0), start(4.563), read(5.563, 1), read(8.063, age) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(3.5))
+    T.falsy(trial(3.5 + 2 ^ -50))
+  end)
+
+  T.it("a later alignment can move the rejoin beyond every feasible opening", function()
+    local function trial(age)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read(t, elapsed)
+        local r = ready(t, false, 0)
+        r.channelSpell, r.channelAge = FISHING, elapsed
+        return r
+      end
+      local w = window("1.1", 1.5, { ev = { ready(1.5, false, 0), start(1.5), read(2, 0.5000117187500006),
+        read(3.125, 1.624511718750001), closed(3.125, 0), start(3.125), read(3.5, 0.3754882812499996),
+        read(4.062, age) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(0.9375 - 2 ^ -51))
+    T.falsy(trial(0.9375))
+  end)
+
+  for _, reopened in ipairs({ false, true }) do
+    T.it("a later deadline cannot fix incompatible STARTs, early rejoin " .. tostring(reopened), function()
+      local function trial(ticks)
+        local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+        local function read(t, age)
+          local r = ready(t, false, 0)
+          r.channelSpell, r.channelAge = FISHING, age
+          return r
+        end
+        -- The first pair pins START from opposite ends of the
+        -- millisecond. The next distinct ages then need two ticks.
+        local ev = { ready(0.188, false, 0), start(0.313), { e = "ZONE_CHANGED", t = 1.063 },
+          read(1.063, 0.75 - 177 * 2 ^ -53), read(1.312, 1 - 179 * 2 ^ -53),
+          { e = "ZONE_CHANGED", t = 1.563 }, read(1.563, 1.249999999999980), read(1.563, 1.249999999999981),
+          start(1.563), read(2.062, 0.5 - ticks * 2 ^ -52), closed(2.062, 0) }
+        if reopened then table.insert(ev, 5, closed(1.063, 0)) end
+        local w = window("1.1", 0.188, { ev = ev, closes = reopened and 2 or 1 })
+        w.cast = nil
+        return Report.lines({ schema = 1, capture = { windows = { w } } })
+      end
+      T.truthy(hasLine(trial(4), "score:"))
+      local lines = trial(3)
+      T.falsy(hasLine(lines, "timing search limit reached"))
+      T.truthy(hasLine(lines, "damaged window list"))
+      T.falsy(hasLine(lines, "score:"))
+    end)
+  end
+
+  T.it("no deadline search is needed when no later read rejoins", function()
+    local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+    local function read(t, age)
+      local r = ready(t, false, 0)
+      r.channelSpell, r.channelAge = FISHING, age
+      return r
+    end
+    local ev = { ready(7.563, false, 0), start(7.563) }
+    for i = 1, 128 do ev[#ev + 1] = read(7.563, i / 2 ^ 20) end
+    ev[#ev + 1] = read(8, 0.4375 - 2 ^ -50)
+    ev[#ev + 1] = read(8.313, 0.75)
+    ev[#ev + 1] = start(8.313)
+    ev[#ev + 1] = closed(8.313, 0)
+    local w = window("1.1", 7.563, { ev = ev })
+    w.cast = nil
+    local limited = assert(loadfile("tools/capture-report.lua"))()
+    limited.START_LIMIT = 0
+    local lines = limited.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "score:"), showLines(lines))
+    T.falsy(hasLine(lines, "timing search limit reached"))
+  end)
+
+  for _, kind in ipairs({ "final", "rejoin", "following START", "later opening" }) do
+    T.it("distinct ages that already fit do not replay earlier reads for " .. kind, function()
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read(t, age)
+        local r = ready(t, false, 0)
+        r.channelSpell, r.channelAge = FISHING, age
+        return r
+      end
+      local ws = {}
+      local report = assert(loadfile("tools/capture-report.lua"))()
+      local later = kind == "later opening"
+      local closedAgain = kind == "rejoin" or later
+      local sessions = (kind == "final" or later) and 32 or 1
+      local opening, first, second, last = 1, 1, 1.5, 2.75
+      -- Moving the opening one tick is enough. All the channel
+      -- starts and reads still fit without another search.
+      if later then opening, first, second, last = 3.563, 3.688, 4.313, 5.563 end
+      report.START_LIMIT = 128 * sessions
+      for i = 1, sessions do
+        local ev = { ready(opening, false, 0), start(first) }
+        for j = 1, 128 do ev[#ev + 1] = read(first, j / 2 ^ 20) end
+        ev[#ev + 1] = start(second)
+        ev[#ev + 1] = { t = last, e = "ZONE_CHANGED" }
+        ev[#ev + 1] = read(last, 1.249999999999980)
+        if closedAgain then ev[#ev + 1] = closed(last, 0) end
+        ev[#ev + 1] = read(last, 1.249999999999981)
+        if kind == "following START" then ev[#ev + 1] = start(last) end
+        ev[#ev + 1] = closed(last, 0)
+        ws[i] = window(i .. ".1", opening, { ev = ev, closes = closedAgain and 2 or 1 })
+        ws[i].cast = nil
+      end
+      local lines = report.lines({ schema = 1, capture = { windows = ws } })
+      T.falsy(hasLine(lines, "timing search limit reached"))
+      T.truthy(hasLine(lines, "score:"))
+    end)
+  end
+
+  T.it("the rejoin needs a real pair of distinct reads on the same alignment", function()
+    local function trial(age, first, tail)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read(t, elapsed)
+        local r = ready(t, false, 0)
+        r.channelSpell, r.channelAge = FISHING, elapsed
+        return r
+      end
+      local w = window("1.1", 3.563, { ev = { ready(3.563, false, 0), start(3.563), read(4, first or 0.4375 - 2 ^ -51),
+        read(4.188, 0.625), start(4.313), { e = "ZONE_CHANGED", t = 5.563 },
+        read(5.563, 1.249999999999980), closed(5.563, 0), read(5.563, age) } })
+      if tail then
+        w.ev[#w.ev + 1] = start(5.563)
+        w.ev[#w.ev + 1] = read(6.062, tail)
+      end
+      w.cast = nil
+      local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+      return hasLine(lines, "score:"), lines
+    end
+    T.truthy(trial(1.249999999999980))
+    T.falsy(trial(1.249999999999981))
+    T.truthy(trial(1.249999999999981, 0.4375))
+    -- The later channel starts after both distinct reads. It
+    -- can start one tick after the deadline only in the first case.
+    T.truthy(trial(1.249999999999981, 0.4375, 0.5 - 2 ^ -49))
+    local score, lines = trial(1.249999999999981, 0.4375, 0.5 - 2 ^ -50)
+    T.falsy(score)
+    T.falsy(hasLine(lines, "timing search limit reached"))
+    T.truthy(hasLine(lines, "damaged window list"))
+  end)
+
   T.it("a rounded middle read can rule out the shortest duration on an earlier grid", function()
     local function trial(firstAge)
       local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end

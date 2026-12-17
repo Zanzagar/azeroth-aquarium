@@ -4766,6 +4766,117 @@ local function windows(out, cap, spells, indices, damaged)
     return last
   end
 
+  -- When a later START might separate two ages, the earliest
+  -- bounds alone are not a witness. Test this particular opening
+  -- with every rejoin capped at its deadline. The next channel
+  -- needs only the earliest attainable final timestamp.
+  local function fitsOpening(channels, last, opening, by)
+    local after = opening
+    for i = 1, last do
+      local reads = channels[i]
+      if after > reads.upper then return false end
+      if reads.start then
+        local trial = {}
+        for j, row in ipairs(reads) do
+          local high = row.spent and math.min(row.high, by) or row.high
+          trial[j] = { low = row.low, high = high, age = row.age, oldest = row.oldest,
+            saved = row.saved, spent = row.spent, checked = true }
+        end
+        local low = math.max(after, reads.start)
+        if not commonStart(trial, low, reads.upper) then return false end
+        local tail = trial[#trial]
+        after = tail.at
+        while i < last and tail.retry and after > tail.low do
+          trial.start, tail.high = nil, adjacent(after, -1)
+          if not commonStart(trial, low, reads.upper) then break end
+          after = tail.at
+        end
+        if startLimited then return false end
+      end
+    end
+    return true
+  end
+
+  -- Separate extrema can describe incompatible timelines. A
+  -- rejoin after a replacement must fit one opening and a chain
+  -- of STARTs, each following the last read of its predecessor.
+  local function chainFits(channels, opening, openingBy)
+    -- A START after the last rejoin still has to follow it.
+    -- Only the reads tagged with spent have a rejoin deadline.
+    local last, charge = #channels, 0
+    if last < 2 then return true end
+    for _, reads in ipairs(channels) do charge = charge + #reads + 1 end
+    -- Move the opening only when a rejoin requires it. Each move
+    -- must either settle the chain or shift a START and consume
+    -- retries from the same bounded search.
+    while opening <= openingBy do
+      local nextStart, needed = opening, opening
+      -- Keep the concrete times alongside the optimistic bounds.
+      -- A possible earlier read only matters if these times fail
+      -- a deadline or place one START before the previous read.
+      local actual, latestRejoin, firstStart = opening, 0, openingBy
+      for i = 1, last do
+        local reads = channels[i]
+        if nextStart > reads.upper then return false end
+        if actual and actual > reads.upper then actual = nil end
+        if reads.start then
+          if nextStart > reads.start and not commonStart(reads, nextStart, reads.upper) then return false end
+          if actual and actual > reads.start then actual = nil end
+          -- A later opening can leave every observed timestamp
+          -- intact until it crosses the first START. Test the full
+          -- available interval before charging for another pass.
+          firstStart = math.min(firstStart, reads.start)
+          for j, row in ipairs(reads) do
+            local at = row.at
+            if actual then
+              actual = at
+              if row.spent and at - firstStart > limit then actual = nil end
+            end
+            -- Distinct ages can sometimes separate at an earlier
+            -- tick after START advances. Only use an unconditional
+            -- lower bound when this alternative is still possible.
+            if row.retry then
+              -- Two different saved ages on one channel cannot
+              -- come from a single read time, even if both events
+              -- appear in the same recorded millisecond.
+              local before = nextStart
+              if j > 1 and row.saved > reads[j - 1].saved then
+                before = before > 0 and adjacent(before, 1) or math.ldexp(1, -1074)
+              end
+              local low = math.max(before, row.low)
+              at = math.max(low, reads.start + row.age)
+              if at > low and adjacent(at, -1) - reads.start >= row.age then
+                at = adjacent(at, -1)
+              end
+            end
+            nextStart = at
+            if row.spent then
+              latestRejoin = math.max(latestRejoin, row.high)
+              if at - needed > limit then needed = channelBound(at, limit, false) end
+            end
+          end
+        end
+      end
+      if actual then return true end
+      if needed <= opening then
+        local by = repeatDeadline(opening, limit)
+        if fitsOpening(channels, last, opening, by) then return true end
+        -- Once the deadline admits every possible rejoining read,
+        -- a later opening can only tighten the other constraints.
+        -- This also covers sequences without any rejoin.
+        if by >= latestRejoin then return false end
+        -- A later opening cannot help until its deadline admits
+        -- at least one more timestamp.
+        needed = channelBound(adjacent(by, 1), limit, false)
+      end
+      if needed > openingBy then return false end
+      if revisits < charge then startLimited = true; return false end
+      revisits = revisits - charge
+      opening = needed
+    end
+    return false
+  end
+
   -- A later rejoin can move the START across a power of two.
   -- Validate earlier ages on that channel's final clock grid.
   local function channelLength(e, bound, floor, synthetic, previous, spent, openingBy)
@@ -4848,6 +4959,7 @@ local function windows(out, cap, spells, indices, damaged)
     for i, w in ipairs(ws) do
       if i == 1 or session(ws[i - 1]) ~= session(w) then earliestEvent = 0 end
       local elapsed, beforeStart, closed, previous = {}
+      local channels = {}
       local openingBy = latestTime(w.t0)
       earliestEvent = math.max(earliestEvent, history.requestBounds[w.ev[1]].openFloor)
       local rejoin, costs = lastRejoin(w, history), {}
@@ -4861,6 +4973,8 @@ local function windows(out, cap, spells, indices, damaged)
             costs[#costs + 1] = { reads = previous, before = beforeStart, after = elapsed }
           end
           beforeStart, previous = elapsed, {}
+          previous.upper = start.gapEnd or start.upper
+          channels[#channels + 1] = previous
           -- WindowFor preceded every recorded START. The time
           -- between channels still counts towards SameWindow.
           openingBy = math.min(openingBy, openingLimit(start.gapEnd or start.upper, beforeStart))
@@ -4902,6 +5016,7 @@ local function windows(out, cap, spells, indices, damaged)
         if bound then closed = false end
         earliestEvent = math.max(earliestEvent, earliestTime(history.sample[e] or e.t))
       end
+      if not chainFits(channels, history.requestBounds[w.ev[1]].openFloor, openingBy) then return false end
     end
     return true
   end
