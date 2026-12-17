@@ -13,9 +13,10 @@ One page, current truth. Correct a line where it stands; history lives in git.
   1. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
      Through `96c5585` the report checks the earliest receipt time when the loot
      windows contain no cast request. The uncommitted replacement checks
-     split into `copyexcluded` and `copychoices`. Keep both sets of regressions.
-     The next decision concerns two recorded requests before one channel start.
-     A separate decision concerns an impossible age on a single opening read.
+     split into `requestbounds`, `copyexcluded` and `copychoices`. Keep all three sets of regressions.
+     The owner chose to spend each cast request at most once. A spare can support a hidden
+     start. Keep every row and withhold disputed scores, including an impossible age on a
+     lone opening. Check time bounds separately from request accounting and alternate histories.
      The W1 handoff lists the remaining receipt and capture changes.
      Preserve the report changes when integrating the client split. Run a separate full gate.
   2. Pull the next Forever captures when the owner reaches the checklist stops. Finish
@@ -23,14 +24,17 @@ One page, current truth. Correct a line where it stands; history lives in git.
   3. DC1 Spyglass is in testing on `side/dc1-spyglass` through `2996ef3`. W1 is integrated.
      The bundled tank, power checks, screensaver removal and setup instructions have
      passed slice review. The WSL smoke test drew two sample fish.
-     A stub test reproduced a settings overwrite after starting with malformed JSON.
-     Confirm when to resume saving after repair before implementing recovery. Then
-     run the full DC1 gate including a fresh smoke and package. See the W1 handoff.
+     Startup settings protection is under review. After a failed initial read, show a
+     warning and keep edits in memory until restart. A separate stub regression found a
+     stale account restore if the file becomes damaged after two windows edit it.
+     Resolve that case and run the full DC1 gate including a fresh smoke and package. See the W1 handoff.
      Run the manual workflow on main before a beta tag. Check the client smoke steps
      in `docs/release.md`, including one real catch and persistence after `/reload`.
-  4. Cards U1-U12: rebuild from the corrections and publish the page (the route is the owner's call: codex.md, Pages).
+  4. U1–U12 use the owner’s chosen private local HTML format. Keep the answers private.
+     Apply choices only after the owner sends them back.
   5. Codex's own build runner, `tools/codex-slices.mjs` (codex.md, Build runs), before the next multi-slice run.
   6. The owner's fishing session (`/aquarium checklist`) gates R1 and the Catch slice.
+     [Milestone checks](docs/design/milestone-readiness.md) has the R1 and R2 examples and DC2 prerequisites.
   7. Address Catch fix-a, probe filing and INCONCLUSIVE windows, then R1 at account schema 5.
      Finish the design rework and fix Comm ID reuse before R3.
 - **Deployed build** `eb6cc57` uses account schema 4 for AFK settings, P33–P35 evidence and

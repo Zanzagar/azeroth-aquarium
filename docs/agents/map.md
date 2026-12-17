@@ -83,6 +83,7 @@ end with `Fix:`, `Docs:`, `Chore:` or `Test:` and the reason.
 - Tiers: stub-verified and client-verified (`AGENTS.md`); WSL-verified, ran on this Linux box; interop-observed, a Windows
   binary started from WSL (`asap-plan.md`, top).
 - R0-R12: release rungs (`gdd.md` section 14); v1.0 is R1-R7; R1 "Living Barrel" is the first playable, at account schema 5.
+- [Milestone checks](../design/milestone-readiness.md) covers the R1 and R2 examples and the Windows evidence for DC2.
 - W1 is Keep watch, the AFK Watch view on main. Lantern (`side/w1-lantern`) carries the remaining loot report work.
   W2 is Night Watch, after R2.
 - DC1 "Spyglass": the Windows companion (viewer, tray, status panel, `.scr` screensaver; worktree `spyglass`). DC2 later.

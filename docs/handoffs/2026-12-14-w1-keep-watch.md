@@ -18,6 +18,42 @@ replaces the login evidence. For P35, move just before each `/afk`, wait five mi
 on the first automatic view and movement on the second. Open Watch manually for the `/camp` countdown.
 Pull again after logout and repeat the AAQ 1 check with a populated tank.
 
+## December 17 afternoon
+
+The owner has deferred fishing. The last installed build is still W1. Use
+[the milestone examples](../design/milestone-readiness.md) for planning. R1 and
+the Catch changes wait for P1. DC2 needs the DC1 desktop report.
+
+- **Stub-verified.** The Watch verifier exercised 182 existing cases and
+  38 further transitions around 300 seconds. Clicking the ordinary tank’s close button
+  counts as presence. Closing Watch during AFK leaves the tank paused. No new client result.
+- **WSL-verified.** The full-access probe passed nine checks with CLI 0.178.0.
+  The earlier setup notes use CLI 0.177.4. **Stub-verified** with 83 synthetic guard cases.
+- **Stub-verified.** Startup protection includes invalid UTF-8, double byte-order
+  marks and an editor creating settings during startup. A separate two-window
+  case can restore an older account after post-launch damage. The owner has been
+  asked whether this should also switch to session-only edits.
+- **WSL-verified.** In `session-1217/next-milestones`, the `startup-e` candidate ran
+  597 companion tests with zero skips and killed 49 mutations. The Lua suite
+  passed 1,253 stub tests and luacheck was clean in 60 files. Review requested
+  changes. Split file publication from the shell and Status controls. The DC1
+  merge gate remains separate.
+- **Stub-verified.** The time bound and request accounting work split again after
+  five passes. `requestbounds` constrains replacement clocks, `copyexcluded`
+  charges requests for recorded starts and unavoidable gap starts, then
+  `copychoices` checks alternate histories. Preserve the snapshots under
+  `session-1217/afternoon/bounds` before changing the queued drafts.
+- **Stub-verified** in a separate scratch copy at `96c5585`. The single-age fix
+  passed 2,281 tests after normalizing synthetic ages to actual clock
+  differences. **WSL-verified** with clean lint and 17,416 identical lines from
+  three saved reports. See `session-1217/afternoon/single`, `lone-tests.py`
+  and `lone-apply`. Integrate and review separately.
+- The owner chose private HTML for U1–U12. Keep the pages and answers outside
+  Git. No recommendation is an owner decision. **WSL-verified** with headless
+  Chromium, isolated sample answers, local persistence, a text export and the
+  three offline views down to 320 pixels. The demonstration uses sample fish.
+  The HTML and browser walkthroughs live in `session-1217/afternoon`.
+
 ## December 17 Spyglass
 
 The owner asked to proceed with the next major milestones. DC1 can advance while
@@ -57,12 +93,9 @@ worktree and the rules in main. Keep Lantern separate.
 - **Stub-verified** in a separate regression at `2996ef3` (`final-settings-red.log`).
   Changing Always on top after
   startup with invalid `settings.json` replaces the damaged file with defaults
-  and that edit. The scratch script `settings-red` inserts a test into
-  `test/main/shell.test.js` when run once with Python from `companion/`.
-  Adapt the expected warning to the owner’s answer before running the test.
-  The decision is whether to keep changes in memory until restart or retry after
-  repair while running. Preserve the startup file, warn in Status and keep the
-  existing regression for edits to a previously readable file.
+  and that edit. The direction for startup is to keep the damaged file intact
+  and apply edits only to the session until a successful restart. The prior
+  regression for damage after a valid launch is a separate case.
 - This trial is private and has no Windows desktop verification. After settings
   recovery, run both reviews on the complete branch, repeat suites, lint, replays,
   smoke and packaging, then merge and run the manual workflow on main. Verify the
@@ -183,21 +216,18 @@ Continue from the live branch head
    - The owner wants the evidence retained when a bounded timing search cannot settle
      a score. Show “timing search limit reached” and withhold scores and fishing conclusions.
      Repeat the 400-window measurements before the report merge gate.
-   - Await the owner's decision on an impossible opening age with no repeat on that
-     channel. See `inherited-0157` in scratch. Keep that change separate.
+   - The owner chose to withhold scores for an impossible opening age even if
+     the channel has no further reads. Keep the evidence. See `inherited-0157`.
    - On December 17 the `copyrestart` draft reached five reviews. It split
      into `copyexcluded`, which checks when the recording rules out a new
      channel, and `copychoices`, which checks the remaining possible timings.
      See `postsent-0441` and `excluded-0519` in scratch. Keep one retry budget
      across logins and charge only the sessions that need another pass.
-   - The third pinned review of `copyexcluded` raised an open question.
-     Two cast requests precede one recorded channel start. Can the other
-     request support a second start during a pause? The recorder retains
-     no cast GUID to match the requests. The stub recorder copied the fish
-     with 29 earlier receipts and lost it with 30. The draft scored the
-     full list despite the lost receipt. Reproduce with `excluded-0519/two`
-     and `separate` for tied and distinct request times. Await the owner's
-     decision before changing how requests are matched.
+   - Two requests can precede one recorded channel start. The owner wants each
+     request counted once. A spare can support a second start during a pause,
+     including on a tied timestamp. Withhold scores when the histories disagree.
+     The stub recorder copied the fish with 29 earlier receipts and lost it with
+     30. See `excluded-0519/two` and `separate`.
    - The uncommitted third draft passed 2,284 stub tests and caught 22 named
      mutations before that finding. WSL checks found clean lint and all
      17,416 saved report lines unchanged. The combined rehearsal passed
@@ -205,7 +235,7 @@ Continue from the live branch head
      windows with zero mismatches. This rehearsal is separate from the
      required report merge gate.
    Continue in the order recorded in `continue-1215` after `copydirect`.
-   `copyexcluded`, `copychoices`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`,
+   `requestbounds`, `copyexcluded`, `copychoices`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`,
    `agelink`, `ageoffset`, `agehold`,
    `agesent`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`,
    `aftercast`, `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
