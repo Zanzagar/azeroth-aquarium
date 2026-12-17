@@ -96,7 +96,8 @@ test('removing a second installation starts the right copy and preserves shared 
   assert.match(removal, /If screensaver removal reports an error, stop\. Leave all files in place and retry removal/);
   inOrder(removal, ['Quit all running copies', 'Start AzerothAquarium.exe', 'press "Remove screensaver"', 'Wait for the result',
     'If screensaver removal reports an error', 'If the app cannot verify the path', 'Choose (None)', 'leave the selection unchanged',
-    'Quit the app from the tray', 'Do not delete the shared data folder', 'Delete that folder', 'Only if this was your last copy']);
+    'Quit the app from the tray', 'Do not delete the shared data folder', 'Delete that folder',
+    'In the shared data folder or any mixed folder, remove only', 'Only if this was your last copy']);
   assert.match(removal, /cannot verify the path, check Screen Saver Settings in Windows\. Choose \(None\) and click OK only if the selection belongs to this copy\./);
   assert.match(removal, /If you use another copy or are unsure, leave the selection unchanged\./);
   assert.match(removal, /Do not delete the shared data folder as part of removing the app/);
