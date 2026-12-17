@@ -91,7 +91,13 @@ Published on Lantern, separately from the installed client build
 - `1bffccf` detects when two distinct ages require readings closer together than the
   clock allows. The test now distinguishes a proven conflict from an unfinished search.
   Stub-verified with 2,247 tests and 18 named mutations.
-- WSL-verified for these nine commits. The pinned reviews approved, lint was clean, all 17,416
+- `a4f1670` checks whether the recorded starts and reads can occur in order for a single
+  opening. Stub-verified with 2,258 tests and 31 named mutations. The separate check of
+  15,246 simulated timelines retained every valid score.
+- `bf5dec7` stops retrying a proven conflict when a later rejoin could not have changed it.
+  A verifier reproduced the same-channel case with a read recorded as 2.000 seconds.
+  Stub-verified with 2,258 tests and 12 named mutations.
+- WSL-verified for these eleven commits. The pinned reviews approved, lint was clean, all 17,416
   saved report lines matched, private scans found zero matches and GitHub matched each push.
 
 The two published mob captures contain 2,268 channel ages including the general event copies.
@@ -105,13 +111,12 @@ Continue from the live branch head
 1. Check the latest scratch notes in `continue-1215`, the branch head, cumulative diff and review verdict.
    Save the tree before editing. The December 16 interruption preserved the working files and the
    snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
-2. The five-pass splits of `joinoffset` and `tickcost` led to `aligngrid` and
-   `costlimit`, published through `1bffccf`. Check the later commits and their approvals.
-   - `chronochain` checks whether all the individual channels can fit the same opening
-     in order. Preserve event order through subsequent channel starts. Equal timestamps
-     are allowed. The two-second deadline applies to the rejoining read. See
-     `joinoffset-f-red` in scratch.
-   - `priorgrid` checks a continuing channel against the clock spacing of the two reads.
+2. The five-pass splits have reached `prefixcut`, published as `bf5dec7`. Check the
+   later commits and their approvals.
+   - `priorgrid` checks a channel already active at opening. Include the opening when
+     checking repeated reads against one channel start. Check that the last read precedes
+     or coincides with the following start. See `inherited-0157` in scratch for the
+     failing stub examples and the 10,290 valid controls.
    - `splitflow` carries close and rejoin deadlines through preceding windows. The owner
      wants a bounded search. If unresolved, show all rows with “timing search limit reached”
      and withhold scores and fishing conclusions. A stub recorder produced 2,049 events
