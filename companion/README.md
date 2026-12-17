@@ -39,6 +39,9 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 - **Its own files** are in `%LOCALAPPDATA%\AzerothAquarium\`: `settings.json`, `last-good.json` (the last good copy of
   your tank) and one folder of Chromium's data per mode. The one file it makes elsewhere is the screensaver, beside
   the `.exe`.
+- **If a settings save is pending**, Status shows a warning. Spyglass retries within a minute,
+  on your next edit and when you quit. Until the save succeeds, the separate screensaver uses
+  the last saved display or the primary display.
 - **If settings cannot be read at startup**, Status shows the file path and a warning. Options, account
   selection and window placement apply to this run only. The screensaver display picker is disabled. The companion leaves the file untouched.
   Select **Quit** in the viewer’s tray menu. Close every screensaver settings and tank window.

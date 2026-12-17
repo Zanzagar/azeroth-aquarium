@@ -67,6 +67,7 @@ async function startShell(electron, {
   }
 
   function storeChanges() {
+    const wasPending = nextStore !== null;
     timers.clearTimeout(nextStore);
     if (settingsReadOnly || (!firstRun && !unsaved.length)) return;
     try {
@@ -82,12 +83,12 @@ async function startShell(electron, {
       if (!readable) settingsReadOnly = true;
       firstRun = false;
       unsaved = [];
+      nextStore = null;
     } catch (err) {
       warn(`${SETTINGS} could not be stored: ${err.message}`);
       nextStore = timers.setTimeout(storeChanges, SLOW_MS);
-      return;
     }
-    if (settingsReadOnly && panel) tellPanel();
+    if (panel && (settingsReadOnly || wasPending !== (nextStore !== null))) tellPanel();
   }
 
   // The panel sends a player whose WoW is elsewhere to this file, so it is there to edit from the first run.
@@ -211,6 +212,7 @@ async function startShell(electron, {
       wowFolder: folder,
       settingsFile: path.join(dir, SETTINGS),
       settingsReadOnly,
+      settingsPending: nextStore !== null,
       wow,
       addon,
       options: optionsOf(settings),

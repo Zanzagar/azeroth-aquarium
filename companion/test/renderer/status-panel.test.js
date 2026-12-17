@@ -228,3 +228,15 @@ test('a save failure resets the disabled picker even when the available displays
   assert.equal(picker.disabled, true);
   assert.equal(picker.value, '5');
 });
+
+test('a pending save shows the retry and screensaver warning until settings are saved', async () => {
+  const { get, show } = await setUp();
+  show({ ...STATUS, settingsPending: true });
+  const note = get('settings-note');
+  assert.equal(note.hidden, false);
+  assert.match(note.textContent, /settings.*not saved.*retry.*minute.*screensaver.*saved display/i);
+  assert.equal(get('screensaverDisplay').disabled, false);
+  show(STATUS);
+  assert.equal(note.hidden, true);
+  assert.equal(note.textContent, '');
+});

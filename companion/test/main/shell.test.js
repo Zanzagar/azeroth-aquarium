@@ -909,6 +909,7 @@ test('the status panel is told all it shows when it loads', async () => {
     wowFolder: WOW,
     settingsFile: `${HOME}\\settings.json`,
     settingsReadOnly: false,
+    settingsPending: false,
     wow: true,
     addon: 'v0.1.0-beta1',
     options: { alwaysOnTop: false, borderless: false, noFocus: true },
@@ -1305,4 +1306,38 @@ test('a delayed startup failure shows the display available to the separate save
   const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
   assert.equal(status.settingsReadOnly, true);
   assert.deepEqual(chosenOf(t), ['5']);
+});
+
+test('Status distinguishes an outstanding save from a session-only edit and clears it on retry', async () => {
+  for (const creating of [true, false]) {
+    const t = setUp(creating ? {} : { settings: DEFAULTS });
+    const operation = creating ? 'linkSync' : 'renameSync';
+    t.memory.fail(operation, 'EIO');
+    await t.start();
+    await t.time.advance(1000);
+    t.trays[0].pick('Status');
+    await t.load(t.panel());
+    const status = () => t.sentTo(t.panel(), 'aaq:status').at(-1);
+    assert.equal(status().settingsPending, creating);
+    await t.time.advance(250); // retry after the periodic Status refresh
+    await t.ask(t.panel(), 'setOption', 'screensaverDisplay', '1');
+    await t.time.advance(60000);
+    assert.equal(status().settingsPending, true);
+    assert.equal(status().settingsReadOnly, false);
+    assert.deepEqual(chosenOf(t), ['1']);
+    t.memory.fail(operation, null);
+    await t.time.advance(60000);
+    assert.equal(status().settingsPending, false);
+    assert.equal(t.settingsNow().screensaverDisplay, '1');
+  }
+});
+
+test('a failed move save warns before the next Status refresh', async () => {
+  const t = setUp({ args: ['--status'], settings: DEFAULTS });
+  await t.start();
+  await t.load(t.panel());
+  t.memory.fail('renameSync', 'EIO');
+  t.tank().setBounds({ x: 100, y: 100, width: 800, height: 500 });
+  await t.time.advance(1000);
+  assert.equal(t.sentTo(t.panel(), 'aaq:status').at(-1).settingsPending, true);
 });

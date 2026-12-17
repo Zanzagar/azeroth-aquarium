@@ -75,7 +75,9 @@ export function panelText(status) {
   return {
     settingsWarning: status.settingsReadOnly
       ? `Settings unavailable at ${status.settingsFile}. Settings changes apply only to this session. Choose Quit in the viewer tray menu. Close all screensaver settings and tank windows. With no tray, close every Status and tank window. For a link, check the target. Repair the file or restore access, then restart. Use a UTF-8 JSON object with at most one leading byte-order mark. If the drive lacks hard links and the file is missing, create it with {}.`
-      : '',
+      : status.settingsPending
+        ? 'Settings are not saved yet. Spyglass will retry within a minute. The screensaver uses the last saved display or the primary display.'
+        : '',
     save: saveText(status),
     accounts: accountsOf(status),
     asOf: asOf(status.copy),
