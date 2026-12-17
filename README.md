@@ -44,10 +44,14 @@ There’s no release date yet.
 
 ### What's built so far
 
-**Confirmed in the game** across 39 sessions of Forever 1.60.1. These covered crafting, fighting
-mobs and opening chests. We still need a fishing session.
+**Confirmed in Forever 1.60.1.** Testing so far covers crafting, fighting mobs, opening
+chests and going AFK. We still need a fishing session.
 
-- The build tested on December 10 logged no addon errors and passed its built-in self-check.
+- On December 16 the test build passed all eight login checks in three sessions and logged
+  no addon errors. The five-minute timer marked the player Away twice. The tank was set to
+  pause in all three sessions, so the full-screen view still needs a test.
+- Forever saved three snapshots of the empty tank. The Windows companion’s reader opened
+  all three in an offline test.
 - It never mistook mob loot for a catch: 743 loot windows from mobs and objects, none counted as a fish.
 - The 85 game functions, 22 events and 3D model widgets the earlier build checked for all exist.
 - It recognises your own loot messages and reads your Fishing skill.
@@ -55,8 +59,8 @@ mobs and opening chests. We still need a fishing session.
 **Built and tested outside the game.** These features pass automated tests that simulate the game.
 They still need to be checked in Forever.
 
-- The full-screen tank, its AFK setting and a snapshot of your fish
-  saved at logout for the future Windows viewer.
+- Opening and closing the full-screen tank, including automatic opening with **Keep watch**
+  selected, and saving a snapshot of a tank with fish in it.
 - Catch detection for fishing itself: spotting your own catches and sorting them into fish, junk,
   coins, treasure and the rest. (Ignoring mob loot is already confirmed, above.)
 - A fair rarity-roll engine whose results other players' addons can re-check. Grades, weights and
@@ -78,9 +82,8 @@ standalone Windows companion in development alongside Keep watch. The plan is to
 your fish in an animated desktop window or use the tank as a screensaver, even with WoW closed.
 
 The test build is designed to save a snapshot when you log out or type `/reload`. Spyglass will
-show the time of that save so you can tell how current the tank is.
-The reader has opened three empty tank snapshots saved by Forever.
-Next up are a tank with fish and tests of the desktop window and screensaver on Windows.
+show the time of that save so you can tell how current the tank is. Next up are a snapshot
+with fish and tests of the desktop window and screensaver on Windows.
 
 ## What it will do
 

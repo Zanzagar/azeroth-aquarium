@@ -67,8 +67,21 @@ Published on Lantern, separately from the installed client build
   ages against the clock spacing again when the repeat moves the earliest possible start.
   Stub-verified with 2,197 tests and 15 named mutations. The login CPU test took 6.4 ms
   during an earlier run under load. The committed revision passed the unchanged 5 ms limit.
-- WSL-verified for all four commits. The pinned reviews approved, lint was clean, all 17,416
-  saved report lines matched, private scans found zero matches and GitHub matched all four pushes.
+- `df8df5b` adds the elapsed times of consecutive channels before checking whether the
+  player could rejoin a loot window. Stub-verified with 2,212 tests and 29 named mutations.
+- `953a02a` checks for a common start across repeated loot reads for channels started
+  within the window. Channels already active at opening still need `priorgrid`.
+  Adjacent identical constraints on the same channel share a retry. After 4,096 repeat
+  checks, unresolved lists retain every row with “timing search limit reached”
+  and omit scores and fishing conclusions. Stub-verified with 2,220 tests and 26 named
+  mutations. All 7,560 simulated reports near millisecond boundaries kept their scores.
+  The first stub test with 32 sessions of repeated reads
+  exhausted the limit. The same input scored after the fix.
+- `bd4a1bf` checks the order of adjacent readings. One subtraction cannot produce two
+  different saved ages. A later close deadline can also force two reads onto the same instant.
+  Stub-verified with 2,225 tests and ten named mutations.
+- WSL-verified for these seven commits. The pinned reviews approved, lint was clean, all 17,416
+  saved report lines matched, private scans found zero matches and GitHub matched each push.
 
 The two published mob captures contain 2,268 channel ages including the general event copies.
 A stub check of both endpoints matched the raw clock candidate for each field. Ordinary 16-digit
@@ -82,10 +95,9 @@ Continue from the live branch head
    Save the tree before editing. The December 16 interruption preserved the working files and the
    snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
 2. After `ageorder`, the timing checks split again at the five-pass limit.
-   `starttime` landed on Lantern as `adcd81d`. Check each later commit and its approval
-   before resuming the remaining slices in this order.
-   - `channelcost` checks the time spent on channels started after the window opened.
-   - `samegrid` checks whether all the reads on a channel admit a common start time.
+   `starttime`, `channelcost`, `startfit` and `readstep` landed through `bd4a1bf`. Check each
+   later commit and its approval before resuming the remaining slices in this order.
+   - `joinoffset` checks whether the readings together fit the two-second rejoin deadline.
    - `priorgrid` checks a continuing channel against the clock spacing of the two reads.
    - `splitflow` carries close and rejoin deadlines through preceding windows. The owner
      wants a bounded search. If unresolved, show all rows with “timing search limit reached”

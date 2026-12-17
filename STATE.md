@@ -11,9 +11,9 @@ One page, current truth. Correct a line where it stands; history lives in git.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
   1. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
-     Through `adcd81d` the branch shows disputed general events and checks whether a repeated
-     loot read could have the recorded channel age. Finish the checks across channels and
-     windows, including the limit on timing retries for ambiguous logs.
+     Through `bd4a1bf` the report checks the order and timing of repeated loot reads for
+     channels started within the window. It keeps all rows if it reaches the retry limit.
+     Finish checking the time available to rejoin a window and the retry limit across windows.
      The W1 handoff lists the remaining receipt and capture changes.
      Preserve the report changes when integrating the client split. Run a separate full gate.
   2. Pull the next Forever captures when the owner reaches the checklist stops. Finish
