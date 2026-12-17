@@ -28,8 +28,9 @@ The default is **Pause the tank**. Watching gives no idle rewards.
 
 **Spyglass is the standalone Windows companion.** It can display the tank saved when you
 log out or use `/reload`. The viewer and screensaver share the addon's day and night water
-colors. The Windows package is still in testing. Windows behavior and a tank with real catches
-are the next checks.
+colors. A Linux test opened the packaged app and drew two sample fish. We’re checking
+that the right account’s tank stays on screen if a save is damaged. Testing on Windows
+and with a real catch is still ahead.
 
 **Living Barrel** will be the first playable milestone. Milestones 1 to 7 make up v1.0.
 There’s no release date yet.
@@ -38,7 +39,7 @@ There’s no release date yet.
 |---|---|---|---|
 | 0 | Evidence | A test build that records how the game reports fishing and loot and how well it draws 3D fish, plus a basic tank window that shows your recent catches as icons | **Partly confirmed in Forever.** The December 10 log showed no false catches across 400 loot windows. The first fishing session is still ahead. |
 | W1 | Keep watch | A full-screen tank outside combat and instances. With Keep watch enabled, a new AFK period can open it after five minutes of inactivity. | **Partly confirmed in Forever.** The five-minute AFK timer fired in two Forever sessions. Testing the full-screen view is next. |
-| DC1 | Spyglass | Watch your last saved tank on the Windows desktop or use it as a screensaver. | **In testing.** The app drew two sample fish in a Linux test. The Windows package builds, and desktop testing is next. |
+| DC1 | Spyglass | Watch your last saved tank on the Windows desktop or use it as a screensaver. | **In testing.** The Windows package builds. Checks for switching accounts and recovering a saved tank are underway. |
 | 1 | Living Barrel | **First playable.** Your catches live in a small tank that grows from a rain barrel to a cask. Every fish rolls its own grade, weight and rarity. Feeding and care, with happy fish making the currency you spend on the tank. Keeper levels 1 to 10 and a starter fish journal. | **In design.** The [first two catches](docs/design/milestone-readiness.md#a-two-catch-example) show how the planned XP, journal stars and Glimmer fit together. The first fishing session gates development. |
 | 2 | Keeper's Path | A fish journal for every zone, junk as decor, a coin hoard and a trophy wall, a rested bonus, weekly orders, achievements and talents | Planned |
 | 3 | Guild Waters | See which guildmates keep a tank and how far they've got, weekly guild leaderboards, guild fishing derbies, an opt-in feed of rare catches, and fish you can share in chat | Planned |

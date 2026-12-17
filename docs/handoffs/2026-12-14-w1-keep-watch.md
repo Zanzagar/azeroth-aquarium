@@ -29,35 +29,66 @@ the Catch changes wait for P1. DC2 needs the DC1 desktop report.
   counts as presence. Closing Watch during AFK leaves the tank paused. No new client result.
 - **WSL-verified.** The full-access probe passed nine checks with CLI 0.178.0.
   The earlier setup notes use CLI 0.177.4. **Stub-verified** with 83 synthetic guard cases.
-- **Stub-verified.** Startup protection includes invalid UTF-8, double byte-order
-  marks and an editor creating settings during startup. A separate two-window
-  case can restore an older account after post-launch damage. The owner has been
-  asked whether this should also switch to session-only edits.
-- **WSL-verified.** In `session-1217/next-milestones`, the `startup-e` candidate ran
-  597 companion tests with zero skips and killed 49 mutations. The Lua suite
-  passed 1,253 stub tests and luacheck was clean in 60 files. Review requested
-  changes. Split file publication from the shell and Status controls. The DC1
-  merge gate remains separate.
-- **Stub-verified.** The time bound and request accounting work split again after
-  five passes. `requestbounds` constrains replacement clocks, `copyexcluded`
-  charges requests for recorded starts and unavoidable gap starts, then
-  `copychoices` checks alternate histories. Preserve the snapshots under
-  `session-1217/afternoon/bounds` before changing the queued drafts.
-- **Stub-verified** in a separate scratch copy at `96c5585`. The single-age fix
-  passed 2,281 tests after normalizing synthetic ages to actual clock
-  differences. **WSL-verified** with clean lint and 17,416 identical lines from
-  three saved reports. See `session-1217/afternoon/single`, `lone-tests.py`
-  and `lone-apply`. Integrate and review separately.
+- **Stub-verified.** Lantern `8b3d0a7` passed 2,281 tests, including a lone
+  opening with an impossible age. All four named mutations failed as intended.
+  **WSL-verified** with clean lint and 17,416 identical lines from three captures.
+  The request work split after five passes. The unpublished window and snapshot
+  draft passed 2,287 stub tests and 32 named mutations in pass D. Its review
+  raised further questions about time bounds and sharing a spare request between
+  two receipt copies. See the report queue below.
+- **WSL-verified.** Spyglass `76af6c8` passed 611 companion tests. `0f3e1b0`
+  passed 614. The app preserves unreadable settings on startup, including
+  invalid UTF-8, a double byte-order mark and a file created by an editor during
+  first launch. A temporary write error has a separate retry warning.
+- **WSL-verified** in `session-1217/next-milestones/frozen-trial1` over main
+  `f080580`. Electron drew both fixture fish. The Windows x64 zip passed
+  integrity, file inventory and fuse checks. The suites passed with zero skips
+  in the companion. **Stub-verified** with 1,253 Lua tests, 343 and 400
+  NO-VERDICT windows and no mismatches. Catch matches `7f9dbc9`.
+  The frozen and built-in reviews found blockers. Keep this trial private.
+- **WSL-verified.** `08fa3b6` lists the sources allowed in the package and
+  sets the Node minimum to 22.12.0 based on the lockfile. `a8e83c9` checks
+  the same 40 app files in clean and cluttered builds. Each passed 615 tests on
+  Node 26 and killed six named mutations. No test on Node 22 or Windows yet.
+- **DC1 follow-up.** Read the last findings in `frozen-trial1.txt` and
+  `frozen-trial1.builtin`. Reproduce before changing code. Check automatic
+  account discovery within five seconds, the account picker, future settings
+  versions and the existing screensaver after a failed installation. For
+  removal, check both identity and local paths, recheck the selection, and
+  preserve unverified settings with advice in Status.
+- **WSL-verified** on unpublished drafts. Automatic discovery failed if opening
+  Status delayed a search or published a stale timestamp. All 99 shell tests
+  passed on `rapid-c`. The installer also needs to recheck files changed while
+  it waits for the disk. The 49 installer tests under `afternoon/gate/placement`
+  passed with disposable files, simulated Windows responses and 17 named
+  mutations. Use the latest branch and review results before applying any draft.
+- **Stub-verified** in `session-1217/afternoon/gate`. If settings disappear
+  or become damaged while two windows are open, a later edit can restore the
+  older account. A borderless tank with no tray can be left without an exit.
+  Two windows can overwrite one another’s fallback. See `updates.red` and
+  `picker.red`. Confirm the owner’s choices for these cases, the automatic
+  picker option and concurrent removal before the next full gate.
+- **Stub-verified.** The unpublished `next-milestones/deliver-d.diff` retries a failed
+  tank update separately from the save reader. The four failures in `gate/repro-d.result`
+  still need attention. Preserve window bounds if the old tank disappears, make warning
+  text safe when an error cannot be converted to a string, and wait for snapshot delivery
+  before telling the tank its save is healthy. The retry policy for a permanently
+  unavailable renderer needs the owner’s decision. Keep this work separate from search.
+- **WSL-verified** in disposable directories. Stale lock cleanup deleted unrelated
+  files. `gate/lock-b-red.diff` preserves the first fix and five further failing
+  cases. Keep the tests for redirects, hard links, reused process numbers,
+  partial cleanup and invalid IDs. The first patch needs more work.
 - The owner chose private HTML for U1–U12. Keep the pages and answers outside
   Git. No recommendation is an owner decision. **WSL-verified** with headless
   Chromium, isolated sample answers, local persistence, a text export and the
   three offline views down to 320 pixels. The demonstration uses sample fish.
-  The HTML and browser walkthroughs live in `session-1217/afternoon`.
+  Open `pages/choices.html` and `pages/brookwater.html` in the scratch root.
+  The supporting browser walkthroughs live in `session-1217/afternoon`.
 
 ## December 17 Spyglass
 
 The owner asked to proceed with the next major milestones. DC1 can advance while
-the client checklist and the two Lantern decisions remain open. Use the Spyglass
+the client checklist and the offline report remain open. Use the Spyglass
 worktree and the rules in main. Keep Lantern separate.
 
 - **WSL-verified.** Scratch under `~/.cache/azeroth-aquarium-scratch/session-1217/next-milestones/`.
@@ -212,7 +243,23 @@ Continue from the live branch head
 1. Check the latest scratch notes in `continue-1215`, the branch head, cumulative diff and review verdict.
    Save the tree before editing. The December 16 interruption preserved the working files and the
    snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
-2. The separate report commits have reached `96c5585`. Check the live branch for newer work.
+2. The separate report commits have reached `8b3d0a7`. Check the live branch for newer work.
+   - Save the diff in Lantern before editing. The combined `pairedrequest` draft
+     split after its fifth review. Under `session-1217/afternoon/gate/ledger`,
+     `window-fc` and `window-et` are the paired code and tests for pass D of
+     `windowrequests`. The tests cover two hidden starts competing for one spare
+     request, a request after expiry, the opening tied with a start, and event order
+     at the receipt deadline. Pass C is archived in `window-ec` and `window-dt`.
+     The pass E pair is `window-gc` and `window-gt`. The four pass D findings
+     reproduced in stubs. The new cases check two durations in succession,
+     a start retained by an expired window, two copies on the same clock
+     and all 16 combinations of a full buffer and available requests.
+     `prefix-gc` and `prefix-gt` add general log requests. Check the positive
+     control involving an earlier request, a start at 598 and a later start at 605.
+     One spare may already have been used. Keep the 600-event eviction coverage.
+     For upper bounds retain both `afternoon/eligibility/chain/end-code-e` and
+     `afternoon/eligibility/chain/end-tests-e`, then rebase the drafts in `afternoon/bounds`.
+     The original drafts remain intact. Do not publish the old combined diff.
    - The owner wants the evidence retained when a bounded timing search cannot settle
      a score. Show “timing search limit reached” and withhold scores and fishing conclusions.
      Repeat the 400-window measurements before the report merge gate.
@@ -235,7 +282,7 @@ Continue from the live branch head
      windows with zero mismatches. This rehearsal is separate from the
      required report merge gate.
    Continue in the order recorded in `continue-1215` after `copydirect`.
-   `requestbounds`, `copyexcluded`, `copychoices`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`,
+   `singleage` (pushed), `windowrequests`, general log prefixes, `windowbounds`, `copychoices`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`,
    `agelink`, `ageoffset`, `agehold`,
    `agesent`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`,
    `aftercast`, `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
