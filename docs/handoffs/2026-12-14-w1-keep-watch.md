@@ -135,12 +135,27 @@ Continue from the live branch head
      Repeat the 400-window measurements before the report merge gate.
    - Await the owner's decision on an impossible opening age with no repeat on that
      channel. See `inherited-0157` in scratch. Keep that change separate.
-   - The old `copyevent` draft reached five reviews and split into
-     `copydirect` and `copyrestart`. In `copyrestart`, a later replacement
-     can explain why an earlier receipt still fit its deadline. Share one retry
-     limit across logins and count only the sessions that need another pass. See `ce-0410` in scratch for the 400-window regression.
+   - On December 17 the `copyrestart` draft reached five reviews. It split
+     into `copyexcluded`, which checks when the recording rules out a new
+     channel, and `copychoices`, which checks the remaining possible timings.
+     See `postsent-0441` and `excluded-0519` in scratch. Keep one retry budget
+     across logins and charge only the sessions that need another pass.
+   - The third pinned review of `copyexcluded` raised an open question.
+     Two cast requests precede one recorded channel start. Can the other
+     request support a second start during a pause? The recorder retains
+     no cast GUID to match the requests. The stub recorder copied the fish
+     with 29 earlier receipts and lost it with 30. The draft scored the
+     full list despite the lost receipt. Reproduce with `excluded-0519/two`
+     and `separate` for tied and distinct request times. Await the owner's
+     decision before changing how requests are matched.
+   - The uncommitted third draft passed 2,284 stub tests and caught 22 named
+     mutations before that finding. WSL checks found clean lint and all
+     17,416 saved report lines unchanged. The combined rehearsal passed
+     2,699 stub tests. Its two replays returned 343 and 400 NO-VERDICT
+     windows with zero mismatches. This rehearsal is separate from the
+     required report merge gate.
    Continue in the order recorded in `continue-1215` after `copydirect`.
-   `copyrestart`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`,
+   `copyexcluded`, `copychoices`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`,
    `agelink`, `ageoffset`, `agehold`,
    `agesent`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`,
    `aftercast`, `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,

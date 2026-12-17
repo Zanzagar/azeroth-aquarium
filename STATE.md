@@ -12,10 +12,10 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
   1. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
      Through `96c5585` the report checks the earliest receipt time when the loot
-     windows contain no cast request. Unresolved timing searches leave the evidence
-     visible and withhold scores. Next, check possible replacements and isolate
-     retries by login, then verify how late a window can close.
-     Await the owner’s decision about a single impossible opening age.
+     windows contain no cast request. The uncommitted replacement checks
+     split into `copyexcluded` and `copychoices`. Keep both sets of regressions.
+     The next decision concerns two recorded requests before one channel start.
+     A separate decision concerns an impossible age on a single opening read.
      The W1 handoff lists the remaining receipt and capture changes.
      Preserve the report changes when integrating the client split. Run a separate full gate.
   2. Pull the next Forever captures when the owner reaches the checklist stops. Finish
