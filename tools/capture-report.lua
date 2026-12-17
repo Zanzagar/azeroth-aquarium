@@ -918,7 +918,10 @@ local HALF_MS, ONE_MS = 0.0005, 0.001
 local function adjacent(t, direction)
   local mantissa, exponent = math.frexp(t)
   if mantissa == 0.5 and direction < 0 then exponent = exponent - 1 end
-  return t + direction * math.ldexp(1, exponent - 53)
+  -- Subnormal clocks still have a positive, constant spacing.
+  local step = math.ldexp(1, exponent - 53)
+  if step == 0 then step = math.ldexp(1, -1074) end
+  return t + direction * step
 end
 
 local function boundary(tick)
@@ -4599,6 +4602,26 @@ local function windows(out, cap, spells, indices, damaged)
     return whole
   end
 
+  -- SameWindow compares a rounded subtraction to two seconds.
+  -- Exactly halfway to the next double still rounds to two.
+  local limit = Report.SAME_WINDOW_SECONDS
+  local deadline = { (adjacent(limit, 1) - limit) / 2, limit }
+
+  -- The rounded age need not equal the elapsed duration. The
+  -- rejoin has to leave room for the preceding channels even if
+  -- subtraction rounded down. Round the implied START up.
+  local function budgetStart(at, spent)
+    local parts = { at }
+    for _, part in ipairs(spent) do add(parts, part) end
+    for _, part in ipairs(deadline) do add(parts, -part) end
+    -- Cancellation can make a retained remainder larger than a
+    -- step of the new total. Sum the parts again before rounding.
+    add(parts, 0)
+    local low = parts[#parts] or 0
+    if low > 0 and (parts[#parts - 1] or 0) > 0 then low = adjacent(low, 1) end
+    return low
+  end
+
   -- A tiny early reading and a late one can be many orders of
   -- magnitude apart. Even one step of the later clock can contain
   -- too many earlier alignments. Charge only repeated observations.
@@ -4613,10 +4636,16 @@ local function windows(out, cap, spells, indices, damaged)
     -- Keep all events in the report, but revisit the constraint
     -- only once when a later observation shifts START.
     local a, b = reads[#reads - 1], reads[#reads]
-    if a and a.low == b.low and a.high == b.high and a.age == b.age and a.oldest == b.oldest
-        and a.saved == b.saved then
+    if reads.start and a and a.low == b.low and a.high == b.high and a.age == b.age and a.oldest == b.oldest
+        and a.saved == b.saved and (not a.spent or not b.spent or a.spent == b.spent) then
       reads[#reads] = nil
-      if reads.start >= lower then return reads.start <= upper end
+      -- A close between equal reads can make just one a rejoin.
+      -- Retain that deadline. Reuse the earlier witness only if
+      -- it fits the stronger constraint as well.
+      a.spent = a.spent or b.spent
+      if reads.start >= lower and (not a.spent or budgetStart(a.at, a.spent) <= reads.start) then
+        return reads.start <= upper
+      end
     end
     local start = math.max(reads.start or 0, lower)
     -- Until all reads can reach their youngest ages, a fixed
@@ -4637,6 +4666,9 @@ local function windows(out, cap, spells, indices, damaged)
         revisits = revisits - 1
       end
       row.checked = true
+      -- The smallest positive difference can only grow as START
+      -- advances. Do not walk through a grid too coarse for this age.
+      if start > 0 and row.oldest > 0 and adjacent(start, 1) - start > row.oldest then return false end
       -- The writer may have rounded an age, but it cannot give
       -- one raw difference two distinct saved values. Retain the
       -- earliest attainable sequence for this trial START.
@@ -4667,6 +4699,7 @@ local function windows(out, cap, spells, indices, damaged)
         later = retry
       else
         if at - start > row.oldest then later = channelBound(at, row.oldest, false) end
+        if row.spent then later = math.max(later, budgetStart(at, row.spent)) end
         if retry then later = math.min(later, retry) end
       end
       if later > start then
@@ -4684,14 +4717,46 @@ local function windows(out, cap, spells, indices, damaged)
     return true
   end
 
-  -- SameWindow compares a rounded subtraction to two seconds.
-  -- Exactly halfway to the next double still rounds to two.
-  local limit = Report.SAME_WINDOW_SECONDS
-  local deadline = { (adjacent(limit, 1) - limit) / 2, limit }
+  -- The last rejoin leaves the least time for completed channels.
+  -- For each one, allow all remaining time plus its own lower bound.
+  -- If even that is too little, no choice of the other STARTs helps.
+  -- The first feasible START usually fits without another search.
+  local function fitsRemainder(costs, elapsed)
+    for _, cost in ipairs(costs) do
+      local reads = cost.reads
+      local spent = { unpack(elapsed) }
+      for _, part in ipairs(cost.before) do add(spent, part) end
+      for _, part in ipairs(cost.after) do add(spent, -part) end
+      local tail = reads[#reads]
+      if budgetStart(tail.at, spent) > reads.start then
+        local trial = { free = reads.free }
+        for i, row in ipairs(reads) do
+          trial[i] = { low = row.low, high = row.high, age = row.age, oldest = row.oldest,
+            saved = row.saved, spent = row.spent, checked = true }
+        end
+        trial[#trial].spent = spent
+        if not commonStart(trial, reads.start, reads.upper) then return false end
+      end
+    end
+    return true
+  end
+
+  local function lastRejoin(w, history)
+    local closed, last = false, 0
+    for i, e in ipairs(w.ev) do
+      if e.e == "LOOT_CLOSED" then
+        closed = true
+      elseif history.requestBounds[e] then
+        if closed and e.channelAge then last = i end
+        closed = false
+      end
+    end
+    return last
+  end
 
   -- A later rejoin can move the START across a power of two.
   -- Validate earlier ages on that channel's final clock grid.
-  local function channelLength(e, bound, floor, synthetic, previous)
+  local function channelLength(e, bound, floor, synthetic, previous, spent, openingBy)
     local lower = math.max(bound.clock.observed, bound.clock.lower)
     local clock = { lower = lower, minimum = bound.minimum, tie = bound.clock.tie }
     local context = { clock = clock, synthetic = synthetic }
@@ -4699,8 +4764,14 @@ local function windows(out, cap, spells, indices, damaged)
     local oldest = clockAge(e.channelAge, 1, context)
     if age > oldest then return nil end
     local upper = bound.clock.gapEnd or bound.clock.upper
-    previous[#previous + 1] = { low = math.max(bound.low, floor), high = bound.high,
+    local row = { low = math.max(bound.low, floor), high = bound.high,
       saved = e.channelAge, age = age, oldest = oldest }
+    previous[#previous + 1] = row
+    if spent then
+      row.high = math.min(row.high, repeatDeadline(openingBy, limit))
+      row.spent = spent
+    end
+    previous.upper = upper
     if not commonStart(previous, lower, upper) then return nil end
     local right, rightTie = ageError(age, -1, bound.high, clock)
     local step = clock.lower > 0 and adjacent(clock.lower, 1) - clock.lower or 0
@@ -4767,12 +4838,16 @@ local function windows(out, cap, spells, indices, damaged)
       local elapsed, beforeStart, closed, previous = {}
       local openingBy = latestTime(w.t0)
       earliestEvent = math.max(earliestEvent, history.requestBounds[w.ev[1]].openFloor)
-      for _, e in ipairs(w.ev) do
+      local rejoin, costs = lastRejoin(w, history), {}
+      for index, e in ipairs(w.ev) do
         local start, bound = history.channelStarts[e], history.requestBounds[e]
         if e.e == "LOOT_CLOSED" then
           closed = true
           earliestEvent = math.max(earliestEvent, history.closeAt[e] or 0)
         elseif start then
+          if index < rejoin and previous and previous.start then
+            costs[#costs + 1] = { reads = previous, before = beforeStart, after = elapsed }
+          end
           beforeStart, previous = elapsed, {}
           -- WindowFor preceded every recorded START. The time
           -- between channels still counts towards SameWindow.
@@ -4796,12 +4871,13 @@ local function windows(out, cap, spells, indices, damaged)
           if floor > bound.high or bound.high - clock.observed < age then return false end
           -- Multiple reads on one channel count from the same START.
           if beforeStart then
-            local length = channelLength(e, bound, floor, history.synthetic, previous)
+            local length = channelLength(e, bound, floor, history.synthetic, previous, closed and beforeStart, openingBy)
             if not length then return false end
             local total = { unpack(beforeStart) }
             for _, part in ipairs(length) do add(total, part) end
             if greater(total, elapsed) then elapsed = total end
             if closed and greater(elapsed, deadline) then return false end
+            if index == rejoin and not fitsRemainder(costs, elapsed) then return false end
           end
           -- A later age can further constrain a recorded START.
           -- An opening on an inherited clock has no such START.

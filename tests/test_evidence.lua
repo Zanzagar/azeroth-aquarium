@@ -5550,6 +5550,25 @@ T.describe("The capture report", function()
     T.falsy(trial(1.000000000000002))
   end)
 
+  T.it("a later age can force the whole channel onto a coarser clock", function()
+    local function trial(age, at, last)
+      local first, join = ready(17, false, 0), ready(at, false, 0)
+      first.channelAge, first.channelSpell = age, FISHING
+      join.channelAge, join.channelSpell = last, FISHING
+      local start = { t = 16, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+      local w = window("1.1", 16, { ev = { ready(16, false, 0), start, first, closed(17, 0), join } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    local age, later = 1.000000000000002, 1.500244140625
+    T.truthy(trial(1 + 2 ^ -48, 17.502, later))
+    T.falsy(trial(age, 17.502, later))
+    -- At the earlier tick START can be just below 16. Both
+    -- reads are above 16 and must still share its alignment.
+    T.truthy(trial(age, 17.501, 1.500244140625002))
+    T.falsy(trial(age, 17.501, later))
+  end)
+
   T.it("the opening cannot move past the first START to make a late rejoin fit", function()
     local function trial(age)
       local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
@@ -5580,6 +5599,20 @@ T.describe("The capture report", function()
     end
     T.truthy(trial(1 - 3 / 8192))
     T.falsy(trial(1 - 1 / 8192))
+  end)
+
+  T.it("the first possible read can force the whole channel onto a coarser grid", function()
+    local function trial(age)
+      local first, join = ready(16.001, false, 0), ready(16.5, false, 0)
+      first.channelAge, first.channelSpell = age, FISHING
+      join.channelAge, join.channelSpell = 1, FISHING
+      local start = { t = 15.5, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+      local w = window("1.1", 15.5, { ev = { ready(15.5, false, 0), start, first, closed(16.001, 0), join } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(0.5009765625 + 2 ^ -48))
+    T.falsy(trial(0.5009765625 + 2 ^ -49))
   end)
 
   T.it("a later read on the same channel can date the earlier rejoin", function()
@@ -5667,6 +5700,28 @@ T.describe("The capture report", function()
     T.falsy(hasLine(lines, "damaged window list"))
     T.truthy(hasLine(lines, "window 1.1 at"))
     T.truthy(hasLine(lines, "ZONE_CHANGED"))
+  end)
+
+  T.it("one START retry can suffice when a valid read falls between ticks", function()
+    local start = { t = 7.5, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local first, again = ready(8.25, false, 0), ready(16.25, false, 0)
+    first.channelSpell, first.channelAge = FISHING, 0.75
+    again.channelSpell, again.channelAge = FISHING, 8.75
+    local w = window("1.1", 7.5, { ev = { ready(7.5, false, 0), start, first,
+      { t = 10, e = "ZONE_CHANGED" }, again, closed(16.25, 0) } })
+    w.cast = nil
+    local db = { schema = 1, capture = { windows = { w } } }
+    local limited = assert(loadfile("tools/capture-report.lua"))()
+    limited.START_LIMIT = 0
+    local lines = limited.lines(db)
+    T.truthy(hasLine(lines, "timing search limit reached, scoring and open questions skipped"))
+    T.falsy(hasLine(lines, "score:"))
+    T.falsy(hasLine(lines, "open questions:"))
+    T.falsy(hasLine(lines, "damaged window list"))
+    T.truthy(hasLine(lines, "window 1.1 at"))
+    T.truthy(hasLine(lines, "ZONE_CHANGED"))
+    limited.START_LIMIT = 1
+    T.truthy(hasLine(limited.lines(db), "score:"))
   end)
 
   T.it("different saved ages cannot come from one raw subtraction", function()
@@ -5791,6 +5846,207 @@ T.describe("The capture report", function()
     end
     T.truthy(trial(8.75))
     T.falsy(trial(8.75 + 2 ^ -49))
+  end)
+
+  T.it("a replacement channel still owes the preceding read's rounded duration", function()
+    local function trial(age)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read(t, elapsed)
+        local event = ready(t, false, 0)
+        event.channelSpell, event.channelAge = FISHING, elapsed
+        return event
+      end
+      local w = window("1.1", 0.313, { ev = { ready(0.313, false, 0), start(0.313), read(0.438, age),
+        start(0.438), read(0.688, 0.2500000000000005), read(2.313, 1.875), closed(2.313, 0),
+        start(2.313), read(2.313, 0) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(0.125))
+    T.falsy(trial(0.1250000000000008))
+  end)
+
+  -- Probe saves a millisecond clock but the age is the difference
+  -- between two unrounded readings. The replacement must still have
+  -- time for its last read after the preceding channel finishes.
+  local function channelRejoinScore(t0, build)
+    local ev = { ready(t0, false, 0) }
+    local function start(t)
+      ev[#ev + 1] = { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    end
+    local function read(t, age)
+      local event = ready(t, false, 0)
+      event.channelSpell, event.channelAge = FISHING, age
+      ev[#ev + 1] = event
+    end
+    local function replace(t)
+      ev[#ev + 1] = closed(t, 0)
+      start(t)
+    end
+    start(t0)
+    build(start, read, replace)
+    local w = window("1.1", t0, { ev = ev })
+    w.cast = nil
+    return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+  end
+
+  T.it("an odd age can fix the offset for the next subtraction", function()
+    local function trial(age)
+      return channelRejoinScore(0.438, function(_, read, replace)
+        read(1.063, 0.6250000000000001)
+        read(1.938, 1.500000000000001)
+        replace(1.938)
+        read(2.438, age)
+      end)
+    end
+    T.truthy(trial(0.5 - 3 * 2 ^ -52))
+    T.falsy(trial(0.4999999999999996))
+  end)
+
+  for _, case in ipairs({
+    { name = "a power of two can require an extra half step after an odd age",
+      t = 0.75, first = 1.25, age = 0.5000000000000001, last = 1.75, join = 2.75 },
+    { name = "a finer START grid can still force a duration above one second",
+      t = 0.156, first = 1.063, age = 0.9062500000000001, last = 1.156, join = 2.156 },
+  }) do
+    T.it(case.name, function()
+      local function trial(age)
+        return channelRejoinScore(case.t, function(_, read, replace)
+          read(case.first, case.age)
+          read(case.last, 1)
+          replace(case.last)
+          read(case.join, age)
+        end)
+      end
+      T.truthy(trial(1))
+      T.falsy(trial(1 + 2 ^ -52))
+    end)
+  end
+
+  for _, zero in ipairs({ false, true }) do
+    T.it("a rounded even age constrains the next grid, initial zero read " .. tostring(zero), function()
+      local function trial(ticks)
+        return channelRejoinScore(0.313, function(start, read, replace)
+          read(0.438, 0.125 + ticks * 2 ^ -54)
+          start(0.438)
+          if zero then read(0.438, 0) end
+          read(1.063, 0.625)
+          read(1.938, 1.500000000000003)
+          replace(1.938)
+          read(2.313, 0.375 - 12 * 2 ^ -52)
+        end)
+      end
+      T.truthy(trial(4))
+      T.falsy(trial(6))
+    end)
+  end
+
+  T.it("reopening between identical reads keeps the evidence without spending every retry", function()
+    local function read(t, age)
+      local r = ready(t, false, 0)
+      r.channelSpell, r.channelAge = FISHING, age
+      return r
+    end
+    local ws = {}
+    for i = 1, 32 do
+      local ev = { ready(7.563, false, 0), { t = 7.563, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } }
+      for _ = 1, 64 do
+        ev[#ev + 1] = read(7.563, 0)
+        ev[#ev + 1] = closed(7.563, 0)
+        ev[#ev + 1] = read(7.563, 0)
+      end
+      ev[#ev + 1] = read(8.313, 0.75 + 2 ^ -50)
+      ev[#ev + 1] = closed(8.313, 0)
+      ws[i] = window(i .. ".1", 7.563, { ev = ev, closes = 65 })
+      ws[i].cast = nil
+    end
+    local lines = Report.lines({ schema = 1, capture = { windows = ws } })
+    local count = 0
+    for _, line in ipairs(lines) do
+      if line:find("LOOT_READY", 1, true) then count = count + 1 end
+    end
+    T.eq(count, 32 * 130)
+    T.truthy(hasLine(lines, "score:"))
+  end)
+
+  T.it("a subnormal channel clock cannot abort the report", function()
+    local function start() return { t = 0, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+    local function read(age)
+      local r = ready(0, false, 0)
+      r.channelSpell, r.channelAge = FISHING, age
+      return r
+    end
+    local w = window("1.1", 0, { ev = { ready(0, false, 0), start(), read(2 ^ -1030),
+      start(), read(0), read(2 ^ -1022 + 23 * 2 ^ -1074), closed(0, 0) } })
+    w.cast = nil
+    local lines = Report.lines({ schema = 1, capture = { windows = { w } } })
+    T.truthy(hasLine(lines, "window 1.1 at"))
+    T.truthy(hasLine(lines, "score:"))
+  end)
+
+  T.it("a rounded rejoin must leave time on its only possible START alignment", function()
+    local function trial(age)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read(t, elapsed)
+        local event = ready(t, false, 0)
+        event.channelSpell, event.channelAge = FISHING, elapsed
+        return event
+      end
+      local w = window("1.1", 0.313, { ev = { ready(0.313, false, 0), start(0.313), read(0.438, age),
+        start(0.438), read(0.688, 0.2500000000000005), closed(0.688, 0), read(2.313, 1.875) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(0.125))
+    T.falsy(trial(0.1250000000000008))
+  end)
+
+  T.it("the final START bound can put both later reads above 16 seconds", function()
+    local function trial(age)
+      local first, join = ready(16, false, 0), ready(16.501, false, 0)
+      first.channelAge, first.channelSpell = age, FISHING
+      join.channelAge, join.channelSpell = 1.000244140625, FISHING
+      local start = { t = 15.5, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+      local w = window("1.1", 15.5, { ev = { ready(15.5, false, 0), start, first, closed(16.501, 0), join } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(0.5 + 2 ^ -48))
+    T.falsy(trial(0.5 + 2 ^ -49))
+  end)
+
+  T.it("a serialized middle age must use the same START as the earlier read", function()
+    local function trial(age)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read(t, elapsed)
+        local event = ready(t, false, 0)
+        event.channelAge, event.channelSpell = elapsed, FISHING
+        return event
+      end
+      local w = window("1.1", 8, { ev = { ready(8, false, 0), start(8), read(8.5, 0.5 + 2 ^ -50),
+        read(9.5, 1.500000000000004), closed(9.5, 0), start(9.5), read(10, age) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(0.5 - 3 * 2 ^ -49))
+    T.falsy(trial(0.5 - 2 ^ -48))
+  end)
+
+  T.it("the final read cannot depend on an alignment the rejoin ruled out", function()
+    local function trial(age)
+      local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read(t, elapsed)
+        local event = ready(t, false, 0)
+        event.channelAge, event.channelSpell = elapsed, FISHING
+        return event
+      end
+      local w = window("1.1", 7.5, { ev = { ready(7.5, false, 0), start(7.5), read(8, 0.5 - 2 ^ -48),
+        closed(8, 0), start(8), read(9.5, 1.500000000000004), read(9.75, age) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(1.75))
+    T.falsy(trial(1.750000000000001))
   end)
 
   T.it("a rejoin can move an earlier START onto a coarser clock grid", function()
