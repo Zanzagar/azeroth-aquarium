@@ -6037,7 +6037,7 @@ T.describe("The capture report", function()
 
   for _, reopened in ipairs({ false, true }) do
     T.it("a later deadline cannot fix incompatible STARTs, early rejoin " .. tostring(reopened), function()
-      local function trial(ticks)
+      local function trial(ticks, later)
         local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
         local function read(t, age)
           local r = ready(t, false, 0)
@@ -6051,15 +6051,33 @@ T.describe("The capture report", function()
           { e = "ZONE_CHANGED", t = 1.563 }, read(1.563, 1.249999999999980), read(1.563, 1.249999999999981),
           start(1.563), read(2.062, 0.5 - ticks * 2 ^ -52), closed(2.062, 0) }
         if reopened then table.insert(ev, 5, closed(1.063, 0)) end
-        local w = window("1.1", 0.188, { ev = ev, closes = reopened and 2 or 1 })
+        local closes = reopened and 2 or 1
+        if later == "same channel" then
+          -- The first read can land just below two. At or above
+          -- two, both ages must use the same parity of START.
+          ev[#ev - 1] = read(2, 0.4375 - ticks * 2 ^ -52)
+          ev[#ev] = read(2.031, 0.46875 - 2 ^ -52)
+          ev[#ev + 1] = closed(2.031, 0)
+          ev[#ev + 1] = read(2.188, 0.625 - 2 ^ -52)
+          ev[#ev + 1] = closed(2.188, 0)
+          closes = closes + 1
+        elseif later then
+          ev[#ev + 1] = start(2.188)
+          ev[#ev + 1] = read(2.188, 0)
+          ev[#ev + 1] = closed(2.188, 0)
+          closes = closes + 1
+        end
+        local w = window("1.1", 0.188, { ev = ev, closes = closes })
         w.cast = nil
         return Report.lines({ schema = 1, capture = { windows = { w } } })
       end
-      T.truthy(hasLine(trial(4), "score:"))
-      local lines = trial(3)
-      T.falsy(hasLine(lines, "timing search limit reached"))
-      T.truthy(hasLine(lines, "damaged window list"))
-      T.falsy(hasLine(lines, "score:"))
+      for _, later in ipairs({ false, "new channel", "same channel" }) do
+        T.truthy(hasLine(trial(4, later), "score:"))
+        local lines = trial(later == "same channel" and 2 or 3, later)
+        T.falsy(hasLine(lines, "timing search limit reached"))
+        T.truthy(hasLine(lines, "damaged window list"))
+        T.falsy(hasLine(lines, "score:"))
+      end
     end)
   end
 

@@ -4706,7 +4706,11 @@ local function windows(out, cap, spells, indices, damaged)
         if earlier - start >= age then at = earlier end
       end
       local later = start
-      if at > row.high then
+      -- A different opening only helps if its deadline actually
+      -- excluded a possible rejoin. Later rows may never be reached.
+      local missed = reads.by and row.spent and at > reads.by and at <= row.high
+      if missed then reads.missed = true end
+      if at > row.high or missed then
         if not retry then return false end
         later = retry
       else
@@ -4771,19 +4775,18 @@ local function windows(out, cap, spells, indices, damaged)
   -- with every rejoin capped at its deadline. The next channel
   -- needs only the earliest attainable final timestamp.
   local function fitsOpening(channels, last, opening, by)
-    local after = opening
+    local after, constrained = opening, false
     for i = 1, last do
       local reads = channels[i]
-      if after > reads.upper then return false end
+      if after > reads.upper then return false, constrained end
       if reads.start then
-        local trial = {}
+        local trial = { by = by }
         for j, row in ipairs(reads) do
-          local high = row.spent and math.min(row.high, by) or row.high
-          trial[j] = { low = row.low, high = high, age = row.age, oldest = row.oldest,
+          trial[j] = { low = row.low, high = row.high, age = row.age, oldest = row.oldest,
             saved = row.saved, spent = row.spent, checked = true }
         end
         local low = math.max(after, reads.start)
-        if not commonStart(trial, low, reads.upper) then return false end
+        if not commonStart(trial, low, reads.upper) then return false, constrained or trial.missed end
         local tail = trial[#trial]
         after = tail.at
         while i < last and tail.retry and after > tail.low do
@@ -4792,6 +4795,7 @@ local function windows(out, cap, spells, indices, damaged)
           after = tail.at
         end
         if startLimited then return false end
+        constrained = constrained or trial.missed
       end
     end
     return true
@@ -4814,7 +4818,7 @@ local function windows(out, cap, spells, indices, damaged)
       -- Keep the concrete times alongside the optimistic bounds.
       -- A possible earlier read only matters if these times fail
       -- a deadline or place one START before the previous read.
-      local actual, latestRejoin, firstStart = opening, 0, openingBy
+      local actual, firstStart = opening, openingBy
       for i = 1, last do
         local reads = channels[i]
         if nextStart > reads.upper then return false end
@@ -4850,21 +4854,18 @@ local function windows(out, cap, spells, indices, damaged)
               end
             end
             nextStart = at
-            if row.spent then
-              latestRejoin = math.max(latestRejoin, row.high)
-              if at - needed > limit then needed = channelBound(at, limit, false) end
-            end
+            if row.spent and at - needed > limit then needed = channelBound(at, limit, false) end
           end
         end
       end
       if actual then return true end
       if needed <= opening then
         local by = repeatDeadline(opening, limit)
-        if fitsOpening(channels, last, opening, by) then return true end
-        -- Once the deadline admits every possible rejoining read,
-        -- a later opening can only tighten the other constraints.
-        -- This also covers sequences without any rejoin.
-        if by >= latestRejoin then return false end
+        local fits, constrained = fitsOpening(channels, last, opening, by)
+        if fits then return true end
+        -- Only a deadline that narrowed a read up to the failure
+        -- can help. A later rejoin cannot change an earlier START.
+        if not constrained then return false end
         -- A later opening cannot help until its deadline admits
         -- at least one more timestamp.
         needed = channelBound(adjacent(by, 1), limit, false)
