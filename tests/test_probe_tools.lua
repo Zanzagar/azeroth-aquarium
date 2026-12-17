@@ -418,6 +418,8 @@ T.describe("Capture report: sparse lists", function()
   -- Two complete, consecutive synthetic windows. Each test changes only the named evidence.
   local function windows()
     local rows = Report.load("fixtures/replay/auto-loot-on.lua").capture.windows
+    -- These windows are tested without the synthetic metadata. Use a real clock difference.
+    rows[1].ev[1].channelAge = 1007.253 - 1000
     return { rows[1], rows[2] }
   end
 

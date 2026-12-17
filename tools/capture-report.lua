@@ -5151,17 +5151,12 @@ local function windows(out, cap, spells, indices, damaged)
         -- of one channel all start at the same prior duration.
         if e == w.ev[1] then
           inherited, beforeStart = e.channelAge, {}
+          -- Verify the subtraction now. A window may have no more
+          -- readings, or a new START may replace this channel.
+          previous.inherited = true
+          channels[1] = previous
+          if not channelLength(e, bound, bound.openFloor, nil, history.synthetic, nil, previous) then return false end
         elseif beforeStart then
-          -- The opening is the first reading of a continuing
-          -- channel. Test it with the repeats on the same START.
-          if inherited and not previous.start then
-            previous.inherited = true
-            channels[1] = previous
-            local first = history.requestBounds[w.ev[1]]
-            if not channelLength(w.ev[1], first, first.openFloor, nil, history.synthetic, nil, previous) then
-              return false
-            end
-          end
           local spent = closed and beforeStart
           local length = channelLength(e, bound, bound.floor, inherited, history.synthetic, earliestTime(w.t0),
             previous, spent, openingBy)

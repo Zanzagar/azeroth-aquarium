@@ -3242,14 +3242,15 @@ T.describe("The capture report", function()
   T.it("keeps the last START clock when SENT replaces the cast before the next opening", function()
     local db = Report.load("fixtures/replay/auto-loot-on.lua")
     db.capture.meta = nil -- check client precision, without the fixture writer
+    db.capture.windows[1].ev[1].channelAge = 1007.253 - 1000
     local a, b = db.capture.windows[3], db.capture.windows[4]
     a.cast = { t = 1037, spell = FISHING, name = "Fishing", start = { t = 1041, spell = FISHING, name = "Fishing" } }
     a.ev[#a.ev + 1] = { t = 1041, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" }
     a.ev[#a.ev + 1] = { t = 1042, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
     b.cast = { t = 1042, spell = FISHING, name = "Fishing" }
-    b.ev[1].channelAge = 2.002
+    b.ev[1].channelAge = 1043.002 + 2 ^ -42 - 1041
     T.falsy(hasLine(Report.lines(db), "score:"))
-    b.ev[1].channelAge = 2.001
+    b.ev[1].channelAge = 1043.001 - 1041
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
@@ -3296,11 +3297,12 @@ T.describe("The capture report", function()
     T.it("bounds the difference between two rounded openings, delta " .. delta, function()
       local db = Report.load("fixtures/replay/auto-loot-on.lua")
       db.capture.meta = nil -- check client precision, without the fixture writer
+      db.capture.windows[1].ev[1].channelAge = 1007.253 - 1000
       -- Leave a full second between SENT and CastPart, so the cast's
       -- own lower bound cannot mask the drift between opening times.
       local ws = db.capture.windows
       ws[3].cast.t, ws[4].cast.t = 1029, 1029
-      ws[4].ev[1].channelAge = 13 + delta
+      ws[4].ev[1].channelAge = (1043 + delta) - 1030
       T.eq(hasLine(Report.lines(db), "score:") ~= nil, math.abs(delta) < 0.001)
     end)
   end
@@ -3323,10 +3325,10 @@ T.describe("The capture report", function()
       { t = 100.001, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING, name = "Fishing" } } })
     a.cast.start = { t = 100, spell = FISHING, name = "Fishing" }
     local b = window("1.2", 101, { cast = a.cast, ev = { ready(101, false, 1, JUNK, "0BEEF1"), closed(102, 0) } })
-    b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 0.9985
+    b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 100.9985 - 100
     local db = { schema = 1, capture = { windows = { a, b } } }
     T.falsy(hasLine(Report.lines(db), "score:"))
-    b.ev[1].channelAge = 0.9992
+    b.ev[1].channelAge = 100.9992 - 100
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
@@ -3369,12 +3371,12 @@ T.describe("The capture report", function()
     b.cast.start = { t = 106, spell = FISHING, name = "Fishing" }
     local db = { schema = 1, capture = { windows = { a, b } } }
     T.falsy(hasLine(Report.lines(db), "score:"))
-    b.ev[1].channelAge, b.ev[1].channelSpell = 0.0002, FISHING
+    b.ev[1].channelAge, b.ev[1].channelSpell = 106.0002 - 106, FISHING
     T.truthy(hasLine(Report.lines(db), "score:"))
     table.insert(a.ev, 4, { t = 106, e = "BAG_UPDATE_DELAYED" })
-    b.ev[1].channelAge = 0.0015
+    b.ev[1].channelAge = 106.0015 - 106
     T.falsy(hasLine(Report.lines(db), "score:"))
-    b.ev[1].channelAge = 0.0008
+    b.ev[1].channelAge = 106.0008 - 106
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
@@ -3422,10 +3424,10 @@ T.describe("The capture report", function()
     local b = window("1.2", 101, { ev = { ready(101, false, 1, JUNK, "0BEEF1"), closed(102, 0) } })
     a.cast, b.cast = nil, nil
     a.ev[1].channelSpell, a.ev[1].channelAge = FISHING, 100
-    b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 1.0008
+    b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 101.0008 - 100
     local db = { schema = 1, capture = { windows = { a, b } } }
     T.falsy(hasLine(Report.lines(db), "score:"))
-    b.ev[1].channelAge = 1.0004
+    b.ev[1].channelAge = 101.0004 - 100
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
@@ -3477,7 +3479,7 @@ T.describe("The capture report", function()
     a.cast.t, a.cast.start = 90, { t = 90, spell = FISHING, name = "Fishing" }
     local b = window("1.2", 106, { cast = a.cast, ev = { ready(106, false, 0), closed(106, 0) } })
     a.ev[1].channelSpell, a.ev[1].channelAge = FISHING, 10.0008
-    b.ev[1].channelSpell, b.ev[1].channelAge = CRAFT, 1.0008
+    b.ev[1].channelSpell, b.ev[1].channelAge = CRAFT, 106.0008 - 105
     local db = { schema = 1, capture = { windows = { a, b } } }
     T.falsy(hasLine(Report.lines(db), "score:"))
     b.ev[1].channelAge = 1
@@ -3500,7 +3502,7 @@ T.describe("The capture report", function()
     local w = cap(env).windows[2]
     T.eq(w.cast.start.t, 106)
     T.truthy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
-    w.ev[1].channelAge = 1.0012
+    w.ev[1].channelAge = 107.0012 - 106
     T.falsy(hasLine(Report.lines(env.AzerothAquariumDB), "score:"))
   end)
 
@@ -3543,10 +3545,10 @@ T.describe("The capture report", function()
     a.cast, b.cast = nil, nil
     a.ev[1].channelSpell, a.ev[1].channelAge = FISHING, 10
     a.ev[2].channelSpell, a.ev[2].channelAge = FISHING, 11
-    b.ev[1].channelSpell, b.ev[1].channelAge = CRAFT, 1.0015
+    b.ev[1].channelSpell, b.ev[1].channelAge = CRAFT, 222.0015 - 221
     local db = { schema = 1, capture = { windows = { a, b } } }
     T.falsy(hasLine(Report.lines(db), "score:"))
-    b.ev[1].channelAge = 1.0004
+    b.ev[1].channelAge = 222.0004 - 221
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
@@ -3574,7 +3576,7 @@ T.describe("The capture report", function()
     local b = window("1.2", 106, { ev = { ready(106, false, 0), closed(106, 0) } })
     b.cast.t, b.cast.start = 105, { t = 105, spell = FISHING, name = "Fishing" }
     a.ev[1].channelSpell, a.ev[1].channelAge = FISHING, 10.0008
-    b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 1.0008
+    b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 106.0008 - 105
     local db = { schema = 1, capture = { windows = { a, b } } }
     T.falsy(hasLine(Report.lines(db), "score:"))
     b.ev[1].channelAge = 1
@@ -3589,7 +3591,7 @@ T.describe("The capture report", function()
     a.ev[1].channelSpell, a.ev[1].channelAge = FISHING, 10
     a.ev[3].channelSpell, a.ev[3].channelAge = FISHING, 11
     a.ev[4].channelSpell, a.ev[4].channelAge = FISHING, 15.0004
-    b.ev[1].channelSpell, b.ev[1].channelAge = CRAFT, 1.0008
+    b.ev[1].channelSpell, b.ev[1].channelAge = CRAFT, 106.0008 - 105
     local db = { schema = 1, capture = { windows = { a, b } } }
     T.falsy(hasLine(Report.lines(db), "score:"))
     b.ev[1].channelAge = 1
@@ -3616,7 +3618,7 @@ T.describe("The capture report", function()
     local b = window("1.2", 105, { ev = { ready(105, false, 0), closed(105, 0) } })
     b.cast.t, b.cast.start = 101, { t = 101, spell = FISHING, name = "Fishing" }
     a.ev[1].channelSpell, a.ev[1].channelAge = FISHING, 10.0008
-    b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 3.9992
+    b.ev[1].channelSpell, b.ev[1].channelAge = FISHING, 104.9992 - 101
     local db = { schema = 1, capture = { windows = { a, b } } }
     T.falsy(hasLine(Report.lines(db), "score:"))
     b.ev[1].channelAge = 4
@@ -3629,7 +3631,7 @@ T.describe("The capture report", function()
     a.cast, b.cast = nil, nil
     a.ev[1].channelSpell, a.ev[1].channelAge = FISHING, 10
     a.ev[3].channelSpell, a.ev[3].channelAge = FISHING, 10.9982
-    b.ev[1].channelSpell, b.ev[1].channelAge = CRAFT, 1.0008
+    b.ev[1].channelSpell, b.ev[1].channelAge = CRAFT, 106.0008 - 105
     local db = { schema = 1, capture = { windows = { a, b } } }
     T.falsy(hasLine(Report.lines(db), "score:"))
     b.ev[1].channelAge = 1
@@ -5652,6 +5654,27 @@ T.describe("The capture report", function()
     end
     T.truthy(trial(1.5 - 5 * 2 ^ -49))
     T.falsy(trial(1.5 - 4 * 2 ^ -49))
+  end)
+
+  T.it("an opening age must fit a real channel clock even without a repeat", function()
+    local function trial(age, replaced)
+      local opening = ready(20, false, 0)
+      opening.channelAge, opening.channelSpell = age, FISHING
+      local events = { opening, closed(20, 0) }
+      if replaced then
+        local last = ready(21, false, 0)
+        last.channelAge, last.channelSpell = 1, FISHING
+        events[3] = { t = 20, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+        events[4] = last
+      end
+      local w = window("1.1", 20, { ev = events })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    for _, replaced in ipairs({ false, true }) do
+      T.truthy(trial(1, replaced))
+      T.falsy(trial(1.000000000000002, replaced))
+    end
   end)
 
   T.it("the inherited age itself must be attainable on the START grid", function()
