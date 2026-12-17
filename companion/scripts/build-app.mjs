@@ -13,8 +13,18 @@ import { makeIcon } from './make-icon.mjs';
 
 const COMPANION = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const APP_DIR = path.join(COMPANION, 'out', 'app');
-// The main process takes the windows' colour from the palette. It is an ES module, which its package.json says.
-const FROM_RENDERER = ['palette.js', 'package.json'];
+// The package may be built from a checkout with extra local files.
+const SOURCES = {
+  main: [
+    'addon-version.js', 'app-protocol.js', 'bridge.js', 'dirs.js', 'displays.js', 'exitpolicy.js', 'inside.js',
+    'install.js', 'last-good.js', 'launch.js', 'main.js', 'mode.js', 'paths.js', 'placement.js', 'poller.js',
+    'preload.js', 'programs.js', 'request-filter.js', 'screensaver.js', 'settings.js', 'shell.js', 'smoke.js',
+    'store.js', 'tank-window.js', 'windows.js', 'wow.js',
+  ],
+  shared: ['aaq1.js', 'snapshot.js'],
+  // The main process imports this palette as an ES module.
+  renderer: ['palette.js', 'package.json'],
+};
 
 const readPackage = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
 
@@ -39,11 +49,11 @@ export async function buildApp({ outDir = APP_DIR } = {}) {
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'package.json'),
     `${JSON.stringify({ name, productName: 'Azeroth Aquarium', version, description, author, license, main: 'src/main/main.js' }, null, 2)}\n`);
-  for (const folder of ['main', 'shared', 'renderer']) {
+  for (const [folder, files] of Object.entries(SOURCES)) {
     const from = path.join(COMPANION, 'src', folder);
     const to = path.join(outDir, 'src', folder);
     fs.mkdirSync(to, { recursive: true });
-    for (const file of folder === 'renderer' ? FROM_RENDERER : fs.readdirSync(from)) fs.copyFileSync(path.join(from, file), path.join(to, file));
+    for (const file of files) fs.copyFileSync(path.join(from, file), path.join(to, file));
   }
   await bundlePage({ outDir: path.join(outDir, 'page') });
   makeIcon({ outDir: path.join(outDir, 'assets') });

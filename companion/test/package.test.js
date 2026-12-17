@@ -1,6 +1,6 @@
 'use strict';
 // The companion's package manifest and lockfile against the slice brief: exact pins (no ranges), the quoted test glob
-// (asap-plan.md S11: a bare `node --test test/` fails on Node 26.3.1), Node 22 or later, private and MIT. Evidence:
+// (asap-plan.md S11: a bare `node --test test/` fails on Node 26.3.1), Node 22.12.0 or later, private and MIT. Evidence:
 // WSL-verified (reads the committed files).
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -26,8 +26,10 @@ test('the package is private and MIT', () => {
   assert.equal(pkg.license, 'MIT');
 });
 
-test('it needs Node 22 or later (node --test globs)', () => {
-  assert.deepEqual(pkg.engines, { node: '>=22' });
+test('it needs Node 22.12.0 or later (pinned Electron tools)', () => {
+  assert.deepEqual(pkg.engines, { node: '>=22.12.0' });
+  assert.deepEqual(lock.packages[''].engines, pkg.engines);
+  assert.match(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8'), /You need Node 22\.12\.0 or later/);
 });
 
 test('npm test runs node --test over the quoted glob', () => {

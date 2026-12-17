@@ -113,7 +113,7 @@ holds no image, sound or font file.
 
 ## Build and test
 
-You need Node 22 or later. From the repository root:
+You need Node 22.12.0 or later for the Electron build tools. Run this from the repository root.
 
 ```sh
 make companion-test

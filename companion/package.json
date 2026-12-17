@@ -7,7 +7,7 @@
   "author": "Zanzagar",
   "type": "commonjs",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",

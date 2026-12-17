@@ -24,7 +24,11 @@ function filesIn(dir, base = dir) {
   }).sort();
 }
 
-const sources = (folder) => fs.readdirSync(path.join(COMPANION, 'src', folder)).map((name) => `src/${folder}/${name}`);
+const MAIN = [
+  'addon-version', 'app-protocol', 'bridge', 'dirs', 'displays', 'exitpolicy', 'inside', 'install', 'last-good', 'launch',
+  'main', 'mode', 'paths', 'placement', 'poller', 'preload', 'programs', 'request-filter', 'screensaver', 'settings',
+  'shell', 'smoke', 'store', 'tank-window', 'windows', 'wow',
+].map((name) => `src/main/${name}.js`);
 
 test('the app is its main process, the two pages, the icon and a package.json, and nothing else', async (t) => {
   const outDir = path.join(tempDir(t), 'app');
@@ -32,10 +36,24 @@ test('the app is its main process, the two pages, the icon and a package.json, a
   assert.equal(await buildApp({ outDir }), outDir);
   assert.deepEqual(filesIn(outDir), ['assets/icon.ico', 'assets/icon.png', 'package.json',
     ...['index.html', 'liblua5.1.wasm', 'status.css', 'status.html', 'status.js', 'tank.css', 'tank.js'].map((name) => `page/${name}`),
-    ...sources('main'), ...sources('shared'), 'src/renderer/package.json', 'src/renderer/palette.js'].sort());
+    ...MAIN, 'src/shared/aaq1.js', 'src/shared/snapshot.js', 'src/renderer/package.json', 'src/renderer/palette.js'].sort());
   for (const file of filesIn(outDir).filter((name) => name.startsWith('src/'))) {
     assert.equal(Buffer.compare(fs.readFileSync(path.join(outDir, file)), fs.readFileSync(path.join(COMPANION, file))), 0, file);
   }
+});
+
+test('an unrelated file alongside either group of sources stays out of the app', async (t) => {
+  const { buildApp } = await load();
+  const outDir = path.join(tempDir(t), 'app');
+  const list = fs.readdirSync;
+  // Present an extra name without creating a file in the developer’s checkout.
+  t.mock.method(fs, 'readdirSync', (folder, ...args) => {
+    const names = list(folder, ...args);
+    if (['main', 'shared'].some((part) => folder === path.join(COMPANION, 'src', part))) names.push('notes.json');
+    return names;
+  });
+  await buildApp({ outDir });
+  assert.deepEqual(filesIn(outDir).filter((file) => file.endsWith('/notes.json')), []);
 });
 
 test('its package.json names the app and its entry, and carries no dependency or script', async (t) => {
@@ -71,7 +89,7 @@ test('every module the app can reach from its entry is in the folder, and the on
   visit(main);
   visit('src/main/preload.js');
   assert.deepEqual([...outside], ['electron']);
-  assert.deepEqual(sources('main').filter((file) => !seen.has(file)), [], 'a module the app never uses');
+  assert.deepEqual(MAIN.filter((file) => !seen.has(file)), [], 'a module the app never uses');
   assert.ok(seen.has('src/renderer/palette.js') && seen.has('src/shared/aaq1.js'));
 });
 
