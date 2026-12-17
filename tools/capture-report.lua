@@ -4673,6 +4673,18 @@ local function windows(out, cap, spells, indices, damaged)
       -- one raw difference two distinct saved values. Retain the
       -- earliest attainable sequence for this trial START.
       local prior = reads[i - 1]
+      -- Distinct ages require distinct read times. If both
+      -- subtractions are exact on the START grid, even the widest
+      -- allowed gap must span a tick of the earlier read. This
+      -- rules out tiny conflicts without walking through STARTs.
+      if prior and row.saved > prior.saved and start > 0 and row.oldest > 0 then
+        local grid = adjacent(start, 1) - start
+        local oldest = math.max(row.oldest, prior.oldest)
+        if grid >= adjacent(oldest, 1) - oldest then
+          local firstRead = math.max(prior.low, start + prior.age)
+          if row.oldest - prior.age < adjacent(firstRead, 1) - firstRead then return false end
+        end
+      end
       local low = prior and math.max(row.low, prior.at) or row.low
       local age = row.age
       local retry = prior and prior.retry
