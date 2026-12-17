@@ -4613,13 +4613,21 @@ local function windows(out, cap, spells, indices, damaged)
     -- Keep all events in the report, but revisit the constraint
     -- only once when a later observation shifts START.
     local a, b = reads[#reads - 1], reads[#reads]
-    if a and a.low == b.low and a.high == b.high and a.age == b.age and a.oldest == b.oldest then
+    if a and a.low == b.low and a.high == b.high and a.age == b.age and a.oldest == b.oldest
+        and a.saved == b.saved then
       reads[#reads] = nil
       if reads.start >= lower then return reads.start <= upper end
     end
     local start = math.max(reads.start or 0, lower)
-    local first = start
-    local period = adjacent(reads[#reads].high, 1) - reads[#reads].high
+    -- Until all reads can reach their youngest ages, a fixed
+    -- timestamp floor can still force two subtractions together.
+    -- Only the alignments beyond those floors repeat every step.
+    local last = reads[#reads]
+    if last.low - start > last.age then
+      reads.free = math.max(reads.free or 0, channelBound(last.low, last.age, false))
+    end
+    local first = math.max(start, reads.free or 0)
+    local period = adjacent(last.high, 1) - last.high
     local i = start == reads.start and #reads or 1
     while i <= #reads do
       if start > upper then return false end
@@ -4629,22 +4637,46 @@ local function windows(out, cap, spells, indices, damaged)
         revisits = revisits - 1
       end
       row.checked = true
-      local at = math.max(row.low, start + row.age)
-      if at - start < row.age then
-        at = adjacent(at, 1)
-      elseif at > row.low then
-        local prior = adjacent(at, -1)
-        if prior - start >= row.age then at = prior end
+      -- The writer may have rounded an age, but it cannot give
+      -- one raw difference two distinct saved values. Retain the
+      -- earliest attainable sequence for this trial START.
+      local prior = reads[i - 1]
+      local low = prior and math.max(row.low, prior.at) or row.low
+      local age = row.age
+      local retry = prior and prior.retry
+      if prior and row.saved > prior.saved and prior.raw >= age then
+        age = adjacent(prior.raw, 1)
+        -- A later START can lower the preceding subtraction while
+        -- its timestamp stays fixed. Then this read may fit one
+        -- step earlier. Retain the first such change in the chain.
+        if prior.raw > prior.age then
+          local change = channelBound(prior.at, adjacent(prior.raw, -1), false)
+          retry = math.min(retry or change, change)
+        end
       end
-      if at > row.high then return false end
-      if at - start > row.oldest then
-        local later = channelBound(at, row.oldest, false)
+      local at = math.max(low, start + age)
+      if at - start < age then
+        at = adjacent(at, 1)
+      elseif at > low then
+        local earlier = adjacent(at, -1)
+        if earlier - start >= age then at = earlier end
+      end
+      local later = start
+      if at > row.high then
+        if not retry then return false end
+        later = retry
+      else
+        if at - start > row.oldest then later = channelBound(at, row.oldest, false) end
+        if retry then later = math.min(later, retry) end
+      end
+      if later > start then
         -- All earlier clock steps divide the latest one. After
         -- one full step the same offsets repeat. Crossing into a
         -- coarser clock can only remove possible timestamps.
-        if later <= start or later - first > period then return false end
+        if later - first > period then return false end
         start, i = later, 1
       else
+        row.at, row.raw, row.retry = at, at - start, retry
         i = i + 1
       end
     end
@@ -4668,7 +4700,7 @@ local function windows(out, cap, spells, indices, damaged)
     if age > oldest then return nil end
     local upper = bound.clock.gapEnd or bound.clock.upper
     previous[#previous + 1] = { low = math.max(bound.low, floor), high = bound.high,
-      age = age, oldest = oldest }
+      saved = e.channelAge, age = age, oldest = oldest }
     if not commonStart(previous, lower, upper) then return nil end
     local right, rightTie = ageError(age, -1, bound.high, clock)
     local step = clock.lower > 0 and adjacent(clock.lower, 1) - clock.lower or 0

@@ -5669,6 +5669,73 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "ZONE_CHANGED"))
   end)
 
+  T.it("different saved ages cannot come from one raw subtraction", function()
+    local function read(t, age)
+      local event = ready(t, false, 0)
+      event.channelSpell, event.channelAge = FISHING, age
+      return event
+    end
+    local start = { t = 7.5, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local last = read(8.751, 1.249999999999980)
+    local w = window("1.1", 7.5, { ev = { ready(7.5, false, 0), start, read(8.25, 0.75),
+      read(8.75, 1.249999999999980), last, closed(8.751, 0) } })
+    w.cast = nil
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    last.channelAge = 1.249999999999982
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    -- Both saved spellings can match 1.25 - 88 * 2^-52. One
+    -- writer cannot spell the very same subtraction both ways.
+    last.channelAge = 1.249999999999981
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("one START step can separate distinct saved ages at the last read", function()
+    T.truthy(sharedStart(2.5, 6.521, 4.021999999999998, 6.521, 4.021999999999999))
+  end)
+
+  T.it("three real readings at the end of the open millisecond", function()
+    local origin = 2.4994999999999994
+    local function read(t)
+      local r = ready(6.521, false, 0)
+      r.channelSpell, r.channelAge = FISHING, t - origin
+      return r
+    end
+    local start = { t = 2.499, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local w = window("1.1", 2.499, { ev = { ready(2.499, false, 0), start,
+      read(6.5214999999999961), read(6.521499999999997), read(6.5214999999999979), closed(6.521, 0) } })
+    w.cast = nil
+    T.truthy(hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:"))
+  end)
+
+  T.it("a zone event can pin the first of two unrounded reads", function()
+    local start = { t = 0.75, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local first, last = ready(1.75, false, 0), ready(1.75, false, 0)
+    first.channelSpell, first.channelAge = FISHING, 1
+    last.channelSpell, last.channelAge = FISHING, 1 + 2 ^ -51
+    local w = window("1.1", 0.749, { ev = { ready(0.749, false, 0), start,
+      { e = "ZONE_CHANGED", t = 1.75 }, first, last, closed(1.75, 0) } })
+    w.cast = nil
+    T.truthy(hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:"))
+  end)
+
+  T.it("a later zone change can pin two reads to the same instant after a close", function()
+    local start = { t = 2.813, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local first, last = ready(4.062, false, 0), ready(4.062, false, 0)
+    first.channelSpell, first.channelAge = FISHING, 1.249999999999980
+    last.channelSpell, last.channelAge = FISHING, first.channelAge
+    local w = window("1.1", 2.813, { ev = { ready(2.813, false, 0), start, closed(4.062, 0), first, last,
+      { e = "ZONE_CHANGED", t = 9.063 }, { e = "ZONE_CHANGED", t = 9.063 } } })
+    w.cast = nil
+    local db = { schema = 1, capture = { windows = { w } } }
+    T.truthy(hasLine(Report.lines(db), "score:"))
+    last.channelAge = 1.249999999999981
+    T.falsy(hasLine(Report.lines(db), "score:"))
+    w.ev[7].t = 9.062
+    w.ev[6].t = 9.062
+    T.truthy(hasLine(Report.lines(db), "score:"))
+  end)
+
   T.it("a START pinned by the opening and first read must reach the next read", function()
     T.truthy(sharedStart(7.563, 7.812, 0.25 - 2 ^ -50, 8.313, 0.75))
     T.falsy(sharedStart(7.563, 7.812, 0.25 - 2 ^ -50, 8.313, 0.75 + 2 ^ -50))
