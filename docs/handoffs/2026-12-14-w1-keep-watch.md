@@ -1,4 +1,4 @@
-# W1 Keep watch and the separate loot report
+# W1 Keep watch, the separate loot report and DC1 Spyglass
 
 Codex (GPT-6), 2026-12-13 to 2026-12-17, session `01a271bf-7cc8-7163-a3a6-d98ae3751e28`.
 
@@ -17,6 +17,32 @@ After `/aquarium reloadtest`, pull with `tools/capped.sh make captures` before `
 replaces the login evidence. For P35, move just before each `/afk`, wait five minutes and check Escape
 on the first automatic view and movement on the second. Open Watch manually for the `/camp` countdown.
 Pull again after logout and repeat the AAQ 1 check with a populated tank.
+
+## December 17 Spyglass
+
+The owner asked to proceed with the next major milestones. DC1 can advance while
+the client checklist and the two Lantern decisions remain open. Use the Spyglass
+worktree and the rules in main. Keep Lantern separate.
+
+- **WSL-verified.** Scratch under `~/.cache/azeroth-aquarium-scratch/session-1217/next-milestones/`.
+  Before editing, compared `before.tar` with the worktree. The full diff matched the second
+  approved screensaver pass at SHA-256 prefix `34cea03854b75f20`. Removed the three stale
+  scratch links after verifying their targets. See `screensaver.report.md`.
+- The approved shell and screensaver snapshots are on GitHub at `9a32179` and `f65b9fb`.
+  Merged W1 into Spyglass to keep the published history intact. Commit `ca7c961` checks
+  both water colors against the named W1 constants. The Watch tests check the applied
+  gradient. All three palette mutations failed as intended.
+- **Stub-verified** at `ca7c961` with 1,253 Lua tests. **WSL-verified** with 566 companion
+  tests and clean luacheck in 60 files. All six cross-codec tests passed. A read-only
+  verifier checked the three reference frames and 64 additional payloads.
+- **WSL-verified** in the local trial with the screensaver timing changes. Headless
+  Electron drew two fixture residents from the trial `app.asar` and reported
+  eight distinct local URLs. The Windows x64 zip passed the integrity, fuse and file-type checks. Repeat on the
+  final branch. No Windows desktop trial or populated Forever export yet.
+- The owner chose to preserve a Windows screensaver setting when the path cannot be
+  verified and explain how to clear it. The remaining gate needs the frozen and built-in
+  reviews, the suites, lint, both replays, smoke, packaging and the manual workflow after
+  merge. Verify the live catch and reload steps in `docs/release.md` before tagging.
 
 ## December 16–17 client evidence
 

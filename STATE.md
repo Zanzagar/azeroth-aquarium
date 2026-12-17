@@ -20,10 +20,13 @@ One page, current truth. Correct a line where it stands; history lives in git.
      Preserve the report changes when integrating the client split. Run a separate full gate.
   2. Pull the next Forever captures when the owner reaches the checklist stops. Finish
      the P33 and P34 trials, test P35 and repeat P36 with a fish in the tank.
-  3. Snapshot `spyglass` first. The reader and animation are committed. The desktop shell and screensaver
-     have local changes. Remove the three scratch `mirror/` symlinks, write the screensaver report and
-     address the four takeover findings. Settle `install.js:128` with the owner, rebase onto W1, update the
-     palette test and run the DC1 merge gate including packaging. Follow asap-plan §5.
+  3. DC1 Spyglass is in testing on `side/dc1-spyglass`. The desktop shell and screensaver
+     are committed. W1 is integrated at `ca7c961`. All six cross-codec tests run. The owner
+     chose to leave unresolved Windows settings alone and explain how to clear them.
+     Finish the startup, renderer, install and settings fixes, then run the DC1 gate
+     including a fresh smoke and package. See the W1 handoff for the snapshot and evidence.
+     Run the manual workflow on main before a beta tag. Check the client smoke steps
+     in `docs/release.md`, including one real catch and persistence after `/reload`.
   4. Cards U1-U12: rebuild from the corrections and publish the page (the route is the owner's call: codex.md, Pages).
   5. Codex's own build runner, `tools/codex-slices.mjs` (codex.md, Build runs), before the next multi-slice run.
   6. The owner's fishing session (`/aquarium checklist`) gates R1 and the Catch slice.

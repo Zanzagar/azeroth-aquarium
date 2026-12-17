@@ -1,6 +1,6 @@
 # Map: codebase, checks, evidence, words
 
-For any agent (Claude, Codex, human) arriving cold. As of `main`, 2026-12-16. Correct a wrong line where it stands.
+For any agent (Claude, Codex, human) arriving cold. As of `main`, 2026-12-17. Correct a wrong line where it stands.
 
 ## Codebase
 
@@ -40,9 +40,9 @@ The replay inputs are **client-verified** captures. Lint, git and deployment che
 | lint | `make lint` (once per clone: `make setup`) | `Total: 0 warnings / 0 errors in 60 files` |
 | replay | `make replay FILE=fixtures/captures/capture-20261207-161832-1.lua` | `343 windows: 0 MATCH, 0 MISMATCH, 343 NO-VERDICT`, exit 0 |
 | replay | `make replay FILE=fixtures/captures/capture-20261210-190730-1.lua` | `400 windows: ... 0 MISMATCH, 400 NO-VERDICT` (all mob loot: it cannot fail yet) |
-| worktree suite | in the worktree: `~/projects/azeroth-aquarium/tools/lua51/bin/lua tests/run.lua tests/test_*.lua` | w1-client `1248 passed` at the client gate, Lantern `2184 passed` at `9fe9943`, spyglass `755 passed` |
-| worktree lint | in the worktree: `~/projects/azeroth-aquarium/tools/luacheck --no-color AzerothAquarium tests` | lantern 0/0 in 60 files, spyglass 0/0 in 48 |
-| companion | in spyglass: `make companion-test` (runs `npm ci`: needs network) | 566 tests: 560 pass, 6 skip until spyglass rebases onto W1, then none should skip |
+| worktree suite | in the worktree: `~/projects/azeroth-aquarium/tools/lua51/bin/lua tests/run.lua tests/test_*.lua` | w1-client `1248 passed` at the client gate, Lantern `2184 passed` at `9fe9943`, spyglass `1253 passed` at `ca7c961` |
+| worktree lint | in the worktree: `~/projects/azeroth-aquarium/tools/luacheck --no-color AzerothAquarium tests` | lantern 0/0 in 60 files, spyglass 0/0 in 60 |
+| companion | in spyglass, pass the absolute path to main’s interpreter in `make LUA=... companion-test` | WSL-verified at `ca7c961`, 566 passed including all six cross-codec tests. Require zero skips. |
 | Catch untouched | `git log -1 --format=%h -- AzerothAquarium/Adapters/Catch.lua` | `7f9dbc9` |
 | commit gate | `git commit` (hook through `core.hooksPath=.githooks`, set in this clone) | the commit goes through |
 | private scan | `tools/private-scan.sh` | `matches: unpushed 0 ... untracked 0`, exit 0 |
@@ -61,6 +61,7 @@ Worktrees lack `tools/lua51/` and `tools/.cache/`: run the main tree's interpret
     deployment and replays are under `client-release/`.
   - `night-asap-b3/spyglass/`: `01-shell.*`, and `screensaver/` (both Codex passes, `battery/`, `npm-test-*.txt`,
     `ci-package.txt`, `zip-check-beta.txt`, `snapshot.sh`, `tree-hash.sh`; tree hash 34cea03854b75f20).
+  - `session-1217/next-milestones/` holds the Spyglass snapshot, slice 4 report, tests, reviews and trial package checks.
   - `session-1211/verify/out/results.json`: the 2026-12-11 verification. Keys `audit:<w1-watch|w1-export|dc1-shell|dc1-saver>`
     (requirements with a status, findings, overall), `refute:*` (verdicts), `study:<rewards|map|depths|shore|feel>` (the
     U1-U12 study). Inputs and briefs: `session-1211/verify/in/`. Soak: `session-1211/soak/soak-30.txt`.
