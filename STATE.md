@@ -20,11 +20,12 @@ One page, current truth. Correct a line where it stands; history lives in git.
      Preserve the report changes when integrating the client split. Run a separate full gate.
   2. Pull the next Forever captures when the owner reaches the checklist stops. Finish
      the P33 and P34 trials, test P35 and repeat P36 with a fish in the tank.
-  3. DC1 Spyglass is in testing on `side/dc1-spyglass`. The desktop shell and screensaver
-     are committed. W1 is integrated at `ca7c961`. All six cross-codec tests run. The owner
-     chose to leave unresolved Windows settings alone and explain how to clear them.
-     Finish the startup, renderer, install and settings fixes, then run the DC1 gate
-     including a fresh smoke and package. See the W1 handoff for the snapshot and evidence.
+  3. DC1 Spyglass is in testing on `side/dc1-spyglass` through `2996ef3`. W1 is integrated.
+     The bundled tank, power checks, screensaver removal and setup instructions have
+     passed slice review. The WSL smoke test drew two sample fish.
+     A stub test reproduced a settings overwrite after starting with malformed JSON.
+     Confirm when to resume saving after repair before implementing recovery. Then
+     run the full DC1 gate including a fresh smoke and package. See the W1 handoff.
      Run the manual workflow on main before a beta tag. Check the client smoke steps
      in `docs/release.md`, including one real catch and persistence after `/reload`.
   4. Cards U1-U12: rebuild from the corrections and publish the page (the route is the owner's call: codex.md, Pages).

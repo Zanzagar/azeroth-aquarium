@@ -35,14 +35,38 @@ worktree and the rules in main. Keep Lantern separate.
 - **Stub-verified** at `ca7c961` with 1,253 Lua tests. **WSL-verified** with 566 companion
   tests and clean luacheck in 60 files. All six cross-codec tests passed. A read-only
   verifier checked the three reference frames and 64 additional payloads.
-- **WSL-verified** in the local trial with the screensaver timing changes. Headless
-  Electron drew two fixture residents from the trial `app.asar` and reported
-  eight distinct local URLs. The Windows x64 zip passed the integrity, fuse and file-type checks. Repeat on the
-  final branch. No Windows desktop trial or populated Forever export yet.
-- The owner chose to preserve a Windows screensaver setting when the path cannot be
-  verified and explain how to clear it. The remaining gate needs the frozen and built-in
-  reviews, the suites, lint, both replays, smoke, packaging and the manual workflow after
-  merge. Verify the live catch and reload steps in `docs/release.md` before tagging.
+- **WSL-verified** on the companion branch. The bundled page test at `9054f20`
+  checks night water, movement and changes in frame rate.
+- **Stub-verified** at `05acd19`. The simulated keypress came at 10,960 ms, before both
+  power checks stalled at 11,500 and 12,300 ms. Detection was delayed through both stalls.
+  The Electron idle clock reports whole seconds. Check real input near screensaver startup.
+- The owner chose to preserve an unverified Windows selection and give manual
+  instructions. At `ff71367` and `587a659` removal stops on a registry error.
+  **Interop-observed** on read-only queries. A missing value returns exit 1.
+  **Stub-verified** with simulated deletion on a real listing and a copy with the
+  setting removed. No Windows settings changed. The guide at `c48d067` covers
+  installing a second copy and keeping shared data. The follow-up at `2996ef3`
+  catches early deletion instructions. See `registry-c`, `path-a`, `guide-e`
+  and `mixed-a` in scratch for the reviews, tests and named mutations.
+- **WSL-verified** on the frozen trial of `2996ef3` over main `d0f286a` with 585 companion tests,
+  zero skips and clean luacheck. Electron drew two fixture residents from
+  `app.asar` using eight distinct local URLs. The Windows x64 archive passed the
+  integrity, fuse and file-type checks. See `frozen-pre.*` and `final-pre.*` in
+  scratch. **Stub-verified** with 1,253 Lua tests and 343 and 400 NO-VERDICT
+  mob windows, zero mismatches. Catch still matches `7f9dbc9`.
+- **Stub-verified** in a separate regression at `2996ef3` (`final-settings-red.log`).
+  Changing Always on top after
+  startup with invalid `settings.json` replaces the damaged file with defaults
+  and that edit. The scratch script `settings-red` inserts a test into
+  `test/main/shell.test.js` when run once with Python from `companion/`.
+  Adapt the expected warning to the owner’s answer before running the test.
+  The decision is whether to keep changes in memory until restart or retry after
+  repair while running. Preserve the startup file, warn in Status and keep the
+  existing regression for edits to a previously readable file.
+- This trial is private and has no Windows desktop verification. After settings
+  recovery, run both reviews on the complete branch, repeat suites, lint, replays,
+  smoke and packaging, then merge and run the manual workflow on main. Verify the
+  live catch and reload steps in `docs/release.md` before a beta tag.
 
 ## December 16–17 client evidence
 
