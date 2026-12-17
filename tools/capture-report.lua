@@ -233,6 +233,7 @@ Report.SAME_WINDOW_SECONDS = 2
 -- Adapters/Catch.lua's CAST_SECONDS: loot whose every item source is a GameObject, within this many seconds of a Fishing
 -- cast no window has used yet, makes Catch's window a fishing window though IsFishingLoot reads false (inferred).
 Report.CAST_SECONDS = 30
+function Report.timingBudget(events) return math.max(4096, 2 * events) end
 Report.START_LIMIT = 4096 -- revisits while finding common channel starts across one report
 Report.REQUEST_LIMIT = 1024 -- search steps shared by all candidate histories of one window
 
@@ -4964,85 +4965,119 @@ local function windows(out, cap, spells, indices, damaged)
   -- A later dispatch can move the earliest possible close. Replay
   -- the readings only after those limits are known. A replacement
   -- can move START later, but never erase an earlier dispatch.
-  local function receiptFloors(ws, history)
-    -- A read or START can be dated by a later channel sample.
-    -- Work back from the handlers in each tail before testing
-    -- the order of the recorded channel ages.
-    for _, w in ipairs(ws) do
-      local dispatch, joined = 0, 0
-      local repeatAt, repeatRead, afterStart
-      for j = #w.ev, 2, -1 do
+  local function closeFloors(ws, history)
+    -- Even the first read in the next window had to dispatch
+    -- before expiry if it split this one. Resolve every channel
+    -- first, since a later age can move an earlier read forward.
+    local split
+    for i = #ws, 1, -1 do
+      local w = ws[i]
+      local dispatch = w.ended == "next" and split or 0
+      local joined, repeatAt, repeatRead, afterStart = 0
+      split = 0
+      for j = #w.ev, 1, -1 do
         local e = w.ev[j]
         local bound = history.requestBounds[e]
         if e.e == "LOOT_CLOSED" then
           local lower = previousTick(dispatch, Report.WINDOW_TAIL, true)
-          history.closeAt[e] = math.max(history.closeAt[e] or 0, lower)
-          -- Only the first read after a close had to rejoin.
-          -- It constrains the opening even across another START.
+          local close = math.max(history.closeAt[e] or 0, lower)
+          history.closeAt[e] = close
+          -- Only the first read after the close must rejoin.
+          -- It follows lastCloseAt, even when a later split
+          -- has moved that sample past the recorded Log.
           if repeatAt then
-            local close = history.closeAt[e]
-            -- A channel started after the close must still run
-            -- for its recorded duration if a later handler moves
-            -- that close forward. A continuing channel need not.
+            -- A channel started after this close still has to run
+            -- for the recorded age. Carry that time back through
+            -- the split now, before visiting the preceding window.
+            local boundRead = history.requestBounds[repeatRead]
             if afterStart then
-              local read = history.requestBounds[repeatRead]
-              local clock = { lower = close, minimum = read.minimum }
-              repeatAt = earliestReading(repeatAt, read.high, repeatRead.channelAge, clock, history.synthetic)
+              local clock = { lower = close, minimum = boundRead.minimum }
+              repeatAt = earliestReading(repeatAt, boundRead.high, repeatRead.channelAge, clock, history.synthetic)
+            elseif repeatRead.channelAge then
+              -- The rejoin can share the opening's channel. Its
+              -- age dates that START more tightly than the two
+              -- seconds allowed by SameWindow alone.
+              local clock = boundRead.clock
+              local oldest = ageEndpoint(repeatRead.channelAge, 1, history.synthetic, clock.lower)
+              local first = channelBound(math.max(repeatAt, close), oldest, false)
+              clock.backward = math.max(clock.backward or 0, first)
             end
             joined = math.max(joined, repeatAt, close)
           end
-          dispatch, repeatAt = 0, nil
+          repeatAt = nil
+          -- A second close resets the deadline. Its dispatch was
+          -- still in the preceding tail, at most three ticks before
+          -- lastCloseAt (Log, the general ring and lastCloseAt).
+          dispatch = previousTick(close, 3 * ONE_MS)
         elseif history.channelStarts[e] then
-          afterStart = true
           -- A later opening can date the last START even after
           -- expiry. Dispatch preceded that sample by at most one
           -- tick. Any following handler had to wait for it.
-          local first = history.channelStarts[e].lower
+          afterStart = true
+          local start = history.channelStarts[e]
+          local first = math.max(start.lower, start.observed)
+          first = math.max(first, start.backward or 0)
           local followed = j < #w.ev or w.ended == "next"
           dispatch = math.max(dispatch, followed and first or previousTick(first))
         elseif bound then
-          local clock = { lower = bound.clock.lower, minimum = bound.minimum }
-          local read = earliestReading(bound.low, bound.high, e.channelAge, clock, history.synthetic)
-          repeatAt, repeatRead, afterStart = read, e, false
-          -- Dispatch may precede WindowFor by one tick. A second
-          -- dispatch in the same tail must follow the read itself.
-          local followed = j < #w.ev or w.ended == "next"
-          dispatch = math.max(dispatch, followed and read or previousTick(read))
+          local clock = { lower = math.max(bound.clock.lower or 0, bound.clock.observed or 0), minimum = bound.minimum }
+          clock.lower = math.max(clock.lower or 0, bound.clock.backward or 0)
+          local low = math.max(bound.low, bound.ordered or 0)
+          -- A saved age may be a few ulps above the unique
+          -- duration on the clock grid. Reapplying that excess on
+          -- every retry would push a valid rejoin past its limit.
+          local age = e.channelAge and clockAge(e.channelAge, -1, { clock = clock, synthetic = history.synthetic })
+          local read = earliestReading(low, bound.high, age, clock, history.synthetic)
+          if j == 1 then
+            -- Use the same subtraction as Probe:SameWindow.
+            -- Invert it without rounding the opening to a tick.
+            if joined - bound.high > Report.SAME_WINDOW_SECONDS then return false end
+            local floor = channelBound(joined, Report.SAME_WINDOW_SECONDS, false)
+            bound.openFloor = math.max(bound.openFloor, floor)
+            read = math.max(read, floor)
+            -- A later opening can inherit the previous window's
+            -- channel. Carry the opening constraint back through
+            -- that shared START as well as the close dispatch.
+            if age then
+              local oldest = ageEndpoint(e.channelAge, 1, history.synthetic, clock.lower)
+              local first = channelBound(read, oldest, false)
+              bound.clock.backward = math.max(bound.clock.backward or 0, first)
+            end
+            split = previousTick(read)
+          else
+            repeatAt, repeatRead, afterStart = read, e, false
+            -- Dispatch may precede WindowFor by one tick. A second
+            -- dispatch in the same tail must follow the read itself.
+            local followed = j < #w.ev or w.ended == "next"
+            dispatch = math.max(dispatch, followed and read or previousTick(read))
+          end
+          bound.resolved = read
         end
       end
-      local opening = history.requestBounds[w.ev[1]]
-      if joined - opening.high > limit then return false end
-      opening.openFloor = math.max(opening.openFloor, channelBound(joined, limit, false))
     end
 
-    local earliestEvent = 0
+    return true
+  end
+
+  local function orderedFloors(ws, history)
+    local earliestEvent, changed = 0, false
     for i, w in ipairs(ws) do
       if i == 1 or session(ws[i - 1]) ~= session(w) then earliestEvent = 0 end
-      local elapsed, beforeStart, closed, inherited, previous = {}
-      local channels = {}
-      local openingBy = latestTime(w.t0)
-      earliestEvent = math.max(earliestEvent, history.requestBounds[w.ev[1]].openFloor)
-      previous = {}
-      local rejoin, costs = lastRejoin(w, history), {}
-      for index, e in ipairs(w.ev) do
+      local started
+      for _, e in ipairs(w.ev) do
         local start, bound = history.channelStarts[e], history.requestBounds[e]
         if e.e == "LOOT_CLOSED" then
-          closed = true
           earliestEvent = math.max(earliestEvent, history.closeAt[e] or 0)
         elseif start then
-          if index < rejoin and previous.start then
-            costs[#costs + 1] = { reads = previous, before = beforeStart, after = elapsed, inherited = inherited }
-          end
-          beforeStart, inherited, previous = elapsed, nil, {}
-          previous.upper = start.gapEnd or start.upper
-          channels[#channels + 1] = previous
-          -- WindowFor preceded every recorded START. The time
-          -- between channels still counts towards SameWindow.
-          openingBy = math.min(openingBy, openingLimit(start.gapEnd or start.upper, beforeStart))
+          started = true
+          if earliestEvent > math.max(start.lower, start.observed) then changed = true end
           -- A new channel cannot start before the preceding
           -- read, even when both Logs share one millisecond.
           start.observed = math.max(start.observed, earliestEvent)
           earliestEvent = start.observed
+        elseif bound and not e.channelAge then
+          earliestEvent = math.max(earliestEvent, bound.openFloor or bound.dispatch or bound.low)
+          if earliestEvent > bound.high then return false end
         elseif bound and e.channelAge then
           local clock = bound.clock
           local lower = clock.observed or 0
@@ -5051,51 +5086,122 @@ local function windows(out, cap, spells, indices, damaged)
           local floor = math.max(earliestEvent, bound.openFloor or bound.dispatch or bound.low)
           local oldest = ageEndpoint(e.channelAge, 1, history.synthetic, clock.lower)
           clock.observed = math.max(lower, channelBound(floor, oldest, false))
+          if clock.observed > math.max(lower, clock.lower) then changed = true end
           -- earliestReading searches a feasible interval. Without
           -- this check it can return the end of an empty one.
-          local youngest = ageEndpoint(e.channelAge, -1, history.synthetic, clock.lower)
-          local age = math.max(youngest, bound.minimum and bound.minimum.value or 0)
-          if floor > bound.high or bound.high - clock.observed < age then return false end
-          -- The first channel can already be running. Only count
-          -- the time that elapsed after WindowFor. Repeated reads
-          -- of one channel all start at the same prior duration.
-          if e == w.ev[1] then
-            inherited, beforeStart = e.channelAge, {}
-          elseif beforeStart then
-            -- The opening is the first reading of a continuing
-            -- channel. Test it with the repeats on the same START.
-            if inherited and not previous.start then
-              previous.inherited = true
-              channels[1] = previous
-              local first = history.requestBounds[w.ev[1]]
-              if not channelLength(w.ev[1], first, first.openFloor, nil, history.synthetic, nil, previous) then
-                return false
-              end
-            end
-            local spent = closed and beforeStart
-            local length = channelLength(e, bound, floor, inherited, history.synthetic, earliestTime(w.t0),
-              previous, spent, openingBy)
-            if not length then return false end
-            local total = { unpack(beforeStart) }
-            for _, part in ipairs(length) do add(total, part) end
-            if greater(total, elapsed) then elapsed = total end
-            if closed and greater(elapsed, deadline) then return false end
-            if index == rejoin and not fitsRemainder(costs, elapsed) then return false end
-          end
           -- A later age can further constrain a recorded START.
           -- An opening on an inherited clock has no such START.
-          local from = beforeStart and not inherited and math.max(clock.observed, clock.lower) or clock.observed
+          local from = started and math.max(clock.observed, clock.lower) or clock.observed
           local original = { lower = from, minimum = bound.minimum }
-          local readFrom = earliestReading(floor, bound.high, e.channelAge, original, history.synthetic)
-          if closed and beforeStart and readFrom - openingBy > Report.SAME_WINDOW_SECONDS then return false end
+          local age = clockAge(e.channelAge, -1, { clock = original, synthetic = history.synthetic })
+          if floor > bound.high or bound.high - clock.observed < age then return false end
+          bound.floor = floor
+          local readFrom = earliestReading(floor, bound.high, age, original, history.synthetic)
           earliestEvent = math.max(earliestEvent, readFrom)
         end
-        if bound then closed = false end
+        if bound and earliestEvent > bound.resolved then
+          bound.ordered, changed = earliestEvent, true
+        end
         earliestEvent = math.max(earliestEvent, earliestTime(history.sample[e] or e.t))
       end
-      if not chainFits(channels, history.requestBounds[w.ev[1]].openFloor, openingBy) then return false end
+    end
+    return true, changed
+  end
+
+  local function windowFits(w, history)
+    local elapsed, previous = {}, {}
+    local beforeStart, closed, inherited
+    local channels = {}
+    local openingBy = latestTime(w.t0)
+    local rejoin, costs = lastRejoin(w, history), {}
+    for index, e in ipairs(w.ev) do
+      local start, bound = history.channelStarts[e], history.requestBounds[e]
+      if e.e == "LOOT_CLOSED" then
+        closed = true
+      elseif start then
+        if index < rejoin and previous.start then
+          costs[#costs + 1] = { reads = previous, before = beforeStart, after = elapsed, inherited = inherited }
+        end
+        beforeStart, inherited, previous = elapsed, nil, {}
+        previous.upper = start.gapEnd or start.upper
+        channels[#channels + 1] = previous
+        -- WindowFor preceded every recorded START. The time
+        -- between channels still counts towards SameWindow.
+        openingBy = math.min(openingBy, openingLimit(start.gapEnd or start.upper, beforeStart))
+      elseif bound and e.channelAge then
+        -- The first channel can already be running. Only count
+        -- the time that elapsed after WindowFor. Repeated reads
+        -- of one channel all start at the same prior duration.
+        if e == w.ev[1] then
+          inherited, beforeStart = e.channelAge, {}
+        elseif beforeStart then
+          -- The opening is the first reading of a continuing
+          -- channel. Test it with the repeats on the same START.
+          if inherited and not previous.start then
+            previous.inherited = true
+            channels[1] = previous
+            local first = history.requestBounds[w.ev[1]]
+            if not channelLength(w.ev[1], first, first.openFloor, nil, history.synthetic, nil, previous) then
+              return false
+            end
+          end
+          local spent = closed and beforeStart
+          local length = channelLength(e, bound, bound.floor, inherited, history.synthetic, earliestTime(w.t0),
+            previous, spent, openingBy)
+          if not length then return false end
+          local total = { unpack(beforeStart) }
+          for _, part in ipairs(length) do add(total, part) end
+          if greater(total, elapsed) then elapsed = total end
+          if closed and greater(elapsed, deadline) then return false end
+          if index == rejoin and not fitsRemainder(costs, elapsed) then return false end
+        end
+      end
+      if bound then closed = false end
+    end
+    if not chainFits(channels, history.requestBounds[w.ev[1]].openFloor, openingBy) then return false end
+    return true
+  end
+
+  -- Check each window as soon as possible, so a contradictory
+  -- channel cannot trigger another sweep. Only a later change
+  -- to one of its bounds can invalidate a completed search.
+  local function channelsFit(ws, history)
+    for _, w in ipairs(ws) do
+      local changed = false
+      for _, e in ipairs(w.ev) do
+        local bound = history.requestBounds[e]
+        if bound then
+          local start = bound.clock.observed
+          if bound.checkedStart ~= start or bound.checkedFloor ~= bound.floor
+              or bound.checkedOpen ~= bound.openFloor then
+            bound.checkedStart, bound.checkedFloor, bound.checkedOpen = start, bound.floor, bound.openFloor
+            changed = true
+          end
+        end
+      end
+      if changed and not windowFits(w, history) then return false end
     end
     return true
+  end
+
+  -- A later close can push a rejoin forward, which in turn moves
+  -- the opening that split the preceding window. Always allow two
+  -- retries, even for a full recording. Charge every extra sweep for
+  -- all its events so a cycle cannot keep rescanning the list.
+  local function receiptFloors(ws, history)
+    local events = 0
+    for _, w in ipairs(ws) do events = events + #w.ev end
+    local remaining = Report.timingBudget(events)
+    for _ = 1, events + 1 do
+      if not closeFloors(ws, history) then return false end
+      local fits, changed = orderedFloors(ws, history)
+      if not fits or not channelsFit(ws, history) then return false end
+      if not changed then return true end
+      if remaining < events then break end
+      remaining = remaining - events
+    end
+    history.timingLimited = true
+    return false
   end
 
   -- Keep the raw clock of each disputed handler. It may not
@@ -5190,7 +5296,7 @@ local function windows(out, cap, spells, indices, damaged)
         if not receiptsComplete(ws, i, periods[i], history) then damaged = true; break end
       end
     end
-    if startLimited then
+    if startLimited or history.timingLimited then
       damaged, hiddenReason = false, "timing search limit reached"
     elseif history.unresolved then
       disputed = history.disputed

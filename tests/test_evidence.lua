@@ -5341,7 +5341,7 @@ T.describe("The capture report", function()
   end
 
   T.it("a later dispatch can rule out the combined ages of consecutive channels", function()
-    local function trial(ticks, finalAge, mode)
+    local function recording(ticks, finalAge, mode)
       local a, opening, r = replacementWindow()
       for i = 1, 29 do
         local own = { t = 599, itemID = JUNK, count = 1 }
@@ -5356,8 +5356,30 @@ T.describe("The capture report", function()
       end
       local ev = { opening, closed(604.999, 0), start(605), read(), start(605), read(), chat(r), start(606),
         { e = "ZONE_CHANGED", t = 610.001 } }
-      local c
-      if mode == "tail" then
+      local c, d
+      if mode == "next" or mode == "reclose" or mode == "rejoin" or mode == "chain" then
+        ev[#ev] = nil
+        local again = mode == "reclose"
+        if again then ev[#ev + 1] = closed(610, 0) end
+        local nextRead = ready(again and 615.003 or 610.001, false, 1, JUNK)
+        nextRead.channelAge, nextRead.channelSpell = finalAge, FISHING
+        c = window("1.3", nextRead.t, { ev = { nextRead, closed(again and 615.1 or 610.1, 0) } })
+        if mode == "rejoin" or mode == "chain" then
+          local join = ready(612.001, false, 0)
+          join.channelAge, join.channelSpell = 1 / 2048, FISHING
+          c.ev = { nextRead, closed(612.001, 0), start(612.001), join }
+          if mode == "chain" then
+            join.channelAge = 1 / 4096
+            c.ev[5], c.ev[6] = start(613), closed(617.002, 0)
+            c.closes, c.ended = 2, "next"
+            local last = ready(622.005, false, 1, JUNK, "0BEEF1")
+            last.channelAge, last.channelSpell = 9 + 29 / 4096, FISHING
+            d = window("1.4", last.t, { ev = { last, closed(622.1, 0) } })
+            d.cast = nil
+          end
+        end
+        c.cast = nil
+      elseif mode == "tail" then
         ev[#ev], ev[#ev - 1] = nil, start(610.002)
         local nextRead = ready(611, false, 1, JUNK)
         nextRead.channelAge, nextRead.channelSpell = finalAge, FISHING
@@ -5374,17 +5396,76 @@ T.describe("The capture report", function()
         ev[#ev] = final
       end
       local b = window("1.2", opening.t, { ev = ev, receipts = { r } })
+      if mode == "reclose" then b.closes = 2 end
+      if c and mode ~= "tail" then b.ended = "next" end
       a.cast, b.cast = nil, nil
-      return hasLine(Report.lines({ schema = 1, capture = { windows = { a, b, c } } }), "score:")
+      return { schema = 1, capture = { windows = { a, b, c, d } } }
+    end
+    local function trial(...)
+      return hasLine(Report.lines(recording(...)), "score:")
     end
     T.truthy(trial(4))
     T.falsy(trial(5))
     T.truthy(trial(4, 4 + 3 / 1024))
     T.falsy(trial(5, 4 + 3 / 1024))
+    T.truthy(trial(3, 4 + 13 / 4096, "next"))
     T.truthy(trial(3, 4 + 11 / 4096, "repeat"))
+    T.falsy(trial(4, 4 + 13 / 4096, "next"))
     T.falsy(trial(4, 4 + 11 / 4096, "repeat"))
+    T.truthy(trial(4, 9 + 6 / 1024, "reclose"))
+    T.falsy(trial(5, 9 + 6 / 1024, "reclose"))
     T.truthy(trial(4, 1 - 1 / 1024, "tail"))
     T.falsy(trial(5, 1 - 1 / 1024, "tail"))
+    T.truthy(trial(2, 4 + 13 / 4096, "rejoin"))
+    T.falsy(trial(3, 4 + 13 / 4096, "rejoin"))
+    T.truthy(trial(2, 4 + 13 / 4096, "chain"))
+    T.falsy(trial(3, 4 + 13 / 4096, "chain"))
+
+    -- The chain needs one more pass through 48 events. With
+    -- one fewer visit available we still have every original row.
+    local limited = assert(loadfile("tools/capture-report.lua"))()
+    local db = recording(2, 4 + 13 / 4096, "chain")
+    local budget = 47
+    function limited.timingBudget(events) T.eq(events, 48); return budget end
+    local lines = limited.lines(db)
+    T.truthy(hasLine(lines, "timing search limit reached, scoring and open questions skipped"))
+    T.falsy(hasLine(lines, "score:"))
+    T.falsy(hasLine(lines, "open questions:"))
+    T.falsy(hasLine(lines, "damaged window list"))
+    for _, w in ipairs(db.capture.windows) do
+      local row
+      for i, line in ipairs(lines) do
+        if line:find("window " .. w.id .. " at", 1, true) then row = i end
+      end
+      T.truthy(row)
+      for i, event in ipairs(w.ev) do T.truthy(lines[row + i]:find(event.e, 1, true)) end
+      for i, saved in ipairs(w.receipts) do
+        T.truthy(lines[row + #w.ev + i]:find(saved.itemID .. "x1", 1, true))
+      end
+    end
+    budget = 48
+    T.truthy(hasLine(limited.lines(db), "score:"))
+    -- The other recording fails during the first pass. This is
+    -- a proven conflict even when no further retries are available.
+    budget = 0
+    local conflict = limited.lines(recording(3, 4 + 13 / 4096, "chain"))
+    T.truthy(hasLine(conflict, "damaged window list"))
+    T.falsy(hasLine(conflict, "timing search limit reached"))
+  end)
+
+  T.it("a rejoin can leave too little time even before the first channel", function()
+    local function trial(ticks)
+      local function start(at) return { t = at, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local first, join = ready(101, false, 0), ready(102, false, 0)
+      first.channelAge, first.channelSpell = 1 + 3 / 4096, FISHING
+      join.channelAge, join.channelSpell = 0.25 + ticks / 4096, FISHING
+      local a = window("1.1", 100, { ev = { ready(100, false, 0), start(100.001), first, closed(101.5, 0),
+        start(101.75), join } })
+      a.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { a } } }), "score:")
+    end
+    T.truthy(trial(9))
+    T.falsy(trial(11))
   end)
 
   T.it("an exact clock duration cannot serialize as a nearby age", function()
@@ -5737,6 +5818,19 @@ T.describe("The capture report", function()
       if line:find("LOOT_READY", 1, true) then count = count + 1 end
     end
     T.eq(count, 130)
+    -- A later opening forces another pass on the second login.
+    -- The first login has already used its START retries.
+    local first, join = ready(100, false, 1, JUNK, "4E2A3B"), ready(102, false, 0)
+    join.channelAge, join.channelSpell = 1 / 4096, FISHING
+    local function start(t) return { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+    local other = window("2.1", 100, { ev = { first, closed(102, 0), start(102), join, start(103),
+      closed(107.001, 0) }, closes = 2, ended = "next" })
+    local last = ready(112.004, false, 1, JUNK, "0BEEF1")
+    last.channelAge, last.channelSpell = 9 + 25 / 4096, FISHING
+    local nextWindow = window("2.2", last.t, { ev = { last, closed(112.104, 0) } })
+    other.cast, nextWindow.cast = nil, nil
+    db.capture.windows[2], db.capture.windows[3] = other, nextWindow
+    T.truthy(hasLine(limited.lines(db), "score:"))
     limited.START_LIMIT = 1
     T.truthy(hasLine(limited.lines(db), "timing search limit reached"))
   end)
@@ -6580,6 +6674,133 @@ T.describe("The capture report", function()
       local small, large = work(16, true, kind), work(32, true, kind)
       T.truthy(large < 2.5 * small, small .. " / " .. large)
     end
+  end)
+
+  T.it("each new opening can date the preceding window's rejoin through an inherited channel", function()
+    local env, ctl, ns = setup()
+    local t, duration = 100, 1 / 2048
+    for i = 1, 48 do
+      ctl.clock, ctl.loot = t, { isFishing = false, slots = { slot(JUNK, 1, i % 2 == 0 and POOL or MOB) } }
+      ns.Probe:OnEvent("LOOT_READY", true)
+      ctl.clock, ctl.loot = t + 2 - duration, nil
+      ns.Probe:OnEvent("LOOT_CLOSED")
+      ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", CRAFT)
+      ctl.clock, ctl.loot = t + 2, { isFishing = false, slots = {} }
+      ns.Probe:OnEvent("LOOT_READY", true)
+      ctl.clock, ctl.loot = t + 7 - duration, nil
+      ns.Probe:OnEvent("LOOT_CLOSED")
+      t = t + 12 - duration
+    end
+    ns.Probe:Expire(t + 1)
+    local lines = Report.lines(env.AzerothAquariumDB)
+    T.truthy(hasLine(lines, "score:"))
+    T.falsy(hasLine(lines, "timing search limit reached"))
+  end)
+
+  T.it("a rejoin floor already applied to the opening needs no further pass", function()
+    local first, join = ready(100, false, 0), ready(102, false, 0)
+    join.channelAge, join.channelSpell = 1 / 2048, FISHING
+    local w = window("1.1", 100, { ev = { first, closed(102, 0),
+      { t = 102, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }, join } })
+    w.cast = nil
+    local limited = assert(loadfile("tools/capture-report.lua"))()
+    function limited.timingBudget() return 0 end
+    local lines = limited.lines({ schema = 1, capture = { windows = { w } } })
+    T.falsy(hasLine(lines, "timing search limit reached"))
+    T.truthy(hasLine(lines, "score:"))
+  end)
+
+  T.it("the channel after each close can constrain every earlier split", function()
+    local function trial(inherited, step)
+      local ws = {}
+      for i = 1, 30 do
+        local t = 100000 + (i - 1) * 12004
+        local open, at, late = t / 1000, (t + 2000) / 1000, (t + 7001) / 1000
+        local tag = i % 2 == 0 and "0BEEF1" or "4E2A3B"
+        local first, join = ready(open, false, 1, JUNK, tag), ready(at, false, 0)
+        if inherited or i > 1 then first.channelAge, first.channelSpell = 9 + 21 / 4096, FISHING end
+        join.channelAge, join.channelSpell = inherited and first.channelAge + 2 - step or step, FISHING
+        local ev = { first, closed(at, 0), join,
+          { t = (t + 3000) / 1000, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }, closed(late, 0) }
+        if not inherited then
+          table.insert(ev, 3, { t = at, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING })
+        end
+        local w = window("1." .. i, open, { ev = ev, closes = 2, ended = i < 30 and "next" or "tail" })
+        w.cast, ws[i] = nil, w
+      end
+      return Report.lines({ schema = 1, capture = { windows = ws } })
+    end
+    for _, inherited in ipairs({ false, true }) do
+      local lines = trial(inherited, 1 / 65536)
+      T.falsy(hasLine(lines, "timing search limit reached"))
+      T.truthy(hasLine(lines, "score:"))
+      -- The larger delay accumulates beyond the available tick.
+      local conflict = trial(inherited, 1 / 16384)
+      T.truthy(hasLine(conflict, "damaged window list"))
+      T.falsy(hasLine(conflict, "score:"))
+    end
+  end)
+
+  T.it("a chain of window splits carries a rejoin deadline without rescanning every window", function()
+    local function work(n)
+      local ws = {}
+      for i = 1, n do
+        local t = 100000 + (i - 1) * 12004
+        local open, at, late = t / 1000, (t + 2000) / 1000, (t + 7001) / 1000
+        local tag = i % 2 == 0 and "0BEEF1" or "4E2A3B"
+        local ev = { ready(open, false, 1, JUNK, tag), closed(at, 0) }
+        local join = ready(at, false, 0)
+        if i == n then
+          ev[#ev + 1] = { e = "UNIT_SPELLCAST_CHANNEL_START", t = at, spellID = FISHING }
+          join.channelAge, join.channelSpell = 1 / 2048, FISHING
+        end
+        ev[#ev + 1], ev[#ev + 2] = join, closed(late, 0)
+        local w = window("1." .. i, open, { ev = ev, closes = 2, ended = i < n and "next" or "tail" })
+        w.cast, ws[i] = nil, w
+      end
+      local count = 0
+      local hook, mask, interval = debug.gethook()
+      debug.sethook(function() count = count + 1 end, "", 1000)
+      local ok, lines = pcall(Report.lines, { schema = 1, capture = { windows = ws } })
+      debug.sethook(hook, mask, interval)
+      assert(ok, lines)
+      T.truthy(hasLine(lines, "score:"), lines[1])
+      return count
+    end
+    local small, large = work(12), work(24)
+    T.truthy(large < 2.5 * small, small .. " / " .. large)
+  end)
+
+  T.it("a full buffer allows two complete retries for a late channel replacement", function()
+    local ws = {}
+    for i = 1, 400 do
+      local t = 1000 + (i - 1) * 12
+      local tag = i % 2 == 0 and "0BEEF1" or "4E2A3B"
+      local first = ready(i == 400 and t + 0.004 or t, false, 1, JUNK, tag)
+      local ev = { first, { t = first.t, e = "BAG_UPDATE_DELAYED" } }
+      if i <= 49 then ev[3] = { t = t, e = "BAG_UPDATE_DELAYED" } end
+      if i == 400 then
+        first.channelAge, first.channelSpell = 9 + 25 / 4096, FISHING
+        ev[#ev + 1] = closed(t + 0.104, 0)
+      else
+        ev[#ev + 1] = closed(t + 2, 0)
+        local join = ready(t + 2, false, 0)
+        if i == 399 then
+          ev[#ev + 1] = { t = t + 2, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+          join.channelAge, join.channelSpell = 1 / 4096, FISHING
+        end
+        ev[#ev + 1] = join
+        if i == 399 then ev[#ev + 1] = { t = t + 3, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+        ev[#ev + 1] = closed(t + 7.001, 0)
+      end
+      local w = window("1." .. i, first.t, { ev = ev, closes = i < 400 and 2 or 1, ended = i < 400 and "next" or "tail" })
+      w.cast, ws[i] = nil, w
+    end
+    -- Leave room for two full retries even when one suffices.
+    T.eq(Report.timingBudget(2049), 4098)
+    local lines = Report.lines({ schema = 1, capture = { windows = ws } })
+    T.falsy(hasLine(lines, "timing search limit reached"))
+    T.truthy(hasLine(lines, "score:"))
   end)
 
   T.it("uses the sampled STOP to bound the final active dispatch", function()
