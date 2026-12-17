@@ -20,14 +20,16 @@ Pull again after logout and repeat the AAQ 1 check with a populated tank.
 
 ## December 16 client evidence
 
-- **Client-verified** on Forever 71427. Sessions 61–63 passed all eight login checks each,
+- **Client-verified** on Forever 71427. Sessions 61–65 passed all eight login checks each,
   including both codec vectors. The timer marked Away at 300.022 and 300.008 seconds.
-  All three saves use Pause the tank. None recorded Watch. P33 and P34 remain partial.
+  All five saves use Pause the tank. None recorded Watch. P33 and P34 remain partial.
+  Session 64 added 144 loot windows. None recorded a positive fishing flag or a catch
+  verdict. Session 65 retained those same windows. All 30 AFK flags agreed with chat.
   See `fixtures/captures/README.md` for the observed events and the open questions.
-- **WSL-verified** with the Spyglass reader on three private saves in session scratch
-  `live-1829` and `live-1953`. P36 passed for an empty tank. The sequence advanced from 1 to 3
-  and matched the saved counter each time. Keep the files private.
-- **Stub-verified** replays of sessions 62 and 63 each returned 400 NO-VERDICT and no mismatches.
+- **WSL-verified** with the Spyglass reader on five private saves in session scratch
+  `live-1829`, `live-1953` and `live-2312`. P36 passed for an empty tank. The sequence
+  advanced from 1 to 5 and matched the saved counter each time. Keep the files private.
+- **Stub-verified** replays of the saves from sessions 62–65 each returned 400 NO-VERDICT and no mismatches.
 
 ## Client gate 14
 
@@ -97,7 +99,11 @@ Continue from the live branch head
 2. After `ageorder`, the timing checks split again at the five-pass limit.
    `starttime`, `channelcost`, `startfit` and `readstep` landed through `bd4a1bf`. Check each
    later commit and its approval before resuming the remaining slices in this order.
-   - `joinoffset` checks whether the readings together fit the two-second rejoin deadline.
+   - `joinoffset` reached the five-pass limit. Continue with `tickcost` to check the durations
+     allowed by individual channel readings, then `chronochain` to check their order across
+     a rejoin. Preserve event order through subsequent channel starts. Equal timestamps
+     are allowed. The two-second deadline applies to the rejoining read. See
+     `joinoffset-f-red` in scratch.
    - `priorgrid` checks a continuing channel against the clock spacing of the two reads.
    - `splitflow` carries close and rejoin deadlines through preceding windows. The owner
      wants a bounded search. If unresolved, show all rows with “timing search limit reached”

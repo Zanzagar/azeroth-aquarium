@@ -47,11 +47,11 @@ There’s no release date yet.
 **Confirmed in Forever 1.60.1.** Testing so far covers crafting, fighting mobs, opening
 chests and going AFK. We still need a fishing session.
 
-- On December 16 the test build passed all eight login checks in three sessions and logged
+- On December 16 the test build passed all eight login checks in five sessions and logged
   no addon errors. The five-minute timer marked the player Away twice. The tank was set to
-  pause in all three sessions, so the full-screen view still needs a test.
-- Forever saved three snapshots of the empty tank. The Windows companion’s reader opened
-  all three in an offline test.
+  pause in all five sessions, so the full-screen view still needs a test.
+- Forever saved five snapshots of the empty tank. The Windows companion’s reader opened
+  all five in an offline test.
 - It never mistook mob loot for a catch: 743 loot windows from mobs and objects, none counted as a fish.
 - The 85 game functions, 22 events and 3D model widgets the earlier build checked for all exist.
 - It recognises your own loot messages and reads your Fishing skill.

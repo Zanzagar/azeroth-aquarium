@@ -12,12 +12,17 @@ empty environment). No other player's names are recorded.
 
 ## Keep watch on December 16, 2026
 
-**Client-verified** in three private Forever 1.60.1.71427 saves, sessions 61–63. All used
+**Client-verified** in five private Forever 1.60.1.71427 saves, sessions 61–65. All used
 schema 4 with **Pause the tank** selected, capture enabled and zero recorded addon errors.
-The latest save includes the earlier AFK history. It has 28 records in all.
+The latest save includes the earlier AFK history. It has 44 records in all.
 
-- **P33, partial.** All 18 player AFK reads were plain booleans and agreed with
-  `IsChatAFK()`. All three logins recorded `autoClearAFK=1`. A player flag event reported AFK
+Session 64 added 144 loot windows. Session 65 retained those same windows. None of
+the 144 recorded a positive fishing flag or a catch verdict. Both saves replayed with
+400 NO-VERDICT windows and zero mismatches each in the stub harness. Their windows
+overlap and cannot be counted twice.
+
+- **P33, partial.** All 30 player AFK reads were plain booleans and agreed with
+  `IsChatAFK()`. All five logins recorded `autoClearAFK=1`. A player flag event reported AFK
   353.6 seconds after movement. The next login began AFK. The timer checked again after
   300.022 seconds and the addon entered Away. In session 63 the flag first read true
   210.118 seconds after login. The timer confirmed it and the addon entered Away
@@ -29,6 +34,6 @@ The latest save includes the earlier AFK history. It has 28 records in all.
 - **P35, open.** No save contains a Watch open or close. The countdown's visibility
   above the tank still needs a player report.
 - **P36, empty tank.** Each login passed 8 of 8 checks, including `codec.aaq1` and
-  `codec.aaq1.g3`. The saved export sequence advanced from 1 to 3. **WSL-verified**
-  with Spyglass's `companion/src/cli/read-export.js`. All three AAQ 1 lines decoded with the
+  `codec.aaq1.g3`. The saved export sequence advanced from 1 to 5. **WSL-verified**
+  with Spyglass's `companion/src/cli/read-export.js`. All five AAQ 1 lines decoded with the
   matching sequence and zero residents. A populated tank still needs a fishing session.

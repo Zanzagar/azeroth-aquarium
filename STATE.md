@@ -6,7 +6,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
   (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first. Both agents
   have the `wow-addon-dev` plugin and the `wow` MCP server (`codex.md`, WoW tools).
 - **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. Forever loaded schema 4 and
-  recorded two AFK timer runs and three empty tank exports. The default is **Pause the tank**.
+  recorded two AFK timer runs and five empty tank exports. The default is **Pause the tank**.
   Keep watch is display-only. The full-screen view still needs client verification.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
@@ -88,9 +88,10 @@ One page, current truth. Correct a line where it stands; history lives in git.
   - Client-verified (mob-loot capture `fixtures/captures/capture-20261210-190730-1.lua`, build 8b905a8, client
     71346): no addon Lua error logged by session 39; the login self-test passes; none of the last 400 loot windows
     counted as a catch. LOOT_OPENED came with no LOOT_READY in 5, and the first read listed zero slots in 15.
-  - Client-verified on December 16, sessions 61–63. Each login passed 8 checks. AFK and
-    chat agreed on all 18 reads. The timer marked Away at 300.022 s and 300.008 s. All three
-    empty AAQ 1 exports decoded in WSL with matching sequences 1–3.
+  - Client-verified on December 16, sessions 61–65. Each login passed 8 checks. AFK and
+    chat agreed on all 30 reads. The timer marked Away at 300.022 s and 300.008 s.
+    Session 64 added 144 loot windows with no fishing verdict. All five empty AAQ 1
+    exports decoded in WSL with matching sequences 1–5.
     See `fixtures/captures/README.md`.
   - Still awaiting client verification are the Watch view, any fishing window, the bench,
     the comm test, ReloadUI, the 3D models, and anything social.
