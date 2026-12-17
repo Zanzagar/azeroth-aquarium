@@ -60,17 +60,28 @@ Published on Lantern, separately from the installed client build
   times. A later start can constrain the previous one through the intervening read. Stub-verified
   with 2,189 tests and 12 mutations. A read-only verifier checked 20 cases at the deadline.
   An earlier run failed the login timing check at 5.3 ms. The rerun passed the unchanged 5 ms limit.
-- WSL-verified for both commits. The pinned reviews approved, lint was clean, all 17,416
-  saved report lines matched, private scans found zero matches and GitHub matched both pushes.
+- `e9adfe9` checks the order of the separate channels recorded after a close. A later
+  handler can show that two consecutive channels could not both fit before a loot read.
+  Stub-verified with 2,190 tests and eight mutations.
+- WSL-verified for all three commits. The pinned reviews approved, lint was clean, all 17,416
+  saved report lines matched, private scans found zero matches and GitHub matched all three pushes.
 
 Continue from the live branch head
 
 1. Check the latest scratch notes in `continue-1215`, the branch head, cumulative diff and review verdict.
    Save the tree before editing. The December 16 interruption preserved the working files and the
    snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
-2. The cutoff work split again after five review passes. `copyrequired` shipped on Lantern as
-   `fb40a41`. The next slices in scratch order are
-   `agefeasible`, `copyevent`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`, `agelink`, `ageoffset`, `agehold`,
+2. The timing work split after five passes. `ageorder` is on Lantern as `e9adfe9`.
+   Continue `agesplit` in the worktree. Two stub cases required carrying a later close through
+   an earlier rejoin. The second review found that a tiny contradiction could trigger repeated
+   scans of unrelated windows. See `work-one-start-red` and `agesplit-perf` in scratch.
+   The new draft checks the total elapsed time of consecutive channels directly. Recheck
+   the smallest differences in `time-tiny.lua` before accepting the performance fix.
+   In the queued `copyevent` draft keep timing constraints separate from the earlier evidence
+   used to detect a lost receipt during a pause. See `overflow-split-red` in scratch.
+   Follow the latest scratch order after `agesplit`.
+   `copyevent`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`,
+   `agelink`, `ageoffset`, `agehold`,
    `agesent`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`,
    `aftercast`, `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
    `timeout`, `uncertain`, `located`, `suffix`, `agecopy`, `equalcopy`, `listed`, `stacksize`,
