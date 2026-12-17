@@ -42,15 +42,15 @@ function windowOf(value) {
 }
 
 // parseSettings(text) -> the settings; text is the file's, or null when there is no file. When it holds no settings at
-// all (a typing slip in a file changed by hand, say), they are `known`, or the defaults.
-function parseSettings(text, path = nodePath, known = null) {
+// all (a typing slip in a file changed by hand, say), return the supplied fallback (even null), or defaults when omitted.
+function parseSettings(text, path = nodePath, known) {
   let file;
   try {
-    file = JSON.parse(text.trim()); // a byte-order mark, which some editors put first, goes too
+    file = JSON.parse(text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text); // a byte-order mark, which some editors put first, goes too
   } catch {
     file = null;
   }
-  if (known !== null && !isObject(file)) return known;
+  if (known !== undefined && !isObject(file)) return known;
   const settings = { v: VERSION, wowFolder: null, account: null };
   if (isFolder(get(file, 'wowFolder'), path)) settings.wowFolder = file.wowFolder;
   if (isFolderName(get(file, 'account'))) settings.account = file.account;

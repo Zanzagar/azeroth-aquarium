@@ -26,7 +26,7 @@ const SLOW_MS = 60000;
 // smoke watches (smoke.js), else null: then there is no tray, and the WoW folder is left alone. onRequest hears of every
 // address a page asks for.
 async function startShell(electron, {
-  mode, showStatus, firstRun, settings: firstSettings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn, smoke, onRequest,
+  mode, showStatus, firstRun, settingsReadOnly, settings: firstSettings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn, smoke, onRequest,
 }) {
   const { app, Menu, powerMonitor, Tray, screen } = electron;
   const appPath = app.getAppPath();
@@ -54,29 +54,44 @@ async function startShell(electron, {
   // --- Settings. This copy of the app follows its own: what settings.json held when it started, and the changes made here
   // since. The file gets each change too, made to what it holds at that moment, because the viewer and the .scr's settings
   // can both be open, and neither may undo the other's. A change that could not be stored holds here all the same, and is
-  // stored with the next one, within a minute, or on quitting.
+  // stored with the next one, within a minute, or on quitting. A file we could not read at startup
+  // is different. Keep edits in memory and never queue them for this run.
   let unsaved = [];
   let nextStore = null;
 
   function change(edit) {
     settings = edit(settings);
+    if (settingsReadOnly) return;
     unsaved.push(edit);
     storeChanges();
   }
 
   function storeChanges() {
     timers.clearTimeout(nextStore);
+    if (settingsReadOnly || (!firstRun && !unsaved.length)) return;
     try {
-      store.change(SETTINGS, (text) => formatSettings(unsaved.reduce((all, edit) => edit(all), parseSettings(text, path, settings))));
+      const readable = store.change(SETTINGS, (text) => {
+        // Electron can take time to start. Another copy or an editor
+        // may have created the file since our first read.
+        if (firstRun && text !== null) {
+          if (!parseSettings(text, path, null)) settingsReadOnly = true;
+          if (settingsReadOnly || unsaved.length === 0) return null;
+        }
+        return formatSettings(unsaved.reduce((all, edit) => edit(all), parseSettings(text, path, settings)));
+      }, firstRun);
+      if (!readable) settingsReadOnly = true;
+      firstRun = false;
       unsaved = [];
     } catch (err) {
       warn(`${SETTINGS} could not be stored: ${err.message}`);
       nextStore = timers.setTimeout(storeChanges, SLOW_MS);
+      return;
     }
+    if (settingsReadOnly && panel) tellPanel();
   }
 
   // The panel sends a player whose WoW is elsewhere to this file, so it is there to edit from the first run.
-  if (firstRun) change((s) => s);
+  if (firstRun) storeChanges();
 
   // --- The save and its snapshots.
   function lastGood() {
@@ -195,11 +210,12 @@ async function startShell(electron, {
       saves: saves.map(({ account, file }) => ({ account, file })),
       wowFolder: folder,
       settingsFile: path.join(dir, SETTINGS),
+      settingsReadOnly,
       wow,
       addon,
       options: optionsOf(settings),
       screensaver: {
-        displays: displayChoices({ displays: screen.getAllDisplays(), primaryId: screen.getPrimaryDisplay().id, saved: settings.screensaverDisplay }),
+        displays: displayChoices({ displays: screen.getAllDisplays(), primaryId: screen.getPrimaryDisplay().id, saved: settingsReadOnly ? null : settings.screensaverDisplay }),
         folder: path.dirname(execPath),
         outcome,
       },
@@ -207,7 +223,14 @@ async function startShell(electron, {
   }
 
   function tellPanel() {
-    tell(panel, 'aaq:status', panelStatus());
+    const status = panelStatus();
+    // A lost renderer at load or during a retry cannot change the
+    // outcome of the save. A reopened panel receives current status.
+    try {
+      tell(panel, 'aaq:status', status);
+    } catch (err) {
+      warn(`Status could not be updated: ${err.message}`);
+    }
   }
 
   // Asked only while the panel is open to show the answers.
@@ -247,7 +270,7 @@ async function startShell(electron, {
   app.on('before-quit', () => {
     quitting = true;
     tank.rest();
-    if (unsaved.length > 0) storeChanges();
+    if (firstRun || unsaved.length > 0) storeChanges();
     poller.stop();
     for (const timer of [nextSearch, nextStore]) timers.clearTimeout(timer);
   });

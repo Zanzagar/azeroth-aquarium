@@ -321,6 +321,105 @@ test('starting changes nothing in a settings.json that is there, readable or not
   assert.deepEqual(t.settingsNow(), { noFocus: true }, 'nor later, for a file that could not be read is not a file that is not there');
 });
 
+test('initial Status distinguishes settings damage from a first run and individual bad options', async () => {
+  const { panelText } = await import('../../src/renderer/status-text.js');
+  for (const [settings, warn] of [[undefined, false], ['\uFEFF{"noFocus":true}\r\n', false],
+    [{ noFocus: true, account: '..' }, false], ['{', true], ['[]', true], ['{}\f', true]]) {
+    for (const execPath of [EXE, SCR]) {
+      const t = setUp({ execPath, args: execPath === SCR ? ['/c'] : ['--status'], settings });
+      await t.start();
+      await t.load(t.panel());
+      const status = t.sentTo(t.panel(), 'aaq:status')[0];
+      const warning = panelText(status).settingsWarning;
+      if (warn) assert.match(warning, /settings\.json.*Settings changes apply only to this session.*restart/i);
+      else assert.equal(warning, '');
+      if (!warn && settings !== undefined) assert.equal(status.options.noFocus, true);
+    }
+  }
+});
+
+test('a broken settings file at launch survives option changes and the panel explains how to recover', async () => {
+  const { panelText } = await import('../../src/renderer/status-text.js');
+  for (const text of ['{ "wowFolder": "D:/WoW", }', '[]', 'null', '', '{"noFocus":true}\u00a0', '\f{}', '{}\uFEFF']) {
+    const t = setUp({ args: ['--status'], settings: text });
+    await t.start();
+    await t.load(t.panel());
+    await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+    assert.equal(t.tank().onTop, true);
+    assert.equal(t.memory.text(`${HOME}\\settings.json`), text);
+    const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+    assert.match(panelText(status).settingsWarning, /settings\.json.*this session.*restart/i);
+  }
+});
+
+test('duplicate byte-order marks and invalid UTF-8 are preserved byte for byte in both settings windows', async () => {
+  const file = HOME + '\\settings.json';
+  for (const bytes of [Buffer.from('\uFEFF\uFEFF{"account":"A"}'), Buffer.concat([Buffer.from('{"account":"A'), Buffer.from([0xFF]), Buffer.from('"}')])]) {
+    for (const execPath of [EXE, SCR]) {
+      const t = setUp({ execPath, args: execPath === SCR ? ['/c'] : ['--status'] });
+      t.memory.put(file, bytes);
+      await t.start();
+      await t.load(t.panel());
+      const status = t.sentTo(t.panel(), 'aaq:status')[0];
+      await t.ask(t.panel(), 'setOption', 'noFocus', true);
+      const changed = t.sentTo(t.panel(), 'aaq:status').at(-1);
+      if (execPath === SCR) t.panel().close(); else t.trays[0].pick('Quit');
+      assert.deepEqual(t.memory.fs.readFileSync(file), bytes);
+      assert.equal(status.settingsReadOnly, true);
+      assert.equal(status.save, null);
+      assert.equal(changed.options.noFocus, true);
+    }
+  }
+});
+
+test('a bad encoding introduced after launch uses the known settings on the next edit', async () => {
+  for (const execPath of [EXE, SCR]) {
+    const t = setUp({ execPath, args: execPath === SCR ? ['/c'] : ['--status'], settings: { account: 'FIRST', noFocus: true } });
+    await t.start();
+    await t.load(t.panel());
+    for (const byte of [0x93, 0xFF]) {
+      t.memory.put(HOME + '\\settings.json', Buffer.concat([Buffer.from('{"account":"A'), Buffer.from([byte]), Buffer.from('"}')]));
+      const value = byte === 0x93;
+      await t.ask(t.panel(), 'setOption', 'alwaysOnTop', value);
+      const { noFocus, account, alwaysOnTop } = t.settingsNow();
+      assert.deepEqual({ noFocus, account, alwaysOnTop }, { noFocus: true, account: 'FIRST', alwaysOnTop: value });
+    }
+  }
+});
+
+test('an unreadable file stays untouched through repair, timers and exit until the next launch', async () => {
+  for (const execPath of [EXE, SCR]) {
+    const t = setUp({ execPath, args: execPath === SCR ? ['/c'] : ['--status'], settings: { alwaysOnTop: false },
+      saves: { FIRST: payloadOf(1), SECOND: payloadOf(2), THIRD: payloadOf(3) } });
+    t.memory.fail('readFileSync', 'EACCES');
+    await t.start();
+    t.memory.fail('readFileSync', null);
+    await t.load(t.panel());
+    const repaired = '{ "noFocus": true, "account": "FIRST" }';
+    await t.time.advance(1000);
+    t.memory.put(saveOf('THIRD'), fileOf(payloadOf(4)));
+    t.memory.put(HOME + '\\settings.json', repaired);
+    await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+    await t.ask(t.panel(), 'chooseSave', saveOf('SECOND'));
+    if (t.tank()) t.tank().setBounds({ x: 10, y: 20, width: 800, height: 500 });
+    await t.time.advance(120000);
+    const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+    assert.equal(t.memory.text(HOME + '\\settings.json'), repaired);
+    assert.deepEqual([status.settingsReadOnly, status.options.alwaysOnTop, status.save.account], [true, true, 'SECOND']);
+    if (t.tank()) t.tank().setBounds({ x: 50, y: 60, width: 750, height: 450 });
+    if (execPath === SCR) t.panel().close(); else t.trays[0].pick('Quit');
+    assert.equal(t.memory.text(HOME + '\\settings.json'), repaired);
+    const again = setUp({ args: ['--status'], memory: t.memory, time: t.time });
+    await again.start();
+    await again.load(again.panel());
+    const restored = again.sentTo(again.panel(), 'aaq:status').at(-1);
+    assert.deepEqual([restored.settingsReadOnly, restored.options.alwaysOnTop, restored.options.noFocus, restored.save.account],
+      [false, false, true, 'FIRST']);
+    await again.ask(again.panel(), 'setOption', 'borderless', true);
+    assert.equal(again.settingsNow().borderless, true);
+  }
+});
+
 test('always on top applies to the open window at once, and is kept in settings.json', async () => {
   const t = setUp({ args: ['--status'] });
   await t.start();
@@ -809,6 +908,7 @@ test('the status panel is told all it shows when it loads', async () => {
     saves: [{ account: 'KEEPER', file: saveOf('KEEPER') }],
     wowFolder: WOW,
     settingsFile: `${HOME}\\settings.json`,
+    settingsReadOnly: false,
     wow: true,
     addon: 'v0.1.0-beta1',
     options: { alwaysOnTop: false, borderless: false, noFocus: true },
@@ -1101,4 +1201,108 @@ test('without a tray the app is an ordinary window: closing the tank quits inste
   assert.equal(t.tank().isVisible(), true);
   t.tank().close();
   assert.equal(t.app.hasQuit, true);
+});
+
+test('a settings file that appears before the first window opens survives initialization', async () => {
+  for (const late of ['{', '{ "noFocus": true }']) {
+    const t = setUp({ args: ['--status'] });
+    const starting = t.start();
+    t.memory.put(HOME + '\\settings.json', late);
+    await starting;
+    await t.load(t.panel());
+    assert.equal(t.memory.text(HOME + '\\settings.json'), late);
+    const damaged = late === '{';
+    assert.equal(t.sentTo(t.panel(), 'aaq:status')[0].settingsReadOnly, damaged);
+    await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+    if (damaged) assert.equal(t.memory.text(HOME + '\\settings.json'), late);
+    else assert.deepEqual(t.settingsNow(), { ...DEFAULTS, noFocus: true, alwaysOnTop: true });
+  }
+});
+
+test('a failed read while creating defaults protects the file through retries and exit', async () => {
+  for (const execPath of [EXE, SCR]) {
+    const t = setUp({ execPath, args: execPath === SCR ? ['/c'] : ['--status'] });
+    const starting = t.start();
+    const file = HOME + '\\settings.json';
+    t.memory.put(file, '{"account":"FIRST"}');
+    t.memory.fail('readFileSync', 'EACCES');
+    await starting;
+    await t.load(t.panel());
+    t.memory.fail('readFileSync', null);
+    await t.ask(t.panel(), 'setOption', 'noFocus', true);
+    await t.time.advance(60000);
+    const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+    if (execPath === SCR) t.panel().close(); else t.trays[0].pick('Quit');
+    assert.equal(status.settingsReadOnly, true);
+    assert.equal(t.memory.text(file), '{"account":"FIRST"}');
+  }
+});
+
+test('unsupported settings links put both first-run modes in session-only mode', async () => {
+  for (const execPath of [EXE, SCR]) {
+    const t = setUp({ execPath, args: execPath === SCR ? ['/c'] : ['--status'] });
+    t.memory.fail('linkSync', 'ENOTSUP');
+    await t.start();
+    await t.load(t.panel());
+    const status = t.sentTo(t.panel(), 'aaq:status')[0];
+    assert.equal(status.settingsReadOnly, true);
+    t.memory.fail('linkSync', null);
+    await t.ask(t.panel(), 'setOption', 'noFocus', true);
+    await t.time.advance(60000);
+    assert.equal(t.memory.list().includes(HOME + '\\settings.json'), false);
+  }
+});
+
+test('a Status send failure cannot turn startup protection into a retry', async () => {
+  const t = setUp();
+  t.memory.fail('linkSync', 'EIO');
+  await t.start();
+  // Offset the periodic Status refresh from the storage retry.
+  await t.time.advance(1000);
+  t.trays[0].pick('Status');
+  await t.load(t.panel());
+  t.memory.fail('linkSync', null);
+  const file = HOME + '\\settings.json';
+  t.memory.put(file, '{');
+  const page = t.panel().webContents;
+  const send = page.send;
+  let failed = false;
+  page.send = (channel, value) => {
+    if (channel === 'aaq:status' && value.settingsReadOnly && !failed) {
+      failed = true;
+      throw new Error('Status went away');
+    }
+    return send.call(page, channel, value);
+  };
+  const pending = t.time.pending();
+  await t.time.advance(59000);
+  assert.equal(failed, true);
+  assert.ok(t.warnings.includes('Status could not be updated: Status went away'));
+  assert.equal(t.time.pending(), pending - 1);
+  await t.time.advance(60000);
+  assert.equal(t.memory.text(file), '{');
+});
+
+test('a lost panel at first load warns and leaves the startup file intact', async () => {
+  const t = setUp({ args: ['--status'] });
+  const file = HOME + '\\settings.json';
+  t.memory.put(file, '{');
+  await t.start();
+  t.panel().webContents.send = () => { throw new Error('Lost on load'); };
+  await t.load(t.panel());
+  assert.ok(t.warnings.includes('Status could not be updated: Lost on load'));
+  assert.equal(t.memory.text(file), '{');
+});
+
+test('a delayed startup failure shows the display available to the separate saver', async () => {
+  const t = setUp({ args: ['--status'] });
+  t.memory.fail('linkSync', 'EIO');
+  await t.start();
+  await t.load(t.panel());
+  t.memory.fail('linkSync', null);
+  t.memory.put(HOME + '\\settings.json', '{');
+  await t.ask(t.panel(), 'setOption', 'screensaverDisplay', '1');
+  const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+  assert.equal(status.settingsReadOnly, true);
+  assert.deepEqual(chosenOf(t), ['5']);
 });

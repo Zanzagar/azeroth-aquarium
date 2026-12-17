@@ -163,7 +163,7 @@ test('a copy that is overtaken in the middle of a change makes none, and says so
   assert.throws(() => slow.change('settings.json', (text) => { // stalled here, as when the PC sleeps
     quick.change('settings.json', (now) => `${now}, quick`);
     return `${text}, slow`;
-  }), /another copy of the app took over, and changed settings\.json/);
+  }), /another copy/); // The workers above retry this case.
   assert.deepEqual([slow.read('settings.json'), fs.readdirSync(dir)], ['old, quick', ['settings.json']]);
   slow.change('settings.json', (text) => `${text}, slow`); // tried again, as the app does
   assert.equal(slow.read('settings.json'), 'old, quick, slow');
@@ -178,7 +178,7 @@ test('nor does it when the other one is still at it: it leaves that one its lock
     fs.rmSync(lock, { recursive: true });
     lockOf(dir, 99);
     return 'new';
-  }), /another copy of the app took over/);
+  }), /may have lost the lock for settings\.json/);
   assert.deepEqual([store.read('settings.json'), fs.readdirSync(lock)], ['old', ['99.tmp']]);
 });
 
@@ -391,6 +391,128 @@ test('a file that is there but cannot be read is an error, not an empty one', (t
   assert.throws(() => storeIn(dir).read('settings.json'), /EISDIR/);
 });
 
+test('a dangling settings link is a failed read, never a first run', (t) => {
+  const dir = tempDir(t);
+  const name = 'settings.json';
+  fs.symlinkSync('missing.json', path.join(dir, name));
+  assert.throws(() => storeIn(dir).read(name), { code: 'ENOENT' });
+});
+
+test('a first-run save reports success after publishing the complete file', (t) => {
+  const store = storeIn(tempDir(t));
+  assert.equal(store.change('settings.json', () => '{}', true), true);
+  assert.equal(store.read('settings.json'), '{}');
+});
+
+test('publishing defaults never replaces an intervening file, even after the locked read', (t) => {
+  const dir = tempDir(t);
+  const name = 'settings.json';
+  const file = path.join(dir, name);
+  const store = storeIn(dir);
+  assert.equal(store.change(name, (text) => {
+    if (text !== null) return null;
+    fs.writeFileSync(file, '{edited');
+    return '{}';
+  }, true), true);
+  assert.equal(store.read(name), '{edited');
+  assert.deepEqual(fs.readdirSync(dir), [name]);
+});
+
+test('a shorter merge after another writer creates settings has no trailing bytes', (t) => {
+  const dir = tempDir(t);
+  const store = storeIn(dir);
+  assert.equal(store.change('settings.json', (text) => {
+    if (text !== null) return '{"account":"B"}';
+    fs.writeFileSync(path.join(dir, 'settings.json'), '{"account":"B","noFocus":true}');
+    return '{"account":"A much longer name"}';
+  }, true), true);
+  assert.equal(store.read('settings.json'), '{"account":"B"}');
+});
+
+test('a regular settings file created during the absence check gets one fresh read', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'settings.json');
+  const late = (name) => { if (name === 'lstatSync') fs.writeFileSync(file, '{"account":"FIRST"}'); };
+  assert.equal(storeIn(dir, { fs: recording(fs, late).api }).read('settings.json'), '{"account":"FIRST"}');
+});
+
+test('a drive refusing first-run publication reports session-only settings', (t) => {
+  for (const code of ['ENOTSUP', 'EPERM', 'EACCES']) {
+    const dir = tempDir(t);
+    const refuse = (name) => { if (name === 'linkSync') throw Object.assign(new Error(code), { code }); };
+    const store = storeIn(dir, { fs: recording(fs, refuse).api, warn: () => {} });
+    assert.equal(store.change('settings.json', () => '{}', true), false, code);
+    assert.deepEqual(fs.readdirSync(dir), []);
+  }
+});
+
+test('a broken settings link during an edit reports the read error and releases the lock', (t) => {
+  const dir = tempDir(t);
+  fs.symlinkSync('missing.json', path.join(dir, 'settings.json'));
+  assert.throws(() => storeIn(dir).change('settings.json', () => '{}'), { code: 'ENOENT' });
+  assert.deepEqual(fs.readdirSync(dir), ['settings.json']);
+});
+
+test('a missing read racing a regular file is retried at most once', (t) => {
+  const dir = tempDir(t);
+  fs.writeFileSync(path.join(dir, 'settings.json'), '{}');
+  let reads = 0;
+  const missing = (name) => {
+    if (name === 'readFileSync') throw Object.assign(new Error('read'), { code: ++reads <= 2 ? 'ENOENT' : 'EIO' });
+  };
+  assert.throws(() => storeIn(dir, { fs: recording(fs, missing).api }).read('settings.json'), { code: 'ENOENT' });
+  assert.equal(reads, 2);
+});
+
+test('settings decoding preserves every leading byte-order mark and rejects invalid UTF-8', (t) => {
+  const dir = tempDir(t);
+  const store = storeIn(dir);
+  const file = path.join(dir, 'settings.json');
+  fs.writeFileSync(file, Buffer.from([0xFF]));
+  assert.equal(store.read('settings.json'), '');
+  for (const text of ['\uFEFF{}', '\uFEFF\uFEFF{}']) {
+    fs.writeFileSync(file, text);
+    assert.equal(store.read('settings.json'), text);
+  }
+});
+
+test('a missing temporary file does not prove that someone else changed settings', (t) => {
+  const dir = tempDir(t);
+  const remove = (name, [temp]) => { if (name === 'linkSync') fs.unlinkSync(temp); };
+  const store = storeIn(dir, { fs: recording(fs, remove).api });
+  assert.throws(() => store.change('settings.json', () => '{}', true), {
+    code: 'ENOENT', message: /may have lost the lock for settings\.json/,
+  });
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test('a denied startup read releases the lock without editing or reporting a save', (t) => {
+  const dir = tempDir(t);
+  let owned;
+  const deny = (name) => {
+    if (name !== 'readFileSync') return;
+    owned = fs.existsSync(path.join(dir, 'settings.json.lock', '4242.tmp'));
+    throw Object.assign(new Error('denied'), { code: 'EACCES' });
+  };
+  const store = storeIn(dir, { fs: recording(fs, deny).api, warn: () => {} });
+  assert.equal(store.change('settings.json', () => assert.fail('edited unreadable settings'), true), false);
+  assert.equal(owned, true);
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test('the Windows test drive also refuses startup settings over a folder', () => {
+  const { createMemoryFs, unknownCalls } = require('../helpers/memory-fs.js');
+  const memory = createMemoryFs(() => 0);
+  const dir = 'C:\\AzerothAquarium';
+  const file = path.win32.join(dir, 'settings.json');
+  memory.fs.mkdirSync(file, { recursive: true });
+  const store = storeIn(dir, { fs: memory.fs, path: path.win32, wowFolder: () => 'C:\\WoW', warn: () => {} });
+  assert.throws(() => store.read('settings.json'), { code: 'EISDIR' });
+  assert.equal(store.change('settings.json', () => '{}', true), false);
+  assert.equal(memory.text(file), null);
+  assert.deepEqual(unknownCalls(), []);
+});
+
 test('the Windows test drive treats a folder as an occupied name during a settings save', () => {
   const { createMemoryFs, unknownCalls } = require('../helpers/memory-fs.js');
   const memory = createMemoryFs(() => 0);
@@ -399,6 +521,7 @@ test('the Windows test drive treats a folder as an occupied name during a settin
   memory.put(temp, '{}');
   memory.fs.mkdirSync(file + '\\');
   assert.throws(() => memory.fs.readFileSync(file), { code: 'EISDIR' });
+  assert.equal(memory.fs.statSync(file, { throwIfNoEntry: false })?.isDirectory(), true);
   memory.fail('statSync', 'EACCES');
   assert.throws(() => memory.fs.statSync(file), { code: 'EACCES' });
   const entry = memory.fs.lstatSync(file, { throwIfNoEntry: false });

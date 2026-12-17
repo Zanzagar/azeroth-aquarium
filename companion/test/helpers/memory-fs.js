@@ -92,7 +92,7 @@ function createMemoryFs(clock) {
     writeFileSync(p, text, { flag }) {
       if (!folders.has(key(win32.dirname(p)))) throw fail('ENOENT', p);
       if (flag === 'wx' && files.has(key(p))) throw fail('EEXIST', p);
-      if (flag === 'r+') take(p);
+      if (typeof flag === 'number' || flag === 'r+') take(p);
       changes.push(['write', p]);
       put(p, text);
     },

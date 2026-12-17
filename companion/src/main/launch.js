@@ -44,7 +44,11 @@ function launch(electron, {
     } catch (err) {
       warn(`${SETTINGS} could not be read, so this run uses the defaults: ${err.message}`);
     }
-    const settings = parseSettings(text, path);
+    // A missing file is created on first use. A failed read or parse must survive
+    // the entire session, including changes to the window position on exit.
+    const parsed = parseSettings(text, path, null);
+    const settingsReadOnly = !firstRun && parsed === null;
+    const settings = parsed ?? parseSettings(null, path);
     folder = wowFolder(settings.wowFolder);
 
     // Everything down to whenReady() happens at once, while Electron still takes it. Its folder must exist first
@@ -65,7 +69,7 @@ function launch(electron, {
       await startScreensaver(electron, { settings, folder, store, fs, path, clock, timers, warn });
       return;
     }
-    const shell = await startShell(electron, { mode, showStatus, firstRun, settings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn,
+    const shell = await startShell(electron, { mode, showStatus, firstRun, settingsReadOnly, settings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn,
       smoke, onRequest: smoke ? (url) => requests.push(url) : () => {} });
     if (smoke) await runSmoke({ app, shell, requests, clock, timers, out });
   }

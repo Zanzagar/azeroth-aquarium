@@ -66,6 +66,28 @@ test('a status fills every line of the panel', async () => {
   assert.equal(get('open-folder').disabled, true, 'there is no folder to open');
 });
 
+test('the panel explains session-only settings with and without a WoW save', async () => {
+  const { get, show } = await setUp();
+  const note = get('settings-note');
+  for (const save of [STATUS.save, null]) {
+    show({ ...STATUS, save, settingsReadOnly: true });
+    assert.equal(note.hidden, false);
+    assert.match(note.textContent, /C:\\settings\.json.*only to this session.*repair.*restart/i);
+    assert.match(note.textContent, /UTF-8 JSON object.*one leading byte-order mark/);
+    assert.match(note.textContent, /Quit.*tray.*tank window/i);
+    assert.match(note.textContent, /hard links.*missing.*\{\}/i);
+    assert.match(note.textContent, /no tray.*Status.*tank/i);
+    assert.match(note.textContent, /quit.*viewer.*screensaver settings.*link.*target/i);
+    assert.equal(get('screensaverDisplay').disabled, true);
+    assert.equal(get('save').textContent, save ? FILE : 'None found in C:\\WoW.');
+    assert.equal(get('export').dataset.tone, 'info');
+  }
+  show(STATUS);
+  assert.equal(note.hidden, true);
+  assert.equal(get('screensaverDisplay').disabled, false);
+  assert.equal(note.textContent, '');
+});
+
 test('the account picker is hidden until there is a choice, then names every account with the chosen one picked', async () => {
   const { get, show } = await setUp();
   show(STATUS);
@@ -193,4 +215,16 @@ test('the style holds no colour and no font file: the colours are palette.js\'s,
     assert.match(value.trim(), /^(?:var\(--[\w-]+\)|(?:\d+px solid )var\(--[\w-]+\)|dark|inherit|none|0)$/, `${property}: ${value}`);
   }
   assert.match(css, /font(?:-family)?:[^;]*system-ui/);
+});
+
+test('a save failure resets the disabled picker even when the available displays are unchanged', async () => {
+  const { get, show } = await setUp();
+  const two = { ...STATUS, screensaver: { ...STATUS.screensaver, displays: TWO_DISPLAYS } };
+  show(two);
+  const picker = get('screensaverDisplay');
+  picker.value = '1';
+  await picker.fire('change');
+  show({ ...two, settingsReadOnly: true });
+  assert.equal(picker.disabled, true);
+  assert.equal(picker.value, '5');
 });

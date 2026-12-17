@@ -53,16 +53,22 @@ export function createPanel(document, host) {
   }
 
   function show(status) {
+    // A failed save can leave a pending selection in an otherwise unchanged list.
+    if (status.settingsReadOnly && !last?.settingsReadOnly) displays.forget();
     last = status;
     const words = panelText(status);
     get('as-of').textContent = words.asOf;
     get('export').textContent = words.export;
     Object.assign(get('export').dataset, { state: String(status.state), tone: words.tone });
+    get('settings-note').textContent = words.settingsWarning;
+    get('settings-note').hidden = !words.settingsWarning;
     get('save').textContent = words.save;
     get('wow').textContent = words.wow;
     get('addon').textContent = words.addon;
     get('open-folder').disabled = status.save === null;
     accounts.show(words.accounts.map(({ file, name, chosen }) => ({ value: file, name, chosen })));
+    // The screensaver runs separately and can only read a saved choice.
+    get('screensaverDisplay').disabled = !!status.settingsReadOnly;
     displays.show(words.displays.map(({ id, name, chosen }) => ({ value: id, name, chosen })));
     showScreensaver(words.screensaver);
     for (const name of OPTIONS) get(name).checked = status.options[name];

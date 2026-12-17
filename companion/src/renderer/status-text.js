@@ -59,14 +59,24 @@ function screensaverText({ outcome, folder }) {
   return { text, tone };
 }
 
+function saveText({ save, wowFolder, settingsFile, settingsReadOnly }) {
+  if (save) return save.file;
+  const missing = `None found in ${wowFolder}.`;
+  if (settingsReadOnly) return missing;
+  // A backslash in a JSON string would start an escape.
+  return `${missing} If WoW Forever is somewhere else, quit the companion, set `
+    + `"wowFolder" in ${settingsFile}, with forward slashes, such as "wowFolder": "D:/World of Warcraft/_forever_", and start it again.`;
+}
+
 // panelText(status) -> { save, accounts, asOf, export, tone, wow, addon, displays, screensaver }. displays is empty when
 // there is no choice, and screensaver null until something was asked.
 export function panelText(status) {
   const [words, tone] = exportText(status);
   return {
-    // Forward slashes, because JSON reads a single backslash as the start of an escape.
-    save: status.save ? status.save.file : `None found in ${status.wowFolder}. If WoW Forever is somewhere else, quit the companion, set `
-      + `"wowFolder" in ${status.settingsFile}, with forward slashes, such as "wowFolder": "D:/World of Warcraft/_forever_", and start it again.`,
+    settingsWarning: status.settingsReadOnly
+      ? `Settings unavailable at ${status.settingsFile}. Settings changes apply only to this session. Choose Quit in the viewer tray menu. Close all screensaver settings and tank windows. With no tray, close every Status and tank window. For a link, check the target. Repair the file or restore access, then restart. Use a UTF-8 JSON object with at most one leading byte-order mark. If the drive lacks hard links and the file is missing, create it with {}.`
+      : '',
+    save: saveText(status),
     accounts: accountsOf(status),
     asOf: asOf(status.copy),
     export: words,

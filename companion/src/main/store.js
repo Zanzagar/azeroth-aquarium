@@ -5,7 +5,7 @@
 // own folder only, and refuses a folder that lies inside the WoW folder, links and junctions followed
 // (companion-data-channel.md section 8.5).
 //
-// Each write goes to a temporary file beside the target, is flushed, and is then renamed over it, so a crash or a power
+// Each write goes to a temporary file beside the target, is flushed, then published in one step, so a crash or a power
 // cut leaves either the old file or the new one, never half of one. The calls are synchronous: the files are a few
 // kilobytes and change rarely, and a write is then finished when the call returns, also while the app is quitting.
 const nodeFs = require('node:fs');
@@ -20,6 +20,8 @@ const FILES = new Set([SETTINGS, LAST_GOOD]);
 const FOLDERS = new Set(['viewer', 'settings', 'screensaver']);
 // How long one copy of the app waits for another's change, which takes a few milliseconds: half a second, twice at most.
 const LOCK_TRIES = 50;
+// The lock file must already exist. A retry may need fewer bytes.
+const REWRITE = nodeFs.constants.O_WRONLY | nodeFs.constants.O_TRUNC;
 const LOCK_WAIT_MS = 10;
 
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
@@ -30,8 +32,11 @@ const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0
 //   warn       (text) told of a lock that could not be removed.
 //   pid        goes into the temporary names, so two copies of the app never share one.
 //   sleep      (ms) waits without giving way, as everything here does.
-// read(name) -> the file's text, or null when there is none. write(name, text) throws when it could not be stored.
+// read(name) -> text (empty for malformed settings bytes), or null when missing. write(name, text) throws when it could not be stored.
 // change(name, edit) stores edit(text), given the file's text at that moment, and throws when it could not.
+// If edit returns null, leave that file untouched. If another writer creates
+// the file first, repeat the edit on the new contents. A startup read
+// failure returns false so the shell can protect the file for this run.
 // makeFolder(mode) -> the path of that mode's folder, which then exists.
 function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid = process.pid, sleep = pause }) {
   function fileOf(name) {
@@ -48,12 +53,30 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     fs.mkdirSync(folder, { recursive: true });
   }
 
-  function read(name) {
+  function read(name, retry = true) {
     const file = fileOf(name);
     try {
-      return fs.readFileSync(file, 'utf8');
+      if (name !== SETTINGS) return fs.readFileSync(file, 'utf8');
+      // Decoding first could silently change a damaged account or folder name.
+      // Leave an optional leading byte-order mark for the JSON parser.
+      const bytes = fs.readFileSync(file);
+      try {
+        return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+      } catch (err) {
+        // As with an empty file, there is no usable JSON. The caller
+        // protects it at startup or falls back to known settings later.
+        if (err instanceof TypeError) return '';
+        throw err;
+      }
     } catch (err) {
-      if (err.code === 'ENOENT') return null;
+      // ENOENT also means a link whose target is missing. A first-run
+      // write in that case would replace the link itself.
+      if (err.code === 'ENOENT') {
+        if (name !== SETTINGS) return null;
+        const entry = fs.lstatSync(file, { throwIfNoEntry: false });
+        if (!entry) return null;
+        if (retry && entry.isFile()) return read(name, false);
+      }
       throw err;
     }
   }
@@ -83,16 +106,50 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
   // would then undo the first. So a change holds a lock from the read to the rename: a folder beside the file, where this
   // copy's temporary file lies, and no other's. The rename takes it out of there. So a copy that was stalled, and whose
   // lock was taken over meanwhile, finds its file gone and changes nothing, however long it was.
-  function change(name, edit) {
+  function change(name, edit, starting = false) {
     const file = fileOf(name);
     makeOutsideWow(dir);
     const lock = inOwnFolder(`${name}.lock`);
     const mine = `${pid}.tmp`;
     if (!take(lock, mine)) throw new Error(`another copy of the app is changing ${name}`);
     try {
-      put(edit(read(name)), path.join(lock, mine), file, 'r+'); // r+ opens a file that is there, and never makes one
-    } catch (err) {
-      throw err.code === 'ENOENT' ? new Error(`another copy of the app took over, and changed ${name}`) : err;
+      const temp = path.join(lock, mine);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        let current;
+        try {
+          current = read(name);
+        } catch (err) {
+          if (!starting) throw err;
+          warn(`${name} could not be read: ${err.message}`);
+          return false; // No safe starting point for edits.
+        }
+        const next = edit(current);
+        if (next === null) return true;
+        try {
+          // Without O_CREAT a takeover leaves the old writer no file.
+          if (current !== null) {
+            put(next, temp, file, REWRITE);
+            return true;
+          }
+          // A rename could overwrite an editor's file. Link the finished
+          // contents only if the name is still free, then remove the temp
+          // in clear(). A competing creator gets one fresh locked read.
+          fs.writeFileSync(temp, next, { encoding: 'utf8', flag: REWRITE, flush: true });
+          try {
+            fs.linkSync(temp, file);
+            return true;
+          } catch (err) {
+            if (starting && ['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EPERM', 'EACCES'].includes(err.code)) {
+              warn(`${name} could not be created: ${err.message}`);
+              return false;
+            }
+            if (err.code !== 'EEXIST' || attempt) throw err;
+          }
+        } catch (err) {
+          if (err.code === 'ENOENT') err.message = `This copy may have lost the lock for ${name} to another copy or a cleanup. ${err.message}`;
+          throw err;
+        }
+      }
     } finally {
       clear(lock, [mine]);
     }

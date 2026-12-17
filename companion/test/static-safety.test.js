@@ -20,6 +20,7 @@
 //     and the app's start, which tells Electron the folder the store made (slice 3, added); and the installer, which makes
 //     and deletes the .scr beside the .exe, never inside the WoW folder either (slice 4, added). rmSync is not among its
 //     names: in Electron it cannot delete the .scr while the app runs (src/main/install.js).
+//     The store uses linkSync to publish a complete first settings file without replacing a competing editor's file.
 //   PAGE_SCRIPT_FILES: the one module that asks a page of ours a question by script: the headless smoke's part of the
 //     app, which a packaged app never runs (slice 3, added).
 //   LUA_RUNNER_FILES: the page module that runs the addon's bundled pure Lua in wasmoon (slice 2, added). It runs only
@@ -44,7 +45,7 @@ const ALLOWED_BUILTINS = new Set(['fs', 'path', 'url']);
 // electron: the entry hands it to launch.js, so every other module gets only the parts it is given.
 const ALLOWED_PACKAGES = new Map([['wasmoon-lua5.1', new Set(['renderer/tank.js'])], ['electron', new Set(['main/main.js', 'main/preload.js'])]]);
 const CHILD_PROCESS_FILES = new Set(['main/programs.js']);
-const WRITERS = new Map([['main/store.js', new Set(['mkdirSync', 'writeFileSync', 'renameSync', 'rmSync', 'rmdirSync'])], ['main/launch.js', new Set(['setPath'])],
+const WRITERS = new Map([['main/store.js', new Set(['mkdirSync', 'writeFileSync', 'renameSync', 'rmSync', 'rmdirSync', 'linkSync'])], ['main/launch.js', new Set(['setPath'])],
   ['main/install.js', new Set(['linkSync', 'copyFileSync', 'utimesSync', 'renameSync', 'unlinkSync'])]]);
 const PAGE_SCRIPT_FILES = new Set(['main/smoke.js']);
 const WINDOW_FILES = new Set(['main/windows.js']);
@@ -335,13 +336,13 @@ test('only the page\'s entry may import wasmoon-lua5.1, and nothing else from no
 
 // Slice 3's allowances, the same.
 test('only the store and the installer write files, and only launch.js tells Electron a folder, each by its own few names', () => {
-  assert.deepEqual(rulesOf("fs.mkdirSync(dir); fs.writeFileSync(temp, text); fs.renameSync(temp, file); fs.rmSync(temp); fs.rmdirSync(lock);", 'main/store.js'), []);
+  assert.deepEqual(rulesOf("fs.mkdirSync(dir); fs.writeFileSync(temp, text); fs.renameSync(temp, file); fs.linkSync(temp, file); fs.rmSync(temp); fs.rmdirSync(lock);", 'main/store.js'), []);
   assert.deepEqual(rulesOf("app.setPath('userData', store.makeFolder(mode));", 'main/launch.js'), []);
   assert.deepEqual(rulesOf('fs.linkSync(exe, part); fs.copyFileSync(exe, part); fs.utimesSync(part, a, m); fs.renameSync(part, scr); fs.unlinkSync(scr);', 'main/install.js'), []);
   for (const [text, rel] of [['fs.appendFileSync(f, t)', 'main/store.js'], ["fs.openSync(f, 'w')", 'main/store.js'], ['fs.promises.writeFile(f, t)', 'main/store.js'],
     ["app.setPath('userData', x)", 'main/store.js'], ['fs.writeFileSync(f, t)', 'main/launch.js'], ['app.setAppLogsPath(x)', 'main/launch.js'],
     ['fs.writeFileSync(f, t)', 'main/poller.js'], ["app.setPath('userData', x)", 'main/dirs.js'], ['fs.rmSync(scr, { force: true })', 'main/install.js'],
-    ['fs.writeFileSync(f, t)', 'main/install.js'], ['fs.mkdirSync(dir)', 'main/install.js'], ['fs.linkSync(a, b)', 'main/store.js'], ['fs.unlinkSync(f)', 'main/screensaver.js']]) {
+    ['fs.writeFileSync(f, t)', 'main/install.js'], ['fs.mkdirSync(dir)', 'main/install.js'], ['fs.linkSync(a, b)', 'main/shell.js'], ['fs.symlinkSync(a, b)', 'main/store.js'], ['fs.unlinkSync(f)', 'main/screensaver.js']]) {
     assert.ok(rulesOf(text, rel).includes('write'), `missed in ${rel}: ${text}`);
   }
 });

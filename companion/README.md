@@ -39,6 +39,13 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 - **Its own files** are in `%LOCALAPPDATA%\AzerothAquarium\`: `settings.json`, `last-good.json` (the last good copy of
   your tank) and one folder of Chromium's data per mode. The one file it makes elsewhere is the screensaver, beside
   the `.exe`.
+- **If settings cannot be read at startup**, Status shows the file path and a warning. Options, account
+  selection and window placement apply to this run only. The screensaver display picker is disabled. The companion leaves the file untouched.
+  Select **Quit** in the viewer’s tray menu. Close every screensaver settings and tank window.
+  If there is no tray icon, close every Status and tank window. Repair the JSON or restore access,
+  then restart. If the drive lacks hard links and there is no settings file, create it with `{}` first.
+  Use a UTF-8 JSON object with at most one leading byte-order mark. If the file is a link, check
+  that its target still exists. Only changes made after a successful restart are saved.
 - **On battery** the tank draws 10 frames a second instead of 30. A change shows within a minute, in the screensaver
   within half a second.
 - **WoW Forever somewhere else?** It looks in `C:\Program Files (x86)\World of Warcraft\_forever_`. For another
