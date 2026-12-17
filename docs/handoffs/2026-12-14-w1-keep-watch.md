@@ -18,18 +18,19 @@ replaces the login evidence. For P35, move just before each `/afk`, wait five mi
 on the first automatic view and movement on the second. Open Watch manually for the `/camp` countdown.
 Pull again after logout and repeat the AAQ 1 check with a populated tank.
 
-## December 16 client evidence
+## December 16–17 client evidence
 
-- **Client-verified** on Forever 71427. Sessions 61–65 passed all eight login checks each,
+- **Client-verified** on Forever 71427. Sessions 61–66 passed all eight login checks each,
   including both codec vectors. The timer marked Away at 300.022 and 300.008 seconds.
-  All five saves use Pause the tank. None recorded Watch. P33 and P34 remain partial.
-  Session 64 added 144 loot windows. None recorded a positive fishing flag or a catch
-  verdict. Session 65 retained those same windows. All 30 AFK flags agreed with chat.
+  All six saves use Pause the tank. None recorded Watch. P33 and P34 remain partial.
+  Session 64 added 144 loot windows. Session 65 retained those windows and session 66
+  added seven more. None of the 151 recorded a positive fishing flag or a catch verdict.
+  All 57 AFK flags agreed with chat. The 27 new readings were all false.
   See `fixtures/captures/README.md` for the observed events and the open questions.
-- **WSL-verified** with the Spyglass reader on five private saves in session scratch
-  `live-1829`, `live-1953` and `live-2312`. P36 passed for an empty tank. The sequence
-  advanced from 1 to 5 and matched the saved counter each time. Keep the files private.
-- **Stub-verified** replays of the saves from sessions 62–65 each returned 400 NO-VERDICT and no mismatches.
+- **WSL-verified** with the Spyglass reader on six private saves in session scratch
+  `live-1829`, `live-1953`, `live-2312` and `live-0125`. P36 passed for an empty tank.
+  The sequence advanced from 1 to 6 and matched the saved counter each time. Keep the files private.
+- **Stub-verified** replays of the saves from sessions 62–66 each returned 400 NO-VERDICT and no mismatches.
 
 ## Client gate 14
 

@@ -6,7 +6,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
   (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first. Both agents
   have the `wow-addon-dev` plugin and the `wow` MCP server (`codex.md`, WoW tools).
 - **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. Forever loaded schema 4 and
-  recorded two AFK timer runs and five empty tank exports. The default is **Pause the tank**.
+  recorded two AFK timer runs and six empty tank exports. The default is **Pause the tank**.
   Keep watch is display-only. The full-screen view still needs client verification.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
@@ -68,8 +68,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
   readiness gates are in `docs/release.md`. A real GitHub run has not happened yet; make the first tag a beta.
 - **README Progress section:** for the owner's guildmates (`brief.md#decided-readme-status-2026-12-01`). Update it with
   every milestone, client-verified item or release. It says "not ready to download" until the owner gives the word.
-- **Target client:** WoW Forever 1.60.1, build 71427 in the 2026-12-16 saves (the research read 71139; the API dump is 70862),
-  `## Interface: 16001`, one unsuffixed TOC.
+- **Target client** is WoW Forever 1.60.1, build 71427 in the December 16–17 saves.
+  Research used 71139 and the API dump uses 70862. One unsuffixed TOC declares `## Interface: 16001`.
 - **Research:** `docs/research/`: 17 studies, all indexed in its README (the critic's review covers the first seven).
 - **Tooling:**
   - `make setup` builds Lua 5.1.5 and luacheck, and generates the lint globals from ForeverAPI (not distributed).
@@ -89,10 +89,10 @@ One page, current truth. Correct a line where it stands; history lives in git.
   - Client-verified (mob-loot capture `fixtures/captures/capture-20261210-190730-1.lua`, build 8b905a8, client
     71346): no addon Lua error logged by session 39; the login self-test passes; none of the last 400 loot windows
     counted as a catch. LOOT_OPENED came with no LOOT_READY in 5, and the first read listed zero slots in 15.
-  - Client-verified on December 16, sessions 61–65. Each login passed 8 checks. AFK and
-    chat agreed on all 30 reads. The timer marked Away at 300.022 s and 300.008 s.
-    Session 64 added 144 loot windows with no fishing verdict. All five empty AAQ 1
-    exports decoded in WSL with matching sequences 1–5.
+  - Client-verified in saves from December 16–17, sessions 61–66. Each login passed 8 checks. AFK and
+    chat agreed on all 57 reads. The timer marked Away at 300.022 s and 300.008 s.
+    Session 64 added 144 loot windows and session 66 added seven. None recorded a fishing
+    verdict. All six empty AAQ 1 exports decoded in WSL with matching sequences 1–6.
     See `fixtures/captures/README.md`.
   - Still awaiting client verification are the Watch view, any fishing window, the bench,
     the comm test, ReloadUI, the 3D models, and anything social.
