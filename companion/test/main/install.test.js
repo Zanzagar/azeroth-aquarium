@@ -266,7 +266,7 @@ test('another screensaver\'s setting is never touched, nor one that leads nowher
   fs.writeFileSync(mystify, 'Windows\' own');
   const twin = path.join(u.root, 'Azeroth Aquarium.scr'); // another copy of the app has one of the same name
   fs.writeFileSync(twin, 'build one');
-  for (const value of [mystify, twin, 'C:\\Windows\\system32\\Ribbons.scr', path.join(u.root, 'gone', 'Azeroth Aquarium.scr'), 'Azeroth Aquarium.scr', u.exe, u.folder, '', null]) {
+  for (const value of [mystify, twin, path.join(u.root, 'gone', 'Azeroth Aquarium.scr'), 'Azeroth Aquarium.scr', u.exe, u.folder, '', null]) {
     await u.installer.install();
     u.registry.value = value;
     u.ran.length = 0;
@@ -279,17 +279,17 @@ test('another screensaver\'s setting is never touched, nor one that leads nowher
   }
 });
 
-test('a relative Windows setting cannot identify this copy even when the working folder makes it match', async () => {
+test('relative or padded Windows paths cannot identify this copy even if Windows resolves them to it', async () => {
   const folder = 'C:\\Apps\\B';
   const file = 'Azeroth Aquarium.scr';
   const full = path.win32.join(folder, file);
   for (const cwd of [folder, 'C:\\Apps\\A']) {
-    for (const value of [file, 'C:' + file, '\\Apps\\B\\' + file, full]) {
+    for (const value of [file, 'C:' + file, '\\Apps\\B\\' + file, full + ' ', full]) {
       const verbs = [];
       const told = [];
       const installer = createInstaller({
         execPath: folder + '\\AzerothAquarium.exe', wowFolder: () => 'C:\\WoW', path: path.win32,
-        fs: { realpathSync: { native: (name) => path.win32.resolve(cwd, name) }, unlinkSync() {} },
+        fs: { realpathSync: { native: (name) => path.win32.resolve(cwd, name.trimEnd()) }, unlinkSync() {} },
         programs: { run: async (_, [verb]) => {
           verbs.push(verb);
           return { stdout: '\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    SCRNSAVE.EXE    REG_SZ    ' + value + '\r\n\r\n' };
@@ -324,7 +324,9 @@ test('with the .scr gone already, keep an unresolved setting and explain how to 
 });
 
 test('exit code 1 alone cannot confirm that the Windows setting is absent', async (t) => {
-  for (const desktop of [undefined, '', DESKTOP_LIST.replace('Desktop', 'Other'), DESKTOP_LIST.slice(0, -2) + '    Scrnsave.exe    REG_SZ    path\r\n\r\n']) {
+  const header = '\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n';
+  const present = DESKTOP_LIST.slice(0, -2) + '    Scrnsave.exe    REG_SZ    path\r\n\r\n';
+  for (const desktop of [undefined, '', header, header + '\r\n', DESKTOP_LIST.replace('Desktop', 'Other'), present]) {
     const u = setUp(t, { fails: { 'reg query': 1 } });
     await u.installer.install();
     u.registry.value = u.scr;

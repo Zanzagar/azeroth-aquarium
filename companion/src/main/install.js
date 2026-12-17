@@ -125,7 +125,8 @@ function createInstaller({ execPath, wowFolder, programs, tell, warn, fs = nodeF
       const entry = value.exec(row);
       if (!entry || entry[1].trim().toUpperCase() === VALUE) return false;
     }
-    return true;
+    // A header alone cannot distinguish an empty key from a truncated listing.
+    return rows.some(Boolean);
   }
 
   async function current() {
