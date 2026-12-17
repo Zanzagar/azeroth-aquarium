@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const COMPANION = path.resolve(__dirname, '..', '..');
 const load = () => import(path.join(COMPANION, 'scripts', 'build-app.mjs'));
@@ -30,30 +31,41 @@ const MAIN = [
   'shell', 'smoke', 'store', 'tank-window', 'windows', 'wow',
 ].map((name) => `src/main/${name}.js`);
 
+const INVENTORY = ['assets/icon.ico', 'assets/icon.png', 'package.json',
+  ...['index.html', 'liblua5.1.wasm', 'status.css', 'status.html', 'status.js', 'tank.css', 'tank.js'].map((name) => `page/${name}`),
+  ...MAIN, 'src/shared/aaq1.js', 'src/shared/snapshot.js', 'src/renderer/package.json', 'src/renderer/palette.js'].sort();
+
 test('the app is its main process, the two pages, the icon and a package.json, and nothing else', async (t) => {
   const outDir = path.join(tempDir(t), 'app');
   const { buildApp } = await load();
   assert.equal(await buildApp({ outDir }), outDir);
-  assert.deepEqual(filesIn(outDir), ['assets/icon.ico', 'assets/icon.png', 'package.json',
-    ...['index.html', 'liblua5.1.wasm', 'status.css', 'status.html', 'status.js', 'tank.css', 'tank.js'].map((name) => `page/${name}`),
-    ...MAIN, 'src/shared/aaq1.js', 'src/shared/snapshot.js', 'src/renderer/package.json', 'src/renderer/palette.js'].sort());
+  assert.deepEqual(filesIn(outDir), INVENTORY);
   for (const file of filesIn(outDir).filter((name) => name.startsWith('src/'))) {
     assert.equal(Buffer.compare(fs.readFileSync(path.join(outDir, file)), fs.readFileSync(path.join(COMPANION, file))), 0, file);
   }
 });
 
-test('an unrelated file alongside either group of sources stays out of the app', async (t) => {
-  const { buildApp } = await load();
-  const outDir = path.join(tempDir(t), 'app');
-  const list = fs.readdirSync;
-  // Present an extra name without creating a file in the developer’s checkout.
-  t.mock.method(fs, 'readdirSync', (folder, ...args) => {
-    const names = list(folder, ...args);
-    if (['main', 'shared'].some((part) => folder === path.join(COMPANION, 'src', part))) names.push('notes.json');
-    return names;
-  });
-  await buildApp({ outDir });
-  assert.deepEqual(filesIn(outDir).filter((file) => file.endsWith('/notes.json')), []);
+test('an unrelated file alongside either group of sources stays out of the app', (t) => {
+  // Use a private checkout under out so the build finds the installed dependencies.
+  const out = path.join(COMPANION, 'out');
+  fs.mkdirSync(out, { recursive: true });
+  const root = fs.mkdtempSync(path.join(out, 'extra-files-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const file of ['AzerothAquarium', 'companion/package.json', 'companion/scripts', 'companion/src']) {
+    fs.cpSync(path.join(COMPANION, '..', file), path.join(root, file), {
+      recursive: true,
+      filter: (entry) => !fs.lstatSync(entry).isSymbolicLink() && !['notes.json', 'debug.js'].includes(path.basename(entry)),
+    });
+  }
+  for (const part of ['main', 'shared']) {
+    const folder = path.join(root, 'companion', 'src', part);
+    fs.writeFileSync(path.join(folder, 'debug.js'), '// local helper', { flag: 'wx' });
+    fs.writeFileSync(path.join(folder, 'notes.json'), '{}', { flag: 'wx' });
+  }
+  const cwd = path.join(root, 'companion');
+  execFileSync(process.execPath, ['scripts/build-app.mjs'], { cwd });
+  const outDir = path.join(cwd, 'out', 'app');
+  assert.deepEqual(filesIn(outDir), INVENTORY);
 });
 
 test('its package.json names the app and its entry, and carries no dependency or script', async (t) => {
