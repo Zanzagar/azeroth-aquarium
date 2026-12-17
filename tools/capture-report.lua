@@ -233,6 +233,7 @@ Report.SAME_WINDOW_SECONDS = 2
 -- Adapters/Catch.lua's CAST_SECONDS: loot whose every item source is a GameObject, within this many seconds of a Fishing
 -- cast no window has used yet, makes Catch's window a fishing window though IsFishingLoot reads false (inferred).
 Report.CAST_SECONDS = 30
+Report.START_LIMIT = 4096 -- revisits while finding common channel starts across one report
 Report.REQUEST_LIMIT = 1024 -- search steps shared by all candidate histories of one window
 
 -- The raw facts of one window: was it fishing loot, what did it list, what did the pipeline judge.
@@ -4598,24 +4599,81 @@ local function windows(out, cap, spells, indices, damaged)
     return whole
   end
 
-  -- A later rejoin can move the START across a power of two.
-  -- Validate earlier ages on that channel's final clock grid.
-  local function channelLength(e, bound, synthetic)
-    local lower = math.max(bound.clock.observed, bound.clock.lower)
-    local clock = { lower = lower, minimum = bound.minimum, tie = bound.clock.tie }
-    local context = { clock = clock, synthetic = synthetic }
-    local age = clockAge(e.channelAge, -1, context)
-    local oldest = clockAge(e.channelAge, 1, context)
-    if age > oldest then return nil end
-    local right, rightTie = ageError(age, -1, bound.high, clock)
-    local step = clock.lower > 0 and adjacent(clock.lower, 1) - clock.lower or 0
-    return duration({ age, -right }, step, rightTie)
+  -- A tiny early reading and a late one can be many orders of
+  -- magnitude apart. Even one step of the later clock can contain
+  -- too many earlier alignments. Charge only repeated observations.
+  local revisits, startLimited = Report.START_LIMIT, false
+
+  -- For every read, try the recorder's actual subtraction at
+  -- a common START. When the earliest possible read is already
+  -- too old, no earlier START can reach it. Advance directly to
+  -- the inverse bound, then recheck the preceding observations.
+  local function commonStart(reads, lower, upper)
+    -- One possible timestamp satisfies adjacent identical reads.
+    -- Keep all events in the report, but revisit the constraint
+    -- only once when a later observation shifts START.
+    local a, b = reads[#reads - 1], reads[#reads]
+    if a and a.low == b.low and a.high == b.high and a.age == b.age and a.oldest == b.oldest then
+      reads[#reads] = nil
+      if reads.start >= lower then return reads.start <= upper end
+    end
+    local start = math.max(reads.start or 0, lower)
+    local first = start
+    local period = adjacent(reads[#reads].high, 1) - reads[#reads].high
+    local i = start == reads.start and #reads or 1
+    while i <= #reads do
+      if start > upper then return false end
+      local row = reads[i]
+      if row.checked then
+        if revisits <= 0 then startLimited = true; return false end
+        revisits = revisits - 1
+      end
+      row.checked = true
+      local at = math.max(row.low, start + row.age)
+      if at - start < row.age then
+        at = adjacent(at, 1)
+      elseif at > row.low then
+        local prior = adjacent(at, -1)
+        if prior - start >= row.age then at = prior end
+      end
+      if at > row.high then return false end
+      if at - start > row.oldest then
+        local later = channelBound(at, row.oldest, false)
+        -- All earlier clock steps divide the latest one. After
+        -- one full step the same offsets repeat. Crossing into a
+        -- coarser clock can only remove possible timestamps.
+        if later <= start or later - first > period then return false end
+        start, i = later, 1
+      else
+        i = i + 1
+      end
+    end
+    reads.start = start
+    return true
   end
 
   -- SameWindow compares a rounded subtraction to two seconds.
   -- Exactly halfway to the next double still rounds to two.
   local limit = Report.SAME_WINDOW_SECONDS
   local deadline = { (adjacent(limit, 1) - limit) / 2, limit }
+
+  -- A later rejoin can move the START across a power of two.
+  -- Validate earlier ages on that channel's final clock grid.
+  local function channelLength(e, bound, floor, synthetic, previous)
+    local lower = math.max(bound.clock.observed, bound.clock.lower)
+    local clock = { lower = lower, minimum = bound.minimum, tie = bound.clock.tie }
+    local context = { clock = clock, synthetic = synthetic }
+    local age = clockAge(e.channelAge, -1, context)
+    local oldest = clockAge(e.channelAge, 1, context)
+    if age > oldest then return nil end
+    local upper = bound.clock.gapEnd or bound.clock.upper
+    previous[#previous + 1] = { low = math.max(bound.low, floor), high = bound.high,
+      age = age, oldest = oldest }
+    if not commonStart(previous, lower, upper) then return nil end
+    local right, rightTie = ageError(age, -1, bound.high, clock)
+    local step = clock.lower > 0 and adjacent(clock.lower, 1) - clock.lower or 0
+    return duration({ age, -right }, step, rightTie)
+  end
 
   -- A later dispatch can move the earliest possible close. Replay
   -- the readings only after those limits are known. A replacement
@@ -4674,7 +4732,7 @@ local function windows(out, cap, spells, indices, damaged)
     local earliestEvent = 0
     for i, w in ipairs(ws) do
       if i == 1 or session(ws[i - 1]) ~= session(w) then earliestEvent = 0 end
-      local elapsed, beforeStart, closed = {}
+      local elapsed, beforeStart, closed, previous = {}
       local openingBy = latestTime(w.t0)
       earliestEvent = math.max(earliestEvent, history.requestBounds[w.ev[1]].openFloor)
       for _, e in ipairs(w.ev) do
@@ -4683,7 +4741,7 @@ local function windows(out, cap, spells, indices, damaged)
           closed = true
           earliestEvent = math.max(earliestEvent, history.closeAt[e] or 0)
         elseif start then
-          beforeStart = elapsed
+          beforeStart, previous = elapsed, {}
           -- WindowFor preceded every recorded START. The time
           -- between channels still counts towards SameWindow.
           openingBy = math.min(openingBy, openingLimit(start.gapEnd or start.upper, beforeStart))
@@ -4706,7 +4764,7 @@ local function windows(out, cap, spells, indices, damaged)
           if floor > bound.high or bound.high - clock.observed < age then return false end
           -- Multiple reads on one channel count from the same START.
           if beforeStart then
-            local length = channelLength(e, bound, history.synthetic)
+            local length = channelLength(e, bound, floor, history.synthetic, previous)
             if not length then return false end
             local total = { unpack(beforeStart) }
             for _, part in ipairs(length) do add(total, part) end
@@ -4820,7 +4878,9 @@ local function windows(out, cap, spells, indices, damaged)
         if not receiptsComplete(ws, i, periods[i], history) then damaged = true; break end
       end
     end
-    if history.unresolved then
+    if startLimited then
+      damaged, hiddenReason = false, "timing search limit reached"
+    elseif history.unresolved then
       disputed = history.disputed
       damaged, hiddenReason = false, "item request search limit reached"
     end

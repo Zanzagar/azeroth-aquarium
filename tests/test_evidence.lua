@@ -5599,6 +5599,133 @@ T.describe("The capture report", function()
     T.falsy(trial(1.5 + 1 / 8192))
   end)
 
+  local function sharedStart(t, firstAt, age, nextAt, later)
+    local start = { t = t, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local first, again = ready(firstAt, false, 0), ready(nextAt, false, 0)
+    first.channelSpell, first.channelAge = FISHING, age
+    again.channelSpell, again.channelAge = FISHING, later
+    local w = window("1.1", t, { ev = { ready(t, false, 0), start, first, again, closed(nextAt, 0) } })
+    w.cast = nil
+    return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+  end
+
+  T.it("the START spacing can keep a subtraction exact beyond twice its time", function()
+    T.truthy(sharedStart(7.5, 8.25, 0.75, 15.25, 7.75))
+    T.falsy(sharedStart(7.5, 8.25, 0.75, 15.25, 7.75 + 2 ^ -50))
+  end)
+
+  T.it("identical observations share one channel alignment retry", function()
+    local function read(t, age)
+      local r = ready(t, false, 0)
+      r.channelSpell, r.channelAge = FISHING, age
+      return r
+    end
+    local ev = { ready(7.563, false, 0), { t = 7.563, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } }
+    for _ = 1, 128 do ev[#ev + 1] = read(7.563, 0) end
+    ev[#ev + 1] = read(8.313, 0.75 + 2 ^ -50)
+    ev[#ev + 1] = closed(8.313, 0)
+    local w = window("1.1", 7.563, { ev = ev })
+    w.cast = nil
+    local db = { schema = 1, capture = { windows = { w } } }
+    local limited = assert(loadfile("tools/capture-report.lua"))()
+    limited.START_LIMIT = 2
+    local lines = limited.lines(db)
+    T.truthy(hasLine(lines, "score:"))
+    local count = 0
+    for _, line in ipairs(lines) do
+      if line:find("LOOT_READY", 1, true) then count = count + 1 end
+    end
+    T.eq(count, 130)
+    limited.START_LIMIT = 1
+    T.truthy(hasLine(limited.lines(db), "timing search limit reached"))
+  end)
+
+  T.it("bounds retries when tiny ages disagree across clock scales", function()
+    local function read(t, age)
+      local r = ready(t, false, 0)
+      r.channelSpell, r.channelAge = FISHING, age
+      return r
+    end
+    local start = { t = 0, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local w = window("1.1", 0, { ev = { ready(0, false, 0), start, read(0, 2 ^ -60),
+      read(0, 2 ^ -60 + 2 ^ -112), { t = 0.001, e = "ZONE_CHANGED" },
+      read(0.001, 0.000499999999999999), closed(0.001, 0) } })
+    w.cast = nil
+    local db = { schema = 1, capture = { windows = { w } } }
+    local hook, mask, interval = debug.gethook()
+    local count = 0
+    debug.sethook(function()
+      count = count + 1
+      if count > 10000 then error("unbounded START search") end
+    end, "", 1000)
+    local ok, lines = pcall(Report.lines, db)
+    debug.sethook(hook, mask, interval)
+    T.truthy(ok, lines)
+    T.truthy(hasLine(lines, "timing search limit reached, scoring and open questions skipped"))
+    T.falsy(hasLine(lines, "score:"))
+    T.falsy(hasLine(lines, "open questions:"))
+    T.falsy(hasLine(lines, "damaged window list"))
+    T.truthy(hasLine(lines, "window 1.1 at"))
+    T.truthy(hasLine(lines, "ZONE_CHANGED"))
+  end)
+
+  T.it("a START pinned by the opening and first read must reach the next read", function()
+    T.truthy(sharedStart(7.563, 7.812, 0.25 - 2 ^ -50, 8.313, 0.75))
+    T.falsy(sharedStart(7.563, 7.812, 0.25 - 2 ^ -50, 8.313, 0.75 + 2 ^ -50))
+  end)
+
+  T.it("an earlier read can force exact later ages on a coarser grid", function()
+    local function trial(age, later, middle)
+      local function read(t, elapsed)
+        local event = ready(t, false, 0)
+        event.channelSpell, event.channelAge = FISHING, elapsed
+        return event
+      end
+      local start = { t = 7.5, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+      local w = window("1.1", 7.5, { ev = { ready(7.5, false, 0), start, read(8.25, age),
+        read(16.25, middle or 8.75), read(16.75, later), closed(16.75, 0) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(0.75, 9.25))
+    -- Halfway between the two later clock steps, both rounded
+    -- differences can still land on even low bits.
+    T.truthy(trial(0.75 + 2 ^ -50, 9.25))
+    T.falsy(trial(0.75, 9.25 + 2 ^ -49))
+    T.falsy(trial(0.75 + 2 ^ -50, 9.25 + 2 ^ -49))
+    -- Both later differences are individually possible and agree
+    -- on the same offset. Only the first read distinguishes them.
+    T.truthy(trial(0.75, 9.25 + 2 ^ -49, 8.75 + 2 ^ -49))
+    T.falsy(trial(0.75 + 2 ^ -50, 9.25 + 2 ^ -49, 8.75 + 2 ^ -49))
+  end)
+
+  T.it("two rounded ages still need a common START", function()
+    T.truthy(sharedStart(7.5, 16.25, 8.75, 16.75, 9.25))
+    T.falsy(sharedStart(7.5, 16.25, 8.75, 16.75, 9.25 + 2 ^ -49))
+  end)
+
+  T.it("rounding a second subtraction cannot move a pinned START", function()
+    T.truthy(sharedStart(7.501, 8.5, 1 - 2 ^ -49, 16.251, 8.75 + 2 ^ -49))
+    T.falsy(sharedStart(7.501, 8.5, 1 - 2 ^ -49, 16.251, 8.75))
+  end)
+
+  T.it("a late alignment can move the first read across a clock boundary", function()
+    local function trial(age)
+      local function read(t, elapsed)
+        local event = ready(t, false, 0)
+        event.channelSpell, event.channelAge = FISHING, elapsed
+        return event
+      end
+      local start = { t = 7.563, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+      local w = window("1.1", 7.563, { ev = { ready(7.563, false, 0), start, read(8, 0.4375 - 2 ^ -50),
+        read(8.313, 0.75), read(16.313, age), closed(16.313, 0) } })
+      w.cast = nil
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { w } } }), "score:")
+    end
+    T.truthy(trial(8.75))
+    T.falsy(trial(8.75 + 2 ^ -49))
+  end)
+
   T.it("a rejoin can move an earlier START onto a coarser clock grid", function()
     T.truthy(rejoinDuration(16, 17.001, 1 + 2 ^ -48, 1 - 1 / 4096))
     T.falsy(rejoinDuration(16, 17.001, 1.000000000000002, 1 - 1 / 4096))
