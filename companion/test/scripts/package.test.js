@@ -53,9 +53,32 @@ test('the same check refuses each of those kinds wherever it lies, and no other'
   assert.deepEqual(refused(['a.m2.js', 'blp', 'x/ttf.txt', 'UserInterface/a.txt', 'wtf.txt', 'interfaces/a.txt', 'AzerothAquarium/ffmpeg.dll', 'locales/en-US.pak', 'LICENSE']), []);
 });
 
+function section(readme, title) {
+  const part = readme.split('\r\n' + title + '\r\n')[1];
+  return part.split(/\r\n[^\r\n]+\r\n-+\r\n/)[0].trim().replace(/\s+/g, ' ');
+}
+
+// Check the first mention so an instruction to delete too early cannot be
+// rescued by repeating the same instruction in the right place.
+function inOrder(sectionText, steps) {
+  let previous = -1;
+  for (const step of steps) {
+    const at = sectionText.indexOf(step);
+    assert.ok(at > previous, 'missing or out of order: ' + step);
+    previous = at;
+  }
+}
+
 test('README-FIRST says where to put it, how to get past SmartScreen, and whose it is not', async () => {
   const { texts } = await load();
   const readme = texts().get('README-FIRST.txt');
+  const install = section(readme, 'To install it');
+  inOrder(install, ['Unzip everything', 'Press Windows+R', 'Open Programs', 'To keep two copies', 'Quit any running copy',
+    'Close any screensaver settings windows', 'Move the AzerothAquarium folder', 'Open the folder you moved']);
+  assert.match(install, /type %LOCALAPPDATA% and press Enter\. Open Programs or create a folder named Programs if it is missing\./);
+  assert.match(install, /To keep two copies, choose a separate empty folder for each\./);
+  assert.match(install, /Quit any running copy from the tray icon\. Close any screensaver settings windows\. \d+\. Move the AzerothAquarium folder/);
+  assert.match(install, /Move the AzerothAquarium folder into the chosen folder\. The default location is %LOCALAPPDATA%\\Programs\\AzerothAquarium \d+\. Open the folder you moved and start AzerothAquarium\.exe/);
   for (const words of ['%LOCALAPPDATA%\\Programs\\AzerothAquarium', '"Windows protected your PC"', '"More info"', '"Run anyway"', 'AzerothAquarium.exe', '"Use as screensaver"',
     '"Remove screensaver"', 'Not affiliated with or endorsed by Blizzard Entertainment.', 'https://github.com/Zanzagar/azeroth-aquarium/releases']) {
     assert.ok(readme.includes(words), words);
@@ -63,6 +86,23 @@ test('README-FIRST says where to put it, how to get past SmartScreen, and whose 
   assert.doesNotMatch(readme, /[^\x20-\x7E\r\n]/, 'plain ASCII, for any editor');
   assert.doesNotMatch(readme, /[^\r]\n/, 'and Windows\' own line ends');
   for (const line of readme.split('\r\n')) assert.ok(line.length <= 100, line);
+});
+
+test('removing a second installation starts the right copy and preserves shared data', async () => {
+  const { texts } = await load();
+  const removal = section(texts().get('README-FIRST.txt'), 'To remove it');
+  assert.match(removal, /Quit all running copies .*close any screensaver settings windows\. Start AzerothAquarium\.exe in the folder you want to remove\. In Status, press "Remove screensaver"/);
+  assert.match(removal, /press "Remove screensaver"\. Wait for the result before deleting files\./);
+  assert.match(removal, /If screensaver removal reports an error, stop\. Leave all files in place and retry removal/);
+  inOrder(removal, ['Quit all running copies', 'Start AzerothAquarium.exe', 'press "Remove screensaver"', 'Wait for the result',
+    'If screensaver removal reports an error', 'If the app cannot verify the path', 'Choose (None)', 'leave the selection unchanged',
+    'Quit the app from the tray', 'Do not delete the shared data folder', 'Delete that folder', 'Only if this was your last copy']);
+  assert.match(removal, /cannot verify the path, check Screen Saver Settings in Windows\. Choose \(None\) and click OK only if the selection belongs to this copy\./);
+  assert.match(removal, /If you use another copy or are unsure, leave the selection unchanged\./);
+  assert.match(removal, /Do not delete the shared data folder as part of removing the app/);
+  assert.match(removal, /Quit the app from the tray\. Return to the folder you started it from\./);
+  assert.match(removal, /Delete that folder only if it contains just this copy of the app\. In the shared data folder or any mixed folder, remove only this copy's installed files listed in the zip\. Leave all other files in place\./);
+  assert.match(removal, /Only if this was your last copy, you can also remove settings\.json and last-good\.json from %LOCALAPPDATA%\\AzerothAquarium$/);
 });
 
 test('the licence texts are the ones their owners wrote, and the notices quote the same', async () => {

@@ -9,10 +9,13 @@ with the addon on, and your fish are here.
 To install it
 -------------
 1. Unzip everything: right-click the zip and choose "Extract All".
-2. Press Windows+R, type  %LOCALAPPDATA%\Programs  and press Enter.
-3. Move the AzerothAquarium folder in there. The app is then in
+2. Press Windows+R, type %LOCALAPPDATA% and press Enter.
+   Open Programs or create a folder named Programs if it is missing.
+   To keep two copies, choose a separate empty folder for each.
+3. Quit any running copy from the tray icon. Close any screensaver settings windows.
+4. Move the AzerothAquarium folder into the chosen folder. The default location is
    %LOCALAPPDATA%\Programs\AzerothAquarium
-4. Open that folder and start AzerothAquarium.exe.
+5. Open the folder you moved and start AzerothAquarium.exe.
 
 It needs no administrator rights. It does need a folder it may write to, for the screensaver,
 so do not put it in Program Files or in the WoW folder.
@@ -50,9 +53,25 @@ Windows replace the files. Then start AzerothAquarium.exe once, and the screensa
 
 To remove it
 ------------
-In Status, press "Remove screensaver". Quit the app, and delete these two folders:
-%LOCALAPPDATA%\Programs\AzerothAquarium   the app
-%LOCALAPPDATA%\AzerothAquarium            its settings and its copy of your tank
+Quit all running copies using the tray icon and close any screensaver settings windows.
+Start AzerothAquarium.exe in the folder you want to remove.
+In Status, press "Remove screensaver". Wait for the result before deleting files.
+If screensaver removal reports an error, stop. Leave all files in place and retry removal
+after resolving the error.
+If the app cannot verify the path, check Screen Saver Settings in Windows.
+Choose (None) and click OK only if the selection belongs to this copy.
+If you use another copy or are unsure, leave the selection unchanged.
+Quit the app from the tray. Return to the folder you started it from.
+
+Do not delete the shared data folder as part of removing the app, even if you installed it there.
+If you installed elsewhere, check the app folder first.
+Delete that folder only if it contains just this copy of the app.
+In the shared data folder or any mixed folder, remove only this copy's installed files listed
+in the zip. Leave all other files in place.
+
+All copies share your settings and the last saved tank.
+Only if this was your last copy, you can also remove settings.json and last-good.json from
+%LOCALAPPDATA%\AzerothAquarium
 
 
 What it does not do
