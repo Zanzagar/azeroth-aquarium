@@ -57,7 +57,9 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   shows. It writes nothing but Chromium's own data.
 - **It ends** on a key, a click, the wheel, a touch, or a mouse that moved more than 12 pixels. After its first 2
   seconds it also ends, within about a second, when Windows tells of input that none of its windows saw, such as a key
-  typed into a program that kept the focus.
+  typed into a program that kept the focus. Windows reports idle time in whole seconds. If startup
+  stalls, a key pressed just as the two seconds end can look like the click that started the preview.
+  Press another key or move the mouse to close the screensaver.
 - **It does not keep the displays on.** Your power plan decides that.
 - **In Windows' dialog**, *Settings* opens the status panel, and the small preview stays blank. An option changed in
   that panel reaches a tank window that is already open when the app starts next.

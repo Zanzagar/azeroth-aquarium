@@ -6,7 +6,7 @@
 const { decode } = require('../shared/aaq1.js');
 const { judge, accepts } = require('../shared/snapshot.js');
 const { planWindows } = require('./displays.js');
-const { LOOK_MS, createExitPolicy } = require('./exitpolicy.js');
+const { createExitPolicy } = require('./exitpolicy.js');
 const { parseCopy } = require('./last-good.js');
 const { saveFile, findSaves } = require('./paths.js');
 const { LAST_GOOD } = require('./store.js');
@@ -78,16 +78,19 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
   for (const { win, tank } of pages) reveal(win, tank); // the tank's window takes the keys
 
   function look() {
-    if (policy.sawIdle(powerMonitor.getSystemIdleTime(), clock())) {
+    const seconds = powerMonitor.getSystemIdleTime();
+    const at = clock();
+    if (policy.sawIdle(seconds, at)) {
       end();
       return;
     }
+    // Arm the timer before checking power or talking to the pages.
+    nextLook = timers.setTimeout(look, policy.nextDelay(at));
     const now = powerMonitor.isOnBatteryPower(); // Electron tells of a change to battery power on macOS only
     if (now !== battery) {
       battery = now;
       pages.forEach(tellStatus);
     }
-    nextLook = timers.setTimeout(look, LOOK_MS);
   }
   look();
 

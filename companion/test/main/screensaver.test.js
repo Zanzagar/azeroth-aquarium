@@ -51,7 +51,7 @@ function setUp({ settings, saves = {}, lastGood, args = ['/s'], ...electronOptio
   };
   const pageOf = (win) => win.webContents.mainFrame.url.replace('app://aquarium/', '');
   return { ...e, time, memory, exits, started, warnings, looks, start, pageOf,
-    inputElsewhere: () => { lastInput = time.clock(); },
+    inputElsewhere: (at = time.clock()) => { lastInput = at; },
     tank: () => e.windows.find((w) => pageOf(w) === 'index.html?night=1'),
     water: () => e.windows.filter((w) => pageOf(w) === 'index.html?night=1&water=1') };
 }
@@ -235,6 +235,84 @@ test('a mouse that moves 12 px or less does not end it, in the first seconds or 
   assert.deepEqual(t.exits, [], 'the other window has seen nothing of it yet');
   t.input(t.water()[0], 'mouseMove', { x: 2013, y: 100 });
   assert.deepEqual(t.exits, [0]);
+});
+
+test('a small mouse move during startup does not mask a later key outside the screensaver', async () => {
+  for (const [move, key] of [[2910, 3440], [2510, 3090], [2040, 2580], [2550, 3050], [2510, null]]) {
+    const t = setUp();
+    await t.start();
+    await t.time.advance(move);
+    t.input(t.tank(), 'mouseMove', { x: 400, y: 300 });
+    t.inputElsewhere(); // the small move resets the system idle clock
+    if (key) {
+      await t.time.advance(key - move);
+      t.inputElsewhere();
+    }
+    await t.time.advance(5000);
+    assert.deepEqual(t.exits, key ? [0] : [], JSON.stringify({ move, key }));
+  }
+});
+
+test('a slow first timer does not hide input just after the two-second grace period', async () => {
+  for (const delay of [75, 499]) {
+    for (const at of [1999, 2001]) {
+      const t = setUp();
+      // A busy startup delays the first callback. Later timers run on time.
+      const { setTimeout } = t.time.timers;
+      t.time.timers.setTimeout = (fn, ms) => {
+        t.time.timers.setTimeout = setTimeout;
+        return setTimeout(fn, ms + delay);
+      };
+      await t.start();
+      await t.time.advance(at);
+      t.inputElsewhere();
+      await t.time.advance(500);
+      assert.deepEqual(t.exits, at < 2000 ? [] : [0], `input at ${at} ms after startup with ${delay} ms delay`);
+    }
+  }
+});
+
+test('a busy power check or recent mouse input cannot mask a later detectable key', async () => {
+  for (const { delay, cost, click, move, busyAt = [1500 + delay], key } of [
+    { delay: 0, cost: 500, key: 2050 },
+    { delay: 0, cost: 800, move: 10430, busyAt: [11500, 12300], key: 10960 },
+    { delay: 0, cost: 800, move: 10430, busyAt: [11500, 12300], key: null },
+    { delay: 250, cost: 500, move: 10430, busyAt: [11500], key: 10960 },
+    { delay: 0, cost: 400, move: 2400, busyAt: [3500], key: 2900 },
+    { delay: 250, cost: 500, key: 2200 },
+    { delay: 250, cost: 0, click: 1100, key: 2300 },
+    { delay: 250, cost: 500, key: 1999 },
+  ]) {
+    const t = setUp();
+    const { clock, timers } = t.time;
+    const { setTimeout } = timers;
+    const start = clock();
+    // The first timer runs late. During a synchronous power check, already
+    // armed timers come due but cannot run until the main thread is free.
+    let busyUntil = start;
+    t.time.clock = () => Math.max(clock(), busyUntil);
+    timers.setTimeout = (fn, ms) => setTimeout(() => {
+      if (clock() < busyUntil) setTimeout(fn, busyUntil - clock());
+      else fn();
+    }, ms + t.time.clock() - clock() + (clock() === start ? delay : 0));
+    t.electron.powerMonitor.isOnBatteryPower = () => {
+      if (busyAt.includes(clock() - start)) busyUntil = clock() + cost;
+      return false;
+    };
+    await t.start();
+    if (click || move) {
+      await t.time.advance(click || move);
+      if (move) t.input(t.tank(), 'mouseMove', { x: 400, y: 300 });
+      t.inputElsewhere();
+    }
+    // Windows sees the input at its actual time even if the app is busy.
+    if (key !== null) {
+      await t.time.advance(key - (click || move || 0));
+      t.inputElsewhere(key + start);
+    }
+    await t.time.advance(5000);
+    assert.deepEqual(t.exits, key === null || key < 2000 ? [] : [0], JSON.stringify({ delay, cost, click, move, busyAt, key }));
+  }
 });
 
 test('input that none of its windows saw ends it within half a second: it asks for the idle time twice a second, all night', async () => {
