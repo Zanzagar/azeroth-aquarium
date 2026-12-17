@@ -11,10 +11,10 @@ One page, current truth. Correct a line where it stands; history lives in git.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
   1. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
-     Through `5ddf41c` the report checks repeated readings on channels already active
-     at opening and carries timing limits across consecutive windows. Both a timing
-     conflict and an unfinished search leave the evidence visible and withhold scores.
-     Test the second retry, then check receipt copies after an interruption.
+     Through `96c5585` the report checks the earliest receipt time when the loot
+     windows contain no cast request. Unresolved timing searches leave the evidence
+     visible and withhold scores. Next, check possible replacements and isolate
+     retries by login, then verify how late a window can close.
      Await the owner’s decision about a single impossible opening age.
      The W1 handoff lists the remaining receipt and capture changes.
      Preserve the report changes when integrating the client split. Run a separate full gate.

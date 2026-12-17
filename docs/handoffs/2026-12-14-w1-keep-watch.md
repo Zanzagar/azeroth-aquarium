@@ -106,7 +106,16 @@ Published on Lantern, separately from the installed client build
   and scores at 48. The budget allows at least two full retries, including on the
   2,049-event fixture. The separate 400-window stress tests kept all the windows,
   scored the consistent recording and withheld scores for the contradictory recording.
-- WSL-verified for these thirteen commits. The pinned reviews approved, lint was clean, all 17,416
+- `0dee2a5` exercises the second retry. Stub-verified with 2,277 tests and 18 named mutations.
+  The 2,049-event recording needs 4,098 additional visits after the first pass.
+  With one fewer it retains the rows
+  and withholds scores, pipeline totals and fishing conclusions.
+- `96c5585` checks whether a later reading puts an earlier channel start or loot read
+  past the receipt deadline in logins without a cast request in the windows.
+  Stub-verified with 2,280 tests and 14 named mutations. A cast logged after both windows expired
+  made no difference in the full-buffer test. At 2/8,192 seconds per channel a receipt
+  could have been dropped. At 3/8,192 seconds the message was already too late.
+- WSL-verified for these fifteen commits. The pinned reviews approved, lint was clean, all 17,416
   saved report lines matched, private scans found zero matches and GitHub matched each push.
 
 The two published mob captures contain 2,268 channel ages including the general event copies.
@@ -120,21 +129,18 @@ Continue from the live branch head
 1. Check the latest scratch notes in `continue-1215`, the branch head, cumulative diff and review verdict.
    Save the tree before editing. The December 16 interruption preserved the working files and the
    snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
-2. The separate report commits have reached `5ddf41c`. Check the live branch for newer work.
-   - Add a separate test for the second retry. The fifth review of `5ddf41c`
-     approved with this gap. A one-retry mutation survived all 1,107 focused
-     stub tests. The 2,049-event example checks the budget but only needs one retry.
-     See `retry-0309` in scratch.
+2. The separate report commits have reached `96c5585`. Check the live branch for newer work.
    - The owner wants the evidence retained when a bounded timing search cannot settle
      a score. Show “timing search limit reached” and withhold scores and fishing conclusions.
      Repeat the 400-window measurements before the report merge gate.
    - Await the owner's decision on an impossible opening age with no repeat on that
      channel. See `inherited-0157` in scratch. Keep that change separate.
-   - In `copyevent`, keep the timing constraints separate from the earlier evidence used
-     to detect a lost receipt during a pause. See `overflow-split-red` in scratch. Use
-     actual differences between simulated GetTime readings for fractional channel ages.
-   Continue in the order recorded in `continue-1215` after `splitflow`.
-   `copyevent`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`,
+   - The old `copyevent` draft reached five reviews and split into
+     `copydirect` and `copyrestart`. In `copyrestart`, a later replacement
+     can explain why an earlier receipt still fit its deadline. Share one retry
+     limit across logins and count only the sessions that need another pass. See `ce-0410` in scratch for the 400-window regression.
+   Continue in the order recorded in `continue-1215` after `copydirect`.
+   `copyrestart`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`,
    `agelink`, `ageoffset`, `agehold`,
    `agesent`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`,
    `aftercast`, `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
