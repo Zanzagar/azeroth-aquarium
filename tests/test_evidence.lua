@@ -5340,6 +5340,41 @@ T.describe("The capture report", function()
     return a, opening, r, start
   end
 
+  local function checkTimingLimit(limited, db)
+    -- Keep the expected rows independent of any in-place changes
+    -- the report might make, including the loss of repeated events.
+    local expected = {}
+    for _, w in ipairs(db.capture.windows) do
+      expected[#expected + 1] = "window " .. w.id .. " at"
+      for _, event in ipairs(w.ev) do
+        expected[#expected + 1] = ("  %+.3f %s"):format(event.t - w.t0, event.e)
+      end
+      for _, r in ipairs(w.receipts) do
+        expected[#expected + 1] = ("  receipt %+.3f %sx%s"):format(r.t - w.t0, r.itemID, r.count)
+      end
+    end
+    local scored = Report.lines(db)
+    local lines = limited.lines(db)
+    T.truthy(hasLine(lines, "timing search limit reached, scoring and open questions skipped"))
+    T.falsy(hasLine(lines, "score:"))
+    T.falsy(hasLine(lines, "pipeline:"))
+    T.falsy(hasLine(lines, "open questions:"))
+    T.falsy(hasLine(lines, "damaged window list"))
+    -- Both fixtures have just window headers, events and receipts.
+    -- Compare the complete text too, including slots and source tags.
+    local function firstWindow(report)
+      for i, line in ipairs(report) do if line:find("^window ") then return i end end
+    end
+    local row, full = assert(firstWindow(lines)), assert(firstWindow(scored))
+    for _, part in ipairs(expected) do
+      if scored[full]:find("^  score:") then full = full + 1 end
+      T.truthy(lines[row] and lines[row]:find(part, 1, true) == 1, part)
+      T.eq(lines[row], scored[full])
+      row, full = row + 1, full + 1
+    end
+    return scored
+  end
+
   T.it("a later dispatch can rule out the combined ages of consecutive channels", function()
     local function recording(ticks, finalAge, mode)
       local a, opening, r = replacementWindow()
@@ -5427,22 +5462,7 @@ T.describe("The capture report", function()
     local db = recording(2, 4 + 13 / 4096, "chain")
     local budget = 47
     function limited.timingBudget(events) T.eq(events, 48); return budget end
-    local lines = limited.lines(db)
-    T.truthy(hasLine(lines, "timing search limit reached, scoring and open questions skipped"))
-    T.falsy(hasLine(lines, "score:"))
-    T.falsy(hasLine(lines, "open questions:"))
-    T.falsy(hasLine(lines, "damaged window list"))
-    for _, w in ipairs(db.capture.windows) do
-      local row
-      for i, line in ipairs(lines) do
-        if line:find("window " .. w.id .. " at", 1, true) then row = i end
-      end
-      T.truthy(row)
-      for i, event in ipairs(w.ev) do T.truthy(lines[row + i]:find(event.e, 1, true)) end
-      for i, saved in ipairs(w.receipts) do
-        T.truthy(lines[row + #w.ev + i]:find(saved.itemID .. "x1", 1, true))
-      end
-    end
+    checkTimingLimit(limited, db)
     budget = 48
     T.truthy(hasLine(limited.lines(db), "score:"))
     -- The other recording fails during the first pass. This is
@@ -6772,33 +6792,67 @@ T.describe("The capture report", function()
   end)
 
   T.it("a full buffer allows two complete retries for a late channel replacement", function()
-    local ws = {}
-    for i = 1, 400 do
+    -- A shared channel spans the split. The later reads force
+    -- a tighter lower bound for the preceding window. Preserve
+    -- the full clock precision. Rounding removes the second retry.
+    local env, ctl, ns = setup()
+    local function start(t)
+      ctl.clock = t
+      ns.Probe:OnEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", CRAFT)
+    end
+    local function read(t, source)
+      ctl.clock = t
+      ctl.loot = { isFishing = false, slots = source and { slot(JUNK, 1, source) } or {} }
+      ns.Probe:OnEvent("LOOT_READY", true)
+    end
+    local function close(t)
+      ctl.clock, ctl.loot = t, nil
+      ns.Probe:OnEvent("LOOT_CLOSED")
+    end
+    start(0.125)
+    read(1.0001169999999999, MOB)
+    start(2.9996999999999998)
+    close(ctl.clock)
+    read(3.000111)
+    read(7.9996999999999998, POOL)
+    close(9.9993880000000015)
+    read(9.999588000000001)
+    start(ctl.clock)
+    close(ctl.clock)
+    read(9.9996430000000007)
+    ns.Probe:Expire(200)
+    local ws = cap(env).windows
+    for i = 1, 398 do
       local t = 1000 + (i - 1) * 12
       local tag = i % 2 == 0 and "0BEEF1" or "4E2A3B"
-      local first = ready(i == 400 and t + 0.004 or t, false, 1, JUNK, tag)
+      local first = ready(i == 398 and t + 0.004 or t, false, 1, JUNK, tag)
       local ev = { first, { t = first.t, e = "BAG_UPDATE_DELAYED" } }
       if i <= 49 then ev[3] = { t = t, e = "BAG_UPDATE_DELAYED" } end
-      if i == 400 then
+      if i == 398 then
         first.channelAge, first.channelSpell = 9 + 25 / 4096, FISHING
         ev[#ev + 1] = closed(t + 0.104, 0)
       else
         ev[#ev + 1] = closed(t + 2, 0)
         local join = ready(t + 2, false, 0)
-        if i == 399 then
+        if i == 397 then
           ev[#ev + 1] = { t = t + 2, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
           join.channelAge, join.channelSpell = 1 / 4096, FISHING
         end
         ev[#ev + 1] = join
-        if i == 399 then ev[#ev + 1] = { t = t + 3, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+        if i == 397 then ev[#ev + 1] = { t = t + 3, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
         ev[#ev + 1] = closed(t + 7.001, 0)
       end
-      local w = window("1." .. i, first.t, { ev = ev, closes = i < 400 and 2 or 1, ended = i < 400 and "next" or "tail" })
-      w.cast, ws[i] = nil, w
+      local w = window("2." .. i, first.t, { ev = ev, closes = i < 398 and 2 or 1, ended = i < 398 and "next" or "tail" })
+      w.cast, ws[i + 2] = nil, w
     end
-    -- Leave room for two full retries even when one suffices.
+    local db = { schema = 1, capture = { windows = ws } }
+    local limited = assert(loadfile("tools/capture-report.lua"))()
+    function limited.timingBudget(events)
+      T.eq(events, 2049)
+      return 4097
+    end
     T.eq(Report.timingBudget(2049), 4098)
-    local lines = Report.lines({ schema = 1, capture = { windows = ws } })
+    local lines = checkTimingLimit(limited, db)
     T.falsy(hasLine(lines, "timing search limit reached"))
     T.truthy(hasLine(lines, "score:"))
   end)
