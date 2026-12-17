@@ -6857,6 +6857,147 @@ T.describe("The capture report", function()
     T.truthy(hasLine(lines, "score:"))
   end)
 
+  T.it("two successive channel ages both consume time after a late close", function()
+    local function trial(ticks, copied, full, later)
+      local a, opening, r = replacementWindow()
+      local function start() return { t = 605, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING } end
+      local function read()
+        local event = ready(605, false, 0)
+        event.channelAge, event.channelSpell = ticks / 8192, FISHING
+        return event
+      end
+      local ev = { opening, closed(604.999, 0), start(), read(), start(), read(), chat(r), start(),
+        { e = "ZONE_CHANGED", t = 610.001 } }
+      local b = window("1.2", opening.t, { ev = ev, receipts = { r } })
+      a.cast, b.cast = nil, nil
+      if copied then a.receipts[1] = r end
+      if full then
+        for i = 1, 30 do
+          local own = { t = 599, itemID = JUNK, count = 1 }
+          a.receipts[i] = own
+          table.insert(a.ev, i + 1, chat(own))
+        end
+      end
+      local ring = {}
+      if later then
+        for _, w in ipairs({ a, b }) do
+          for _, e in ipairs(w.ev) do ring[#ring + 1] = e end
+        end
+        ring[#ring + 1] = { t = 620, e = "UNIT_SPELLCAST_SENT", spellID = FISHING, name = "Fishing" }
+      end
+      local db = { schema = 1, capture = { sessions = 1, events = ring, windows = { a, b } } }
+      return hasLine(Report.lines(db), "score:")
+    end
+    T.truthy(trial(2, true))
+    T.truthy(trial(3, false))
+    T.falsy(trial(3, true))
+    -- A cast after both windows expired cannot change the
+    -- receipt deadline. Only the two-tick copy could be lost.
+    for _, later in ipairs({ false, true }) do
+      T.falsy(trial(2, false, true, later))
+      T.truthy(trial(3, false, true, later))
+    end
+  end)
+
+  T.it("a dispatch can date the earlier channel before a copied receipt", function()
+    local function trial(ticks, copied, before)
+      local a, opening, r, start = replacementWindow()
+      local last = ready(605.001, false, 0)
+      last.channelAge, last.channelSpell = ticks / 8192, FISHING
+      local ev = { opening, start, chat(r), closed(605, 0), last, { t = 606, e = start.e, spellID = FISHING } }
+      if before then
+        local prior = ready(605, false, 0)
+        prior.channelAge, prior.channelSpell = 1 / 8192, FISHING
+        table.insert(ev, 3, prior)
+      end
+      local b = window("1.2", opening.t, { ended = "next", ev = ev, receipts = { r } })
+      local first, join = ready(610.001, false, 1, JUNK), ready(612.001, false, 0)
+      first.channelAge, first.channelSpell = 4 + 9 / 8192, FISHING
+      join.channelAge, join.channelSpell = 7 / 8192, FISHING
+      local c = window("1.3", first.t, { ev = { first, closed(join.t, 0),
+        { t = join.t, e = start.e, spellID = FISHING }, join } })
+      a.cast, b.cast, c.cast = nil, nil, nil
+      if copied then a.receipts[1] = r end
+      return hasLine(Report.lines({ schema = 1, capture = { windows = { a, b, c } } }), "score:")
+    end
+    -- The last opening puts the middle close at 605.000354
+    -- or later. Its rejoin dates START. At three ticks START
+    -- can precede the copy cutoff, but one more read cannot.
+    T.truthy(trial(3, true))
+    T.truthy(trial(2, false))
+    T.falsy(trial(2, true))
+    T.truthy(trial(4, true, true))
+    T.truthy(trial(3, false, true))
+    T.falsy(trial(3, true, true))
+  end)
+
+  T.it("a replacement channel cannot exclude a dropped receipt from an earlier full list", function()
+    local function trial(count, afterStart, later, opening)
+      local env, ctl = setup()
+      local function start() ctl.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", CRAFT) end
+      local function sent() ctl.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-2", CRAFT) end
+      local function read() ctl.fire("LOOT_READY", true) end
+      ctl.clock = 999
+      start()
+      ctl.clock = 1000
+      ctl.loot = { isFishing = false, slots = { slot(JUNK) } }
+      read()
+      for _ = 1, count do receipt(ctl, JUNK) end
+      ctl.loot = nil
+      ctl.fire("LOOT_CLOSED")
+      ctl.loot = { isFishing = false, slots = { slot(JUNK) } }
+      read()
+      ctl.clock = 1004 + 1 / 2048
+      if opening then read() end
+      ctl.loot = { isFishing = false, slots = { slot(FISH, 1, MOB) } }
+      if not opening then read() end
+      local earlyStart = opening and opening ~= "zero"
+      ctl.clock = earlyStart and 1005 - 1 / 4096 or 1005
+      start()
+      ctl.clock = 1005
+      if afterStart then read() end
+      if opening == "repeat" then read() end
+      receipt(ctl, FISH)
+      if opening then ctl.fire("LOOT_CLOSED") end
+      if later then ctl.clock = 1005 + 5 / 8192 end
+      sent()
+      -- The old recorder could resume without a marker. The
+      -- last SENT replaces the hidden channel's cast snapshot.
+      cap(env).enabled = false
+      ctl.clock = 1005 + (later and 6 or earlyStart and 1 or 2) / 8192
+      start()
+      sent()
+      cap(env).enabled = true
+      ctl.clock = 1006 + (later and 7 or earlyStart and 6 or 5) / 8192
+      if opening then ctl.fire("ZONE_CHANGED") end
+      read()
+      noErrors(env, ctl)
+      -- Model the old save, which has no interruption markers.
+      for _, w in ipairs(cap(env).windows) do w.interrupted = nil end
+      return hasLine(Report.lines(env.AzerothAquariumDB), "score:")
+    end
+    -- In the second run, the visible SENT is in the next millisecond.
+    -- Only the independent time of the final read includes the new START.
+    for _, later in ipairs({ false, true }) do
+      for _, repeatRead in ipairs({ false, true }) do
+        T.falsy(trial(30, repeatRead, later))
+        T.truthy(trial(29, repeatRead, later))
+        T.truthy(trial(28, repeatRead, later))
+      end
+    end
+    -- The next window can open just before that fish. The zone
+    -- timestamp constrains the later read on the replacement.
+    T.falsy(trial(30, true, false, true))
+    T.truthy(trial(29, true, false, true))
+    T.truthy(trial(28, true, false, true))
+    T.falsy(trial(30, true, false, "repeat"))
+    T.truthy(trial(29, true, false, "repeat"))
+    T.truthy(trial(28, true, false, "repeat"))
+    -- At age zero the channel timestamps conflict, even with
+    -- spare capacity. SENT by itself cannot supply a new START.
+    T.falsy(trial(29, true, false, "zero"))
+  end)
+
   T.it("uses the sampled STOP to bound the final active dispatch", function()
     local a = window("1.1", 100, { ended = "timeout", closes = 0, ev = { ready(100, false, 0), ready(101.001, false, 0),
       { e = "UNIT_SPELLCAST_CHANNEL_STOP", t = 221.002, spellID = FISHING, name = "Fishing" } } })

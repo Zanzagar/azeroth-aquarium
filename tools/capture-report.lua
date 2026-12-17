@@ -4124,6 +4124,7 @@ local function receiptPeriod(w, successor, history)
       if lastClose and snapshot then
         closeBy = math.min(closeBy, latestTime(snapshot.t))
       end
+      history.sentInWindow[session(w)] = true
       firstSent = firstSent or e.t
       sent, lastSent, channels = true, e, {}
       castAt = math.max(previous, firstSample(e.t))
@@ -4373,10 +4374,20 @@ end
 local function laterMessages(ws, i, through, latest, forced, period, history)
   local messages, required = {}, 0
   local w = ws[i]
+  -- A legacy pause after SENT may hide a new channel. Only use
+  -- the shared clock to exclude a copy when no window
+  -- in this login recorded SENT. A cast after expiry is too late.
+  local direct = not history.sentInWindow[session(w)]
+  local past = false
+  local function receiptStart(clock)
+    return math.max(clock.lower or 0, clock.observed or 0, clock.backward or 0)
+  end
   local function observe(e)
+    if direct and (history.closeAt[e] or 0) > latest then past = true end
     if e.e == "UNIT_SPELLCAST_CHANNEL_START" then
       local start = history.channelStarts[e]
       if (start.receiptUpper or start.gapEnd or start.upper) <= through then required = #messages end
+      if direct and receiptStart(start) > latest then past = true end
       return
     end
     local bound = history.requestBounds[e]
@@ -4387,15 +4398,21 @@ local function laterMessages(ws, i, through, latest, forced, period, history)
       local upper = bound.clock.receiptUpper
       local timing = upper and { upper = upper } or bound.clock
       bound.receiptBy = latestReading(bound.low, bound.high, e.channelAge, timing, history.synthetic)
+      if direct then
+        local clock = { lower = receiptStart(bound.clock), minimum = bound.minimum }
+        local first = math.max(bound.ordered or 0, bound.openFloor or 0, bound.low)
+        bound.receiptFrom = earliestReading(first, bound.high, e.channelAge, clock, history.synthetic)
+      end
     end
     if bound.receiptBy <= through then required = #messages end
+    if direct and bound.receiptFrom > latest then past = true end
   end
   for j = i + 1, #ws do
     local later = ws[j]
     if session(later) ~= session(w) or earliestTime(later.t0) > latest then break end
     for _, e in ipairs(later.ev) do
       if period.following then observe(e) end
-      if e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID and earliestTime(e.t) <= latest then
+      if not past and e.e == "CHAT_MSG_LOOT" and e.mine and e.itemID and earliestTime(e.t) <= latest then
         messages[#messages + 1] = e
         if e == forced or latestTime(e.t) <= through then
           required = #messages
@@ -5257,7 +5274,7 @@ local function windows(out, cap, spells, indices, damaged)
     local history = { gained = {}, clock = {}, synthetic = type(list(cap.meta).synthetic) == "string" }
     history.openAfter, history.split, history.renewal = {}, {}, {}
     history.requestBounds = {}
-    history.channelStarts = {}
+    history.channelStarts, history.sentInWindow = {}, {}
     history.deadlines = {}
     history.origin, history.closeAt, history.lastClose = {}, {}, {}
     history.windows = ws
