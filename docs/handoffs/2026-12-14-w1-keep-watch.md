@@ -73,7 +73,7 @@ Published on Lantern, separately from the installed client build
 - `df8df5b` adds the elapsed times of consecutive channels before checking whether the
   player could rejoin a loot window. Stub-verified with 2,212 tests and 29 named mutations.
 - `953a02a` checks for a common start across repeated loot reads for channels started
-  within the window. Channels already active at opening still need `priorgrid`.
+  within the window. See `f3161f3` below for channels already active at opening.
   Adjacent identical constraints on the same channel share a retry. After 4,096 repeat
   checks, unresolved lists retain every row with “timing search limit reached”
   and omit scores and fishing conclusions. Stub-verified with 2,220 tests and 26 named
@@ -97,7 +97,16 @@ Published on Lantern, separately from the installed client build
 - `bf5dec7` stops retrying a proven conflict when a later rejoin could not have changed it.
   A verifier reproduced the same-channel case with a read recorded as 2.000 seconds.
   Stub-verified with 2,258 tests and 12 named mutations.
-- WSL-verified for these eleven commits. The pinned reviews approved, lint was clean, all 17,416
+- `f3161f3` checks the opening and later reads against the same channel start when
+  the channel was already active. Stub-verified with 2,271 tests and 26 named mutations.
+  All 10,290 valid timing controls retained their scores.
+- `5ddf41c` carries the timing of a later close or rejoin back through earlier windows.
+  The opening and rejoin may share a channel. Stub-verified with 2,277 tests and 33
+  named mutations. The 48-event test retains every row when budgeting 47 more visits
+  and scores at 48. The budget allows at least two full retries, including on the
+  2,049-event fixture. The separate 400-window stress tests kept all the windows,
+  scored the consistent recording and withheld scores for the contradictory recording.
+- WSL-verified for these thirteen commits. The pinned reviews approved, lint was clean, all 17,416
   saved report lines matched, private scans found zero matches and GitHub matched each push.
 
 The two published mob captures contain 2,268 channel ages including the general event copies.
@@ -111,20 +120,16 @@ Continue from the live branch head
 1. Check the latest scratch notes in `continue-1215`, the branch head, cumulative diff and review verdict.
    Save the tree before editing. The December 16 interruption preserved the working files and the
    snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
-2. The five-pass splits have reached `prefixcut`, published as `bf5dec7`. Check the
-   later commits and their approvals.
-   - `priorgrid` checks a channel already active at opening. Include the opening when
-     checking repeated reads against one channel start. Check that the last read precedes
-     or coincides with the following start. See `inherited-0157` in scratch for the
-     failing stub examples and the 10,290 valid controls.
-   - `splitflow` carries close and rejoin deadlines through preceding windows. The owner
-     wants a bounded search. If unresolved, show all rows with “timing search limit reached”
-     and withhold scores and fishing conclusions. A stub recorder produced 2,049 events
-     needing two retries. The draft allows those two passes even for a full buffer.
-     The `splitflow` draft in the `clockscale-0031` stub check took 0.29 CPU seconds
-     for 400 consistent windows and 0.40 for a contradictory list of the same size.
-     The 48-event example kept all rows and withheld scores at 95 visits. It scored
-     at 96. Repeat the measurements on the final branch.
+2. The separate report commits have reached `5ddf41c`. Check the live branch for newer work.
+   - Add a separate test for the second retry. The fifth review of `5ddf41c`
+     approved with this gap. A one-retry mutation survived all 1,107 focused
+     stub tests. The 2,049-event example checks the budget but only needs one retry.
+     See `retry-0309` in scratch.
+   - The owner wants the evidence retained when a bounded timing search cannot settle
+     a score. Show “timing search limit reached” and withhold scores and fishing conclusions.
+     Repeat the 400-window measurements before the report merge gate.
+   - Await the owner's decision on an impossible opening age with no repeat on that
+     channel. See `inherited-0157` in scratch. Keep that change separate.
    - In `copyevent`, keep the timing constraints separate from the earlier evidence used
      to detect a lost receipt during a pause. See `overflow-split-red` in scratch. Use
      actual differences between simulated GetTime readings for fractional channel ages.

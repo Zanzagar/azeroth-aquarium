@@ -75,9 +75,10 @@ They still need to be checked in Forever.
 
 **Preparing for the first fishing session.** We’re testing the offline report with simulated
 catches. The [Lantern branch](https://github.com/Zanzagar/azeroth-aquarium/tree/side/w1-lantern)
-checks the order of casts that start during the same loot window. When the report detects
-a timing conflict or reaches its search limit, it flags the list and skips scoring.
-You can still see every recorded loot window.
+checks the timing of casts even when one cast spans several loot windows. In a simulated
+400-window recording with conflicting times, the report kept every window visible and
+withheld the scores. It also tells us when it reaches its search limit so we can tell
+an unfinished check from a timing conflict.
 
 **Next up** are the in-game Keep watch checks and the first fishing session.
 
