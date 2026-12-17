@@ -90,7 +90,8 @@ function createElectron({ isPackaged = true, lock = true, displays, primaryId, a
       this.raised = true;
       this.raise();
     }
-    setAlwaysOnTop(flag) { this.live(); if (flag || this.onTop) this.raise(); this.onTop = flag; }
+    setAlwaysOnTop(flag, level = 'floating') { this.live(); if (flag || this.onTop) this.raise(); this.onTop = flag; this.level = flag ? level : 'normal'; }
+    setFullScreen(flag) { this.live(); this.fullScreen = flag; }
     setBounds(bounds) {
       this.live();
       const was = this.bounds;
@@ -125,12 +126,18 @@ function createElectron({ isPackaged = true, lock = true, displays, primaryId, a
 
   const overlap = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
     * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
-  const screen = {
-    displays: displays ?? [{ id: 5, workArea: { x: 0, y: 0, width: 1920, height: 1040 } }, { id: 1, workArea: { x: -2560, y: 226, width: 2560, height: 1440 } }],
+  const display = (id, label, x, y, width, height, taskbar) => ({ id, label, scaleFactor: 1, bounds: { x, y, width, height }, size: { width, height },
+    workArea: { x, y, width, height: height - taskbar } });
+  const screen = Object.assign(new EventEmitter(), {
+    displays: displays ?? [display(5, '', 0, 0, 1920, 1080, 40), display(1, 'DELL S2721DGF', -2560, 226, 2560, 1440, 0)],
     getAllDisplays: () => screen.displays,
     getPrimaryDisplay: () => screen.displays.find((d) => d.id === (primaryId ?? 5)),
     getDisplayMatching: (rect) => screen.displays.toSorted((a, b) => overlap(rect, b.workArea) - overlap(rect, a.workArea))[0],
-  };
+  });
+
+  // A test sets both. The idle time is in whole seconds, as Windows' is. Electron tells of a change to battery power on macOS
+  // only (its documentation of on-battery), so there is no event here.
+  const powerMonitor = { idleTime: 3600, onBattery: false, getSystemIdleTime: () => powerMonitor.idleTime, isOnBatteryPower: () => powerMonitor.onBattery };
 
   const session = {
     defaultSession: {
@@ -145,6 +152,7 @@ function createElectron({ isPackaged = true, lock = true, displays, primaryId, a
     app,
     BrowserWindow,
     Tray,
+    powerMonitor,
     screen,
     session,
     Menu: { buildFromTemplate: (items) => ({ items }), setApplicationMenu: (menu) => log.push(['menu', menu]) },
@@ -171,8 +179,11 @@ function createElectron({ isPackaged = true, lock = true, displays, primaryId, a
     ready: () => openReady(),
     // A page's request, answered as Electron would: true when it went through.
     request: (url) => { let answer; onBeforeRequest({ url }, (a) => { answer = a; }); return !answer.cancel; },
+    // Input for a window, as Electron tells main of it: a type, and for the mouse a place in the window.
+    input: (win, type, rest = {}) => win.webContents.emit('input-event', {}, { type, ...rest }),
     // A call from a window's page, as the preload sends it.
     ask: (win, name, ...args) => handlers.get(`aaq:${name}`)({ senderFrame: win.webContents.mainFrame, sender: win.webContents }, ...args),
+    answers: () => [...handlers.keys()],
     // What the window's page was sent on a channel since it was made.
     sentTo: (win, channel) => win.webContents.sent.filter(([c]) => c === channel).map(([, value]) => value),
     prevented,

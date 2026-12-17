@@ -4,9 +4,10 @@
 // bridge.js, which answers them and checks every argument. Each call that asks for something returns a promise: true
 // when main did it, false when main refused.
 //   onSnapshot(cb)  cb(payload): the AAQ 1 payload to show, or null, when the page has loaded and at every change.
-//   onStatus(cb)    cb(status): { state } for the tank page; the whole of shell.js's panelStatus for the status panel.
+//   onStatus(cb)    cb(status): { state, battery } for the tank page; the whole of shell.js's panelStatus for the panel.
 //   chooseSave(path)          one of the status panel's saves, by its file.
-//   setOption(name, value)    alwaysOnTop, borderless or noFocus, true or false.
+//   setOption(name, value)    alwaysOnTop, borderless or noFocus, true or false; or screensaverDisplay, a display's id.
+//   installScreensaver(), removeScreensaver()  for the .scr. How that went comes with the panel's next status.
 const { contextBridge, ipcRenderer } = require('electron');
 
 const listen = (channel) => (cb) => {
@@ -23,4 +24,6 @@ contextBridge.exposeInMainWorld('aaq', {
   chooseSave: (path) => ipcRenderer.invoke('aaq:chooseSave', path),
   openSaveFolder: () => ipcRenderer.invoke('aaq:openSaveFolder'),
   setOption: (name, value) => ipcRenderer.invoke('aaq:setOption', name, value),
+  installScreensaver: () => ipcRenderer.invoke('aaq:installScreensaver'),
+  removeScreensaver: () => ipcRenderer.invoke('aaq:removeScreensaver'),
 });

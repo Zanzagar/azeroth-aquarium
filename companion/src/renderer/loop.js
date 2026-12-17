@@ -2,6 +2,9 @@
 // to 10 on battery), and nothing while the page is hidden. Pure: the display's frame callback, the page's visibility
 // and the frame itself are given to it.
 
+// fpsFor(status) -> the rate for what main told the page last (src/main/preload.js, onStatus).
+export const fpsFor = (status) => (status && status.battery ? 10 : 30);
+
 // Frame timestamps jitter a little around the display's beat: a frame this many milliseconds before its deadline still
 // counts as due, so a 60 Hz display gives 30 frames a second rather than dropping to 20. Deadlines stay on a fixed grid,
 // one interval apart, so the allowance never adds up: no display gets more than `fps` frames a second.
@@ -10,13 +13,13 @@ const TOLERANCE_MS = 1.5;
 // or a slow frame never makes the bubbles jump either.
 const MAX_STEP_S = 0.25;
 
-// createLoop({ fps, requestFrame, cancelFrame, isHidden, frame }) -> { start, stop, visibilityChanged }
+// createLoop({ fps, requestFrame, cancelFrame, isHidden, frame }) -> { start, stop, setFps, visibilityChanged }
 //   requestFrame(cb) -> handle, and cancelFrame(handle): the display's frame callback (requestAnimationFrame);
 //   isHidden() -> whether the page is hidden (document.hidden);
 //   frame(dt) draws one frame, dt seconds after the last. The first frame after a start or a show has dt 0.
-// Call visibilityChanged() whenever the page is hidden or shown.
+// Call visibilityChanged() whenever the page is hidden or shown. setFps(fps) changes the rate, also while it runs.
 export function createLoop({ fps = 30, requestFrame, cancelFrame, isHidden, frame }) {
-  const interval = 1000 / fps;
+  let interval = 1000 / fps;
   let running = false;
   let handle = null;
   let last = null;
@@ -62,6 +65,9 @@ export function createLoop({ fps = 30, requestFrame, cancelFrame, isHidden, fram
     stop() {
       running = false;
       unschedule();
+    },
+    setFps(next) {
+      interval = 1000 / next;
     },
     visibilityChanged() {
       if (!running) return;

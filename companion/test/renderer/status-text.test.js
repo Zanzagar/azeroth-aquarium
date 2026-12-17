@@ -4,6 +4,7 @@
 // Evidence: WSL-verified.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const load = () => import(path.resolve(__dirname, '..', '..', 'src', 'renderer', 'status-text.js'));
@@ -20,6 +21,7 @@ const STATUS = {
   wow: true,
   addon: 'v0.1.0',
   options: { alwaysOnTop: false, borderless: true, noFocus: false },
+  screensaver: { displays: [{ id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }], folder: 'D:\\AzerothAquarium', outcome: null },
 };
 
 test.before(() => { process.env.TZ = 'UTC'; });
@@ -82,4 +84,37 @@ test('WoW running, not running or unknown, and the addon\'s version, dev or not 
   const { panelText } = await load();
   assert.deepEqual([true, false, null].map((wow) => panelText({ ...STATUS, wow }).wow), ['Running', 'Not running', 'Unknown']);
   assert.deepEqual(['v0.1.0', 'dev', null].map((addon) => panelText({ ...STATUS, addon }).addon), ['v0.1.0', 'dev', 'Not found']);
+});
+
+test('the display picker shows when there is a choice of displays', async () => {
+  const { panelText } = await load();
+  const displays = [{ id: '1', name: 'DELL S2721DGF, 2560 x 1440', chosen: true }, { id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: false }];
+  assert.deepEqual(panelText(STATUS).displays, []);
+  assert.deepEqual(panelText({ ...STATUS, screensaver: { ...STATUS.screensaver, displays } }).displays, displays);
+});
+
+test('how the screensaver went has its plain words, and what to do next; before anything was asked there are none', async () => {
+  const { panelText } = await load();
+  const went = (outcome) => panelText({ ...STATUS, screensaver: { ...STATUS.screensaver, outcome } }).screensaver;
+  assert.equal(went(null), null);
+  assert.deepEqual(went('dialog'), { tone: 'info', text: 'Windows\' own screensaver dialog is opening, with Azeroth Aquarium chosen. Set how long to wait there, '
+    + 'then press OK. Its small preview stays blank.' });
+  assert.deepEqual(went('noDialog'), { tone: 'error', text: 'Windows\' own screensaver dialog did not open. In D:\\AzerothAquarium, right-click '
+    + '"Azeroth Aquarium.scr" and choose Install instead.' });
+  assert.deepEqual(went('folder'), { tone: 'error', text: 'The screensaver cannot be kept in the app\'s own folder, D:\\AzerothAquarium. Quit the app, move '
+    + 'that folder to %LOCALAPPDATA%\\Programs\\AzerothAquarium, start it there and try again.' });
+  assert.deepEqual(went('removed'), { tone: 'info', text: 'Removed. Azeroth Aquarium is not a screensaver any more.' });
+  assert.deepEqual(went('registry'), { tone: 'error', text: 'Windows\' own screensaver setting could not be read or changed, so nothing was removed. Choose '
+    + '(None) in Windows\' screensaver dialog, then try again.' });
+  assert.deepEqual(went('inUse'), { tone: 'error', text: '"Azeroth Aquarium.scr" is running, so it could not be deleted. Close its settings window, start '
+    + 'AzerothAquarium.exe, and press Remove screensaver there.' });
+  assert.deepEqual(went('windowsOnly'), { tone: 'error', text: 'Only the Windows app can be a screensaver.' });
+});
+
+test('there are words for every outcome that install.js and the shell can tell of', async () => {
+  const { panelText } = await load();
+  const sources = ['install.js', 'shell.js'].map((name) => fs.readFileSync(path.resolve(__dirname, '..', '..', 'src', 'main', name), 'utf8'));
+  const outcomes = sources.flatMap((text) => [...text.matchAll(/\b(?:tell|orTell|screensaverWent)\('(\w+)'/g)].map((m) => m[1]));
+  assert.deepEqual([...new Set(outcomes)].toSorted(), ['dialog', 'folder', 'inUse', 'noDialog', 'registry', 'removed', 'windowsOnly']);
+  for (const outcome of outcomes) assert.ok(panelText({ ...STATUS, screensaver: { ...STATUS.screensaver, outcome } }).screensaver.text, outcome);
 });

@@ -2,9 +2,10 @@
 // host-agnostic: only the page's own canvas, frame callback and visibility, plus the host object window.aaq when there
 // is one (slice 3's preload bridge). It uses two of the bridge's calls:
 //   onSnapshot(cb): cb(payload), the AAQ 1 payload to show (the last good one), or null when there is none;
-//   onStatus(cb):   cb({ state }), the reader's status for the export as last read, or null before the first read.
-// URL flags: ?night=1 draws the screensaver's night water; ?water=1 draws water only (its other monitors); ?drag=1 lets
-// the water drag the window, for a host window with no title bar.
+//   onStatus(cb):   cb({ state, battery }), the reader's status for the export as last read, or null before the first
+//                   read, and whether the PC runs on battery, which lowers the frame rate (loop.js).
+// URL flags: ?night=1 draws the screensaver's night water and hides the pointer; ?water=1 draws water only (its other
+// monitors); ?drag=1 lets the water drag the window, for a host window with no title bar.
 // The addon's six Lua files arrive inside the bundle as text (scripts/bundle.mjs), so the page reads no file itself.
 
 import { Lua } from 'wasmoon-lua5.1';
@@ -16,7 +17,7 @@ import catalogLua from '../../lua/Data/Catalog.lua';
 import visualsLua from '../../lua/Data/Visuals.lua';
 import { createSim } from './sim.js';
 import { drawTank } from './draw.js';
-import { createLoop } from './loop.js';
+import { createLoop, fpsFor } from './loop.js';
 import { tankView } from './banner.js';
 
 const LUA_TEXT = new Map([
@@ -28,7 +29,6 @@ const LUA_TEXT = new Map([
   ['Data/Visuals.lua', visualsLua],
 ]);
 
-const FPS = 30; // K401
 const canvas = document.getElementById('tank');
 const ctx = canvas.getContext('2d');
 const flags = new URLSearchParams(location.search);
@@ -36,6 +36,7 @@ const night = flags.get('night') === '1';
 const waterOnly = flags.get('water') === '1';
 const host = window.aaq || null;
 document.documentElement.classList.toggle('drag', flags.get('drag') === '1');
+document.documentElement.classList.toggle('night', night);
 
 let size = { width: 0, height: 0, ratio: 0 };
 let sim = null;
@@ -77,7 +78,7 @@ function show(next) {
 }
 
 const loop = createLoop({
-  fps: FPS,
+  fps: fpsFor(null),
   requestFrame: (cb) => requestAnimationFrame(cb),
   cancelFrame: (handle) => cancelAnimationFrame(handle),
   isHidden: () => document.hidden,
@@ -87,18 +88,25 @@ document.addEventListener('visibilitychange', () => loop.visibilityChanged());
 loop.start();
 
 if (host && typeof host.onSnapshot === 'function') host.onSnapshot((next) => show(next));
-if (host && typeof host.onStatus === 'function') host.onStatus((status) => { state = status ? status.state : null; });
+if (host && typeof host.onStatus === 'function') {
+  host.onStatus((status) => {
+    state = status ? status.state : null;
+    loop.setFps(fpsFor(status));
+  });
+}
 
-// scripts/bundle.mjs puts liblua5.1.wasm beside index.html.
-createSim({
-  Lua,
-  wasmUri: new URL('liblua5.1.wasm', document.baseURI).href,
-  readLua: (name) => LUA_TEXT.get(name),
-  seed: (Date.now() % 2147483646) + 1,
-}).then((ready) => {
-  sim = ready;
-  show(payload);
-}, (err) => {
-  failure = err;
-  console.error('The tank could not start:', err);
-});
+// Water alone needs no Lua. scripts/bundle.mjs puts liblua5.1.wasm beside index.html.
+if (!waterOnly) {
+  createSim({
+    Lua,
+    wasmUri: new URL('liblua5.1.wasm', document.baseURI).href,
+    readLua: (name) => LUA_TEXT.get(name),
+    seed: (Date.now() % 2147483646) + 1,
+  }).then((ready) => {
+    sim = ready;
+    show(payload);
+  }, (err) => {
+    failure = err;
+    console.error('The tank could not start:', err);
+  });
+}

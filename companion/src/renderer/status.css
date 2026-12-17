@@ -49,13 +49,15 @@ dd {
 
 p {
   margin: 6px 0;
+  overflow-wrap: anywhere;
 }
 
 #export[data-tone="warn"] {
   color: var(--gold);
 }
 
-#export[data-tone="error"] {
+#export[data-tone="error"],
+#screensaver-note[data-tone="error"] {
   color: var(--red);
 }
 

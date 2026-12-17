@@ -39,6 +39,11 @@ test('npm run smoke runs the headless smoke', () => {
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts', 'smoke.mjs')));
 });
 
+test('npm run package builds the Windows download', () => {
+  assert.equal(pkg.scripts.package, 'node scripts/package.mjs');
+  assert.ok(fs.existsSync(path.join(ROOT, 'scripts', 'package.mjs')));
+});
+
 test('every dependency is pinned to the brief\'s exact version', () => {
   assert.deepEqual(pkg.dependencies, DEPENDENCIES);
   assert.deepEqual(pkg.devDependencies, DEV_DEPENDENCIES);

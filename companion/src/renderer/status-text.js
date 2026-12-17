@@ -36,7 +36,29 @@ function accountsOf({ save, saves }) {
   return all.length < 2 ? [] : all.map(({ file, account }) => ({ file, name: account, chosen: Boolean(save) && file === save.file }));
 }
 
-// panelText(status) -> { save, accounts, asOf, export, tone, wow, addon }
+// How "Use as screensaver" or "Remove screensaver" went (src/main/install.js), and what to do next.
+const WENT = {
+  dialog: () => ['Windows\' own screensaver dialog is opening, with Azeroth Aquarium chosen. Set how long to wait there, then press OK. Its small '
+    + 'preview stays blank.', 'info'],
+  noDialog: (folder) => [`Windows' own screensaver dialog did not open. In ${folder}, right-click "Azeroth Aquarium.scr" and choose Install instead.`, 'error'],
+  folder: (folder) => [`The screensaver cannot be kept in the app's own folder, ${folder}. Quit the app, move that folder to `
+    + '%LOCALAPPDATA%\\Programs\\AzerothAquarium, start it there and try again.', 'error'],
+  removed: () => ['Removed. Azeroth Aquarium is not a screensaver any more.', 'info'],
+  registry: () => ['Windows\' own screensaver setting could not be read or changed, so nothing was removed. Choose (None) in Windows\' screensaver '
+    + 'dialog, then try again.', 'error'],
+  inUse: () => ['"Azeroth Aquarium.scr" is running, so it could not be deleted. Close its settings window, start AzerothAquarium.exe, and '
+    + 'press Remove screensaver there.', 'error'],
+  windowsOnly: () => ['Only the Windows app can be a screensaver.', 'error'],
+};
+
+function screensaverText({ outcome, folder }) {
+  if (outcome === null) return null;
+  const [text, tone] = WENT[outcome](folder);
+  return { text, tone };
+}
+
+// panelText(status) -> { save, accounts, asOf, export, tone, wow, addon, displays, screensaver }. displays is empty when
+// there is no choice, and screensaver null until something was asked.
 export function panelText(status) {
   const [words, tone] = exportText(status);
   return {
@@ -49,5 +71,7 @@ export function panelText(status) {
     tone,
     wow: status.wow === null ? 'Unknown' : status.wow ? 'Running' : 'Not running',
     addon: status.addon ?? 'Not found',
+    displays: status.screensaver.displays.length < 2 ? [] : status.screensaver.displays,
+    screensaver: screensaverText(status.screensaver),
   };
 }

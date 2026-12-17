@@ -41,6 +41,7 @@ function setUp({ args = [`--smoke=${SAVE}`], isPackaged = false, canvas = canvas
   const lines = [];
   const warnings = [];
   const started = []; // programs
+  const program = async (file) => { started.push(file); return { stdout: '' }; };
   let e;
   // Each page answers as the real one would, from what main told it last.
   const runInPage = (win, code) => {
@@ -61,7 +62,7 @@ function setUp({ args = [`--smoke=${SAVE}`], isPackaged = false, canvas = canvas
   e = createElectron({ appPath: APP, exists: memory.hasFolder, loads: true, isPackaged, runInPage });
   const start = async () => {
     launch(e.electron, { env: { LOCALAPPDATA: 'C:\\Users\\Keeper\\AppData\\Local' }, platform: 'linux', execPath: ELECTRON, fs: memory.fs, path: win32,
-      argv: [ELECTRON, '--ozone-platform=headless', APP, ...args], clock: time.clock, timers: time.timers, run: async (file) => { started.push(file); return { stdout: '' }; },
+      argv: [ELECTRON, '--ozone-platform=headless', APP, ...args], clock: time.clock, timers: time.timers, programs: { run: program, start: program },
       warn: (text) => warnings.push(text), out: { write: (text, done) => { lines.push(text); done(); } } });
     e.ready();
     await time.advance(0);

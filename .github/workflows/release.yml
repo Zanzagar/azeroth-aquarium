@@ -43,3 +43,51 @@ jobs:
           path: .release/*.zip
           include-hidden-files: true # .release is a dot-directory, which v4.6+ skips by default
           if-no-files-found: error
+
+  # The Windows companion (companion/; docs/design/asap-plan.md section 3.6): its zip, beside the addon's on the same
+  # GitHub Release. It waits for the job above, which makes that release. Linux builds it, with no wine: the packager edits
+  # the .exe in plain JavaScript.
+  companion:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node (the major the tests were measured on)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      # The companion's tests run the addon's own Lua on it. Without one, the two comparisons of the tank's motion would only
+      # skip, but the check that the companion reads what the addon's Core/Codec.lua writes fails, as it should.
+      - name: Build the Lua 5.1 that the tests need (checksum-verified)
+        run: ./tools/setup-lua.sh
+
+      - name: Install what package-lock.json pins, running no package's own scripts
+        working-directory: companion
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Test
+        working-directory: companion
+        run: npm test
+
+      - name: Build the Windows zip
+        working-directory: companion
+        run: npm run package
+
+      - name: Keep the zip as a run artifact (all that a manual run does with it)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: AzerothAquarium-Companion
+          path: companion/dist/*.zip
+          compression-level: 0 # it is a zip already
+          if-no-files-found: error
+
+      - name: Attach the zip to the GitHub Release (a pushed version tag only)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }} # gh needs it, and only this step gets it
+        run: gh release upload "$GITHUB_REF_NAME" companion/dist/*.zip

@@ -1,0 +1,212 @@
+'use strict';
+// The Windows download (scripts/package.mjs; asap-plan.md section 3.6): its version and name, what goes into it and what
+// never may, the texts a player needs first, the .exe's details and switches, and the zip. Evidence: WSL-verified. A dry run
+// and small stand-in files here; make companion-package builds the real one, and checks it by the same rules.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const COMPANION = path.resolve(__dirname, '..', '..');
+const REPO = path.resolve(COMPANION, '..');
+const load = () => import(path.join(COMPANION, 'scripts', 'package.mjs'));
+const read = (...names) => fs.readFileSync(path.join(...names), 'utf8');
+
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-package-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('the version is the release tag\'s, else package.json\'s', async () => {
+  const { versionOf, zipName } = await load();
+  const tag = (name) => versionOf({ GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: name }, '0.1.0');
+  assert.equal(versionOf({}, '0.1.0'), '0.1.0');
+  assert.equal(tag('v0.2.0'), '0.2.0');
+  assert.equal(tag('v0.2.0-beta1'), '0.2.0-beta1');
+  assert.equal(versionOf({ GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'v9.9.9' }, '0.1.0'), '0.1.0', 'a branch is no release, whatever its name');
+  for (const name of ['v1', 'vnext', '0.2.0', 'v0.2.0-', 'v0.2.0-beta 1', 'v0.2.0/../x', 'v0.2.0\n']) assert.throws(() => tag(name), /not a version/, name);
+  assert.equal(zipName('0.2.0-beta1'), 'AzerothAquarium-Companion-0.2.0-beta1-win-x64.zip');
+});
+
+test('a dry run lists what the download adds to Electron: the app, the texts, and no file of Blizzard\'s or of the WoW folder', async (t) => {
+  const { dryRun, refused } = await load();
+  const files = await dryRun({ outDir: path.join(tempDir(t), 'app') });
+  const inApp = (name) => `AzerothAquarium/resources/app.asar/${name}`;
+  for (const file of ['README-FIRST.txt', 'AzerothAquarium/LICENSE-AzerothAquarium.txt', 'AzerothAquarium/LICENSE-wasmoon-lua5.1.txt', 'AzerothAquarium/LICENSE-Lua-5.1.txt',
+    ...['package.json', 'src/main/main.js', 'src/main/screensaver.js', 'src/main/install.js', 'page/index.html', 'page/tank.js', 'page/liblua5.1.wasm', 'assets/icon.ico'].map(inApp)]) {
+    assert.ok(files.includes(file), file);
+  }
+  assert.deepEqual(files.filter((file) => /\.(?:blp|m2|skin|anim|ogg|mp3|wav|tga|ttf|otf)$/i.test(file)), []);
+  assert.deepEqual(files.filter((file) => /(?:^|\/)(?:Interface|WTF)\//i.test(file)), []);
+  assert.deepEqual(refused(files), []);
+  assert.deepEqual([...new Set(files.map((file) => path.extname(file)))].toSorted(), ['.css', '.html', '.ico', '.js', '.json', '.png', '.txt', '.wasm']);
+});
+
+test('the same check refuses each of those kinds wherever it lies, and no other', async () => {
+  const { refused } = await load();
+  const bad = ['a.blp', 'a.M2', 'x/a.skin', 'x/a.anim', 'a.ogg', 'a.mp3', 'a.WAV', 'a.tga', 'a.ttf', 'a.otf', 'Interface/AddOns/x.lua', 'x/interface/a.txt', 'WTF/Config.wtf',
+    'AzerothAquarium/resources/app.asar/WTF/Account/x.lua', 'AzerothAquarium\\Interface\\a.txt'];
+  assert.deepEqual(refused(bad), bad);
+  assert.deepEqual(refused(['a.m2.js', 'blp', 'x/ttf.txt', 'UserInterface/a.txt', 'wtf.txt', 'interfaces/a.txt', 'AzerothAquarium/ffmpeg.dll', 'locales/en-US.pak', 'LICENSE']), []);
+});
+
+test('README-FIRST says where to put it, how to get past SmartScreen, and whose it is not', async () => {
+  const { texts } = await load();
+  const readme = texts().get('README-FIRST.txt');
+  for (const words of ['%LOCALAPPDATA%\\Programs\\AzerothAquarium', '"Windows protected your PC"', '"More info"', '"Run anyway"', 'AzerothAquarium.exe', '"Use as screensaver"',
+    '"Remove screensaver"', 'Not affiliated with or endorsed by Blizzard Entertainment.', 'https://github.com/Zanzagar/azeroth-aquarium/releases']) {
+    assert.ok(readme.includes(words), words);
+  }
+  assert.doesNotMatch(readme, /[^\x20-\x7E\r\n]/, 'plain ASCII, for any editor');
+  assert.doesNotMatch(readme, /[^\r]\n/, 'and Windows\' own line ends');
+  for (const line of readme.split('\r\n')) assert.ok(line.length <= 100, line);
+});
+
+test('the licence texts are the ones their owners wrote, and the notices quote the same', async () => {
+  const { texts } = await load();
+  const all = texts();
+  const lf = (name) => all.get(`AzerothAquarium/${name}`).replaceAll('\r\n', '\n');
+  assert.equal(lf('LICENSE-AzerothAquarium.txt'), read(REPO, 'LICENSE'));
+  assert.equal(lf('LICENSE-wasmoon-lua5.1.txt'), read(COMPANION, 'node_modules', 'wasmoon-lua5.1', 'LICENSE'));
+  const notices = read(REPO, 'THIRD-PARTY-NOTICES.md');
+  const quoted = [...notices.matchAll(/```\n([\s\S]*?)```/g)].map((m) => m[1].trim());
+  assert.ok(quoted.includes(read(COMPANION, 'node_modules', 'wasmoon-lua5.1', 'LICENSE').trim()));
+  const lua = quoted.find((text) => text.startsWith('Copyright (C) 1994-2012 Lua.org, PUC-Rio.'));
+  assert.ok(lua && lf('LICENSE-Lua-5.1.txt').includes(lua));
+  assert.deepEqual([...all.keys()], ['README-FIRST.txt', 'AzerothAquarium/LICENSE-AzerothAquarium.txt', 'AzerothAquarium/LICENSE-wasmoon-lua5.1.txt', 'AzerothAquarium/LICENSE-Lua-5.1.txt']);
+});
+
+test('the notices name each part of the download that others made, by the version that ships, and where its licence is in the zip', () => {
+  const notices = read(REPO, 'THIRD-PARTY-NOTICES.md');
+  for (const name of ['electron', 'wasmoon-lua5.1']) {
+    const { version, license } = require(path.join(COMPANION, 'node_modules', name, 'package.json'));
+    assert.match(notices, new RegExp(`^- \\*\\*${name}\\*\\* ${version.replaceAll('.', '\\.')} \\(${license}\\)`, 'im'), name);
+  }
+  for (const file of ['LICENSE', 'LICENSES.chromium.html', 'LICENSE-wasmoon-lua5.1.txt', 'LICENSE-Lua-5.1.txt', 'LICENSE-AzerothAquarium.txt']) {
+    assert.ok(notices.includes(`\`${file}\``), file);
+  }
+});
+
+test('the packager makes a 64-bit Windows app, its code in an asar, under our names and none of Electron\'s, from the pinned Electron', async () => {
+  const { packagerOptions } = await load();
+  const { version: electronVersion } = require('electron/package.json');
+  const { download, ...options } = packagerOptions({ appDir: '/out/app', out: '/out/packager', version: '0.2.0-beta1' });
+  assert.deepEqual(options, {
+    dir: '/out/app', out: '/out/packager', overwrite: true, tmpdir: '/out/packager', quiet: true, prune: false,
+    platform: 'win32', arch: 'x64', electronVersion, asar: true, name: 'AzerothAquarium', icon: '/out/app/assets/icon.ico', appVersion: '0.2.0-beta1',
+    appCopyright: 'Copyright (c) 2026 Zanzagar', win32metadata: { CompanyName: 'Zanzagar', ProductName: 'Azeroth Aquarium', FileDescription: 'Azeroth Aquarium' },
+  });
+  assert.equal(electronVersion, '45.6.1');
+  assert.deepEqual(download, { checksums: require('electron/checksums.json') }, 'checked against the hashes that package-lock.json pins');
+  assert.match(download.checksums[`electron-v${electronVersion}-win32-x64.zip`], /^[0-9a-f]{64}$/);
+});
+
+// A file with Electron's fuse wire in it: the sentinel, the wire's version and length, then a byte per fuse, 1 or 0.
+const wired = (wire) => Buffer.concat([Buffer.alloc(5000, 7), Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX'), Buffer.from([1, wire.length]), Buffer.from(wire), Buffer.alloc(900, 9)]);
+
+test('exactly four of the .exe\'s fuses are set, and the rest stay as Electron has them', async (t) => {
+  const { setFuses } = await load();
+  const exe = path.join(tempDir(t), 'app.exe');
+  for (const [before, after] of [['101100011', '000001011'], ['010011100', '010011100'], ['111111111', '010011111']]) {
+    fs.writeFileSync(exe, wired(before));
+    const fuses = await setFuses(exe);
+    assert.deepEqual(fs.readFileSync(exe), wired(after), `${before} became the wrong wire`);
+    assert.deepEqual([fuses.RunAsNode, fuses.EnableNodeOptionsEnvironmentVariable, fuses.EnableNodeCliInspectArguments, fuses.OnlyLoadAppFromAsar], ['off', 'off', 'off', 'on']);
+    assert.deepEqual([fuses.EnableCookieEncryption, fuses.EnableEmbeddedAsarIntegrityValidation], [before[1], before[4]].map((state) => (state === '1' ? 'on' : 'off')));
+  }
+  fs.writeFileSync(exe, 'no wire in here');
+  await assert.rejects(setFuses(exe), /sentinel/);
+});
+
+// The start of a Windows program: MZ, where the PE header is, then machine, kind and subsystem.
+function program({ mz = 'MZ', pe = 'PE\0\0', machine = 0x8664, magic = 0x20B, subsystem = 2 } = {}) {
+  const bytes = Buffer.alloc(1024);
+  bytes.write(mz, 0, 'latin1');
+  bytes.writeUInt32LE(256, 0x3C);
+  bytes.write(pe, 256, 'latin1');
+  bytes.writeUInt16LE(machine, 260);
+  bytes.writeUInt16LE(magic, 280);
+  bytes.writeUInt16LE(subsystem, 280 + 68);
+  return bytes;
+}
+
+test('the .exe must be a 64-bit Windows program with a window, not a console', async () => {
+  const { checkProgram } = await load();
+  assert.equal(checkProgram(program()), 'PE32+, machine 0x8664 (x64), subsystem 2 (Windows GUI)');
+  for (const wrong of [{ mz: 'ZM' }, { pe: 'NE\0\0' }, { machine: 0x14C }, { machine: 0xAA64 }, { magic: 0x10B }, { subsystem: 3 }]) {
+    assert.throws(() => checkProgram(program(wrong)), /not a 64-bit Windows program/, JSON.stringify(wrong));
+  }
+  assert.throws(() => checkProgram(Buffer.from('MZ')), /not a 64-bit Windows program/);
+});
+
+// A packaged app in small: Electron's own files, and an asar with what a dry run lists.
+async function stage(t) {
+  const { createPackage } = await import('@electron/asar');
+  const { dryRun, texts } = await load();
+  const root = tempDir(t);
+  const planned = await dryRun({ outDir: path.join(root, 'app') });
+  const dir = path.join(root, 'stage');
+  const put = (name, text = '') => { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), text); };
+  for (const [name, text] of texts()) put(name, text);
+  for (const name of ['AzerothAquarium.exe', 'LICENSE', 'LICENSES.chromium.html', 'ffmpeg.dll', 'locales/en-US.pak']) put(`AzerothAquarium/${name}`, 'x');
+  fs.mkdirSync(path.join(dir, 'AzerothAquarium', 'resources'));
+  const pack = () => createPackage(path.join(root, 'app'), path.join(dir, 'AzerothAquarium', 'resources', 'app.asar'));
+  await pack();
+  return { dir, planned, put, pack, app: path.join(root, 'app') };
+}
+
+test('a finished package holds all that was planned, inside its asar too, Electron\'s licences, and nothing refused', async (t) => {
+  const { filesIn, problemsWith } = await load();
+  const { dir, planned, put, pack, app } = await stage(t);
+  const problems = () => problemsWith(filesIn(dir), planned);
+  assert.deepEqual(problems(), []);
+  assert.ok(filesIn(dir).includes('AzerothAquarium/resources/app.asar/src/main/main.js'));
+  for (const name of ['AzerothAquarium/LICENSE', 'AzerothAquarium/LICENSES.chromium.html', 'AzerothAquarium/AzerothAquarium.exe', 'README-FIRST.txt']) {
+    const text = fs.readFileSync(path.join(dir, name));
+    fs.rmSync(path.join(dir, name));
+    assert.deepEqual(problems(), [`missing: ${name}`]);
+    put(name, text);
+  }
+  put('AzerothAquarium/fish.blp');
+  assert.deepEqual(problems(), ['never ships: AzerothAquarium/fish.blp']);
+  fs.rmSync(path.join(dir, 'AzerothAquarium', 'fish.blp'));
+  fs.writeFileSync(path.join(app, 'page', 'splash.OGG'), '');
+  fs.writeFileSync(path.join(app, 'page', 'notes.txt'), '');
+  fs.rmSync(path.join(app, 'page', 'tank.css'));
+  await pack();
+  assert.deepEqual(problems().toSorted(), ['missing: AzerothAquarium/resources/app.asar/page/tank.css', 'never ships: AzerothAquarium/resources/app.asar/page/splash.OGG',
+    'not planned: AzerothAquarium/resources/app.asar/page/notes.txt', 'not planned: AzerothAquarium/resources/app.asar/page/splash.OGG']);
+});
+
+test('the zip holds the folder and the readme beside it, and replaces an older one of the same name only when it is whole', async (t) => {
+  const { zipUp } = await load();
+  const root = tempDir(t);
+  const from = path.join(root, 'stage');
+  const zip = path.join(root, 'dist', 'x.zip');
+  fs.mkdirSync(path.join(from, 'AzerothAquarium', 'locales'), { recursive: true });
+  for (const name of ['README-FIRST.txt', 'AzerothAquarium/AzerothAquarium.exe', 'AzerothAquarium/locales/en-US.pak']) fs.writeFileSync(path.join(from, name), name);
+  zipUp(from, zip);
+  const list = spawnSync('python3', ['-I', '-c', 'import sys, zipfile; print("\\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))', zip], { encoding: 'utf8' }).stdout.trim().split('\n').toSorted();
+  assert.deepEqual(list, ['AzerothAquarium/', 'AzerothAquarium/AzerothAquarium.exe', 'AzerothAquarium/locales/', 'AzerothAquarium/locales/en-US.pak', 'README-FIRST.txt']);
+  const whole = fs.readFileSync(zip);
+  // A python3 that writes half a zip and fails; one that cannot write it all and does not say so; and a disk that keeps a
+  // whole zip with one wrong byte, in the checksum of its last file.
+  const PATH = process.env.PATH;
+  t.after(() => { process.env.PATH = PATH; });
+  const real = spawnSync('python3', ['-I', '-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).stdout.trim();
+  const spoil = 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); b[b.rindex(b"PK\\x01\\x02") + 16] ^= 255; open(sys.argv[1], "wb").write(b)';
+  for (const make of ['echo half > "$5"; exit 1', 'echo half > "$5"; exit 0', `${real} "$@" && ${real} -I -c '${spoil}' "$5"`]) {
+    fs.writeFileSync(path.join(root, 'python3'), `#!/bin/sh\nif [ "$4" = -c ]; then ${make}; else exec ${real} "$@"; fi\n`, { mode: 0o755 });
+    process.env.PATH = `${root}:${PATH}`;
+    assert.throws(() => zipUp(from, zip), /python3 could not make the zip/, make);
+    process.env.PATH = PATH;
+    assert.ok(fs.readFileSync(zip).equals(whole), `the older zip stays as it was: ${make}`);
+    assert.deepEqual(fs.readdirSync(path.dirname(zip)), ['x.zip']);
+  }
+  fs.writeFileSync(path.join(from, 'README-FIRST.txt'), 'another readme');
+  zipUp(from, zip);
+  assert.ok(!fs.readFileSync(zip).equals(whole), 'and a new one that is whole takes its place');
+});

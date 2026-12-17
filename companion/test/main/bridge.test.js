@@ -1,7 +1,8 @@
 'use strict';
 // Main's side of the bridge (src/main/bridge.js): it checks every call and every argument, so a page can ask only for
-// what the eight calls name (asap-plan.md section 3.5). A chosen save must be one that paths.js finds now; an option
-// must exist and be true or false; no path or command a page sends is ever used. Evidence: WSL-verified.
+// what the ten calls name (asap-plan.md section 3.5). A chosen save must be one that paths.js finds now; an option
+// must exist and be true or false, and the screensaver's display one that is there now; no path or command a page sends is
+// ever used. Evidence: WSL-verified.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createCalls, registerBridge } = require('../../src/main/bridge.js');
@@ -11,6 +12,9 @@ const SAVES = [
   { account: 'SECOND', file: 'C:\\WoW\\WTF\\Account\\SECOND\\SavedVariables\\AzerothAquarium.lua', mtimeMs: 1, size: 10 },
 ];
 
+// Electron's displays, of which only the id counts here.
+const DISPLAYS = [{ id: 2528732444 }, { id: 1 }];
+
 function setUp({ findSaves = async () => SAVES } = {}) {
   const did = [];
   const shell = {
@@ -19,6 +23,9 @@ function setUp({ findSaves = async () => SAVES } = {}) {
     quit: (...args) => did.push(['quit', ...args]),
     openSaveFolder: (...args) => did.push(['openSaveFolder', ...args]),
     findSaves,
+    findDisplays: () => DISPLAYS,
+    installScreensaver: (...args) => did.push(['installScreensaver', ...args]),
+    removeScreensaver: (...args) => did.push(['removeScreensaver', ...args]),
     chooseAccount: (...args) => did.push(['chooseAccount', ...args]),
     setOption: (...args) => did.push(['setOption', ...args]),
   };
@@ -31,15 +38,17 @@ function setUp({ findSaves = async () => SAVES } = {}) {
   return { did, warnings, handlers, page, ask: (name, ...args) => handlers.get(`aaq:${name}`)(page, ...args) };
 }
 
-test('main answers the six calls that ask for something, and no others', () => {
+test('main answers the eight calls that ask for something, and no others', () => {
   const { handlers } = setUp();
-  assert.deepEqual([...handlers.keys()], ['aaq:showTank', 'aaq:openStatus', 'aaq:quit', 'aaq:chooseSave', 'aaq:openSaveFolder', 'aaq:setOption']);
+  assert.deepEqual([...handlers.keys()], ['aaq:showTank', 'aaq:openStatus', 'aaq:quit', 'aaq:chooseSave', 'aaq:openSaveFolder', 'aaq:setOption',
+    'aaq:installScreensaver', 'aaq:removeScreensaver']);
 });
 
 test('the calls without arguments do their one thing, whatever a page sends along', async () => {
   const { did, ask } = setUp();
-  for (const name of ['showTank', 'openStatus', 'quit', 'openSaveFolder']) assert.equal(await ask(name, 'C:\\Windows', { run: 'cmd.exe' }), true, name);
-  assert.deepEqual(did, [['showTank'], ['openStatus'], ['quit'], ['openSaveFolder']]);
+  const names = ['showTank', 'openStatus', 'quit', 'openSaveFolder', 'installScreensaver', 'removeScreensaver'];
+  for (const name of names) assert.equal(await ask(name, 'C:\\Windows', { run: 'cmd.exe' }), true, name);
+  assert.deepEqual(did, names.map((name) => [name]));
 });
 
 test('chooseSave takes a save that paths.js finds, and passes on its account, not the page\'s path', async () => {
@@ -75,6 +84,20 @@ test('setOption passes on one of the viewer\'s three options with true or false'
   assert.equal(await ask('setOption', 'borderless', false), true);
   assert.equal(await ask('setOption', 'noFocus', true), true);
   assert.deepEqual(did, [['setOption', 'alwaysOnTop', true], ['setOption', 'borderless', false], ['setOption', 'noFocus', true]]);
+});
+
+test('setOption takes a display that is there for the screensaver, by its id as a number or in words, and passes on main\'s own id', async () => {
+  const { did, ask } = setUp();
+  for (const id of ['1', 1, '2528732444', 2528732444]) assert.equal(await ask('setOption', 'screensaverDisplay', id), true, String(id));
+  assert.deepEqual(did, ['1', '1', '2528732444', '2528732444'].map((id) => ['setOption', 'screensaverDisplay', id]));
+});
+
+test('setOption refuses a display that is not there, and anything that is no display', async () => {
+  const { did, ask } = setUp();
+  for (const id of ['77', 77, '', null, undefined, true, '1 ', '01', ['1'], { id: 1 }, -1, 1.5]) {
+    assert.equal(await ask('setOption', 'screensaverDisplay', id), false, JSON.stringify(id));
+  }
+  assert.deepEqual(did, []);
 });
 
 test('setOption refuses an unknown name and a wrong-typed value', async () => {

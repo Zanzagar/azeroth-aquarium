@@ -74,6 +74,32 @@ test('the frame rate can be lower, such as 10 frames a second on battery (asap-p
   assert.ok(frames.length >= 98 && frames.length <= 101, `${frames.length} frames in 10 s`);
 });
 
+test('the rate can change while it runs, as when the plug is pulled: 30 frames a second, then 10, then 30 again', async () => {
+  const d = display({ hz: 60 });
+  const { loop, frames } = await looped(d, 30);
+  loop.start();
+  d.run(10000);
+  const plugged = frames.length;
+  loop.setFps(10);
+  d.run(10000);
+  const battery = frames.length - plugged;
+  loop.setFps(30);
+  d.run(10000);
+  const again = frames.length - plugged - battery;
+  assert.ok(plugged >= 295 && plugged <= 301, `${plugged} frames in 10 s`);
+  assert.ok(battery >= 99 && battery <= 102, `${battery} frames in 10 s on battery`);
+  assert.ok(again >= 297 && again <= 301, `${again} frames in 10 s, plugged in again`);
+  const total = frames.reduce((sum, dt) => sum + dt, 0);
+  assert.ok(Math.abs(total - 30) < 0.2, `the fish swam ${total} s in 30 s, whatever the rate`);
+});
+
+test('main tells the page when the PC is on battery, and only then are there fewer frames', async () => {
+  const { fpsFor } = await loadLoop();
+  assert.equal(fpsFor({ state: 'ok', battery: false }), 30);
+  assert.equal(fpsFor({ state: 'ok', battery: true }), 10);
+  for (const status of [null, undefined, {}, { state: null }]) assert.equal(fpsFor(status), 30, JSON.stringify(status));
+});
+
 test('a long stall steps at most a quarter of a second, as Sim/Motion caps it', async () => {
   const d = display({ hz: 60 });
   const { loop, frames } = await looped(d, 30);

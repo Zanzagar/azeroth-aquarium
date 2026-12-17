@@ -31,7 +31,7 @@ const LONGEST_MS = 40000; // the app ends itself within 30 s
 // What a good run shows. The calls are the preload's allowlist, and the answers main's to one change it allows and two
 // that it must refuse.
 const RESIDENTS = 2;
-const CALLS = 'onSnapshot onStatus showTank openStatus quit chooseSave openSaveFolder setOption';
+const CALLS = 'onSnapshot onStatus showTank openStatus quit chooseSave openSaveFolder setOption installScreensaver removeScreensaver';
 const ANSWERS = 'true false false';
 const REMADE = 'app://aquarium/index.html?drag=1'; // the tank's window, made again by the change main allowed: borderless
 const WATER = 'none, then drag'; // only a window with no title bar is dragged by its water

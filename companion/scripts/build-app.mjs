@@ -1,6 +1,7 @@
 // Build step: the app folder, exactly what goes into app.asar (asap-plan.md section 3.6): the main process's modules, the
-// bundled pages, the icon and a package.json that names the entry. The headless smoke packs it (smoke.mjs), and so will the
-// Windows package. Nothing is installed in it: wasmoon travels inside the page's bundle, and the rest is our own code.
+// bundled pages, the icon and a package.json that names the entry. The headless smoke packs it (smoke.mjs), and so does the
+// Windows download (package.mjs). Nothing is installed in it: wasmoon travels inside the page's bundle, and the rest is our
+// own code.
 // The output folder is companion/out/app/ (gitignored).
 //
 // Usage: node scripts/build-app.mjs

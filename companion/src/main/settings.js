@@ -5,6 +5,7 @@
 //               it, so a player sets it by hand (the status panel says how; shell.js leaves the file there to edit).
 //   account     the WTF\Account folder the player picked, else null for the newest save.
 //   alwaysOnTop, borderless, noFocus: the viewer's three options (asap-plan.md section 3.1).
+//   screensaverDisplay: the id of the display where the screensaver shows the tank, else null for the primary (displays.js).
 //   window      the tank window's last display, and its bounds on each display (placement.js).
 // `v` numbers the file's shape from the start, so a later change can be told apart.
 const nodePath = require('node:path');
@@ -54,14 +55,20 @@ function parseSettings(text, path = nodePath, known = null) {
   if (isFolder(get(file, 'wowFolder'), path)) settings.wowFolder = file.wowFolder;
   if (isFolderName(get(file, 'account'))) settings.account = file.account;
   for (const name of OPTIONS) settings[name] = get(file, name) === true;
+  settings.screensaverDisplay = isDisplay(get(file, 'screensaverDisplay')) ? file.screensaverDisplay : null;
   settings.window = windowOf(get(file, 'window'));
   return settings;
 }
 
 const formatSettings = (settings) => `${JSON.stringify(settings, null, 2)}\n`;
 
-// The page's setOption may name one of the viewer's options and give it true or false. Anything else throws.
+// The page's setOption may name one of the viewer's options and give it true or false, or screensaverDisplay and give it
+// a display's id. Anything else throws. Whether that display is there is for bridge.js to ask.
 function checkOption(name, value) {
+  if (name === 'screensaverDisplay') {
+    if (!isDisplay(value)) throw new TypeError('screensaverDisplay must be a display\'s id');
+    return;
+  }
   if (!OPTIONS.includes(name)) throw new TypeError(`no such option: ${String(name)}`);
   if (typeof value !== 'boolean') throw new TypeError(`${name} must be true or false`);
 }

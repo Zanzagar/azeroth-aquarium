@@ -7,7 +7,8 @@ const { SCHEME } = require('./app-protocol.js');
 const { dataDir } = require('./dirs.js');
 const { modeOf } = require('./mode.js');
 const { wowFolder } = require('./paths.js');
-const { createRun } = require('./programs.js');
+const { createPrograms } = require('./programs.js');
+const { startScreensaver } = require('./screensaver.js');
 const { parseSettings } = require('./settings.js');
 const { startShell } = require('./shell.js');
 const { smokeFile, runSmoke } = require('./smoke.js');
@@ -15,16 +16,17 @@ const { SETTINGS, createStore } = require('./store.js');
 
 function launch(electron, {
   env = process.env, platform = process.platform, execPath = process.execPath, argv = process.argv, fs = nodeFs, path = nodePath,
-  clock = () => performance.now(), timers = { setTimeout, clearTimeout }, run = createRun(), warn = (text) => console.warn(text),
+  clock = () => performance.now(), timers = { setTimeout, clearTimeout }, programs = createPrograms(), warn = (text) => console.warn(text),
   out = process.stdout,
 } = {}) {
   const { app, dialog, protocol } = electron;
   const { mode, showStatus } = modeOf(execPath, argv.slice(app.isPackaged ? 1 : 2));
-  // Windows' preview thumbnail stays blank in DC1. The screensaver itself is slice 4's; until then it ends at once too.
-  if (mode === 'preview' || mode === 'screensaver') {
+  // Windows' preview thumbnail stays blank in DC1.
+  if (mode === 'preview') {
     app.exit(0);
     return;
   }
+  const saver = mode === 'screensaver';
 
   // The smoke keeps the app's own files beside its app.asar, in the build folder. A packaged app has no smoke.
   const smoke = app.isPackaged ? null : smokeFile(argv);
@@ -59,16 +61,20 @@ function launch(electron, {
     }
 
     await app.whenReady();
-    const shell = await startShell(electron, { mode, showStatus, firstRun, settings, folder, dir, store, platform, fs, path, clock, timers, run, warn,
+    if (saver) {
+      await startScreensaver(electron, { settings, folder, store, fs, path, clock, timers, warn });
+      return;
+    }
+    const shell = await startShell(electron, { mode, showStatus, firstRun, settings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn,
       smoke, onRequest: smoke ? (url) => requests.push(url) : () => {} });
     if (smoke) await runSmoke({ app, shell, requests, clock, timers, out });
   }
 
   // A companion that did not start has no window and no tray, so it must not stay on. It says why, then ends. The smoke
-  // runs with no display, where a message box would crash instead.
+  // runs with no display, where a message box would crash instead, and the screensaver with nobody there to close one.
   start().catch((err) => {
     const why = `The companion could not start: ${err.message}`;
-    if (smoke) warn(why); else dialog.showErrorBox('Azeroth Aquarium', why);
+    if (smoke || saver) warn(why); else dialog.showErrorBox('Azeroth Aquarium', why);
     app.exit(1);
   });
 }

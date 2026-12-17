@@ -1,15 +1,16 @@
 'use strict';
 // The companion's own two files, settings.json and last-good.json, and the folders beside them that hold Chromium's data
-// (asap-plan.md section 3.2). This is the only module under src/ that writes to the disk. It writes those names only, and
-// beside a file, while it is written, its temporary copy and its lock. It does so in the companion's own folder only, and
-// refuses a folder that lies inside the WoW folder, links and junctions followed (companion-data-channel.md section 8.5).
+// (asap-plan.md section 3.2). Only this module and install.js, which makes the .scr, write to the disk. This one writes
+// those names only, and beside a file, while it is written, its temporary copy and its lock. It does so in the companion's
+// own folder only, and refuses a folder that lies inside the WoW folder, links and junctions followed
+// (companion-data-channel.md section 8.5).
 //
 // Each write goes to a temporary file beside the target, is flushed, and is then renamed over it, so a crash or a power
 // cut leaves either the old file or the new one, never half of one. The calls are synchronous: the files are a few
 // kilobytes and change rarely, and a write is then finished when the call returns, also while the app is quitting.
 const nodeFs = require('node:fs');
 const nodePath = require('node:path');
-const { isInside } = require('./inside.js');
+const { leadsInside } = require('./inside.js');
 
 const SETTINGS = 'settings.json';
 const LAST_GOOD = 'last-good.json';
@@ -38,20 +39,10 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     return path.join(dir, name);
   }
 
-  // Where a path really leads. The part that does not exist yet is taken as written.
-  function realPlace(target) {
-    try {
-      return fs.realpathSync.native(target);
-    } catch {
-      const up = path.dirname(target);
-      return up === target ? target : path.join(realPlace(up), path.basename(target));
-    }
-  }
-
   // Every folder the companion makes is made here.
   function makeOutsideWow(folder) {
     const wow = wowFolder();
-    if (isInside(realPlace(wow), realPlace(folder), path)) {
+    if (leadsInside(wow, folder, { fs, path })) {
       throw new Error(`${folder} is inside the WoW folder (${wow}), where the companion never writes`);
     }
     fs.mkdirSync(folder, { recursive: true });
@@ -167,7 +158,7 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
 
   function inOwnFolder(name) {
     const folder = path.join(dir, name);
-    if (!isInside(realPlace(dir), realPlace(folder), path)) throw new Error(`${folder} leads out of the companion's folder`);
+    if (!leadsInside(dir, folder, { fs, path })) throw new Error(`${folder} leads out of the companion's folder`);
     return folder;
   }
 

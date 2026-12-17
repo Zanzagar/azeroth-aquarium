@@ -16,20 +16,40 @@ const OPTIONS = ['alwaysOnTop', 'borderless', 'noFocus'];
 export function createPanel(document, host) {
   const get = (id) => document.getElementById(id);
   let last = null; // the last status shown
-  let accountsShown = null;
 
-  function showAccounts(accounts) {
-    const list = JSON.stringify(accounts);
-    if (list === accountsShown) return;
-    accountsShown = list;
-    get('accounts').hidden = accounts.length === 0;
-    get('account').replaceChildren(...accounts.map(({ file, name, chosen }) => {
-      const option = document.createElement('option');
-      option.value = file;
-      option.textContent = name;
-      option.selected = chosen;
-      return option;
-    }));
+  // A picker, and the line it is on, which hides when there is no choice. An unchanged list is left alone, so that an open
+  // picker does not close.
+  function createPicker(id, line) {
+    let shown = null;
+    return {
+      show(choices) {
+        const list = JSON.stringify(choices);
+        if (list === shown) return;
+        shown = list;
+        get(line).hidden = choices.length === 0;
+        get(id).replaceChildren(...choices.map(({ value, name, chosen }) => {
+          const option = document.createElement('option');
+          option.value = value;
+          option.textContent = name;
+          option.selected = chosen;
+          return option;
+        }));
+      },
+      forget() { shown = null; },
+    };
+  }
+
+  const accounts = createPicker('account', 'accounts');
+  const displays = createPicker('screensaverDisplay', 'displays');
+
+  function showScreensaver(went) {
+    const note = get('screensaver-note');
+    const text = went ? went.text : '';
+    note.hidden = went === null;
+    if (text === note.textContent) return;
+    note.textContent = text;
+    note.dataset.tone = went ? went.tone : 'info';
+    if (went) note.scrollIntoView({ block: 'nearest' });
   }
 
   function show(status) {
@@ -42,14 +62,17 @@ export function createPanel(document, host) {
     get('wow').textContent = words.wow;
     get('addon').textContent = words.addon;
     get('open-folder').disabled = status.save === null;
-    showAccounts(words.accounts);
+    accounts.show(words.accounts.map(({ file, name, chosen }) => ({ value: file, name, chosen })));
+    displays.show(words.displays.map(({ id, name, chosen }) => ({ value: id, name, chosen })));
+    showScreensaver(words.screensaver);
     for (const name of OPTIONS) get(name).checked = status.options[name];
   }
 
   // main answers true when it made the change, and sends the new status. When it refuses, the control goes back.
   async function ask(answer) {
     if (await answer || last === null) return;
-    accountsShown = null;
+    accounts.forget();
+    displays.forget();
     show(last);
   }
 
@@ -58,5 +81,8 @@ export function createPanel(document, host) {
   get('open-folder').addEventListener('click', () => host.openSaveFolder());
   get('account').addEventListener('change', ({ target }) => ask(host.chooseSave(target.value)));
   for (const name of OPTIONS) get(name).addEventListener('change', ({ target }) => ask(host.setOption(name, target.checked)));
+  get('screensaverDisplay').addEventListener('change', ({ target }) => ask(host.setOption('screensaverDisplay', target.value)));
+  get('use-screensaver').addEventListener('click', () => host.installScreensaver());
+  get('remove-screensaver').addEventListener('click', () => host.removeScreensaver());
   host.onStatus(show);
 }

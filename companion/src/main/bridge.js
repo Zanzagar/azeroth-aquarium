@@ -1,14 +1,23 @@
 'use strict';
 // Main's side of the preload's calls (preload.js; asap-plan.md section 3.5). A page can only ask: every call is answered
 // for our own pages alone, every argument is checked here, and nothing a page sends is used as a path or a command. A
-// chosen save is matched against the saves paths.js finds at that moment, and only its account goes further.
+// chosen save is matched against the saves paths.js finds at that moment, and only its account goes further. A chosen
+// display is matched against Electron's list the same way.
 const { ORIGIN } = require('./app-protocol.js');
 const { checkOption } = require('./settings.js');
 
 // createCalls(shell) -> the calls, by the names the preload gives them. shell does the work: { showTank, openStatus,
-// quit, openSaveFolder, findSaves, chooseAccount, setOption } (shell.js).
+// quit, openSaveFolder, findSaves, chooseAccount, findDisplays, setOption, installScreensaver, removeScreensaver }
+// (shell.js).
 function createCalls(shell) {
   let picks = 0;
+
+  function displayId(value) {
+    const display = shell.findDisplays().find(({ id }) => id === value || String(id) === value);
+    if (!display) throw new TypeError('not one of the displays');
+    return String(display.id);
+  }
+
   return {
     showTank: () => shell.showTank(),
     openStatus: () => shell.openStatus(),
@@ -22,9 +31,12 @@ function createCalls(shell) {
     },
     openSaveFolder: () => shell.openSaveFolder(),
     setOption(name, value) {
-      checkOption(name, value);
-      return shell.setOption(name, value);
+      const checked = name === 'screensaverDisplay' ? displayId(value) : value;
+      checkOption(name, checked);
+      return shell.setOption(name, checked);
     },
+    installScreensaver: () => shell.installScreensaver(),
+    removeScreensaver: () => shell.removeScreensaver(),
   };
 }
 

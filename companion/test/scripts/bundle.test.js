@@ -30,9 +30,11 @@ test('index.html carries the page\'s CSP and loads only its own script and style
   assert.match(html, /<canvas id="tank"/);
 });
 
-test('tank.css loads nothing either: no url() or @import; and only ?drag=1 makes the water drag the window', () => {
+test('tank.css loads nothing either: no url() or @import; only ?drag=1 makes the water drag the window, and only ?night=1 hides the pointer', () => {
   const css = fs.readFileSync(path.join(RENDERER, 'tank.css'), 'utf8');
-  assert.deepEqual([...css.matchAll(/([^{}]+)\{[^{}]*-webkit-app-region:\s*drag;[^{}]*\}/g)].map((m) => m[1].trim().split('\n').at(-1)), ['.drag canvas']);
+  const rulesWith = (property) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => property.test(m[2])).map((m) => m[1].trim().split('\n').at(-1));
+  assert.deepEqual(rulesWith(/-webkit-app-region:\s*drag;/), ['.drag canvas']);
+  assert.deepEqual(rulesWith(/\bcursor:\s*none;/), ['.night']);
   assert.doesNotMatch(css, /url\(|@import|@font-face/i);
 });
 

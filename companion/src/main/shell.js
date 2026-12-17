@@ -6,6 +6,8 @@
 // No balloons, no notifications and no starting with Windows (brief.md#decided-lean-progression-2026-12-01).
 const { createCalls, registerBridge } = require('./bridge.js');
 const { readAddonVersion } = require('./addon-version.js');
+const { displayChoices } = require('./displays.js');
+const { createInstaller } = require('./install.js');
 const { parseCopy, formatCopy } = require('./last-good.js');
 const { saveFile, findSaves } = require('./paths.js');
 const { POLL_MS, createPoller } = require('./poller.js');
@@ -15,16 +17,18 @@ const { createTankWindow } = require('./tank-window.js');
 const { createOpener, hardenSession, reveal } = require('./windows.js');
 const { wowRunning } = require('./wow.js');
 
-// How often it looks for new accounts, asks whether WoW runs while the panel is open, and tries again to store a change.
+// How often it looks for new accounts, asks whether the PC runs on battery, and while the panel is open whether WoW runs,
+// and tries again to store a change.
 const SLOW_MS = 60000;
 
-// startShell(electron, { ... }) -> { tank, panel, copy }, which give the two windows and the copy on show now. firstRun
-// says that there is no settings.json yet. smoke is the one save file the headless smoke watches (smoke.js), else null:
-// then there is no tray, and the WoW folder is left alone. onRequest hears of every address a page asks for.
+// startShell(electron, { ... }) -> { tank, panel, copy }, which give the two windows and the copy on show now. execPath is
+// the running .exe or .scr. firstRun says that there is no settings.json yet. smoke is the one save file the headless
+// smoke watches (smoke.js), else null: then there is no tray, and the WoW folder is left alone. onRequest hears of every
+// address a page asks for.
 async function startShell(electron, {
-  mode, showStatus, firstRun, settings: firstSettings, folder, dir, store, platform, fs, path, clock, timers, run, warn, smoke, onRequest,
+  mode, showStatus, firstRun, settings: firstSettings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn, smoke, onRequest,
 }) {
-  const { app, Menu, Tray, screen } = electron;
+  const { app, Menu, powerMonitor, Tray, screen } = electron;
   const appPath = app.getAppPath();
   const icon = path.join(appPath, 'assets', platform === 'win32' ? 'icon.ico' : 'icon.png');
   const files = { fs: fs.promises, path };
@@ -34,6 +38,8 @@ async function startShell(electron, {
   let watched; // the file the poller watches: undefined before the first search, null when there is none
   let wow = null; // whether WoW runs; null when nobody can tell
   let addon = null; // the installed addon's version
+  let battery = powerMonitor.isOnBatteryPower();
+  let outcome = null; // how "Use as screensaver" or "Remove screensaver" went (install.js), until the panel is closed
   let panel = null;
   let tray = null;
   let quitting = false;
@@ -89,12 +95,24 @@ async function startShell(electron, {
     copies: { save: (copy) => store.write(LAST_GOOD, formatCopy(copy)) },
     copy: lastGood(),
     onSnapshot: (payload) => tell(tank.win(), 'aaq:snapshot', payload),
-    onStatus: ({ state }) => {
-      tell(tank.win(), 'aaq:status', { state });
+    onStatus: () => {
+      tellTank();
       tellPanel();
     },
     warn,
   });
+
+  function tellTank() {
+    tell(tank.win(), 'aaq:status', { state: poller.view().state, battery });
+  }
+
+  // Electron tells of a change to battery power on macOS only, so it is asked.
+  function checkBattery() {
+    const now = powerMonitor.isOnBatteryPower();
+    if (now === battery) return;
+    battery = now;
+    tellTank();
+  }
 
   // The save to watch: the picked account's, there yet or not, else the one saved last.
   function watchChosen() {
@@ -111,6 +129,7 @@ async function startShell(electron, {
     if (quitting) return;
     watchChosen();
     tellPanel();
+    checkBattery();
     timers.clearTimeout(nextSearch);
     // With nothing to watch yet, the first save shows within seconds.
     nextSearch = timers.setTimeout(search, watched === null ? POLL_MS : SLOW_MS);
@@ -130,9 +149,9 @@ async function startShell(electron, {
     keepWindow: (edit) => change((s) => withWindow(s, edit(s.window))),
     hides: () => tray !== null && !quitting,
     onLoad() {
-      const { copy, state } = poller.view();
+      const { copy } = poller.view();
       tell(tank.win(), 'aaq:snapshot', copy && copy.payload);
-      tell(tank.win(), 'aaq:status', { state });
+      tellTank();
     },
   });
 
@@ -148,6 +167,23 @@ async function startShell(electron, {
     tellPanel();
   }
 
+  // --- The screensaver. Only the Windows app can be one: a run from the sources has no .exe of its own.
+  function screensaverWent(how) {
+    outcome = how;
+    tellPanel();
+  }
+
+  async function windowsOnly() {
+    screensaverWent('windowsOnly');
+    throw new Error('only the Windows app can be a screensaver');
+  }
+
+  const screensaver = platform === 'win32' && app.isPackaged
+    ? createInstaller({ execPath, wowFolder: () => folder, programs, tell: screensaverWent, warn, fs, path })
+    : { install: windowsOnly, remove: windowsOnly, repair: () => {} };
+
+  for (const change of ['display-added', 'display-removed']) screen.on(change, () => tellPanel());
+
   // --- The status panel. What it is told; renderer/status-text.js puts it in words.
   function panelStatus() {
     const { save, state, stale, copy } = poller.view();
@@ -162,6 +198,11 @@ async function startShell(electron, {
       wow,
       addon,
       options: optionsOf(settings),
+      screensaver: {
+        displays: displayChoices({ displays: screen.getAllDisplays(), primaryId: screen.getPrimaryDisplay().id, saved: settings.screensaverDisplay }),
+        folder: path.dirname(execPath),
+        outcome,
+      },
     };
   }
 
@@ -173,15 +214,17 @@ async function startShell(electron, {
   async function check() {
     timers.clearTimeout(nextCheck);
     nextCheck = timers.setTimeout(check, SLOW_MS);
-    [wow, addon] = await Promise.all([wowRunning(run), readAddonVersion(folder, files)]);
+    [wow, addon] = await Promise.all([wowRunning(programs.run), readAddonVersion(folder, files)]);
     tellPanel();
   }
 
   function openStatus() {
     if (!panel) {
-      panel = openPage('status.html', { width: 520, height: 640, minWidth: 380, minHeight: 360 }, tellPanel);
+      const height = Math.min(820, screen.getPrimaryDisplay().workArea.height);
+      panel = openPage('status.html', { width: 560, height, minWidth: 380, minHeight: 360 }, tellPanel);
       panel.on('closed', () => {
         panel = null;
+        outcome = null;
         timers.clearTimeout(nextCheck);
       });
       if (!smoke) check();
@@ -211,7 +254,8 @@ async function startShell(electron, {
   app.on('window-all-closed', () => { if (tray === null) quit(); });
 
   registerBridge(electron.ipcMain, createCalls({
-    showTank: tank.show, openStatus, quit, openSaveFolder, findSaves: () => findSaves(folder, files), chooseAccount, setOption,
+    showTank: tank.show, openStatus, quit, openSaveFolder, findSaves: () => findSaves(folder, files), chooseAccount,
+    findDisplays: () => screen.getAllDisplays(), setOption, installScreensaver: screensaver.install, removeScreensaver: screensaver.remove,
   }), warn);
 
   // Without a tray icon to bring it back, closing the tank quits the app instead of hiding it.
@@ -242,6 +286,7 @@ async function startShell(electron, {
   if (showStatus || smoke) openStatus();
   if (smoke) poller.watch({ account: 'smoke', file: smoke });
   else await search();
+  screensaver.repair(); // last, for where links do not work it copies the whole app
   return { tank: tank.win, panel: () => panel, copy: () => poller.view().copy };
 }
 

@@ -49,6 +49,12 @@ test('a /p with no decimal HWND is not a preview: settings', () => {
   assert.deepEqual(modeOf(SCR, ['/p:-5']), settings(null));
 });
 
+test('a hyphen does for the slash in every argument, as older Windows NT passed them', () => {
+  assert.deepEqual(modeOf(SCR, ['-p', '1234']), preview('1234'));
+  assert.deepEqual(modeOf(SCR, ['-P:5678']), preview('5678'));
+  assert.deepEqual(modeOf(SCR, ['-c:99']), settings('99'));
+});
+
 test('/c and /c:N open settings, keeping the parent HWND of /c:N', () => {
   assert.deepEqual(modeOf(SCR, ['/c']), settings(null));
   assert.deepEqual(modeOf(SCR, ['/c:1234']), settings('1234'));
@@ -73,6 +79,19 @@ test('a folder name with a dot does not make an extension', () => {
 
 test('a binary with no extension (a Linux build) is the viewer', () => {
   assert.deepEqual(modeOf('/opt/azeroth-aquarium/azeroth-aquarium', ['/s']), viewer(false));
+});
+
+test('started without quotes around its path, which has a space, it skips the pieces that then stand before the argument', () => {
+  // C:\Users\John Smith\...\Azeroth Aquarium.scr /s  as Windows splits it, the first piece being the program's name.
+  const pieces = ['Smith\\AppData\\Local\\Programs\\AzerothAquarium\\Azeroth', 'Aquarium.scr'];
+  for (const rest of [pieces, ['Aquarium.scr']]) {
+    assert.deepEqual(modeOf(SCR, [...rest, '/s']), screensaver);
+    assert.deepEqual(modeOf(SCR, [...rest, '/S']), screensaver);
+    assert.deepEqual(modeOf(SCR, [...rest, '/p', '1234']), preview('1234'));
+    assert.deepEqual(modeOf(SCR, [...rest, '/p:1234']), preview('1234'));
+    assert.deepEqual(modeOf(SCR, [...rest, '/c:99']), settings('99'));
+    assert.deepEqual(modeOf(SCR, rest), settings(null));
+  }
 });
 
 test('a Chromium-style --switch before the screensaver argument is skipped', () => {

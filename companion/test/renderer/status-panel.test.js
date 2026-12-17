@@ -16,13 +16,16 @@ const FILE = 'C:\\WoW\\WTF\\Account\\KEEPER\\SavedVariables\\AzerothAquarium.lua
 const SECOND = FILE.replace('KEEPER', 'SECOND');
 const STATUS = { state: 'ok', stale: false, copy: { savedAt: 1795010703, clockOffset: 3, seq: 12 }, save: { account: 'KEEPER', file: FILE },
   saves: [{ account: 'KEEPER', file: FILE }], wowFolder: 'C:\\WoW', settingsFile: 'C:\\settings.json', wow: false, addon: 'dev',
-  options: { alwaysOnTop: true, borderless: false, noFocus: false } };
+  options: { alwaysOnTop: true, borderless: false, noFocus: false },
+  screensaver: { displays: [{ id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }], folder: 'C:\\Apps', outcome: null } };
+const TWO_DISPLAYS = [{ id: '1', name: 'DELL S2721DGF, 2560 x 1440', chosen: false }, { id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }];
 
 class FakeElement {
   constructor(tag) { Object.assign(this, { tag, textContent: '', hidden: false, disabled: false, checked: false, value: '', selected: false,
-    dataset: {}, children: [], listeners: {}, rebuilt: 0, style: { set: {}, setProperty(name, value) { this.set[name] = value; } } }); }
+    dataset: {}, children: [], listeners: {}, rebuilt: 0, broughtIntoView: 0, style: { set: {}, setProperty(name, value) { this.set[name] = value; } } }); }
 
   addEventListener(name, listener) { this.listeners[name] = listener; }
+  scrollIntoView() { this.broughtIntoView += 1; }
   replaceChildren(...children) { this.children = children; this.rebuilt += 1; this.value = children.find((c) => c.selected)?.value ?? ''; }
   fire(name) { return this.listeners[name]({ target: this }); }
 }
@@ -38,7 +41,7 @@ async function setUp({ answer = true } = {}) {
   const calls = [];
   let onStatus;
   const host = { onStatus: (cb) => { onStatus = cb; } };
-  for (const name of ['showTank', 'openStatus', 'quit', 'chooseSave', 'openSaveFolder', 'setOption']) {
+  for (const name of ['showTank', 'openStatus', 'quit', 'chooseSave', 'openSaveFolder', 'setOption', 'installScreensaver', 'removeScreensaver']) {
     host[name] = async (...args) => { calls.push([name, ...args]); return answer; };
   }
   const { createPanel } = await load();
@@ -99,6 +102,43 @@ test('each option\'s box sends its own name and whether it is ticked', async () 
   assert.deepEqual(calls, [['setOption', 'alwaysOnTop', false], ['setOption', 'borderless', true], ['setOption', 'noFocus', true]]);
 });
 
+test('the display picker is hidden until there is a choice, then names every display with the tank\'s one picked', async () => {
+  const { get, show, calls } = await setUp();
+  show(STATUS);
+  assert.equal(get('displays').hidden, true);
+  const two = { ...STATUS, screensaver: { ...STATUS.screensaver, displays: TWO_DISPLAYS } };
+  show(two);
+  assert.equal(get('displays').hidden, false);
+  assert.deepEqual(get('screensaverDisplay').children.map((o) => [o.tag, o.value, o.textContent, o.selected]),
+    [['option', '1', 'DELL S2721DGF, 2560 x 1440', false], ['option', '5', 'Display, 1920 x 1080 (primary)', true]]);
+  const { rebuilt } = get('screensaverDisplay');
+  show({ ...two, wow: true });
+  assert.equal(get('screensaverDisplay').rebuilt, rebuilt, 'an unchanged list is left alone, so an open picker does not close');
+  get('screensaverDisplay').value = '1';
+  await get('screensaverDisplay').fire('change');
+  assert.deepEqual(calls, [['setOption', 'screensaverDisplay', '1']]);
+});
+
+test('the screensaver\'s two buttons ask for theirs, and how it went shows under them, in colour and in words', async () => {
+  const { get, show, calls } = await setUp();
+  show(STATUS);
+  assert.equal(get('screensaver-note').hidden, true);
+  await get('use-screensaver').fire('click');
+  await get('remove-screensaver').fire('click');
+  assert.deepEqual(calls, [['installScreensaver'], ['removeScreensaver']]);
+  for (const [outcome, tone, words] of [['folder', 'error', /move that folder to %LOCALAPPDATA%\\Programs\\AzerothAquarium/], ['removed', 'info', /^Removed\./]]) {
+    show({ ...STATUS, screensaver: { ...STATUS.screensaver, outcome } });
+    const note = get('screensaver-note');
+    assert.deepEqual([note.hidden, note.dataset.tone], [false, tone]);
+    assert.match(note.textContent, words);
+  }
+  assert.equal(get('screensaver-note').broughtIntoView, 2, 'on a small screen it would be below what shows');
+  show({ ...STATUS, wow: true, screensaver: { ...STATUS.screensaver, outcome: 'removed' } });
+  assert.equal(get('screensaver-note').broughtIntoView, 2, 'once: a later status does not take the page from the player');
+  show(STATUS);
+  assert.deepEqual([get('screensaver-note').hidden, get('screensaver-note').textContent, get('screensaver-note').broughtIntoView], [true, '', 2]);
+});
+
 test('a change that main refuses is put back as it was', async () => {
   const { get, show } = await setUp({ answer: false });
   show({ ...STATUS, saves: [{ account: 'SECOND', file: SECOND }, { account: 'KEEPER', file: FILE }] });
@@ -108,6 +148,10 @@ test('a change that main refuses is put back as it was', async () => {
   get('account').value = SECOND;
   await get('account').fire('change');
   assert.equal(get('account').value, FILE);
+  show({ ...STATUS, screensaver: { ...STATUS.screensaver, displays: TWO_DISPLAYS } });
+  get('screensaverDisplay').value = '1';
+  await get('screensaverDisplay').fire('change');
+  assert.equal(get('screensaverDisplay').value, '5');
 });
 
 test('the page has exactly the elements the code fills, each once', async () => {
@@ -121,7 +165,9 @@ test('the page has exactly the elements the code fills, each once', async () => 
 test('the page says what it must, under a policy that lets it load its own script and style and nothing else', () => {
   const html = read('status.html');
   assert.match(html, />\s*Not affiliated with or endorsed by Blizzard Entertainment\.\s*</);
-  for (const words of ['Show tank', 'Open save folder', 'Always on top', 'Borderless', 'Do not take focus']) assert.ok(html.includes(words), words);
+  for (const words of ['Show tank', 'Open save folder', 'Always on top', 'Borderless', 'Do not take focus', 'Use as screensaver', 'Remove screensaver']) {
+    assert.ok(html.includes(words), words);
+  }
   const policies = [...html.matchAll(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"\s*\/?>/gi)].map((m) => m[1]);
   assert.deepEqual(policies, ["default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'"]);
   assert.deepEqual([...html.matchAll(/<script\b[^>]*>/gi)].map((m) => m[0]), ['<script type="module" src="status.js">']);

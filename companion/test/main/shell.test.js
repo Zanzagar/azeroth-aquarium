@@ -29,23 +29,31 @@ const payloadOf = (seq, savedAt = 1795000000 + seq) => ({ ...G2.payload, seq, sa
 
 // time and memory are another copy's, for two copies of the app on one PC.
 function setUp({ execPath = EXE, args = [], settings, saves = {}, lastGood, toc, tasklist = '"Wow.exe","1"\r\n', time = createTime(1000000),
-  memory = createMemoryFs(time.clock), ...electronOptions } = {}) {
+  memory = createMemoryFs(time.clock), platform = 'win32', ...electronOptions } = {}) {
   for (const [account, payload] of Object.entries(saves)) memory.put(saveOf(account), fileOf(payload));
   if (settings !== undefined) memory.put(`${HOME}\\settings.json`, typeof settings === 'string' ? settings : JSON.stringify(settings));
   if (lastGood !== undefined) memory.put(`${HOME}\\last-good.json`, typeof lastGood === 'string' ? lastGood : JSON.stringify(lastGood));
   if (toc) memory.put(`${WOW}\\Interface\\AddOns\\AzerothAquarium\\AzerothAquarium.toc`, toc);
   const e = createElectron({ appPath: APP, exists: memory.hasFolder, ...electronOptions });
   const asked = []; // when tasklist was asked
-  const run = async (file) => {
-    asked.push([file, time.clock()]);
-    const stdout = await tasklist;
-    if (stdout === null) throw new Error('no tasklist');
-    return { stdout };
+  const ran = []; // the other programs, with what they were given
+  const programs = {
+    async run(file, args, options) {
+      if (file !== 'tasklist.exe') {
+        ran.push([file, args, options]);
+        return { stdout: '' };
+      }
+      asked.push([file, time.clock()]);
+      const stdout = await tasklist;
+      if (stdout === null) throw new Error('no tasklist');
+      return { stdout };
+    },
+    start: async (...how) => { ran.push(how); },
   };
   const warnings = [];
   const start = async () => {
-    launch(e.electron, { env: { LOCALAPPDATA: LOCAL }, platform: 'win32', execPath, argv: [execPath, ...args], fs: memory.fs, path: win32,
-      clock: time.clock, timers: time.timers, run, warn: (text) => warnings.push(text) });
+    launch(e.electron, { env: { LOCALAPPDATA: LOCAL }, platform, execPath, argv: [execPath, ...args], fs: memory.fs, path: win32,
+      clock: time.clock, timers: time.timers, programs, warn: (text) => warnings.push(text) });
     await time.advance(0);
     assert.deepEqual([e.windows.length, e.log.some(([what]) => what === 'filter')], [0, false], 'nothing opens before Electron is ready');
     e.ready();
@@ -53,7 +61,7 @@ function setUp({ execPath = EXE, args = [], settings, saves = {}, lastGood, toc,
   };
   const load = async (win) => { win.webContents.emit('did-finish-load'); await time.settle(); };
   const settingsNow = () => JSON.parse(memory.text(`${HOME}\\settings.json`));
-  return { ...e, time, memory, asked, warnings, start, load, settingsNow,
+  return { ...e, time, memory, asked, ran, warnings, start, load, settingsNow,
     tank: () => e.windows.filter((w) => !w.isDestroyed() && w.webContents.mainFrame.url.startsWith('app://aquarium/index.html')).at(-1),
     panel: () => e.windows.filter((w) => !w.isDestroyed() && w.webContents.mainFrame.url === 'app://aquarium/status.html').at(-1) };
 }
@@ -67,13 +75,6 @@ test('the screensaver preview exits at once with code 0 and touches nothing', as
     assert.deepEqual(t.windows, []);
     assert.deepEqual(t.memory.changes, []);
   }
-});
-
-test('the screensaver itself is slice 4\'s: until then /s also exits at once, with code 0', async () => {
-  const t = setUp({ execPath: SCR, args: ['/s'] });
-  await t.start();
-  assert.deepEqual(t.log, [['exit', 0]]);
-  assert.deepEqual(t.windows, []);
 });
 
 test('before Electron is ready: the viewer\'s own data folder, then the lock, the scheme and no name lookups', async () => {
@@ -236,6 +237,17 @@ test('Status opens the panel once, and brings it forward after that; closing it 
   assert.ok(t.panel() && t.panel() !== panel);
 });
 
+test('the panel opens tall enough for all it shows, but no taller than the display has room for', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  assert.deepEqual([t.panel().bounds.width, t.panel().bounds.height], [560, 820]);
+  const laptop = { id: 5, label: '', scaleFactor: 1.5, bounds: { x: 0, y: 0, width: 1280, height: 720 }, size: { width: 1280, height: 720 },
+    workArea: { x: 0, y: 0, width: 1280, height: 672 } };
+  const small = setUp({ args: ['--status'], displays: [laptop] });
+  await small.start();
+  assert.equal(small.panel().bounds.height, 672);
+});
+
 test('Quit quits: nothing hides itself on the way out, and no timer is left', async () => {
   const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(7) } });
   await t.start();
@@ -285,7 +297,8 @@ test('--status is told to the first viewer through the lock', async () => {
   }
 });
 
-const DEFAULTS = { v: 1, wowFolder: null, account: null, alwaysOnTop: false, borderless: false, noFocus: false, window: { display: null, bounds: {} } };
+const DEFAULTS = { v: 1, wowFolder: null, account: null, alwaysOnTop: false, borderless: false, noFocus: false, screensaverDisplay: null,
+  window: { display: null, bounds: {} } };
 
 test('the first start leaves a whole settings.json, because the panel sends a player there to set the WoW folder', async () => {
   const t = setUp();
@@ -607,16 +620,29 @@ test('the tank page gets the snapshot and { state } when it loads, and again at 
   const win = t.tank();
   await t.load(win);
   assert.deepEqual(t.sentTo(win, 'aaq:snapshot'), [null]);
-  assert.deepEqual(t.sentTo(win, 'aaq:status'), [{ state: null }]);
+  assert.deepEqual(t.sentTo(win, 'aaq:status'), [{ state: null, battery: false }]);
   await t.time.advance(1500);
   assert.deepEqual(t.sentTo(win, 'aaq:snapshot').slice(1), [payloadOf(7)]);
-  assert.deepEqual(t.sentTo(win, 'aaq:status').at(-1), { state: 'ok' });
+  assert.deepEqual(t.sentTo(win, 'aaq:status').at(-1), { state: 'ok', battery: false });
   t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(8)));
   await t.time.advance(3500);
   assert.deepEqual(t.sentTo(win, 'aaq:snapshot').at(-1), payloadOf(8));
   await t.load(win); // a page that loads again gets the latest again
   assert.deepEqual(t.sentTo(win, 'aaq:snapshot').at(-1), payloadOf(8));
-  for (const status of t.sentTo(win, 'aaq:status')) assert.deepEqual(Object.keys(status), ['state'], 'the tank page is told no more than it draws');
+  for (const status of t.sentTo(win, 'aaq:status')) assert.deepEqual(Object.keys(status), ['state', 'battery'], 'the tank page is told no more than it draws');
+});
+
+test('the tank is told when the PC runs on battery, at the start and within a minute of a change', async () => {
+  const t = setUp({ saves: { KEEPER: payloadOf(7) } });
+  t.electron.powerMonitor.onBattery = true;
+  await t.start();
+  await t.load(t.tank());
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status'), [{ state: null, battery: true }]);
+  await t.time.advance(1500);
+  t.electron.powerMonitor.onBattery = false;
+  await t.time.advance(60000);
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').slice(1), [{ state: 'ok', battery: true }, { state: 'ok', battery: false }]);
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [null, payloadOf(7)], 'the fish go on where they were');
 });
 
 test('while nothing changes, nothing is sent: no search starts the watch over', async () => {
@@ -668,14 +694,14 @@ test('a torn save never blanks the tank, in this run or the next', async () => {
   t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(8)).slice(0, -40));
   await t.time.advance(20000);
   assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot').at(-1), payloadOf(7));
-  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'torn' });
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'torn', battery: false });
   const again = setUp({ lastGood: t.memory.text(`${HOME}\\last-good.json`) });
   again.memory.put(saveOf('KEEPER'), t.memory.text(saveOf('KEEPER')));
   await again.start();
   await again.load(again.tank());
   await again.time.advance(20000);
   assert.deepEqual(again.sentTo(again.tank(), 'aaq:snapshot'), [payloadOf(7)]);
-  assert.deepEqual(again.sentTo(again.tank(), 'aaq:status').at(-1), { state: 'torn' });
+  assert.deepEqual(again.sentTo(again.tank(), 'aaq:status').at(-1), { state: 'torn', battery: false });
 });
 
 test('with several accounts the newest save shows, until the player picks one; the pick is kept', async () => {
@@ -725,7 +751,7 @@ test('a picked account whose save is not there yet is waited for; another\'s is 
   await t.load(t.panel());
   await t.time.advance(70000);
   assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [null]);
-  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'missing' });
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'missing', battery: false });
   assert.deepEqual(t.sentTo(t.panel(), 'aaq:status').at(-1).save, { account: 'SECOND', file: saveOf('SECOND') }, 'the panel names the one it waits for');
   t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
   await t.time.advance(3500);
@@ -737,7 +763,7 @@ test('with no save anywhere, the first one to appear is found within seconds', a
   await t.start();
   await t.load(t.tank());
   await t.time.advance(30000);
-  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'missing' });
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'missing', battery: false });
   t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(7)));
   await t.time.advance(2000 + 1500);
   assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 7);
@@ -786,6 +812,8 @@ test('the status panel is told all it shows when it loads', async () => {
     wow: true,
     addon: 'v0.1.0-beta1',
     options: { alwaysOnTop: false, borderless: false, noFocus: true },
+    screensaver: { displays: [{ id: '1', name: 'DELL S2721DGF, 2560 x 1440', chosen: false }, { id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }],
+      folder: 'C:\\Apps\\AzerothAquarium', outcome: null },
   });
   assert.deepEqual(t.sentTo(t.panel(), 'aaq:snapshot'), [], 'the fish are the tank page\'s');
 });
@@ -898,6 +926,126 @@ test('in the .scr\'s settings, the same panel works without a tray: the tank clo
   assert.equal(t.app.hasQuit, false, 'the tank is still open');
   t.tank().close();
   assert.equal(t.app.hasQuit, true);
+});
+
+const saverOf = (t) => t.sentTo(t.panel(), 'aaq:status').at(-1).screensaver;
+const chosenOf = (t) => saverOf(t).displays.filter(({ chosen }) => chosen).map(({ id }) => id);
+
+test('the screensaver\'s display is picked from those that are there, kept in settings.json, and shown back', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  await t.load(t.panel());
+  const tank = t.tank();
+  assert.deepEqual(chosenOf(t), ['5'], 'the primary, until one is picked');
+  assert.equal(await t.ask(t.panel(), 'setOption', 'screensaverDisplay', '1'), true);
+  assert.deepEqual(t.settingsNow(), { ...DEFAULTS, screensaverDisplay: '1' });
+  assert.deepEqual(chosenOf(t), ['1']);
+  assert.equal(await t.ask(t.panel(), 'setOption', 'screensaverDisplay', '77'), false);
+  assert.equal(t.settingsNow().screensaverDisplay, '1');
+  assert.equal(t.tank(), tank, 'the viewer\'s window is left alone');
+});
+
+test('a display plugged in or pulled out shows in the open panel at once', async () => {
+  const t = setUp({ args: ['--status'], settings: { screensaverDisplay: '1' } });
+  await t.start();
+  await t.load(t.panel());
+  const { screen } = t.electron;
+  const both = screen.displays;
+  screen.displays = both.filter(({ id }) => id === 5);
+  screen.emit('display-removed', {}, both[1]);
+  assert.deepEqual([saverOf(t).displays.map(({ id }) => id), chosenOf(t)], [['5'], ['5']]);
+  screen.displays = both;
+  screen.emit('display-added', {}, both[1]);
+  assert.deepEqual([saverOf(t).displays.length, chosenOf(t)], [2, ['1']]);
+  assert.equal(t.settingsNow().screensaverDisplay, '1', 'the pick stays, for when the display is back');
+});
+
+test('Use as screensaver makes the .scr beside the .exe, opens Windows\' dialog, and the panel says so until it is closed', async () => {
+  for (const [execPath, args] of [[EXE, ['--status']], [SCR, ['/c']]]) {
+    const t = setUp({ execPath, args });
+    t.memory.put(EXE, 'the app');
+    await t.start();
+    await t.load(t.panel());
+    assert.equal(await t.ask(t.panel(), 'installScreensaver', 'C:\\evil.scr'), true);
+    assert.equal(t.memory.text(SCR), 'the app');
+    assert.deepEqual(t.ran, [['rundll32.exe', [`desk.cpl,InstallScreenSaver ${SCR}`], { windowsVerbatimArguments: true }]]);
+    assert.equal(saverOf(t).outcome, 'dialog');
+    if (execPath === SCR) continue; // there, closing the panel ends the app
+    t.panel().close();
+    t.trays[0].pick('Status');
+    await t.load(t.panel());
+    assert.equal(saverOf(t).outcome, null);
+  }
+});
+
+test('Remove screensaver takes the .scr away again, and asks Windows first which one it uses', async () => {
+  const t = setUp({ args: ['--status'] });
+  t.memory.put(EXE, 'the app');
+  await t.start();
+  await t.load(t.panel());
+  await t.ask(t.panel(), 'installScreensaver');
+  assert.equal(await t.ask(t.panel(), 'removeScreensaver'), true);
+  assert.equal(t.memory.text(SCR), null);
+  assert.deepEqual(t.ran.slice(1), [['reg.exe', ['query', 'HKCU\\Control Panel\\Desktop', '/v', 'SCRNSAVE.EXE'], { windowsHide: true }]]);
+  assert.equal(saverOf(t).outcome, 'removed');
+});
+
+test('a screensaver that cannot be made answers false, and the panel learns why and where the app is', async () => {
+  const t = setUp({ args: ['--status'] });
+  t.memory.put(EXE, 'the app');
+  await t.start();
+  await t.load(t.panel());
+  t.memory.fail('linkSync', 'EPERM');
+  t.memory.fail('copyFileSync', 'EPERM');
+  assert.equal(await t.ask(t.panel(), 'installScreensaver'), false);
+  assert.deepEqual([saverOf(t).outcome, saverOf(t).folder, t.ran], ['folder', 'C:\\Apps\\AzerothAquarium', []]);
+});
+
+test('an app inside the WoW folder that settings.json names makes no .scr there, and says to move it', async () => {
+  const t = setUp({ args: ['--status'], settings: { wowFolder: 'C:\\Apps' } });
+  t.memory.put(EXE, 'the app');
+  await t.start();
+  await t.load(t.panel());
+  assert.equal(await t.ask(t.panel(), 'installScreensaver'), false);
+  assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome, t.ran], [null, 'folder', []]);
+});
+
+test('each start, of the viewer or the .scr\'s settings, makes a .scr that is there follow a new .exe; the screensaver itself touches nothing', async () => {
+  for (const [execPath, args, follows] of [[EXE, [], true], [SCR, ['/c'], true], [SCR, ['/s'], false]]) {
+    const t = setUp({ execPath, args });
+    t.memory.put(SCR, 'the old app');
+    t.memory.put(EXE, 'the app, updated');
+    await t.start();
+    assert.equal(t.memory.text(SCR), follows ? 'the app, updated' : 'the old app', `${args}`);
+    assert.deepEqual([t.ran, t.errors], [[], []]);
+  }
+});
+
+test('a repair that fails does not stop the start', async () => {
+  const t = setUp();
+  t.memory.put(SCR, 'the old app');
+  t.memory.put(EXE, 'the app, updated');
+  t.memory.fail('linkSync', 'EPERM');
+  t.memory.fail('copyFileSync', 'EPERM');
+  await t.start();
+  assert.ok(t.tank().isVisible());
+  assert.deepEqual([t.errors, t.memory.text(SCR)], [[], 'the old app']);
+  assert.ok(t.warnings.some((w) => /screensaver/.test(w)), t.warnings.join('; '));
+});
+
+test('run from its sources, or on another system, it makes no .scr, starts nothing, and says that only the Windows app can', async () => {
+  for (const options of [{ isPackaged: false }, { platform: 'linux' }]) {
+    const t = setUp({ args: options.platform ? ['--status'] : ['app.asar', '--status'], ...options });
+    t.memory.put(EXE, 'the app');
+    t.memory.put(SCR, 'another app');
+    await t.start();
+    await t.load(t.panel());
+    for (const call of ['installScreensaver', 'removeScreensaver']) {
+      assert.equal(await t.ask(t.panel(), call), false);
+      assert.equal(saverOf(t).outcome, 'windowsOnly');
+    }
+    assert.deepEqual([t.memory.text(SCR), t.ran], ['another app', []]);
+  }
 });
 
 test('nothing is ever written outside the companion\'s folder, whatever happens in a run', async () => {

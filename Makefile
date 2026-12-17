@@ -5,7 +5,7 @@ WOW      ?= /mnt/c/Program Files (x86)/World of Warcraft/_forever_
 ADDONS   := $(WOW)/Interface/AddOns
 SV_DIR   := $(WOW)/WTF/Account
 
-.PHONY: all setup test lint check gen deploy captures replay package companion-test companion-page companion-smoke clean
+.PHONY: all setup test lint check gen deploy captures replay package companion-test companion-page companion-smoke companion-package clean
 
 all: check
 
@@ -76,6 +76,13 @@ companion-page:
 # in ~/.cache/electron.
 companion-smoke:
 	cd companion && npm ci --ignore-scripts --no-audit --no-fund && npm run smoke
+
+# The companion's Windows download (asap-plan.md section 3.6): builds the app, puts it into Electron for Windows, sets the
+# .exe's fuses, adds README-FIRST.txt and the licences, checks the result, and zips it into
+# companion/dist/AzerothAquarium-Companion-<version>-win-x64.zip. Linux builds it with no wine, in about 0.9 GB of memory;
+# the zip takes python3. Electron's Windows build comes through @electron/get, which keeps it in ~/.cache/electron.
+companion-package:
+	cd companion && npm ci --ignore-scripts --no-audit --no-fund && npm run package
 
 clean:
 	rm -rf dist .release

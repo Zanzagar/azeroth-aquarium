@@ -1,9 +1,8 @@
 # Azeroth Aquarium companion
 
 A small Windows app for the Azeroth Aquarium addon. It shows your tank as it was at your last save, in a window and as
-a screensaver. It is being built in slices (`docs/design/asap-plan.md` section 3, "DC1 Spyglass"). So far: the tank
-window, the tray icon and the status panel, which follow your save. The screensaver and the Windows download come
-next. It has been tested headless on Linux only: nothing below has run on Windows yet.
+a screensaver (`docs/design/asap-plan.md` section 3, "DC1 Spyglass"). `README-FIRST.txt` says how to install it; it is
+in the Windows download. It has been tested headless on Linux only: nothing below has run on Windows yet.
 
 Not affiliated with or endorsed by Blizzard Entertainment.
 
@@ -18,6 +17,8 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 - It never writes anything in the WoW folder.
 - It never reads the game's memory, sends keys or touches the running game. It learns whether WoW is running from the
   Windows process list (`tasklist`) only, and asks only while the status panel is open.
+- It starts two other Windows programs, and only for its two screensaver buttons: `rundll32`, which opens Windows' own
+  screensaver dialog, and `reg`, which reads which screensaver Windows uses and clears that when it is this one.
 - It makes no network request. Its pages load only their own files, through the app's own `app://` address, under a
   content security policy that allows nothing else. A request filter cancels anything that is not the app's, and
   Chromium looks up no network name.
@@ -36,10 +37,30 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   - *Do not take focus*: a click on the tank leaves WoW in front. Windows gives such a window no taskbar button, so
     use the tray icon to bring it back.
 - **Its own files** are in `%LOCALAPPDATA%\AzerothAquarium\`: `settings.json`, `last-good.json` (the last good copy of
-  your tank) and one folder of Chromium's data per mode.
+  your tank) and one folder of Chromium's data per mode. The one file it makes elsewhere is the screensaver, beside
+  the `.exe`.
+- **On battery** the tank draws 10 frames a second instead of 30. A change shows within a minute, in the screensaver
+  within half a second.
 - **WoW Forever somewhere else?** It looks in `C:\Program Files (x86)\World of Warcraft\_forever_`. For another
   folder, quit the companion, change `"wowFolder": null` in `settings.json` to
   `"wowFolder": "D:/World of Warcraft/_forever_"` (your own path, with forward slashes), and start it again.
+
+## The screensaver
+
+- **Use as screensaver**, in the status panel, makes `Azeroth Aquarium.scr` beside `AzerothAquarium.exe`: a second name
+  for the same file, or a copy where the disk takes no such links. Then Windows' own dialog opens with it chosen. After
+  an update, the app's next start makes the `.scr` anew.
+- **Remove screensaver** deletes the `.scr`, and clears Windows' setting when it names that file. Another screensaver's
+  setting is left alone.
+- **While it runs**, the tank is at night on the display you picked (*Tank on*; else the primary one), and every other
+  display shows night water. It reads your save once, as it starts; when the save does not read, the last good copy
+  shows. It writes nothing but Chromium's own data.
+- **It ends** on a key, a click, the wheel, a touch, or a mouse that moved more than 12 pixels. After its first 2
+  seconds it also ends, within about a second, when Windows tells of input that none of its windows saw, such as a key
+  typed into a program that kept the focus.
+- **It does not keep the displays on.** Your power plan decides that.
+- **In Windows' dialog**, *Settings* opens the status panel, and the small preview stays blank. An option changed in
+  that panel reaches a tank window that is already open when the app starts next.
 
 ## The tank page
 
@@ -53,23 +74,27 @@ holds no image, sound or font file.
 
 - `src/shared/`: the AAQ 1 reader (`aaq1.js`) and the snapshot rules (`snapshot.js`). Pure, Node built-ins only.
 - `src/main/`: the main process.
-  - `main.js` hands Electron to `launch.js`, which picks the mode and settles what must come before Electron is ready.
-    `shell.js` then runs the app. `windows.js` is the only module that makes a window, and hardens every page;
-    `tank-window.js` holds the tank window and its three options.
-  - `poller.js` watches the save, `store.js` is the only module that writes to the disk, and `programs.js` the only
-    one that starts a program.
-  - `preload.js` gives the pages their eight calls, and `bridge.js` answers them and checks every argument.
+  - `main.js` hands Electron to `launch.js`, which picks the mode (`mode.js`) and settles what must come before
+    Electron is ready. `shell.js` then runs the viewer or the `.scr`'s settings, and `screensaver.js` the running
+    screensaver, which `exitpolicy.js` ends. `windows.js` is the only module that makes a window, and hardens every
+    page; `tank-window.js` holds the tank window and its three options.
+  - `poller.js` watches the save. Only `store.js` and `install.js` write to the disk: the companion's own files, and the
+    `.scr`. `programs.js` is the only module that starts a program.
+  - `preload.js` gives the pages their ten calls, and `bridge.js` answers them and checks every argument.
     `app-protocol.js` and `request-filter.js` decide what a page may load.
-  - The rest are small and pure: `settings.js`, `last-good.js`, `placement.js`, `paths.js`, `dirs.js`, `inside.js`,
-    `mode.js`, `wow.js` and `addon-version.js`. `smoke.js` is the app's part of the headless smoke.
+  - The rest are small: `settings.js`, `last-good.js`, `placement.js`, `displays.js`, `paths.js`, `dirs.js`,
+    `inside.js`, `wow.js` and `addon-version.js`. `smoke.js` is the app's part of the headless smoke.
 - `src/renderer/`: the two pages, as ES modules. They use no Electron API, so another host could load them unchanged.
   - The tank page: `sim.js` (the addon's Lua in wasmoon), `draw.js` and `palette.js` (the art), `loop.js` (at most 30
-    frames a second, none while hidden), `banner.js` (the status line), and `tank.js`, which wires them to the canvas.
+    frames a second, 10 on battery, none while hidden), `banner.js` (the status line), and `tank.js`, which wires them
+    to the canvas.
   - The status panel: `status-text.js` (its words), `status-panel.js` (its controls) and `status.js`.
 - `src/cli/read-export.js`: decodes a save file's export line from the command line.
 - `scripts/`: build steps. `copy-lua.mjs` copies the addon's six Lua files into `lua/`; `bundle.mjs` bundles the
-  pages; `make-icon.mjs` draws the icon; `build-app.mjs` puts the whole app into `out/app/`; `smoke.mjs` is the
-  headless smoke. Everything they make is gitignored.
+  pages; `make-icon.mjs` draws the icon; `build-app.mjs` puts the whole app into `out/app/`; `package.mjs` makes the
+  Windows download; `smoke.mjs` is the headless smoke. Everything they make is gitignored.
+- `README-FIRST.txt` and `licenses/`: the texts that go into the download. What it holds of others is in
+  `THIRD-PARTY-NOTICES.md`.
 - `test/`: `node --test` suites. Every test file is named `*.test.js`.
 
 ## Build and test
@@ -104,9 +129,21 @@ make companion-smoke
 ```
 
 It fetches Electron's Linux build (kept in `~/.cache/electron`), packs the app into an `app.asar` as the Windows app
-will be, and runs it with no display on a test save. It fails unless the tank page draws the save's two fish, again
+is, and runs it with no display on a test save. It fails unless the tank page draws the save's two fish, again
 after *Borderless* has made its window anew, the status panel shows the save, every request is the app's own, Chromium
 itself used no network, and the app keeps its settings and its last good copy, under `companion/out/smoke/` only.
+
+To build the Windows download, on Linux, with about 1 GB of memory free and `python3` for the zip:
+
+```sh
+make companion-package
+```
+
+It writes `companion/dist/AzerothAquarium-Companion-<version>-win-x64.zip`, with the version from `package.json`, or
+from the tag in a release run. It sets the `.exe`'s fuses, and refuses to make the zip when the `.exe` is not a 64-bit
+Windows program, a file of the app is missing or unplanned, or any game art, sound, model or font file is in there.
+`npm run package -- --dry-run` only lists what goes in beside Electron's own files. The `companion` job in
+`.github/workflows/release.yml` does the same, and only a pushed version tag attaches the zip to the GitHub Release.
 
 `test/cross-codec.test.js` encodes Appendix B's golden vectors with the addon's own `AzerothAquarium/Core/Codec.lua`
 and decodes them here. It skips, naming what is missing, while that file does not exist. Once it exists the check

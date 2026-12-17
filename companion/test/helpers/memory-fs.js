@@ -84,12 +84,24 @@ function createMemoryFs(clock) {
       put(p, text);
     },
     renameSync(from, to) {
-      const { bytes } = take(from);
+      const file = take(from);
       changes.push(['rename', to]);
-      put(to, bytes.toString('utf8'));
       files.delete(key(from));
+      files.set(key(to), { ...file, path: win32.normalize(to) }); // its time stays
+    },
+    linkSync(from, to) {
+      if (files.has(key(to))) throw fail('EEXIST', to);
+      const file = take(from);
+      changes.push(['link', to]);
+      files.set(key(to), { ...file, path: win32.normalize(to) });
+    },
+    statSync(p, { throwIfNoEntry = true } = {}) {
+      if (!throwIfNoEntry && !files.has(key(p))) return undefined;
+      const { bytes, mtimeMs } = take(p);
+      return { isFile: () => true, size: bytes.length, mtimeMs, atime: new Date(mtimeMs), mtime: new Date(mtimeMs) };
     },
     rmSync(p) { changes.push(['remove', p]); files.delete(key(p)); },
+    unlinkSync(p) { take(p); changes.push(['remove', p]); files.delete(key(p)); },
     realpathSync: Object.assign(realpath, { native: realpath }),
   }, 'fs');
   return {

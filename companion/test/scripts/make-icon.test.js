@@ -122,7 +122,7 @@ test('the .ico holds every size Windows asks for, 32-bit, each drawn at its own 
 });
 
 test('the icon is built, never committed: no picture, sound, font or other binary sits in the companion\'s sources', () => {
-  const kept = new Set(['.js', '.mjs', '.json', '.html', '.css', '.lua', '.md']);
+  const kept = new Set(['.js', '.mjs', '.json', '.html', '.css', '.lua', '.md', '.txt']);
   const odd = [];
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
