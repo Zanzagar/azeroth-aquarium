@@ -41,7 +41,7 @@ function setUp({ execPath = EXE, args = [], settings, saves = {}, lastGood, toc,
     async run(file, args, options) {
       if (file !== 'tasklist.exe') {
         ran.push([file, args, options]);
-        return { stdout: '' };
+        return { stdout: '\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    SCRNSAVE.EXE    REG_SZ    \r\n\r\n' };
       }
       asked.push([file, time.clock()]);
       const stdout = await tasklist;

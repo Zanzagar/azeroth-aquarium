@@ -50,8 +50,10 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 - **Use as screensaver**, in the status panel, makes `Azeroth Aquarium.scr` beside `AzerothAquarium.exe`: a second name
   for the same file, or a copy where the disk takes no such links. Then Windows' own dialog opens with it chosen. After
   an update, the app's next start makes the `.scr` anew.
-- **Remove screensaver** deletes the `.scr`, and clears Windows' setting when it names that file. Another screensaver's
-  setting is left alone.
+- **Remove screensaver** clears the Windows setting only when both paths resolve to our `.scr`, then
+  deletes that file. If a path cannot be verified, the setting stays as it was. Choose **(None)** in Screen Saver Settings
+  and click **OK** only if the selected screensaver belongs to the copy you are removing.
+  If you use another copy or are unsure, leave the selection unchanged.
 - **While it runs**, the tank is at night on the display you picked (*Tank on*; else the primary one), and every other
   display shows night water. It reads your save once, as it starts; when the save does not read, the last good copy
   shows. It writes nothing but Chromium's own data.

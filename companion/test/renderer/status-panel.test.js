@@ -175,6 +175,11 @@ test('the page says what it must, under a policy that lets it load its own scrip
   assert.doesNotMatch(html, /<style\b|\sstyle=|\son[a-z]+=|javascript:|https?:|<img\b/i);
 });
 
+test('the screensaver warning uses the same gold as the export warning', () => {
+  const css = read('status.css');
+  assert.match(css, /#export\[data-tone="warn"\],\s*#screensaver-note\[data-tone="warn"\]\s*\{\s*color:\s*var\(--gold\);/);
+});
+
 test('the style holds no colour and no font file: the colours are palette.js\'s, set by name, and the fonts the system\'s', async () => {
   const css = read('status.css').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|color|color-mix)\(|url\(|@import|@font-face/i);

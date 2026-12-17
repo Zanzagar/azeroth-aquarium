@@ -103,9 +103,11 @@ test('how the screensaver went has its plain words, and what to do next; before 
     + '"Azeroth Aquarium.scr" and choose Install instead.' });
   assert.deepEqual(went('folder'), { tone: 'error', text: 'The screensaver cannot be kept in the app\'s own folder, D:\\AzerothAquarium. Quit the app, move '
     + 'that folder to %LOCALAPPDATA%\\Programs\\AzerothAquarium, start it there and try again.' });
-  assert.deepEqual(went('removed'), { tone: 'info', text: 'Removed. Azeroth Aquarium is not a screensaver any more.' });
-  assert.deepEqual(went('registry'), { tone: 'error', text: 'Windows\' own screensaver setting could not be read or changed, so nothing was removed. Choose '
-    + '(None) in Windows\' screensaver dialog, then try again.' });
+  assert.deepEqual(went('removed'), { tone: 'info', text: 'Removed. This copy of Azeroth Aquarium no longer provides a screensaver.' });
+  assert.deepEqual(went('unverified'), { tone: 'warn', text: 'The local screensaver file is gone. The Windows setting could not be verified and was left unchanged. '
+    + 'In Windows Screen Saver Settings, choose (None) and click OK only if the selected screensaver belongs to this copy in D:\\AzerothAquarium. Otherwise leave the selection unchanged.' });
+  assert.deepEqual(went('registry'), { tone: 'error', text: 'The Windows screensaver setting could not be read or changed. '
+    + 'Nothing was removed. Leave the selection alone and try again later.' });
   assert.deepEqual(went('inUse'), { tone: 'error', text: '"Azeroth Aquarium.scr" is running, so it could not be deleted. Close its settings window, start '
     + 'AzerothAquarium.exe, and press Remove screensaver there.' });
   assert.deepEqual(went('windowsOnly'), { tone: 'error', text: 'Only the Windows app can be a screensaver.' });
@@ -115,6 +117,6 @@ test('there are words for every outcome that install.js and the shell can tell o
   const { panelText } = await load();
   const sources = ['install.js', 'shell.js'].map((name) => fs.readFileSync(path.resolve(__dirname, '..', '..', 'src', 'main', name), 'utf8'));
   const outcomes = sources.flatMap((text) => [...text.matchAll(/\b(?:tell|orTell|screensaverWent)\('(\w+)'/g)].map((m) => m[1]));
-  assert.deepEqual([...new Set(outcomes)].toSorted(), ['dialog', 'folder', 'inUse', 'noDialog', 'registry', 'removed', 'windowsOnly']);
+  assert.deepEqual([...new Set(outcomes)].toSorted(), ['dialog', 'folder', 'inUse', 'noDialog', 'registry', 'removed', 'unverified', 'windowsOnly']);
   for (const outcome of outcomes) assert.ok(panelText({ ...STATUS, screensaver: { ...STATUS.screensaver, outcome } }).screensaver.text, outcome);
 });

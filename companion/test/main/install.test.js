@@ -70,12 +70,15 @@ function setUp(t, { value = '', short = {}, typed = false, broken = {}, fails = 
   async function run(file, args, options) {
     ran.push([file, args, options]);
     assert.equal(file, 'reg.exe');
+    if (args[0] === 'query' && args.length === 2 && registry.desktop !== undefined) return { stdout: registry.desktop };
     if (fails[`reg ${args[0]}`]) throw failure(fails[`reg ${args[0]}`]);
+    if (registry.value === null && args.length === 2) return { stdout: DESKTOP_LIST };
     if (registry.value === null) throw failure(1); // as reg.exe ends when there is no such value
     if (args[0] === 'delete') {
       registry.value = null;
       return { stdout: 'The operation completed successfully.\r\n' };
     }
+    if (registry.reply !== undefined) return { stdout: registry.reply };
     return { stdout: `\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    SCRNSAVE.EXE    REG_SZ    ${registry.value}\r\n\r\n` };
   }
   // The app's next start: from its .exe, or as the .scr's settings. What ran before has ended.
@@ -93,6 +96,8 @@ function setUp(t, { value = '', short = {}, typed = false, broken = {}, fails = 
 
 const DIALOG = (scr) => ['rundll32.exe', [`desk.cpl,InstallScreenSaver ${scr}`], { windowsVerbatimArguments: true }];
 const QUERY = ['reg.exe', ['query', DESKTOP, '/v', 'SCRNSAVE.EXE'], { windowsHide: true }];
+const LIST = ['reg.exe', ['query', DESKTOP], { windowsHide: true }];
+const DESKTOP_LIST = '\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    ScreenSaveActive    REG_SZ    1\r\n\r\n';
 const CLEAR = ['reg.exe', ['delete', DESKTOP, '/v', 'SCRNSAVE.EXE', '/f'], { windowsHide: true }];
 
 test('Use as screensaver makes the .scr a second name of the .exe, in the app\'s own folder, and nothing else', async (t) => {
@@ -266,18 +271,153 @@ test('another screensaver\'s setting is never touched, nor one that leads nowher
     u.registry.value = value;
     u.ran.length = 0;
     await u.installer.remove();
-    assert.deepEqual(u.ran, [QUERY], String(value));
+    assert.deepEqual(u.ran, value === null ? [QUERY, LIST] : [QUERY], String(value));
     assert.equal(u.registry.value, value);
     assert.deepEqual(u.names(), ['AzerothAquarium.exe']);
-    assert.equal(u.told.at(-1), 'removed');
+    const resolved = [mystify, twin, u.exe, u.folder, '', null].includes(value);
+    assert.equal(u.told.at(-1), resolved ? 'removed' : 'unverified');
   }
 });
 
-test('with the .scr gone already, a setting that still names it leads nowhere, and removing is done', async (t) => {
+test('a relative Windows setting cannot identify this copy even when the working folder makes it match', async () => {
+  const folder = 'C:\\Apps\\B';
+  const file = 'Azeroth Aquarium.scr';
+  const full = path.win32.join(folder, file);
+  for (const cwd of [folder, 'C:\\Apps\\A']) {
+    for (const value of [file, 'C:' + file, '\\Apps\\B\\' + file, full]) {
+      const verbs = [];
+      const told = [];
+      const installer = createInstaller({
+        execPath: folder + '\\AzerothAquarium.exe', wowFolder: () => 'C:\\WoW', path: path.win32,
+        fs: { realpathSync: { native: (name) => path.win32.resolve(cwd, name) }, unlinkSync() {} },
+        programs: { run: async (_, [verb]) => {
+          verbs.push(verb);
+          return { stdout: '\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    SCRNSAVE.EXE    REG_SZ    ' + value + '\r\n\r\n' };
+        } },
+        tell: (outcome) => told.push(outcome),
+      });
+      await installer.remove();
+      const expected = value === full ? [['query', 'delete'], ['removed']] : [['query'], ['unverified']];
+      assert.deepEqual([verbs, told], expected, `${value} from ${cwd}`);
+    }
+  }
+});
+
+test('a second working copy stays selected when this copy has no screensaver file', async (t) => {
+  const u = setUp(t);
+  const other = path.join(u.root, 'Azeroth Aquarium.scr');
+  fs.writeFileSync(other, 'second installation');
+  u.registry.value = other;
+  await u.installer.remove();
+  const { panelText } = await import('../../src/renderer/status-text.js');
+  const status = { state: 'missing', saves: [], screensaver: { folder: u.folder, displays: [], outcome: u.told.at(-1) } };
+  const note = panelText(status).screensaver;
+  assert.equal(u.registry.value, other);
+  assert.ok(note.text.includes(u.folder) && note.text.includes('only if') && note.text.includes('this copy'));
+});
+
+test('with the .scr gone already, keep an unresolved setting and explain how to clear it', async (t) => {
   const u = setUp(t);
   u.registry.value = u.scr;
   await u.installer.remove();
-  assert.deepEqual([u.ran, u.registry.value, u.told], [[QUERY], u.scr, ['removed']]);
+  assert.deepEqual([u.ran, u.registry.value, u.told], [[QUERY], u.scr, ['unverified']]);
+});
+
+test('exit code 1 alone cannot confirm that the Windows setting is absent', async (t) => {
+  for (const desktop of [undefined, '', DESKTOP_LIST.replace('Desktop', 'Other'), DESKTOP_LIST.slice(0, -2) + '    Scrnsave.exe    REG_SZ    path\r\n\r\n']) {
+    const u = setUp(t, { fails: { 'reg query': 1 } });
+    await u.installer.install();
+    u.registry.value = u.scr;
+    u.registry.desktop = desktop;
+    await assert.rejects(u.installer.remove());
+    assert.deepEqual([u.names().length, u.registry.value, u.told.at(-1)], [2, u.scr, 'registry']);
+  }
+});
+
+test('an expandable Windows path stays selected and gets manual guidance', async (t) => {
+  for (const useVariable of [true, false]) {
+    const u = setUp(t);
+    await u.installer.install();
+    const value = useVariable ? '%SystemRoot%\\System32\\Mystify.scr' : u.scr;
+    u.registry.value = value;
+    u.registry.reply = '\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    SCRNSAVE.EXE    REG_EXPAND_SZ    ' + value + '\r\n\r\n';
+    await u.installer.remove();
+    assert.deepEqual([u.names().length, u.registry.value, u.told.at(-1)], [1, value, 'unverified']);
+  }
+});
+
+test('a matching first line cannot prove ownership of a multiline path', async (t) => {
+  const u = setUp(t);
+  await u.installer.install();
+  const value = u.scr + '\r\nmore';
+  u.registry.value = value;
+  await assert.rejects(u.installer.remove());
+  assert.deepEqual([u.names().length, u.registry.value, u.told.at(-1)], [2, value, 'registry']);
+});
+
+test('a backup name in the Desktop listing does not select a screensaver', async (t) => {
+  const u = setUp(t, { value: null });
+  await u.installer.install();
+  u.registry.desktop = DESKTOP_LIST.slice(0, -2) + '    SCRNSAVE.EXE.bak    REG_SZ    path\r\n\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\\Colors\r\n';
+  await u.installer.remove();
+  assert.deepEqual([u.names().length, u.told.at(-1)], [1, 'removed']);
+});
+
+test('unexpected rows in the Desktop listing cannot confirm absence', async (t) => {
+  for (const row of ['SCRNSAVE.EXE    REG_SZ    path', 'unexpected']) {
+    const u = setUp(t, { value: null });
+    await u.installer.install();
+    u.registry.desktop = DESKTOP_LIST.slice(0, -2) + row + '\r\n\r\n';
+    await assert.rejects(u.installer.remove());
+    assert.deepEqual([u.names().length, u.told.at(-1)], [2, 'registry']);
+  }
+});
+
+for (const [label, alter] of [
+  ['empty continuation', (value) => value + '\r\n'],
+  ['leading space', (value) => ' ' + value],
+  ['trailing space', (value) => value + ' '],
+]) {
+  test('a path with ' + label + ' cannot establish ownership', async (t) => {
+    const u = setUp(t);
+    await u.installer.install();
+    const value = alter(u.scr);
+    u.registry.value = value;
+    if (value.includes('\r\n')) {
+      await assert.rejects(u.installer.remove());
+      assert.deepEqual([u.names().length, u.registry.value, u.told.at(-1)], [2, value, 'registry']);
+    } else {
+      await u.installer.remove();
+      assert.deepEqual([u.names().length, u.registry.value, u.told.at(-1)], [1, value, 'unverified']);
+    }
+  });
+}
+
+test('a truncated setting is not an empty path', async (t) => {
+  const u = setUp(t);
+  await u.installer.install();
+  u.registry.reply = '\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    SCRNSAVE.EXE    REG_SZ';
+  await assert.rejects(u.installer.remove());
+  assert.deepEqual([u.names().length, u.told.at(-1)], [2, 'registry']);
+});
+
+test('a malformed Desktop value type cannot confirm absence', async (t) => {
+  const u = setUp(t, { value: null });
+  await u.installer.install();
+  u.registry.desktop = DESKTOP_LIST.replace('REG_SZ', 'REG_SZ_BROKEN');
+  await assert.rejects(u.installer.remove());
+  assert.deepEqual([u.names().length, u.told.at(-1)], [2, 'registry']);
+});
+
+test('an unreadable reply is not the same as an empty screensaver setting', async (t) => {
+  const u = setUp(t);
+  await u.installer.install();
+  u.registry.value = u.scr;
+  for (const reply of ['unexpected', '\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    SCRNSAVE.EXE    REG_SZ_BROKEN    path\r\n\r\n']) {
+    u.registry.reply = reply;
+    await assert.rejects(u.installer.remove());
+    assert.deepEqual([u.names().length, u.registry.value, u.told.at(-1)], [2, u.scr, 'registry']);
+  }
 });
 
 test('when Windows\' setting cannot be read or cleared, the .scr stays, so nothing points at a file that is gone', async (t) => {

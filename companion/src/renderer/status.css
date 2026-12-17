@@ -52,7 +52,8 @@ p {
   overflow-wrap: anywhere;
 }
 
-#export[data-tone="warn"] {
+#export[data-tone="warn"],
+#screensaver-note[data-tone="warn"] {
   color: var(--gold);
 }
 
