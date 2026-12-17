@@ -173,3 +173,52 @@ What this decides:
 - Agent briefs state this rule. They never say "prefer cutting and folding to adding": that was Claude's wording,
   never the owner's.
 
+
+<a id="decided-choice-cards-2026-12-11"></a>
+## Decided: design choices come with the whole picture (2026-12-11)
+
+Cards U1-U12 (the cuts that never got a card) first reached the owner as two bare options each, "keep the cut" or
+"restore it". He sent them back, verbatim: "Please update the U1-U12 page. If you need some inspriation, look into how the
+swords and sandals progression project presents choices for progression design. Honestly, we may want to step back and take
+inspiration from how that project overall looks at progression design and how it breaks down progression choices, especially
+how it provides lovely detail for each choice including recommendations and alternatives per the vision."
+
+What this decides:
+- Step back first. A choice is shown with its place in the player's journey and against the vision, not on its own.
+- A choice that reaches the owner comes with real detail, a recommendation and real alternatives.
+
+How Claude applies it (tunable):
+- Each choice names the question under it and what it leaves open; the moment in play where the player meets it; at least
+  three options that would ship different play, today's plan and the older plan among them; what each gives, costs, how it
+  goes wrong and the guard; a recommendation tied to the owner's words, with its price and what would change it; and room to
+  write his own.
+- Only real forks reach him. Facts, tuning and wording do not.
+- Detail is not volume: plain words, no private codes, no chains of sub-questions.
+- The Swords & Sandals project is private. Its method may be used here; its content may not appear in this repository.
+
+<a id="decided-codex-takeover-2026-12-13"></a>
+## Decided: development continues in Codex for now; Claude and Codex may both work here (2026-12-13)
+
+The owner, verbatim: "Handoff to next agent. There, I want you to research and lay the rigorous framework to allow ChatGPT's
+Codex 6.3 Astra to take over this project. We will nominally allow both Claude and Codex to each work on this project, but due
+to usage concerns right now, we will continue development next over in Codex. Research any skills, connectors, github repos,
+etc that we will need to mimic functionality in Codex, as well as anything else that is necessary to ensure full efficacy of
+its understanding of this project's repo, codebase, tasks, and outcomes"
+
+What this decides:
+- The next development runs in Codex, on GPT-6.3 Astra (`gpt-6.3-astra`, listed by Codex CLI 0.177.4 on 2026-12-13), because
+  of Claude usage limits. It decides where the work runs now; it retires nothing. Either agent may pick the project up.
+- Before Codex starts, the framework is researched and laid: what Codex needs to do here what Claude did (skills, connectors,
+  repositories, configuration), and what it needs to understand the repo, the codebase, the open tasks and their outcomes.
+
+Later the same day, verbatim: "also please update the aliases for astra 6.3 and harness so that astra 6.3 does adversarial
+codex reviews for claude". So Codex's adversarial reviews of Claude's work run on `gpt-6.3-astra`, pinned by name: in
+`tools/codex-review.sh`, in the user-level `/adversarial-review` command, in the `astra` shell launcher and in Codex's default
+model (the harness's `docs/machine-sync.md` tells the owner's other machines to do the same).
+
+Then, verbatim: "I will want claude review off by default since I dont have much claude usage. Is there another way we can
+review?" So `tools/claude-review.sh` runs only when he asks for it (`CLAUDE_REVIEW=1`), and the default reviews of Codex's
+work use no Claude (`docs/agents/codex.md`, "Reviews").
+
+How it is applied (tunable): `docs/agents/codex.md`. Everything that binds a run stays in the repo and agent-neutral, with
+`AGENTS.md` as the one rule file both agents load.

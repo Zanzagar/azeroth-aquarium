@@ -1,0 +1,135 @@
+# Azeroth Aquarium: Codex execpolicy rules (Starlark). Install as <repo>/.codex/rules/guards.rules.
+#
+# Mirrors the Bash entries of .claude/settings.json: its "deny" entries become decision = "forbidden"
+# and its "ask" entries become decision = "prompt". The Read/Write credential entries cannot be
+# expressed here (rules see a command's words, not the files it opens); the permissions profile in
+# .codex/config.toml covers them.
+#
+# What a prefix rule can and cannot see (Codex 0.177.4; `codex execpolicy check` and two live runs):
+#   - It matches the FIRST words of a command, word for word. A list inside `pattern` means "any one of".
+#     `git push origin main --force` is not matched by ["git", "push", "--force"]: the flag comes too late.
+#   - There is no wildcard, so `git -C <dir> push --force` and `git commit -m "..." --no-verify` slip past.
+#   - Codex unwraps `bash -lc '<cmd>'` and splits plain chains (a && b; a | b) and checks each part.
+#     A command with a redirect (2>&1), a variable, a $(...), a glob or an if/for is NOT checked at all:
+#     live, `git tag x 2>&1` ran while a forbidden rule blocked `git tag x` and `true && git tag x`.
+#   - "prompt" asks the person in the TUI; `codex exec` rejects it outright; with auto-review
+#     (approvals_reviewer = "auto_review", --approve-for-me) a reviewer model decides instead of the owner.
+#   - The PreToolUse hook runs first: a command it denies never reaches these rules.
+# So these rules are one layer, not the whole guard. The PreToolUse hook (.codex/hooks/guard.py) reads
+# the full command text, the sandbox keeps .git read-only and the network off, and the grill-gate CI
+# checks every pushed commit.
+#
+# Most restrictive wins when several rules match: forbidden > prompt > allow.
+# Every match/not_match example below is checked when Codex loads this file. A failing example (or
+# any syntax error) stops Codex from starting ("Error loading rules: ..."), so test every edit with:
+#   codex execpolicy check --pretty --rules .codex/rules/guards.rules -- git push --force origin main
+
+# /usr/bin/git and /bin/git count as `git` where Codex resolves absolute program paths
+# (`codex execpolicy check --resolve-host-executables` shows the match).
+host_executable(name = "git", paths = ["/usr/bin/git", "/bin/git"])
+
+# ---------------------------------------------------------------- forbidden: force-push
+# settings.json deny: git push --force *, git push -f *, git push --force-with-lease *
+prefix_rule(
+    pattern = ["git", "push", ["--force", "-f", "--force-with-lease"]],
+    decision = "forbidden",
+    justification = "Never force-push or rewrite pushed history; fix a goof with git revert (AGENTS.md, Git).",
+    match = [
+        "git push --force origin main",
+        "git push -f",
+        "git push --force-with-lease origin side/w1-lantern",
+    ],
+    not_match = [
+        "git push origin main",
+        "git push",
+    ],
+)
+
+# The same flags one or two words later, for this repo's two remotes and the default branch names.
+prefix_rule(
+    pattern = ["git", "push", ["origin", "archive"], ["--force", "-f", "--force-with-lease"]],
+    decision = "forbidden",
+    justification = "Never force-push or rewrite pushed history; fix a goof with git revert (AGENTS.md, Git).",
+    match = ["git push origin --force main", "git push archive -f"],
+    not_match = ["git push origin main"],
+)
+
+prefix_rule(
+    pattern = [
+        "git", "push", ["origin", "archive"], ["main", "master", "HEAD"],
+        ["--force", "-f", "--force-with-lease"],
+    ],
+    decision = "forbidden",
+    justification = "Never force-push or rewrite pushed history; fix a goof with git revert (AGENTS.md, Git).",
+    match = ["git push origin main --force", "git push origin HEAD -f"],
+    not_match = ["git push origin main --tags"],
+)
+
+# A leading + on a refspec is a force-push too (not in settings.json; same rule).
+prefix_rule(
+    pattern = [
+        "git", "push", ["origin", "archive"],
+        ["+main", "+master", "+HEAD", "+HEAD:main", "+HEAD:master", "+main:main", "+master:master"],
+    ],
+    decision = "forbidden",
+    justification = "A + refspec force-pushes. Never rewrite pushed history (AGENTS.md, Git).",
+    match = ["git push origin +main", "git push origin +HEAD:main"],
+    not_match = ["git push origin main", "git push origin HEAD:main"],
+)
+
+# ---------------------------------------------------------------- forbidden: deleting main
+# settings.json deny: git branch -D main, git branch -D master
+prefix_rule(
+    pattern = ["git", "branch", "-D", ["main", "master"]],
+    decision = "forbidden",
+    justification = "Never delete main or master.",
+    match = ["git branch -D main", "git branch -D master"],
+    not_match = ["git branch -D side/w1-lantern", "git branch -d main"],
+)
+
+# ---------------------------------------------------------------- forbidden: skipping the commit-msg hook
+# settings.json deny: git commit --no-verify *, git commit -n * (and their later-position forms,
+# which only the hook can see).
+prefix_rule(
+    pattern = ["git", "commit", ["--no-verify", "-n"]],
+    decision = "forbidden",
+    justification = "Never skip the grill-gate commit-msg hook: every commit needs a Decided: or Fix:/Docs:/Chore:/Test: trailer (AGENTS.md, Git).",
+    match = ["git commit --no-verify -m x", "git commit -n -m x"],
+    not_match = ["git commit -m x", "git commit --amend"],
+)
+
+# ---------------------------------------------------------------- prompt: the ask list
+# settings.json ask: git reset --hard *
+prefix_rule(
+    pattern = ["git", "reset", "--hard"],
+    decision = "prompt",
+    justification = "git reset --hard throws away uncommitted work; the owner decides.",
+    match = ["git reset --hard", "git reset --hard HEAD~1"],
+    not_match = ["git reset --soft HEAD~1", "git reset HEAD file.lua"],
+)
+
+# settings.json ask: git push --delete *, git push origin --delete *  (-d is the same option)
+prefix_rule(
+    pattern = ["git", "push", ["--delete", "-d"]],
+    decision = "prompt",
+    justification = "Deleting a remote branch cannot be undone from here; the owner decides.",
+    match = ["git push --delete origin side/x", "git push -d origin side/x"],
+    not_match = ["git push origin side/x"],
+)
+
+prefix_rule(
+    pattern = ["git", "push", ["origin", "archive"], ["--delete", "-d"]],
+    decision = "prompt",
+    justification = "Deleting a remote branch cannot be undone from here; the owner decides.",
+    match = ["git push origin --delete side/x", "git push archive -d side/x"],
+    not_match = ["git push origin side/x"],
+)
+
+# settings.json ask: gh repo delete *
+prefix_rule(
+    pattern = ["gh", "repo", "delete"],
+    decision = "prompt",
+    justification = "Deleting a GitHub repository is unrecoverable; the owner decides.",
+    match = ["gh repo delete some-owner/some-repo --yes", "gh repo delete"],
+    not_match = ["gh repo view"],
+)

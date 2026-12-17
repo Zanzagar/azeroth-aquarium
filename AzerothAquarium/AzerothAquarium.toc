@@ -4,7 +4,7 @@
 ## Author: Zanzagar
 ## Version: @project-version@
 ## IconTexture: Interface\Icons\INV_Misc_Fish_02
-## SavedVariables: AzerothAquariumDB
+## SavedVariables: AzerothAquariumDB, AzerothAquariumExport
 ## SavedVariablesPerCharacter: AzerothAquariumCharDB
 
 # Load order matters: Core (pure) -> Sim (pure) -> Data -> Adapters (WoW glue) -> Capture -> UI -> Main
@@ -14,11 +14,13 @@ Core\EventBus.lua
 Core\SavedData.lua
 Core\Capture.lua
 Core\Wire.lua
+Core\Codec.lua
 Sim\Motion.lua
 Sim\Tank.lua
 Sim\Genetics.lua
 Sim\Rolls.lua
 Sim\Classify.lua
+Sim\Away.lua
 Data\ModelCandidates.lua
 Data\FishingSpells.lua
 Data\Constants.lua
@@ -27,10 +29,13 @@ Data\Visuals.lua
 Adapters\WoWEnv.lua
 Adapters\Catch.lua
 Adapters\Comm.lua
+Adapters\Export.lua
+Adapters\Away.lua
 Capture\Probe.lua
 Capture\Bench.lua
 Capture\CommTest.lua
 Capture\SelfTest.lua
 UI\Renderer3D.lua
 UI\TankWindow.lua
+UI\Options.lua
 Main.lua

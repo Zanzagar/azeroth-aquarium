@@ -4,7 +4,7 @@
 --
 -- It prints the self-test, modules, errors and bench results (with the screenshot times), every loot
 -- window's event sequence with the catch pipeline's verdicts scored against the raw events, a tally for
--- each open question, then the catch records and the last events of the general ring.
+-- each open question, the catch records and the last events of the general ring, then the AFK records.
 local Report = {}
 
 local function s(v) return tostring(v) end
@@ -38,9 +38,23 @@ end
 
 -- Header, client, modules, errors, self-test, bench ---------------------------------------------
 
-local function header(out, db, cap, meta)
+local function recordIndices(rows)
+  -- A damaged list may have holes. Retain the original positions of readable rows.
+  local indices, damaged = {}, rows ~= nil and type(rows) ~= "table"
+  for i in pairs(list(rows)) do
+    if type(i) == "number" and i >= 1 and i < 2 ^ 53 and i == math.floor(i) then
+      indices[#indices + 1] = i
+    else
+      damaged = true
+    end
+  end
+  table.sort(indices)
+  return indices, damaged or (#indices > 0 and indices[#indices] ~= #indices)
+end
+
+local function header(out, db, cap, meta, indices)
   out[#out + 1] = ("schema %s, sessions %s, events %d, catches %d, windows %d, errors %d"):format(s(db.schema),
-    s(cap.sessions), #list(cap.events), #list(cap.catches), #list(cap.windows), #list(cap.errors))
+    s(cap.sessions), #indices.events, #indices.catches, #list(cap.windows), #indices.errors)
   local b = meta.build
   if type(b) == "table" then out[#out + 1] = ("client %s build %s toc %s"):format(s(b.version), s(b.build), s(b.toc)) end
   local f = meta.fishingSkill
@@ -96,11 +110,16 @@ local function modules(out, meta)
   out[#out + 1] = "  loaded " .. table.concat(list(m.loaded), " ")
 end
 
-local function errors(out, cap)
-  local e = list(cap.errors)
-  out[#out + 1] = ("errors: %d distinct"):format(#e)
-  for _, x in ipairs(e) do
-    out[#out + 1] = ("  %sx %s: %s (first %s, last %s)"):format(s(x.n), s(x.where), s(x.msg), s(x.first), s(x.last))
+local function errors(out, cap, indices, damaged)
+  out[#out + 1] = ("errors: %d distinct"):format(#indices)
+  if damaged then out[#out + 1] = "  (damaged error list)" end
+  for _, i in ipairs(indices) do
+    local x = cap.errors[i]
+    if type(x) == "table" then
+      out[#out + 1] = ("  %sx %s: %s (first %s, last %s)"):format(s(x.n), s(x.where), s(x.msg), s(x.first), s(x.last))
+    else
+      out[#out + 1] = ("%3d (damaged error)"):format(i)
+    end
   end
 end
 
@@ -646,19 +665,81 @@ end
 
 -- Catch records and the ring ------------------------------------------------------------------
 
-local function catches(out, cap)
-  for i, c in ipairs(list(cap.catches)) do
-    out[#out + 1] = ("%3d %-28s id=%-6s q=%s x%s cls=%s/%s %s/%s map=%s src=%s:%s spell=%s(%s) skill=%s lure=%s hour=%s:%s"):format(
-      i, s(c.name), s(c.itemID), s(c.quality), s(c.qty),
-      s(type(c.item) == "table" and c.item.classID), s(type(c.item) == "table" and c.item.subClassID),
-      s(c.zone), s(c.sub), s(c.map), s(c.srcKind), s(c.srcId),
-      s(c.channelName), s(c.channelSpell), s(type(c.skill) == "table" and c.skill.rank),
-      s(type(c.lure) == "table" and c.lure.enchantID), s(c.hour), s(c.minute))
-    if c.itemInfoPending then out[#out + 1] = "    (item info still pending)" end
+local function catches(out, cap, indices, damaged)
+  if damaged then
+    out[#out + 1] = "  (damaged catch list)"
   end
+  for _, i in ipairs(indices) do
+    local c = cap.catches[i]
+    if type(c) ~= "table" then
+      out[#out + 1] = ("%3d (damaged catch)"):format(i)
+    else
+      out[#out + 1] = ("%3d %-28s id=%-6s q=%s x%s cls=%s/%s %s/%s map=%s src=%s:%s spell=%s(%s) skill=%s lure=%s hour=%s:%s"):format(
+        i, s(c.name), s(c.itemID), s(c.quality), s(c.qty),
+        s(type(c.item) == "table" and c.item.classID), s(type(c.item) == "table" and c.item.subClassID),
+        s(c.zone), s(c.sub), s(c.map), s(c.srcKind), s(c.srcId),
+        s(c.channelName), s(c.channelSpell), s(type(c.skill) == "table" and c.skill.rank),
+        s(type(c.lure) == "table" and c.lure.enchantID), s(c.hour), s(c.minute))
+      if c.itemInfoPending then out[#out + 1] = "    (item info still pending)" end
+    end
+  end
+end
+
+local function lastEvents(out, cap, indices, damaged)
+  if damaged then out[#out + 1] = "  (damaged event list)" end
   local seq = {}
-  for _, e in ipairs(list(cap.events)) do seq[#seq + 1] = s(e.e) end
+  for _, i in ipairs(indices) do
+    local e = cap.events[i]
+    seq[#seq + 1] = type(e) == "table" and s(e.e) or "(damaged event)"
+  end
   out[#out + 1] = "last events: " .. table.concat(seq, " > ", math.max(1, #seq - 40))
+end
+
+-- AFK records (capture.afk, account schema 4: AzerothAquarium/Adapters/Away.lua) ------------------------------------
+
+-- A value on one line; a table as {k=v,...} with its keys sorted, one level deep.
+local function flat(v, depth)
+  if type(v) ~= "table" then return s(v) end
+  if (depth or 0) >= 1 then return "{...}" end
+  local parts = {}
+  for k, x in pairs(v) do parts[#parts + 1] = s(k) .. "=" .. flat(x, 1) end
+  table.sort(parts)
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
+-- Every record, oldest first, each kind printed alike: its GetTime, its kind, then its other fields sorted by name.
+-- P33 reads the flag and away records, P34 the camping and logout ones, P35 the Watch view's.
+local function afk(out, cap)
+  local indices, damaged = recordIndices(cap.afk)
+  if damaged then out[#out + 1] = "  (damaged AFK list)" end
+  local recs = {}
+  for _, i in ipairs(indices) do recs[#recs + 1] = cap.afk[i] end
+  if #recs == 0 then
+    out[#out + 1] = "AFK (P33-P35): none recorded"
+    return
+  end
+  local kinds = {}
+  for _, r in ipairs(recs) do
+    local k = type(r) == "table" and s(r.e) or "?"
+    kinds[k] = (kinds[k] or 0) + 1
+  end
+  local tally = {}
+  for k, n in pairs(kinds) do tally[#tally + 1] = k .. " x" .. n end
+  table.sort(tally)
+  out[#out + 1] = ("AFK (P33-P35): %d records: %s"):format(#recs, table.concat(tally, ", "))
+  for _, r in ipairs(recs) do
+    if type(r) ~= "table" then
+      out[#out + 1] = "  ? " .. s(r)
+    else
+      local fields = {}
+      for k, v in pairs(r) do
+        if k ~= "e" and k ~= "t" then fields[#fields + 1] = s(k) .. "=" .. flat(v) end
+      end
+      table.sort(fields)
+      local t = num(r.t) and ("%.3f"):format(r.t) or s(r.t)
+      out[#out + 1] = ("  %s %s %s"):format(t, s(r.e), table.concat(fields, " "))
+    end
+  end
 end
 
 function Report.lines(db)
@@ -666,15 +747,21 @@ function Report.lines(db)
   local cap = type(db.capture) == "table" and db.capture or {}
   local meta = type(cap.meta) == "table" and cap.meta or {}
   local out = {}
-  header(out, db, cap, meta)
+  local indices, damaged = {}, {}
+  for _, name in ipairs({ "events", "catches", "errors" }) do
+    indices[name], damaged[name] = recordIndices(cap[name])
+  end
+  header(out, db, cap, meta, indices)
   modules(out, meta)
-  errors(out, cap)
+  errors(out, cap, indices.errors, damaged.errors)
   selftest(out, meta)
   bench(out, meta)
   local spells = fishingSpells()
   local ws, all = windows(out, cap, spells)
   questions(out, ws, all, spells)
-  catches(out, cap)
+  catches(out, cap, indices.catches, damaged.catches)
+  lastEvents(out, cap, indices.events, damaged.events)
+  afk(out, cap)
   return out
 end
 

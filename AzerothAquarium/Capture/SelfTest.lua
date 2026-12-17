@@ -68,6 +68,14 @@ local WIRE_SCHEMAS = { selftest = { priority = "data", fields = {
   b = { type = "boolean" },
 } } }
 
+-- The AAQ 1 export line's golden payloads G2 and G3 (docs/design/asap-plan.md Appendix B), for GDD probe P36. G3 is the
+-- one in which a client difference would show: its keys Zed, _x and capacity sort otherwise under a typical locale's
+-- collation, its numbers pass 2^31, and its addon string holds a quote, a backslash, control bytes and raw UTF-8.
+local AAQ1_G2 = { v = 1, seq = 7, savedAt = 1795000123, clockOffset = -3, addon = "v0.1.0-beta1", tank = { capacity = 12 },
+  residents = { { item = 6291, q = 1, style = "midwater" }, { item = 6358, q = 2, style = "darter" } } }
+local AAQ1_G3 = { v = 1, seq = 4294967296, savedAt = 2147483648, clockOffset = -2147483649,
+  addon = "q\"\\\n\t\1/\195\169", tank = { capacity = 12, _x = true, Zed = false }, residents = {} }
+
 -- Every byte value twice: escapes, ';', '|', '~', NUL and UTF-8 all cross the codec.
 local function allBytes()
   local chars = {}
@@ -161,13 +169,16 @@ SelfTest.CHECKS = {
     local same = got ~= nil and got.type == "selftest" and Wire.Encode(got.payload) == Wire.Encode(payload)
     return table.concat({ #parts, #whole, checksum(whole), tostring(same) }, ",")
   end },
+  { name = "codec.aaq1", run = function() return ns.Codec.exportLine(AAQ1_G2) end },
+  { name = "codec.aaq1.g3", run = function() return ns.Codec.exportLine(AAQ1_G3) end },
 }
 
 -- What the headless Lua 5.1 computes for each check (tests/test_selftest.lua keeps it so). Outside
 -- sources that agree: rolls.murmur3 is SMHasher's published 0xB0F57EE3; rolls.seedFrom and the first
 -- three rolls.stream draws are tests/test_rolls.lua's reference vectors (an independent Python
 -- implementation); the g3 draws are L'Ecuyer's published RngStreams outputs to 8 decimals; the last
--- genetics.roundtrip string is tests/test_genetics.lua's golden string.
+-- genetics.roundtrip string is tests/test_genetics.lua's golden string; the two codec.aaq1 lines are
+-- asap-plan.md Appendix B's, which its reference encoder and an independent Python codec agree on.
 SelfTest.EXPECTED = {
   ["rolls.murmur3"] = "2968878819",
   ["rolls.seedFrom"] = "2288071014,2147461709,2301947777,3482436383,2702656572,60677945,1163074478",
@@ -179,6 +190,12 @@ SelfTest.EXPECTED = {
   ["wire.codec"] = "[I0I-1IzI10I-2gosa7pa2gwItop2v4Nzh4432wtsd.-1jN-1ahxt7o0ej1.-22Ngjxx0gghnr.qaN1n4iut4upn9."
     .. "-1iTFSa~3Bb~7Cc~7Ed~00e~C3~86;{I7[I1I2]Sk;Sv;}]|true",
   ["wire.chunks"] = "6,1394,1736250495,true",
+  ["codec.aaq1"] = "!AAQ:1!eyJhZGRvbiI6InYwLjEuMC1iZXRhMSIsImNsb2NrT2Zmc2V0IjotMywicmVzaWRlbnRzIjpbeyJpdGVtIjo2MjkxLCJxIjox"
+    .. "LCJzdHlsZSI6Im1pZHdhdGVyIn0seyJpdGVtIjo2MzU4LCJxIjoyLCJzdHlsZSI6ImRhcnRlciJ9XSwic2F2ZWRBdCI6MTc5NTAwMDEyMywic2Vx"
+    .. "Ijo3LCJ0YW5rIjp7ImNhcGFjaXR5IjoxMn0sInYiOjF9!66d8390a",
+  ["codec.aaq1.g3"] = "!AAQ:1!eyJhZGRvbiI6InFcIlxcXG5cdFx1MDAwMS/DqSIsImNsb2NrT2Zmc2V0IjotMjE0NzQ4MzY0OSwicmVzaWRlbnRzIjpb"
+    .. "XSwic2F2ZWRBdCI6MjE0NzQ4MzY0OCwic2VxIjo0Mjk0OTY3Mjk2LCJ0YW5rIjp7IlplZCI6ZmFsc2UsIl94Ijp0cnVlLCJjYXBhY2l0eSI6MTJ9"
+    .. "LCJ2IjoxfQ==!627c3033",
 }
 
 local function clip(s)
@@ -224,6 +241,16 @@ end
 
 -- At login: the quick set, and it never raises.
 function SelfTest:OnLogin()
-  local ok, err = pcall(self.Run, self, "login", false)
-  if not ok and ns.Probe then ns.Probe.RecordError("SelfTest:Run", err) end
+  -- Remember both results for Export. A manual self-test replaces capture.meta.selftest.
+  local ok, result = pcall(self.Run, self, "login", false)
+  if not ok then
+    if ns.Probe then ns.Probe.RecordError("SelfTest:Run", result) end
+    return
+  end
+  local g2, g3
+  for _, check in ipairs(result.checks) do
+    if check.name == "codec.aaq1" then g2 = check.ok end
+    if check.name == "codec.aaq1.g3" then g3 = check.ok end
+  end
+  self.exportOK = g2 and g3
 end

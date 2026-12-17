@@ -21,19 +21,48 @@ local function reportError(where, err, shown)
 end
 
 local function onAddonLoaded()
-  local db, report = SavedData.Load(AzerothAquariumDB, SavedData.AccountDefaults,
+  -- Load applies defaults and migrations in place. If either schema is newer, load the
+  -- other save on a private copy and never assign either result back to SavedVariables.
+  local account, character = AzerothAquariumDB, AzerothAquariumCharDB
+  if SavedData.IsFuture(account, SavedData.ACCOUNT_SCHEMA) then
+    character = ns.Util.deepCopy(character)
+  elseif SavedData.IsFuture(character, SavedData.CHAR_SCHEMA) then
+    account = ns.Util.deepCopy(account)
+  end
+  -- Both defaults are legitimate on first use. After an export, synthesizing them
+  -- can replace the last good line or reuse its sequence, even on the next login.
+  local capture = type(account) == "table" and account.capture
+  local export = type(account) == "table" and account.export
+  local seq
+  if type(export) == "table" then seq = export.seq end
+  local hasLine = AzerothAquariumExport ~= nil
+  local hasHistory = hasLine or (tonumber(seq) or 0) > 0
+  local missingCatches = hasHistory and (type(capture) ~= "table" or capture.catches == nil)
+  local db, report = SavedData.Load(account, SavedData.AccountDefaults,
     SavedData.ACCOUNT_SCHEMA, SavedData.accountMigrations)
-  local cdb, creport = SavedData.Load(AzerothAquariumCharDB, SavedData.CharDefaults,
+  local cdb, creport = SavedData.Load(character, SavedData.CharDefaults,
     SavedData.CHAR_SCHEMA, SavedData.charMigrations)
-  AzerothAquariumDB, AzerothAquariumCharDB = db, cdb
   ns.db, ns.charDB = db, cdb
   ns.dbReport, ns.charDBReport = report, creport
   -- Saved data from a NEWER addon version: run read-only so a downgrade never destroys it.
   ns.readOnly = report.future or creport.future
+  if not ns.readOnly then
+    -- Retain evidence of an earlier export even if migration would reset a damaged counter.
+    if hasHistory and type(db.export) == "table" then db.export.seq = seq end
+    AzerothAquariumDB, AzerothAquariumCharDB = db, cdb
+  end
   ns.bus = ns.EventBus.new(function(err, event) reportError("bus:" .. tostring(event), err) end)
+  -- Never replace a damaged capture with the live session's temporary store.
+  local damaged = type(db.capture) ~= "table"
   local store = ns.readOnly and { enabled = false } or db.capture
-  ns.capture = ns.Capture.new(store, { isSecret = Env.isSecret, now = Env.now })
-  if not ns.readOnly then db.capture.sessions = (db.capture.sessions or 0) + 1 end
+  if damaged and not ns.readOnly then store = {} end
+  -- A newer character save uses a temporary capture. Check the real account
+  -- history for the warning, without diagnosing an unknown account schema.
+  local invalid = damaged or missingCatches or (ns.readOnly and not report.future
+    and not ns.Capture.ValidCatches(db.capture.catches))
+  ns.capture = ns.Capture.new(store, { isSecret = Env.isSecret, now = Env.now,
+    missingCatches = not report.future and invalid })
+  if not ns.readOnly then store.sessions = (tonumber(store.sessions) or 0) + 1 end
   ns.tank = ns.Tank.new(ns.Motion.newRng(math.floor(Env.call("time") or 1)))
 end
 
@@ -52,23 +81,35 @@ local function classify(rec)
   }, ns.Catalog)
 end
 
+local DAMAGED_CATCHES = "Saved catches are damaged. New fish will appear for this session only. Export is paused."
+
 -- The tank (docs/design/owner-forks.md#decided-catch-types-2026-12-01): residents come from Catch's
 -- CATCH_CONFIRMED (the item reached the bags), never from the Probe's CATCH, which only records
 -- evidence. Only fish swim; junk, coins, treasure and the rest go to the tank's in-memory finds.
 -- At login the tank shows the newest capture records that are fish, reclassified, so junk never swims.
 local function startTank()
   local tank = ns.tank
-  local catches = (ns.db and ns.db.capture and ns.db.capture.catches) or {}
+  local catches = type(ns.db.capture) == "table" and ns.db.capture.catches
+  if ns.capture.damagedCatches then
+    recordError("boot:tank", "invalid capture.catches list")
+    Env.print(DAMAGED_CATCHES)
+    catches = {}
+  elseif ns.dbReport.future and not ns.Capture.ValidCatches(catches) then
+    -- The read-only capture has a temporary empty store. Check the real list separately.
+    catches = {}
+  end
   local picked = {}
   for i = #catches, 1, -1 do
     if #picked >= tank.capacity then break end -- each record is at least one fish
     local rec = catches[i]
-    if type(rec) == "table" and rec.itemID then
+    -- A zero or redacted identifier can be valid evidence without identifying a swimmer.
+    if type(rec) == "table" and type(rec.itemID) == "number" and rec.itemID > 0 then
       local kind, details = classify(rec)
       if ns.Tank.IsResident(kind, details) then table.insert(picked, 1, { rec = rec, kind = kind, details = details }) end
     end
   end
   for _, p in ipairs(picked) do tank:Admit(p.rec, p.kind, p.details) end
+  ns.tankFilled = not ns.capture.damagedCatches -- never replace a good export with a partial tank
   ns.bus:On("CATCH_CONFIRMED", function(catch)
     if type(catch) ~= "table" then return end
     local kind, details = classify(catch)
@@ -170,13 +211,31 @@ function commands.capture(arg)
   if arg == "on" then store.enabled = true
   elseif arg == "off" then store.enabled = false
   elseif arg == "clear" then
-    ns.capture:Clear()
+    ns.capture:Clear(store ~= ns.db.capture)
     ns.Probe:ClearEvidence()
   end
-  local function count(t) return type(t) == "table" and #t or 0 end
-  Env.print(("capture %s: %d events, %d catches, %d windows, %d errors, %d sessions. /reload writes them to disk.")
+  if ns.capture.damagedCatches then
+    Env.print(DAMAGED_CATCHES)
+  elseif ns.tankFilled == false then
+    -- Clearing a damaged list restores recording, but the live tank is still incomplete.
+    Env.print("Export is paused for this session.")
+  end
+  if store ~= ns.db.capture then
+    Env.print("This session cannot save captures. Saved data is damaged or read-only.")
+    return
+  end
+  -- A damaged list can have holes. Count the same numeric rows as tools/capture-report.lua.
+  local function count(t)
+    if type(t) ~= "table" then return 0 end
+    local n = 0
+    for i in pairs(t) do
+      if type(i) == "number" and i >= 1 and i < 2 ^ 53 and i == math.floor(i) then n = n + 1 end
+    end
+    return n
+  end
+  Env.print(("capture %s: %d events, %d catches, %d windows, %d errors, %d AFK records, %d sessions. /reload writes them to disk.")
     :format(store.enabled == false and "OFF" or "ON", count(store.events), count(store.catches),
-      count(store.windows), count(store.errors), store.sessions or 0))
+      count(store.windows), count(store.errors), count(store.afk), store.sessions or 0))
 end
 
 function commands.models(arg)
@@ -242,12 +301,26 @@ end
 -- The owner's next play session, compact. docs/client-checklist.md has each step and what it proves.
 local CHECKLIST = {
   "Next client session (each step and what it proves: docs/client-checklist.md):",
+  "Check /aquarium capture. If OFF, run /aquarium capture on then /reload. Confirm ON before starting.",
   "1) Fish open water about 15 min with auto-loot ON, then about 5 min with auto-loot OFF.",
   "2) Fish one pool until it is gone. 3) Cast, then loot a mob before the bobber bites.",
   "4) /aquarium models, then /aquarium bench (it takes its 2 screenshots; keep the window in view).",
-  "5) /aquarium commtest in a guild or party. 6) /aquarium reloadtest, then /aquarium selftest.",
+  "5) /aquarium commtest in a guild or party. 6) /aquarium reloadtest (wait 3 seconds before a manual /reload if needed).",
+  "   Save the login result on the PC with make captures before /aquarium selftest.",
   "7) /aquarium render scene, then /aquarium render models (look at the tank), then /aquarium render 2d.",
-  "8) Then log out: that writes the capture to SavedVariables.",
+  "8) AFK flag (P33). Check AFK is off before each trial. If still on, use /afk to clear it and report any manual reset.",
+  "   Type /afk, wait 6 min, then move. Check AFK is off. Stand still until the client marks you AFK, then move.",
+  "   Check AFK is off. Type /afk, confirm AFK is on, then send a chat message without moving. Say if it clears AFK.",
+  "   Check AFK is off. Type /afk while fishing, and keep fishing a few minutes.",
+  "9) Watch view (P35), outside inns and cities: in Options > AddOns > Azeroth Aquarium set When AFK to Keep watch.",
+  "   First clear the AFK flag if set. Move a step, type /afk and stand still for 5 min.",
+  "   When the tank fills the screen, press Escape. Report whether Escape closed Watch.",
+  "   Check AFK is off and clear it if needed.",
+  "   Move a step, type /afk and wait another 5 min. When Watch opens, move to close it.",
+  "   Type /aquarium watch, then /camp. Does the logout countdown show over the tank?",
+  "   Press Escape to stay logged in, then move to close Watch.",
+  "10) Optional, AFK logout (P34): stay AFK in an inn until the client logs you out (that writes the capture too).",
+  "11) Export line (P36): log out once, unless step 10 did. That writes the capture and the tank's export line to disk.",
 }
 
 function commands.checklist()
@@ -269,17 +342,20 @@ function commands.render(arg)
 end
 
 function commands.help()
-  Env.print("/aquarium (toggle the tank) | version | capture [on|off|clear] | render [2d|scene|models] |"
+  Env.print("/aquarium (toggle the tank) | watch (the Watch view) | version | capture [on|off|clear] | render [2d|scene|models] |"
     .. " models [displayID ...] | bench | commtest | reloadtest | selftest | checklist")
 end
 
 function commands.tank() ns.TankWindow:Toggle() end
+-- The Watch view (docs/design/ui-style.md row 36), as the lantern opens and closes it.
+function commands.watch() ns.TankWindow:ToggleWatch("slash") end
 commands[""] = commands.tank
 
 SLASH_AZEROTHAQUARIUM1 = "/aquarium"
 SLASH_AZEROTHAQUARIUM2 = "/azaq"
-SlashCmdList.AZEROTHAQUARIUM = function(msg)
+local function slash(msg)
   local cmd, rest = tostring(msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
   local fn = commands[(cmd or ""):lower()] or commands.help
   fn(rest)
 end
+SlashCmdList.AZEROTHAQUARIUM = ns.Probe and ns.Probe.Guard("slash", slash) or slash

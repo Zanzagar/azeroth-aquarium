@@ -1,0 +1,386 @@
+# W1 Keep watch and the separate loot report
+
+Codex (GPT-6), 2026-12-13 to 2026-12-17, session `01a271bf-7cc8-7163-a3a6-d98ae3751e28`.
+
+## Start here
+
+The in-game build `eb6cc57` is on main and installed. The owner chose to gate the addon separately
+on December 16. The W1 client branch at `6d9464f` carries the original three slices and their repairs.
+The Windows companion is still on `side/dc1-spyglass`. Read `STATE.md`, `docs/agents/map.md` and the
+December 13 takeover for DC1, cards and the runner.
+
+The client has loaded W1. Check for the **AFK records** count
+in `/aquarium capture` and follow `/aquarium checklist`. The version can still read `dev`.
+If capture is off, use `/aquarium capture on` and `/reload` to record login. A damaged catch list
+means new catches last only this session and export is paused. Preserve the save for recovery.
+After `/aquarium reloadtest`, pull with `tools/capped.sh make captures` before `/aquarium selftest`
+replaces the login evidence. For P35, move just before each `/afk`, wait five minutes and check Escape
+on the first automatic view and movement on the second. Open Watch manually for the `/camp` countdown.
+Pull again after logout and repeat the AAQ 1 check with a populated tank.
+
+## December 16–17 client evidence
+
+- **Client-verified** on Forever 71427. Sessions 61–66 passed all eight login checks each,
+  including both codec vectors. The timer marked Away at 300.022 and 300.008 seconds.
+  All six saves use Pause the tank. None recorded Watch. P33 and P34 remain partial.
+  Session 64 added 144 loot windows. Session 65 retained those windows and session 66
+  added seven more. None of the 151 recorded a positive fishing flag or a catch verdict.
+  All 57 AFK flags agreed with chat. The 27 new readings were all false.
+  See `fixtures/captures/README.md` for the observed events and the open questions.
+- **WSL-verified** with the Spyglass reader on six private saves in session scratch
+  `live-1829`, `live-1953`, `live-2312` and `live-0125`. P36 passed for an empty tank.
+  The sequence advanced from 1 to 6 and matched the saved counter each time. Keep the files private.
+- **Stub-verified** replays of the saves from sessions 62–66 each returned 400 NO-VERDICT and no mismatches.
+
+## Client gate 14
+
+- **WSL-verified.** Both the pinned frozen review and Codex’s built-in review ran on the same
+  branch and main commits. See `client-release/review-14.disposition` in session scratch for the
+  findings and checks. The separate release keeps the pre-W1 loot-window analysis on main.
+  The merge includes the reviewed README milestone. The installed addon matches main.
+  Catch still matches `7f9dbc9`. Luacheck was clean on 60 files and the report tool.
+  The trailer checks passed. The saved reports matched across 17,416 lines.
+- **Stub-verified.** 1248 tests passed on the client branch and 1253 on the frozen merge
+  and at deployment. 2 additional preflight tests checked AFK evidence and Watch exits.
+  The two real mob captures replayed with 343 and 400 NO-VERDICT windows and zero mismatches.
+  These are client-verified inputs. They do not establish fishing behavior.
+
+## Continue the report on Lantern
+
+The owner wants every reproduced case fixed test-first, with a split at the five-pass limit
+and all checks retained. The report work continues on `side/w1-lantern`
+in `~/projects/azeroth-aquarium-wt/lantern`. The client split has a common ancestor at `91e42ab`.
+The worktree has its own older instructions. Use the rules in main. Ask before any unsettled
+design decision and label the recommended option **(recommended)**.
+
+Published on Lantern, separately from the installed client build
+
+- `18f5546` shows disputed general events after the affected window when the item request
+  search reaches its limit. It preserves the recorded time, item ID, quantity and secret markers.
+  The report keeps the loot windows visible and omits the heading if no general rows are disputed.
+  Stub-verified with 2,185 tests and 18 named mutations, including the sparse event summary.
+- `fb40a41` checks for missing receipt copies using the latest possible channel start and read
+  times. A later start can constrain the previous one through the intervening read. Stub-verified
+  with 2,189 tests and 12 mutations. A read-only verifier checked 20 cases at the deadline.
+  An earlier run failed the login timing check at 5.3 ms. The rerun passed the unchanged 5 ms limit.
+- `e9adfe9` checks the order of the separate channels recorded after a close. A later
+  handler can show that two consecutive channels could not both fit before a loot read.
+  Stub-verified with 2,190 tests and eight mutations.
+- `adcd81d` checks the time of a channel start against both logs. It checks saved channel
+  ages against the clock spacing again when the repeat moves the earliest possible start.
+  Stub-verified with 2,197 tests and 15 named mutations. The login CPU test took 6.4 ms
+  during an earlier run under load. The committed revision passed the unchanged 5 ms limit.
+- `df8df5b` adds the elapsed times of consecutive channels before checking whether the
+  player could rejoin a loot window. Stub-verified with 2,212 tests and 29 named mutations.
+- `953a02a` checks for a common start across repeated loot reads for channels started
+  within the window. See `f3161f3` below for channels already active at opening.
+  Adjacent identical constraints on the same channel share a retry. After 4,096 repeat
+  checks, unresolved lists retain every row with “timing search limit reached”
+  and omit scores and fishing conclusions. Stub-verified with 2,220 tests and 26 named
+  mutations. All 7,560 simulated reports near millisecond boundaries kept their scores.
+  The first stub test with 32 sessions of repeated reads
+  exhausted the limit. The same input scored after the fix.
+- `bd4a1bf` checks the order of adjacent readings. One subtraction cannot produce two
+  different saved ages. A later close deadline can also force two reads onto the same instant.
+  Stub-verified with 2,225 tests and ten named mutations.
+- `52790b1` checks whether each earlier channel started within the window fits
+  in the time left before the last rejoin.
+  Identical reads on either side of a close share a timing check and keep the deadline.
+  Stub-verified with 2,240 tests and 30 named mutations. The regression with 32 windows
+  kept all 4,160 loot reads and scored after previously exhausting the retry limit.
+- `1bffccf` detects when two distinct ages require readings closer together than the
+  clock allows. The test now distinguishes a proven conflict from an unfinished search.
+  Stub-verified with 2,247 tests and 18 named mutations.
+- `a4f1670` checks whether the recorded starts and reads can occur in order for a single
+  opening. Stub-verified with 2,258 tests and 31 named mutations. The separate check of
+  15,246 simulated timelines retained every valid score.
+- `bf5dec7` stops retrying a proven conflict when a later rejoin could not have changed it.
+  A verifier reproduced the same-channel case with a read recorded as 2.000 seconds.
+  Stub-verified with 2,258 tests and 12 named mutations.
+- `f3161f3` checks the opening and later reads against the same channel start when
+  the channel was already active. Stub-verified with 2,271 tests and 26 named mutations.
+  All 10,290 valid timing controls retained their scores.
+- `5ddf41c` carries the timing of a later close or rejoin back through earlier windows.
+  The opening and rejoin may share a channel. Stub-verified with 2,277 tests and 33
+  named mutations. The 48-event test retains every row when budgeting 47 more visits
+  and scores at 48. The budget allows at least two full retries, including on the
+  2,049-event fixture. The separate 400-window stress tests kept all the windows,
+  scored the consistent recording and withheld scores for the contradictory recording.
+- `0dee2a5` exercises the second retry. Stub-verified with 2,277 tests and 18 named mutations.
+  The 2,049-event recording needs 4,098 additional visits after the first pass.
+  With one fewer it retains the rows
+  and withholds scores, pipeline totals and fishing conclusions.
+- `96c5585` checks whether a later reading puts an earlier channel start or loot read
+  past the receipt deadline in logins without a cast request in the windows.
+  Stub-verified with 2,280 tests and 14 named mutations. A cast logged after both windows expired
+  made no difference in the full-buffer test. At 2/8,192 seconds per channel a receipt
+  could have been dropped. At 3/8,192 seconds the message was already too late.
+- WSL-verified for these fifteen commits. The pinned reviews approved, lint was clean, all 17,416
+  saved report lines matched, private scans found zero matches and GitHub matched each push.
+
+The two published mob captures contain 2,268 channel ages including the general event copies.
+A stub check of both endpoints matched the raw clock candidate for each field. Ordinary 16-digit
+formatting alone missed 54 fields on December 7 and 51 on December 10. Those cases fit rounding
+to 17 significant digits and then rounding a final 5 up to 16. That is evidence for reading
+these files. Forever’s internal formatting process remains unverified.
+
+Continue from the live branch head
+
+1. Check the latest scratch notes in `continue-1215`, the branch head, cumulative diff and review verdict.
+   Save the tree before editing. The December 16 interruption preserved the working files and the
+   snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
+2. The separate report commits have reached `96c5585`. Check the live branch for newer work.
+   - The owner wants the evidence retained when a bounded timing search cannot settle
+     a score. Show “timing search limit reached” and withhold scores and fishing conclusions.
+     Repeat the 400-window measurements before the report merge gate.
+   - Await the owner's decision on an impossible opening age with no repeat on that
+     channel. See `inherited-0157` in scratch. Keep that change separate.
+   - On December 17 the `copyrestart` draft reached five reviews. It split
+     into `copyexcluded`, which checks when the recording rules out a new
+     channel, and `copychoices`, which checks the remaining possible timings.
+     See `postsent-0441` and `excluded-0519` in scratch. Keep one retry budget
+     across logins and charge only the sessions that need another pass.
+   - The third pinned review of `copyexcluded` raised an open question.
+     Two cast requests precede one recorded channel start. Can the other
+     request support a second start during a pause? The recorder retains
+     no cast GUID to match the requests. The stub recorder copied the fish
+     with 29 earlier receipts and lost it with 30. The draft scored the
+     full list despite the lost receipt. Reproduce with `excluded-0519/two`
+     and `separate` for tied and distinct request times. Await the owner's
+     decision before changing how requests are matched.
+   - The uncommitted third draft passed 2,284 stub tests and caught 22 named
+     mutations before that finding. WSL checks found clean lint and all
+     17,416 saved report lines unchanged. The combined rehearsal passed
+     2,699 stub tests. Its two replays returned 343 and 400 NO-VERDICT
+     windows with zero mismatches. This rehearsal is separate from the
+     required report merge gate.
+   Continue in the order recorded in `continue-1215` after `copydirect`.
+   `copyexcluded`, `copychoices`, `copyupper`, `copysnapshot`, `copyafter`, `copywithin`, `ageearly`, `agetime`,
+   `agelink`, `ageoffset`, `agehold`,
+   `agesent`, `keptchat`, `realign`, `closegap`, `replylog`, `loginspell`, `newlogin`, `gapmatch`,
+   `aftercast`, `brokenfloor`, `filtertime`, `missingcast`, `channelproof`, `dispatchcopy`, `boundread`,
+   `timeout`, `uncertain`, `located`, `suffix`, `agecopy`, `equalcopy`, `listed`, `stacksize`,
+   `jointiming`, `backing`, `fork`, `spent`, `vanished`, `resume`, `clockorder`, `unexplained`,
+   `crafttie`, `sibling`, `inherited`.
+3. Use main's `tools/capped.sh` and `tools/codex-review.sh`. Test each finding, run named
+   mutations, suite, lint, saved reports and read-only verifiers. Scan with main's
+   `tools/private-scan.sh` from the worktree being pushed. Push each commit only after zero matches.
+4. Before the report gate, integrate main without losing the report code, tests and decision in
+   `docs/design/asap-plan.md` §2.6. The client split deliberately excluded the loot-window changes.
+   Verify the combined tree, including the pending interruption marker in the addon, and repeat the
+   full merge gate on a fresh frozen copy. Keep its logs separate from the client gate.
+
+## Report decisions
+
+Keep all surviving evidence visible. These decisions cover December 14–16.
+When the request search runs out of steps, include the disputed general-log rows with their
+recorded times and item details. Mark unrecorded times as unknown. Keep the other rows in the
+event-name summary.
+
+- Withhold the affected list’s scores and fishing conclusions for a missing required channel
+  event, a discarded window that might have used the cast, or a catch that contradicts it.
+  Mark interruptions on resume so they remain visible even when the general log rolls over.
+- Count a late receipt once for its identifiable owner. Keep unlisted receipts as evidence only.
+  The two saved mob reports should change only in those totals, from 29 and 57 to zero.
+- If rounding makes two receipts indistinguishable from a single copied message, check the
+  retained log. Withhold scores if the plausible interpretations disagree.
+- Do not repair contradictory timestamps by guessing. After eviction, require independent
+  evidence before inferring a second sequence. A delayed judgment’s time bounds events after
+  its insertion in the same login. Earlier rows can have later times.
+
+The owner settled seven further cases on December 15.
+
+- A pause marker does not establish that the player cast again. Require independent
+  evidence of a replacement before scoring. In two stub runs the recorder produced
+  identical saves after a missing STOP was simulated in one of them. Only the other
+  run included a replacement cast. See `pair-claim-logged` in scratch.
+- Keep an expired window scored if the only gap is a later channel stop while
+  capture was off. The saved cast can still acquire that stop.
+- Save only the interruption flag on the affected window if the player logs out
+  or reloads while capture is off. Leave missing events and receipts out of the save.
+- Keep both observations when two eligible items disappear from one slot. Withhold
+  the list’s scores if the interpretations would produce different results.
+- Withhold the scores for any forced clock reversal in a recorded login. A delayed
+  judgment bounds later events. Preserve independent evidence of duplicated sequences.
+- Keep all rows and withhold scores when no recorded login or expiry can account
+  for an extra handler missing from the active window.
+- Keep scoring a replacement when the surviving events establish its position
+  and the recorded times fit. An extra event still needs a separate explanation.
+
+The owner also clarified these boundaries.
+
+- Order alone can rule out a replacement. An untimed event before a matching read
+  cannot occupy a position after it.
+- Withhold scores when a silent pause could conceal a lost receipt. Older
+  recordings can omit a Fishing cast while capture is off without a resume marker.
+- Keep the rows and withhold scores when the channel ages contradict each other. A
+  visible cast request alone cannot establish that a new channel started during a pause.
+- Bound the search for possible item requests and withhold unresolved scores.
+  The report allows 1,024 search steps per disputed window. It retains the
+  loot-window evidence when that limit is reached.
+
+Two read-only verifiers reproduced the wrong login on a repeated bag update and the missing
+channel stop across a clock reset. The owner’s rule for ambiguous events at expiry still applies.
+With only a matching contradictory pair and no evidence of a repeat, keep the rows and withhold
+scores. A new login by itself is insufficient.
+
+## Branch work
+
+**WSL-verified** before editing. The original Lantern diff matched the inherited third cumulative diff (SHA-256 prefix `05ff32ff35e293a3`).
+The archive, cumulative diffs, review logs, failing tests and mutation results are in
+`~/.cache/azeroth-aquarium-scratch/session-1213/w1-01a271bf/`. The three slice commits use the original
+reports' trailers. Their pinned approvals are in `01e.review`, `02d.review` and `03e.review`.
+
+- `d51b5ee` restores the window after Watch, distinguishes client closes from Escape and handles overlapping
+  movies and cinematics.
+- `9e88176` wires Keep watch to presence and AFK, fixes the four takeover defects and records P35.
+  The body, mode button, ordinary close button and resize grip count as clicks. Closing Watch during an AFK spell keeps it shut.
+  The manual paths, Escape and deferred actions record errors and propagate them. The P35 test distinguishes
+  screen dimensions from the view's dimensions.
+- `9f5a3fd` writes AAQ 1 at logout and runs two login vectors. A failed vector or damaged catch list keeps
+  the old line and sequence. The codec checks actual keys for arrays. Both saves stay read-only if either schema is newer.
+  D53 and the schema comments are current.
+
+The later commits address reproduced review findings. Their regression tests live with the changes.
+
+- `6f34ca7`, `7f9b0ab` and `41dec47` protect damaged history and the previous export through
+  repeated logins. A temporary capture still feeds live fish into the tank.
+- `b233571`, `e2afef4`, `77783c7` and `91c85e1` fix P33 sampling, timing, sparse evidence and
+  overdue closes. An unreadable transition gets one deadline check. Old timers cannot open a stale
+  view or spin at fractional times. The report includes AFK evidence even with damaged catch records.
+- `e5055fe` and `dc01b3f` keep the pre-Watch layout through frame failures and recheck combat at
+  the end of loading. A plain lockdown reading can close Watch before the combat event. Login and
+  `/aquarium capture` warn when new catches are session-only and export is paused.
+- `26e0011` invalidates the old destination across a crossing, checks both blockers again before
+  canceling a deferred close, separates a login combat sample from a combat event and repairs malformed
+  settings on writable accounts.
+- `2a23c5c` and `12c93f3` require combat clearance after login. A player flag change with a
+  plain out-of-combat reading can resume an automatic opening blocked by a sample. A combat-start
+  event still requires its matching end. If a manual opening beats the idle timer and the overdue
+  sample detects combat, the tank immediately returns to its previous layout.
+- `2e0afd1` confirms AFK before a queued automatic opening reaches the screen. A silent clear
+  between world entry and the first frame ends the spell. A secret flag leaves the tank paused
+  pending fresh confirmation.
+- `91e42ab` retains an instance first confirmed on a later player flag and remembers sampled
+  combat even if Blizzard closed the view first. It also fixes the two earlier follow-ups.
+  Capture status counts sparse records by their positive integer keys. Both checklists now
+  include the two P35 automatic trials and movement immediately before each `/afk`.
+- `6d9464f` separates the client release from Lantern’s loot-window changes. It leaves every addon
+  file, both checklists and the AFK report intact.
+
+### Offline work on side/w1-lantern
+
+- `42135e0` withholds scores when a recorded own-item loot event lacks its matching receipt.
+  A later receipt in the tail of an earlier window is still valid.
+- `ae710d8` checks inline and merged loot sources, including the old schema without merged tags.
+- `0b3a41f` keeps a lost or redacted stack size from hiding a short catch. A missing or
+  contradictory ID on a linked item also stops scoring. Money and empty slots keep their original scores.
+- `2066e64` shows both conflicting currency IDs when the slot info and hyperlink disagree.
+- `2a93c33` checks repeat reads, sources, window boundaries and event times.
+- `e9991f4` checks the cast snapshot against SENT events and the channel parts already recorded.
+- `bd266d0` bounds the expiry of each window by the clock reads in the recorded cast.
+- `d93a753` checks the age of the most recent channel against the recorder clock.
+- `eb7cd13` checks the last channel through subsequent openings.
+- `fbc5d08` retains the earliest possible close across repeats and recording gaps.
+- `4a75b7b` handles the recorder clock and the replay writer’s shorter numeric representation.
+- `4d31895` checks repeat reads after close against the ages on the recorded channel.
+- `c5d6233` bounds the next opening when a START intervenes.
+- `d5cf323` checks elapsed time between openings across the two-second split boundary.
+- `858d546` checks the previous deadline before a repeat or close changes it.
+- `55ec0b6` reconciles receipts against active messages on both sides of a timeout gap.
+- `3bb7861` checks the two-second join without rounding the limit first.
+- `f2da864` checks elapsed time between dispatches and detects a malformed successor age.
+- `d6db2b0` limits elapsed channel age through successive loot closes.
+- `cead973` checks raw dispatch times across closes and channel changes.
+- `aa2ee83` pairs reads with the surviving event log when the contents and sequence agree.
+- `0bad12d` matches the surviving sequence and discards ambiguous timestamps on duplicated reads.
+- `bd552fe` uses the paired samples for channel parts and the next dispatch.
+- `042973c` checks close samples within a surviving read interval.
+- `cbd22b0` matches a surviving close from the next read or the end of the active log.
+- `a16a714` matches complete recorded intervals and ignores later closes after expiry.
+- `5bca97e` checks event ordering before expiry, including rejoined reads and a surviving final event.
+- `71f4634` prefers the full sequence when no independent evidence establishes another occurrence.
+- `4a1895f` checks the retained Fishing SENT and STOP in chronological order.
+- `c45c9ff` bounds the time of retained cast parts by immediately inserted verdicts.
+- `1ff98d4` checks that a matched event precedes any immediate verdict following it.
+- `2ef8c3c` checks the inherited cast sample against preceding judgments.
+- `44dd99c` checks both window and general event timestamps on fallback.
+- `1f87dcf` checks judgment times against events in matched loot windows.
+- `1fc48c0` orders the first observed channel parts of a retained cast.
+- `d91ee8f` uses surviving earlier events to rule out eviction of a recorded channel part.
+- `25787fe` checks retained channel samples even when SENT has left the log.
+- `47f1507` distinguishes an omitted cast from a misplaced cast.
+- `14413d9` uses clock resets to identify logins.
+- `6be1bf4` checks timing before accepting a duplicate interval.
+- `0968520` counts the available logins before the first saved opening.
+- `0575e62` checks resets after the last read.
+- `505fc86` applies the last known time after an opening leaves the log.
+- `478eac2` checks order after a surviving opening.
+- `81e36c9` checks both clock intervals of the opening.
+- `51f377b` checks gaps between repeated reads.
+- `8cb2616` prevents one chat from supplying two receipts after the opening rolls out of the log.
+- `f25bf56` checks messages against the active window and receipt deadlines.
+- `b9bd292` checks for lost receipts when the buffer fills.
+- `abdf524` tests how the recorder handles a replacement cast and item replies.
+- `2e4c5f4` and `abe4179` check competing receipt histories when the buffer fills.
+- `29f76f0` checks whether earlier loot reads could account for later item replies.
+- `214c3ca` and `7c0edc9` bound the search and release memory between alternatives.
+- `73e5c53` through `0f6f669` check which loot reads can request an item, how often a
+  single Fishing cast could do so, and which alternatives count against the search limit.
+- `faa9840`, `d1a0c10` and `7405374` use channel ages to bound the order of reads,
+  recorded starts and timeouts.
+- `9fe9943` checks the window clocks before checking copies of receipts. A later read
+  can constrain when an earlier window closed. The precise five-second cutoff is still
+  under review. The commits since `7c0edc9` changed the offline report and its tests only.
+
+## Watch and saved history decisions
+
+On main see `docs/design/asap-plan.md` §§2.3–2.4 and §2.9, and `docs/design/idle-progression.md` §2.1.
+
+- Clicking the ordinary tank’s close button renews the five-minute presence window. Closing Watch while AFK leaves the tank paused.
+- If the flag is secret at 300 seconds, use the last plain answer for pausing. Wait for plain AFK confirmation
+  on a player flag change, combat end or world entry to open Watch. In trusted mode the deadline check does not repeat.
+  Without any plain answer the fallback still samples at 300, 600 and 900 seconds.
+- Pause cancels a pending automatic opening, even if the player switches back before the next frame.
+  A Watch already on screen stays open.
+- The second Alt-Z lets Blizzard close the restored tank along with other windows. After a cinematic, restore
+  the pre-Watch tank and play only one close sound. An overlapping movie must finish first.
+- The accepted W1 limit applies to outdoor loading screens, including boat and zeppelin crossings. The view
+  closes and the tank stays paused. It can stay closed for the rest of that spell. Manual open, combat end
+  and instance exit still have their usual effects.
+- If a size or anchor restore fails, hide the tank and retry at the next open. Keep the saved geometry.
+- Manual and automatic Watch both need a plain out-of-combat reading or `PLAYER_REGEN_ENABLED`
+  after login or reload. A missing or secret combat reading gives no initial clearance.
+- Keep a damaged catch list intact for recovery. Skip restoration and show new catches for this session only.
+  Preserve the previous export and sequence. Use an identifiable record even when ancillary timing or event
+  metadata is wrong. Otherwise require a known loot event and game time. Missing history is damage
+  when a previous export or a positive sequence exists. A fresh install and an explicitly empty list remain valid.
+  Keep zero and redacted item IDs with a valid loot event and time as evidence only. Reserve tank slots
+  and the export for identifiable fish.
+
+Keep surviving loot-window rows visible. Withhold scoring and fishing conclusions for a damaged
+list, a secret item link or an unknown item quantity. See `asap-plan.md` §2.6 on Lantern.
+
+## Earlier evidence and setup
+
+- **WSL-verified** on CLI 0.177.4 and again after the update to 0.178.0. All nine full-access
+  probes matched `docs/agents/codex.md`. The CLI diagnostic lists 12 base skills and 21 WoW skills.
+  Starting a Windows process was **interop-observed**. Nested reviewers used bundled bubblewrap because it was absent from PATH.
+  All 83 synthetic guard cases passed (**stub-verified**). The live hook trust check passed (**WSL-verified**). The owner waived the
+  advisory WoW memory threshold for this run. The shared cap and one review alongside WoW stayed in place.
+- **Stub-verified** on the three takeover commits with 967, 1,054 and 1,115
+  tests. The 2026-12-16 checkpoint `9fe9943` passed 2,184 tests, with named one-line mutations
+  in `closeorder-mut.log`. Read-only verifiers checked AFK,
+  combat, frame errors, damaged saves, receipt attribution and clock timing.
+- **WSL-verified** for `9fe9943`. Luacheck reported no warnings or errors in 60 files and the
+  offline report. All three saved reports matched baseline. The trailer and zero-match privacy checks preceded each public push.
+  Catch matches main and the merge base. Its last change was `7f9dbc9`.
+- **WSL-verified** timing variability. The strict login CPU check recorded 5.0, 11.8 and 5.4 ms on
+  separate development runs (limit under 5 ms). Each passed on rerun without changing the files.
+  The 10,000-cross test took 1.013 s once against a 1 s limit. The 1,000-stream test took 0.392 s
+  once against a 0.25 s limit. Both passed unchanged on rerun. See `report-verification.md` in scratch.
+- **WSL-verified** at gate 13. The frozen review approved with a quantity issue. The built-in
+  review raised additional offline evidence findings. See `branch-13.txt` and `builtin-13.txt`.
+  The separate report branch still needs its full gate.
+- **Stub-verified** at gate 13. Both mob captures replayed without mismatches, with 343 and 400
+  NO-VERDICT windows. They give no evidence for fishing verdicts.

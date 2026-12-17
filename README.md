@@ -21,13 +21,19 @@ of the game.
 
 ## Progress
 
-Updated 2026-12-07. There is no release date yet. The game arrives in milestones, and v1.0 is
-milestones 1 to 7. The design is still being tightened, so what lands in each milestone may shift.
+**Keep watch is in the test build.** You can open the full-screen tank with the
+lantern or `/aquarium watch`. To have it open while you’re AFK, go to
+**Options → AddOns → Azeroth Aquarium** and set **When AFK** to **Keep watch**.
+The default is **Pause the tank**. Watching gives no idle rewards.
+
+**Living Barrel** will be the first playable milestone. Milestones 1 to 7 make up v1.0.
+There’s no release date yet.
 
 | # | Milestone | What it adds | Status |
 |---|---|---|---|
-| 0 | Evidence | A test build that records how the game reports fishing and loot and how well it draws 3D fish, plus a basic tank window that shows your recent catches as icons | **Built, partly confirmed:** today's build runs cleanly in the game; its first fishing session is next |
-| 1 | Living Barrel | **First playable.** Your catches live in a small tank that grows from a rain barrel to a cask. Every fish rolls its own grade, weight and rarity. Feeding and care, with happy fish making the currency you spend on the tank. Keeper levels 1 to 10 and a starter fish journal. | **Next**, once the developer's first fishing session has been checked. Some of its parts are built (below); none is confirmed in the game yet |
+| 0 | Evidence | A test build that records how the game reports fishing and loot and how well it draws 3D fish, plus a basic tank window that shows your recent catches as icons | **Partly confirmed in Forever.** The December 10 log showed no false catches across 400 loot windows. The first fishing session is still ahead. |
+| W1 | Keep watch | A full-screen tank outside combat and instances. With Keep watch enabled, a new AFK period can open it after five minutes of inactivity. | **Partly confirmed in Forever.** The five-minute AFK timer fired in two Forever sessions. Testing the full-screen view is next. |
+| 1 | Living Barrel | **First playable.** Your catches live in a small tank that grows from a rain barrel to a cask. Every fish rolls its own grade, weight and rarity. Feeding and care, with happy fish making the currency you spend on the tank. Keeper levels 1 to 10 and a starter fish journal. | **Planned.** Some parts have passed automated tests. The first fishing session will help us check catch detection. |
 | 2 | Keeper's Ledger | A fish journal for every zone, junk as decor, a coin hoard and a trophy wall, a rested bonus, weekly orders, achievements and talents | Planned |
 | 3 | Guild Waters | See which guildmates keep a tank and how far they've got, weekly guild leaderboards, guild fishing derbies, an opt-in feed of rare catches, and fish you can share in chat | Planned |
 | 4 | Bodies | Fish as real 3D creature models | Planned |
@@ -38,17 +44,23 @@ milestones 1 to 7. The design is still being tightened, so what lands in each mi
 
 ### What's built so far
 
-**Confirmed in the game** (logs from real Forever 1.60.1 play: a crafting session with an earlier
-test build, then 15 sessions of fighting mobs with today's build; no fishing yet):
-- Today's build loads and runs: 15 play sessions with no addon errors, and its built-in self-check
-  passes in the game.
-- It never mistook mob loot for a catch: 343 loot windows from mobs and objects, none counted as a fish.
+**Confirmed in Forever 1.60.1.** Testing so far covers crafting, fighting mobs, opening
+chests and going AFK. We still need a fishing session.
+
+- The six saves from December 16–17 show all eight login checks passing in every session
+  and no recorded addon errors. The five-minute timer marked the player Away twice.
+  All six sessions used **Pause the tank**, so the full-screen view still needs a test.
+- Forever saved six snapshots of the empty tank. The Windows companion’s reader opened
+  all six in an offline test.
+- It never mistook mob loot for a catch: 743 loot windows from mobs and objects, none counted as a fish.
 - The 85 game functions, 22 events and 3D model widgets the earlier build checked for all exist.
 - It recognises your own loot messages and reads your Fishing skill.
 
-**Built and tested, but not yet confirmed in the game.** These pass hundreds of automated tests run
-outside the game. Those tests only check the code against how we expect the game to behave, so each
-item counts as working only once it is seen working in the real game.
+**Built and tested outside the game.** These features pass automated tests that simulate the game.
+They still need to be checked in Forever.
+
+- Opening and closing the full-screen tank, including automatic opening with **Keep watch**
+  selected, and saving a snapshot of a tank with fish in it.
 - Catch detection for fishing itself: spotting your own catches and sorting them into fish, junk,
   coins, treasure and the rest. (Ignoring mob loot is already confirmed, above.)
 - A fair rarity-roll engine whose results other players' addons can re-check. Grades, weights and
@@ -61,8 +73,24 @@ item counts as working only once it is seen working in the real game.
 - A replay tool that turns the developer's fishing sessions into automatic tests (the first session
   is still to come).
 
-**Next up:** the developer's first fishing session with the test build, then milestone 1, the first
-playable version. The design for it is settled.
+**Preparing for the first fishing session.** We’re testing the offline report with simulated
+catches. The [Lantern branch](https://github.com/Zanzagar/azeroth-aquarium/tree/side/w1-lantern)
+checks the timing of casts even when one cast spans several loot windows. In a simulated
+400-window recording with conflicting times, the report kept every window visible and
+withheld the scores. It also tells us when it reaches its search limit so we can tell
+an unfinished check from a timing conflict.
+
+**Next up** are the in-game Keep watch checks and the first fishing session.
+
+### A Windows tank and screensaver
+
+[Spyglass](docs/design/asap-plan.md#3-dc1-spyglass-the-standalone-client-first-version) is a
+standalone Windows companion in development alongside Keep watch. The plan is to let you watch
+your fish in an animated desktop window or use the tank as a screensaver, even with WoW closed.
+
+The test build is designed to save a snapshot when you log out or type `/reload`. Spyglass will
+show the time of that save so you can tell how current the tank is. Next up are a snapshot
+with fish and tests of the desktop window and screensaver on Windows.
 
 ## What it will do
 
@@ -96,7 +124,7 @@ Once the go-ahead comes:
    `AzerothAquarium-….zip` file under **Assets** (not the "Source code" links).
 2. Unzip it into `World of Warcraft/_forever_/Interface/AddOns/`, so that you have an
    `AddOns/AzerothAquarium` folder.
-3. Start the game (or `/reload`) and type `/aquarium`.
+3. Restart the game fully so it loads the new files, then type `/aquarium`.
 
 Requires WoW Forever 1.60.1 or later.
 
@@ -107,6 +135,7 @@ These are the developer's test commands. The beta's commands will be listed here
 | Command | What it does |
 |---|---|
 | `/aquarium` | Open or close the tank (`/azaq` works too) |
+| `/aquarium watch` | Open the full-screen tank outside combat and instances. Use the command again or press Escape to close it. |
 | `/aquarium capture [on\|off\|clear]` | Show the test log's status, turn it on or off, or clear it |
 | `/aquarium models [displayID ...]` | Test which creature models load (built-in list if no IDs) |
 | `/aquarium render [2d\|scene\|models]` | Switch the tank between item icons (the default) and the two 3D model looks |
@@ -131,7 +160,8 @@ message on each channel you can use (guild, raid or party, and a whisper to your
 Its test log, written to `WTF/Account/<account>/SavedVariables/AzerothAquarium.lua` when you log
 out, records the order of game events, every loot window you open (fishing or not) with your own loot
 messages, zone and game time, the addon's own errors, which game features exist, and test and
-benchmark results. It never records other players' names.
+benchmark results. With logging on, it also records AFK status and when the full-screen tank opens
+and closes. It never records other players' names.
 
 ## Development
 

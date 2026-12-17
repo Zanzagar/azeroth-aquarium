@@ -174,9 +174,9 @@ T.describe("The synthetic fixtures", function()
   end)
 
   -- Neither tool reads the account schema (Core/SavedData.lua): the same capture replays and reports alike whether it
-  -- says schema 1 (as the owner's crafting capture does), 2 or 3. The fixtures all say 3 since account schema 3, so
-  -- this keeps the older numbers covered.
-  T.it("replays and reports a capture the same whether it says account schema 1, 2 or 3", function()
+  -- says schema 1 (as the owner's crafting capture does), 2, 3 (as his mob-loot capture does) or 4. The fixtures all say
+  -- 4 since account schema 4, so this keeps the older numbers covered.
+  T.it("replays and reports a capture the same whether it says account schema 1, 2, 3 or 4", function()
     local Report = assert(loadfile("tools/capture-report.lua"))()
     local function replayed(result)
       local out = { statusOf(result) }
@@ -184,14 +184,14 @@ T.describe("The synthetic fixtures", function()
       return table.concat(out, "\n")
     end
     local base = Replay.load(fixturePath("mob-money-only"))
-    T.eq(base.schema, 3, "the fixture as this build records it")
+    T.eq(base.schema, 4, "the fixture as this build records it")
     local want, wantReport = replayed(Replay.run(base)), Report.lines(base)
-    for _, schema in ipairs({ 1, 2 }) do
+    for _, schema in ipairs({ 1, 2, 3 }) do
       local db = Replay.load(fixturePath("mob-money-only"))
       db.schema = schema
       T.eq(replayed(Replay.run(db)), want, "replayed at schema " .. schema)
       local report = Report.lines(db)
-      T.eq(report[1], (wantReport[1]:gsub("^schema 3,", "schema " .. schema .. ",")), "the report's first line")
+      T.eq(report[1], (wantReport[1]:gsub("^schema 4,", "schema " .. schema .. ",")), "the report's first line")
       T.eq(table.concat(report, "\n", 2), table.concat(wantReport, "\n", 2), "the rest of the report at schema " .. schema)
     end
   end)

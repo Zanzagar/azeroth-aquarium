@@ -25,12 +25,11 @@ test('the font colours are ui-style.md section 1\'s palette values', async () =>
 });
 
 test('the day water is the in-game tank\'s own gradient (AzerothAquarium/UI/TankWindow.lua), darker at depth', async () => {
-  // Read from the addon itself, so a change to the in-game water fails here instead of drifting. In WoW, a VERTICAL
-  // gradient's first colour is its bottom and its second its top ("darker at depth", the line before it says).
+  // W1 shares these RGB triples between day and Watch. tests/test_watch.lua checks the actual
+  // SetGradient call, including direction, day brightness and the order of the endpoints.
   const src = fs.readFileSync(path.resolve(COMPANION, '..', 'AzerothAquarium', 'UI', 'TankWindow.lua'), 'utf8');
-  const m = /SetGradient\("VERTICAL", CreateColor\(([\d.]+), ([\d.]+), ([\d.]+), 1\), CreateColor\(([\d.]+), ([\d.]+), ([\d.]+), 1\)\)/
-    .exec(src);
-  assert.ok(m, 'the tank window no longer has its vertical water gradient');
+  const m = /^local WATER_DEEP, WATER_SHALLOW = \{ ([\d.]+), ([\d.]+), ([\d.]+) \}, \{ ([\d.]+), ([\d.]+), ([\d.]+) \}$/m.exec(src);
+  assert.ok(m, 'expected the deep and shallow water colors in TankWindow.lua');
   const hex = (r, g, b) => `#${[r, g, b].map((v) => Math.round(Number(v) * 255).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
   const { WATER } = await loadPalette();
   assert.deepEqual({ ...WATER.day }, { bottom: hex(m[1], m[2], m[3]), top: hex(m[4], m[5], m[6]) });

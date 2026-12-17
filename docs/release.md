@@ -44,7 +44,7 @@ After that, every version release also uploads to CurseForge.
 
 ## Readiness gates for the first CurseForge release
 
-The owner asserts readiness. Claude prepares the evidence for every gate and writes the verdict into
+The owner asserts readiness. The agent prepares the evidence for every gate and writes the verdict into
 "Readiness reviews" below. Every gate needs evidence of the tier it names. `client-verified` means a
 capture in `fixtures/captures/` or the owner's report.
 
@@ -81,7 +81,7 @@ capture in `fixtures/captures/` or the owner's report.
 1. Create the project at authors.curseforge.com: World of Warcraft, name "Azeroth Aquarium", MIT,
    game version Forever. Use the README for the description, plus the screenshots.
 2. Generate a CurseForge API token, and add it to the GitHub repository as the secret `CF_API_KEY`.
-3. Claude adds `## X-Curse-Project-ID: <id>` to the TOC. The next version tag uploads automatically.
+3. The agent adds `## X-Curse-Project-ID: <id>` to the TOC. The next version tag uploads automatically.
 
 ## Readiness reviews
 

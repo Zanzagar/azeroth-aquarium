@@ -35,6 +35,9 @@ export const meta = {
 //                           //   because it names directories under args.night
 //     files: string,        // the files this track may touch
 //     chain?: boolean,      // later slices build on earlier ones; a failed slice stops the track
+//     resume?: string,      // LOCAL PATCH: a run was cut off inside this track's FIRST slice, whose uncommitted work is
+//                           //   still in the worktree: what it holds, where it stopped, what is left. It replaces
+//                           //   that brief's "should be clean" line.
 //     binding?: string[],   // extra rules for this track only
 //     checks?: string[],    // replaces args.checks for this track
 //     slices: [{
@@ -147,6 +150,7 @@ for (const t of A.tracks) {
     const seen = byWorktree.get(w) || { shown: normal(t.worktree), keys: [] }
     byWorktree.set(w, { ...seen, keys: [...seen.keys, t.key] })
   }
+  if (t.resume !== undefined && (typeof t.resume !== 'string' || t.resume === '')) refused.push(`${t.key}: resume must say what the worktree holds and what is left`)
   const seenSlices = new Set()
   for (const s of t.slices) {
     const name = `${t.key}:${s && s.key ? s.key : '(unnamed slice)'}`
@@ -331,7 +335,9 @@ ${pathSelfCheck(slicePaths(t, s, i), 'status "blocked", with every resolved path
 
 WORKTREE: ${t.worktree} — cd there for EVERY command. Branch ${t.branch}, based on commit ${A.base}.
 ${i === 0
-    ? 'It should be clean: `git status --short` prints nothing. If it is not clean, stop and report.'
+    ? (t.resume // LOCAL PATCH (azeroth-aquarium, 2026-12-10): WSL died mid-run, and the slice's work outlived it
+      ? `RESUMED SLICE: an earlier implementer of this same slice was cut off, so this worktree is NOT clean. Its uncommitted changes are that implementer's work and are yours now: build on them, do not start over, and treat every claim about them as a hypothesis.\n${t.resume}`
+      : 'It should be clean: `git status --short` prints nothing. If it is not clean, stop and report.')
     : `It already holds this track's EARLIER slices, uncommitted (${earlier}). Their reports: ${A.night}/${t.key}/*.report.md. ${t.chain ? 'Build on that work; do not undo it.' : 'They are independent of yours; leave them alone.'}`}
 
 ${decisionBlock(s)}

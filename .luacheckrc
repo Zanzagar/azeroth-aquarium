@@ -28,7 +28,7 @@ for _, n in ipairs(PURE) do
 end
 
 local addonGlobals = {
-  "AzerothAquariumDB", "AzerothAquariumCharDB",
+  "AzerothAquariumDB", "AzerothAquariumExport", "AzerothAquariumCharDB",
   "SLASH_AZEROTHAQUARIUM1", "SLASH_AZEROTHAQUARIUM2",
   SlashCmdList = { fields = { "AZEROTHAQUARIUM" } },
 }

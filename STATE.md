@@ -2,17 +2,46 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
-- **Phase (2026-12-07):** `main` 8b905a8 (755 tests) is DEPLOYED: the hardened probe, verdicts filed by the read that
-  listed each unit, account schema 3, the replay (`make replay FILE=...`), the capture-report fixes and the K1-K70
-  constants synced to the decided GDD. Catch is unchanged since 08a1a0c. The owner's next fishing session follows `docs/client-checklist.md` (`/aquarium checklist`).
-  - First capture with today's build (`fixtures/captures/capture-20261207-161832-1.lua`): 15 mob-loot sessions, no
-    fishing. See Evidence. Its facts are pinned in `tests/test_client_fixtures.lua`.
+- **Agents (2026-12-13):** development continues in Codex (GPT-6.3 Astra) for now; Claude and Codex may both work here
+  (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first. Both agents
+  have the `wow-addon-dev` plugin and the `wow` MCP server (`codex.md`, WoW tools).
+- **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. Forever loaded schema 4 and
+  recorded two AFK timer runs and six empty tank exports. The default is **Pause the tank**.
+  Keep watch is display-only. The full-screen view still needs client verification.
+  See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
+- **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
+  1. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
+     Through `96c5585` the report checks the earliest receipt time when the loot
+     windows contain no cast request. The uncommitted replacement checks
+     split into `copyexcluded` and `copychoices`. Keep both sets of regressions.
+     The next decision concerns two recorded requests before one channel start.
+     A separate decision concerns an impossible age on a single opening read.
+     The W1 handoff lists the remaining receipt and capture changes.
+     Preserve the report changes when integrating the client split. Run a separate full gate.
+  2. Pull the next Forever captures when the owner reaches the checklist stops. Finish
+     the P33 and P34 trials, test P35 and repeat P36 with a fish in the tank.
+  3. Snapshot `spyglass` first. The reader and animation are committed. The desktop shell and screensaver
+     have local changes. Remove the three scratch `mirror/` symlinks, write the screensaver report and
+     address the four takeover findings. Settle `install.js:128` with the owner, rebase onto W1, update the
+     palette test and run the DC1 merge gate including packaging. Follow asap-plan §5.
+  4. Cards U1-U12: rebuild from the corrections and publish the page (the route is the owner's call: codex.md, Pages).
+  5. Codex's own build runner, `tools/codex-slices.mjs` (codex.md, Build runs), before the next multi-slice run.
+  6. The owner's fishing session (`/aquarium checklist`) gates R1 and the Catch slice.
+  7. Address Catch fix-a, probe filing and INCONCLUSIVE windows, then R1 at account schema 5.
+     Finish the design rework and fix Comm ID reuse before R3.
+- **Deployed build** `eb6cc57` uses account schema 4 for AFK settings, P33–P35 evidence and
+  the AAQ 1 logout export. Catch is unchanged since `7f9dbc9`. The WSL-verified installation
+  matches the merged addon. The main suite passed 1253 stub tests. Luacheck reported
+  no warnings or errors across 60 files. The next fishing session follows `docs/client-checklist.md`.
+  - Two published mob-loot captures and no fishing session yet. See Evidence. Their facts are pinned in
+    `tests/test_client_fixtures.lua`.
   - Open evidence work, all stub-verified:
-    - Catch fix-a waits on branch `evidence/closeout` (replay worktree), not merged. The client names money-slot
+    - Catch fix-a waits on branch `evidence/closeout` (replay worktree; local only, not on origin), not merged. The client names money-slot
       sources, so fix-a's path is live, but with the Codex step's a5c5f0f it misses a fish that base confirms (an open
       money-only mob window, then the bobber's empty first READY). The closeout verifier's fix (f) and Codex's F1 are
       in `~/.cache/azeroth-aquarium-scratch/night-20261201e/`. Build it as its own reviewed slice after a fishing
-      capture.
+      capture. Its tests must also cover what the 2026-12-10 capture shows: an empty first read, LOOT_OPENED with no
+      LOOT_READY, and a chest (a GameObject) as a money slot's source.
     - Probe filing has two limits: a verdict whose record has left the 400-record buffer, and z1 (two reads at one
       GetTime go to the ring, where base filed them right).
     - Replay's INCONCLUSIVE windows: read every one by hand on the first fishing capture.
@@ -20,33 +49,35 @@ One page, current truth. Correct a line where it stands; history lives in git.
     - AFK is a Settings choice: "Pause the tank" (the default) or "Keep watch", in idle-progression §2.1. Keep watch ships
       display-only in W1, before R1 (`owner-forks.md#decided-asap-companion-2026-12-07`).
     - Round 3's defaults are confirmed and audited (`owner-forks.md#decided-defaults-audit-2026-12-08`): 6 vetoes, 5 other
-      answers and 4 approvals await their design rework, behind W1.
+      answers and 4 approvals await their design rework.
     - The Curator standalone-client study is in `docs/research/curator-standalone-client.md` (8b905a8).
   - Open before R3: Comm message ids reuse after 46 h 39 m uptime.
-  - Next: W1 Lantern (implement-slices run A), then DC1 Spyglass (run B, from main with W1 merged), per asap-plan.md §5;
-    R1 after the fishing capture, at account schema 5
 - **Repository:** PUBLIC at github.com/Zanzagar/azeroth-aquarium (MIT), fresh history since 2026-12-01. The
   private `azeroth-aquarium-archive` holds the earlier history. Commit as the GitHub no-reply address.
 - **Design:** `docs/design/gdd.md`, spine Living Tank (Glimmer, 5 chambers, Keeper ranks, Tidemarks, Codex with
-  Legends and Lunkers, two-parent genetics, Keep rule), milestone ladder R0-R8, v1.0 = R1-R7.
+  Legends and Lunkers, two-parent genetics, Keep rule), release ladder R0-R12 with side rungs W1, DC1 and W2
+  (`gdd.md` §14), v1.0 = R1-R7.
   - Owner decisions: `docs/design/brief.md` (brief, setup, public repo, release pipeline) and
     `docs/design/owner-forks.md`.
   - Round 1: 8 forks.
   - Round 2: ground rules (DEFAULTs 1, 2, 4 confirmed), the food pantry, the look and social fallbacks, a 2 h/day
     tuning target, weekly orders plus a banked daily, rested hours spent while fishing, the Keep rule.
-  - Still DEFAULT: forks 3 E, 3 G, 8 A, 9 D and 11 A. The GDD has 26 known polish issues in an appendix.
+  - Forks 3 E, 3 G, 8 A, 9 D and 11 A were confirmed on 2026-12-07 (`owner-forks.md#decided-round2-confirmed-2026-12-07`);
+    the GDD's 26 known issues are resolved in `consolidation.md` §5.
 - **Release:** `.pkgmeta` and `.github/workflows/release.yml` run the BigWigs packager (v2.7.0 pin). A tag publishes a
   GitHub Release; manual runs never upload. CurseForge switches on when the TOC ID and `CF_API_KEY` exist. The
   readiness gates are in `docs/release.md`. A real GitHub run has not happened yet; make the first tag a beta.
 - **README Progress section:** for the owner's guildmates (`brief.md#decided-readme-status-2026-12-01`). Update it with
   every milestone, client-verified item or release. It says "not ready to download" until the owner gives the word.
-- **Target client:** WoW Forever 1.60.1, build 71309 since 2026-12-06 (the research read 71139; the API dump is 70862),
-  `## Interface: 16001`, one unsuffixed TOC.
-- **Research:** `docs/research/`: 8 studies (plus Curator and The Fishing Log) and the critic's README index.
+- **Target client** is WoW Forever 1.60.1, build 71427 in the December 16–17 saves.
+  Research used 71139 and the API dump uses 70862. One unsuffixed TOC declares `## Interface: 16001`.
+- **Research:** `docs/research/`: 17 studies, all indexed in its README (the critic's review covers the first seven).
 - **Tooling:**
   - `make setup` builds Lua 5.1.5 and luacheck, and generates the lint globals from ForeverAPI (not distributed).
   - `make check`; `make package`; `make deploy`; `make captures`.
-  - `tools/codex-review.sh` is the pinned Codex review.
+  - Agent tools: `tools/capped.sh` wraps every heavy command; `tools/private-scan.sh` runs before every push;
+    `tools/codex-review.sh` is the pinned Codex review (`tools/claude-review.sh` only when the owner asks);
+    `tools/codex-probe.sh` shows what a session may do; `tools/check-codex-guards.sh` checks Codex's guards.
   - Gap: headless Lua lacks the client's `bit` library and string/table extras, so pure code avoids them for now.
 - **Evidence:**
   - Client-verified (crafting capture `fixtures/captures/capture-20261201-043743-1.lua`): every probed API and event
@@ -56,11 +87,28 @@ One page, current truth. Correct a line where it stands; history lives in git.
     15 sessions with no addon Lua error; every module boots; the login self-test passes; 343 mob loot windows and
     not one counted as a catch; money slots name their loot source (564/564), which settles fix-a's client
     question; LOOT_READY usually fires twice, and one window in 343 never saw LOOT_CLOSED.
-  - NOT client-verified: any fishing window, the bench, the comm test, ReloadUI, the 3D models, and anything social.
+  - Client-verified (mob-loot capture `fixtures/captures/capture-20261210-190730-1.lua`, build 8b905a8, client
+    71346): no addon Lua error logged by session 39; the login self-test passes; none of the last 400 loot windows
+    counted as a catch. LOOT_OPENED came with no LOOT_READY in 5, and the first read listed zero slots in 15.
+  - Client-verified in saves from December 16–17, sessions 61–66. Each login passed 8 checks. AFK and
+    chat agreed on all 57 reads. The timer marked Away at 300.022 s and 300.008 s.
+    Session 64 added 144 loot windows and session 66 added seven. None recorded a fishing
+    verdict. All six empty AAQ 1 exports decoded in WSL with matching sequences 1–6.
+    See `fixtures/captures/README.md`.
+  - Still awaiting client verification are the Watch view, any fishing window, the bench,
+    the comm test, ReloadUI, the 3D models, and anything social.
 - **Deploys:** every build merged to `main` that passes `make check` is deployed at once, even mid-session; the owner
   always tests the newest (`brief.md#decided-test-latest-build-2026-12-01`).
   `make deploy` runs `make check` in the tree it is run from. Uncommitted `gdd.md` edits break `test_constants`, which
-  checks `Data/Constants.lua`'s GDD line citations, and worktrees lack the built `tools/luacheck`.
-- **Next client session (owner):** fish 10+ min with auto-loot on, then off (a pool, open water, a mob nearby). Then
-  run `/aquarium models`, `/aquarium bench`, `/aquarium commtest` (in a guild or party) and `/aquarium reloadtest`,
-  then log out.
+  checks `Data/Constants.lua`'s GDD line citations, and worktrees lack `tools/lua51/` and `tools/.cache/`:
+  run the main tree's interpreter and `tools/luacheck` from the worktree (`docs/agents/map.md`).
+- **Next client session** W1 has loaded. Check that `/aquarium capture` shows **AFK records**
+  and says ON. The previous build and W1 can both report `dev`. If capture is off, run `/aquarium capture on`
+  and `/reload` to record login. If saved catches are damaged, preserve the save and report the warning.
+  - Follow `/aquarium checklist`. After `/aquarium reloadtest`, have the main session run
+    `tools/capped.sh make captures` before `/aquarium selftest` replaces the login evidence.
+  - For P35, select Keep watch and do two automatic trials. Move just before `/afk` each time.
+    Report whether Escape closed the first view before clearing AFK. Close the second by moving.
+    Then open Watch manually and check that the `/camp` countdown appears above the tank.
+  - Log out to write the final capture and export. Pull the save again. For P36 check that the sequence
+    advanced and matches the decoded line on the PC.

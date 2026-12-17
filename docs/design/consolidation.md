@@ -576,9 +576,9 @@ Summary, §7). Audits: FRK-4, FRK-29, FRK-30. **Amended 2026-12-07** by
 `owner-forks.md#decided-asap-companion-2026-12-07`: W1 (Keep watch, display-only) and DC1 (the viewer and screensaver)
 ship before R1; asap-plan.md sequences the rest.
 
-**D53. One export format, one watch log** (fold). Export strings and the companion's export line share one format: CBOR,
-then Gzip (its CRC-32 is the checksum), then Base64, called from one adapter. `Core/Codec` keeps only pure code
-(bloodlines, tokens). The companion's "watch ledger" is the watch log (`WatchLog.lua`, `AzerothAquariumWatchLog`), and it
+**D53. One export format, one watch log** (fold). Export strings and the companion's export line share the AAQ format.
+Pure Lua in `Core/Codec` encodes canonical JSON as Base64 and adds an Adler-32 checksum (asap-plan.md §2.9 and
+Appendix B). The companion's "watch ledger" is the watch log (`WatchLog.lua`, `AzerothAquariumWatchLog`), and it
 rides idle's schema bump. Audits: CON-32 (part), CON-38.
 
 ### 3.9 Pacing

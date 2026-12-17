@@ -2,6 +2,10 @@
 
 Date: 2026-12-01 · Status: research
 
+> Dated 2026-12-01. Since then there are three client captures (`fixtures/captures/README.md`) and later studies (below);
+> a line saying nothing is client-verified yet is history.
+
+
 ## Summary
 
 - **There are seven documents, not six.** `curator-addon.md` is a seventh study that the brief does not list. It was committed with three of the others in `472839d`. All seven are indexed below. [V] (§Premise errors P2)

@@ -1,5 +1,7 @@
--- Tank window (first slice): a movable, resizable window whose water layer draws the tank's
--- swimmers. The render mode picks the look, saved per character in charDB.ui.renderMode:
+-- Tank window: a movable, resizable window whose water layer draws the tank's swimmers. Its chrome is
+-- Blizzard's own ButtonFrameTemplate (docs/design/ui-style.md section 4; section 8, steps M1-M3 and M7):
+-- the template's frame, portrait, title and close button, with the water well in its Inset.
+-- The render mode picks the look, saved per character in charDB.ui.renderMode:
 --   "2d"      each fish is its item icon, mirrored to face its swim direction (the default until
 --             /aquarium bench says the 3D look is affordable);
 --   "scene"   the hybrid look (docs/design/owner-forks.md#decided-fish-look-2026-12-01) with every
@@ -18,12 +20,151 @@ local NEXT_MODE = { ["2d"] = "scene", scene = "models", models = "2d" }
 local MODE_LABEL = { ["2d"] = "2D", scene = "Scene", models = "Models" }
 
 local FRAME_NAME = "AzerothAquariumTankFrame"
+local TITLE = "Azeroth Aquarium"
 local DEFAULT_W, DEFAULT_H, MIN_W, MIN_H, MAX_W, MAX_H = 520, 340, 320, 220, 1600, 1000
-local BORDER = "Interface\\DialogFrame\\UI-DialogBox-Border" -- used by working Forever addons (Vibe)
+-- The portrait (docs/design/ui-style.md section 4, item 1): Trade_Fishing, fileID 136245 (ui-style.md:187; the
+-- client's own Fishing icon: docs/research/forever-api.md:341), else the TOC's icon INV_Misc_Fish_02, fileID 133888
+-- (AzerothAquarium.toc:6; docs/research/wow-assets.md:140).
+local PORTRAIT, PORTRAIT_FALLBACK = 136245, 133888
+-- Open and close sounds (ui-style.md row 1): SOUNDKIT.IG_CHARACTER_INFO_OPEN and _CLOSE
+-- (UI/Blizzard_SharedXML/Mainline/SoundKitConstants.lua:36-37), as Forever's Legacy window plays them
+-- (UI/Blizzard_LegacySystem/Blizzard_LegacySystem.lua:23,54).
+local SOUND_OPEN, SOUND_CLOSE = 839, 840
+-- The lantern, the Watch view's toggle (ui-style.md row 36): INV_Misc_Lantern_01, fileID 134249
+-- (docs/research/wow-assets.md:340).
+local LANTERN_ICON = 134249
 local GRABBER = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up"
 local GRABBER_DOWN = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down"
 local GRABBER_HL = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight"
 local FALLBACK_ICON = "Interface\\Icons\\INV_Misc_Fish_02"
+
+-- The water tint, our one own-drawn layer (ui-style.md section 4, item 5.2; Rule 3): a vertical gradient, deep at the
+-- bottom to shallow at the top. The Watch view shows it at night (idle-progression.md section 2.1: night is a state, not
+-- a clock): the same gradient darkened by NIGHT_SHADE, so night adds no colour of its own.
+local WATER_DEEP, WATER_SHALLOW = { 0.02, 0.10, 0.20 }, { 0.10, 0.38, 0.55 }
+local DAY_SHADE, NIGHT_SHADE = 1, 0.4
+
+local function tintWater(water, shade)
+  local d, s = WATER_DEEP, WATER_SHALLOW
+  water:SetGradient("VERTICAL", CreateColor(d[1] * shade, d[2] * shade, d[3] * shade, 1),
+    CreateColor(s[1] * shade, s[2] * shade, s[3] * shade, 1))
+end
+
+-- Older Blizzard art for a client without ButtonFrameTemplate: the classic dialog box's edge and dark fill
+-- (docs/research/wow-assets.md:198-199, and its fallback backdrop at :483).
+local DIALOG_EDGE = "Interface\\DialogFrame\\UI-DialogBox-Border"
+local DIALOG_FILL = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark"
+
+-- ui-style.md Rule 7: probe, then fall back to older Blizzard art, never to custom art. A probe asks the client once and
+-- keeps the answer. Only the client's answer that it lacks the thing falls back: a client that cannot answer (no probe
+-- function, or one that fails) keeps the designed art, which Forever's own windows use (ui-style.md section 2).
+local probed = {}
+local function clientHas(probe, what, isYes)
+  local key = probe .. "|" .. tostring(what)
+  if probed[key] == nil then
+    local has = true
+    local fn = ns.Env.resolve(probe)
+    if type(fn) == "function" then
+      local ok, answer = pcall(fn, what)
+      if ok then has = isYes(answer) end
+    end
+    probed[key] = has
+  end
+  return probed[key]
+end
+
+-- C_XMLUtil.GetTemplateInfo returns nothing for a template the client lacks (ForeverAPI docs, systems/XMLUtil.md).
+local function hasTemplate(name)
+  return clientHas("C_XMLUtil.GetTemplateInfo", name, function(info) return info ~= nil end)
+end
+
+-- C_Texture.GetFilenameFromFileDataID is the probe ui-style.md section 9 runs on these files.
+local function hasFile(fileID)
+  return clientHas("C_Texture.GetFilenameFromFileDataID", fileID,
+    function(name) return type(name) == "string" and name ~= "" end)
+end
+
+-- The window: Blizzard's ButtonFrameTemplate (ui-style.md section 4, item 1; SharedUIPanelTemplates.xml:711-719, which
+-- Forever loads for camelot: Blizzard_SharedXML.toc:193): its frame, portrait, centred GameFontNormal title, close
+-- button and Inset. A client without it gets the classic dialog box instead, with a title, a well where the template
+-- has its Inset, and Blizzard's close button when it has one. Returns the frame, the well, the close button (or nil)
+-- and the well's own border (or nil).
+local function makeWindow()
+  if hasTemplate("ButtonFrameTemplate") then
+    local f = CreateFrame("Frame", FRAME_NAME, UIParent, "ButtonFrameTemplate")
+    f:SetTitle(TITLE) -- TitledPanelMixin (UI/Blizzard_SharedXML/PortraitFrame.lua:12)
+    f:SetPortraitToAsset(hasFile(PORTRAIT) and PORTRAIT or PORTRAIT_FALLBACK) -- PortraitFrameMixin (:47)
+    return f, f.Inset, f.CloseButton, f.Inset.NineSlice
+  end
+  local backdrop = hasTemplate("BackdropTemplate")
+  local f = CreateFrame("Frame", FRAME_NAME, UIParent, backdrop and "BackdropTemplate" or nil)
+  if backdrop then
+    f:SetBackdrop({ bgFile = DIALOG_FILL, edgeFile = DIALOG_EDGE, tile = true, tileSize = 32, edgeSize = 24,
+      insets = { left = 6, right = 6, top = 6, bottom = 6 } })
+  end
+  local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  title:SetPoint("TOP", f, "TOP", 0, -11)
+  title:SetText(TITLE)
+  local well = CreateFrame("Frame", nil, f)
+  well:SetPoint("TOPLEFT", f, "TOPLEFT", 7, -60)
+  well:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -7, 26)
+  local close
+  if hasTemplate("UIPanelCloseButtonNoScripts") then -- SharedUIPanelTemplates.xml:134-140
+    close = CreateFrame("Button", nil, f, "UIPanelCloseButtonNoScripts")
+    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
+  end
+  return f, well, close, nil
+end
+
+-- The lantern's tooltip, in Blizzard's tooltip helpers (ui-style.md row 13: UI/Blizzard_SharedXML/
+-- SharedTooltipTemplates.lua:128-166): the view's name, the "When AFK" choice (UI/Options.lua) and where to change it,
+-- and in grey that Night Watch finds come later (idle-progression.md section 2.1, The setting). Anchored as
+-- UIButtonMixin anchors its own tooltips (UI/Blizzard_SharedXML/Shared/Button/UIButtonTemplate.lua:27).
+local function showLanternTooltip(button)
+  local tooltip = ns.Env.resolve("GameTooltip")
+  if not tooltip then return end
+  tooltip:SetOwner(button, "ANCHOR_RIGHT")
+  ns.Env.call("GameTooltip_SetTitle", tooltip, "Watch view")
+  ns.Env.call("GameTooltip_AddNormalLine", tooltip, "When AFK: " .. ns.Options.AfkLabel(ns.Away.Choice()))
+  ns.Env.call("GameTooltip_AddInstructionLine", tooltip, "Change it in Options > AddOns > Azeroth Aquarium")
+  ns.Env.call("GameTooltip_AddDisabledLine", tooltip, "Night Watch finds arrive in a later update")
+  tooltip:Show()
+end
+
+-- The lantern's button: Blizzard's SquareIconButtonTemplate (UI/Blizzard_SharedXML/Shared/Button/
+-- IconButtonTemplate.xml:40-57, loaded for every game type: Blizzard_SharedXML.toc:75-76) wearing the lantern. A client
+-- without it (Rule 7) gets the template rebuilt from the files its own XML names, at its sizes (Rule 2: :24-29, 42, 44,
+-- 53-54 and 56; their rows in the client's file manifest, build 1.60.1.71139, are 796424, 796423 and 130757: ui-style.md
+-- Sources [S3]).
+local SQUARE_UP, SQUARE_DOWN = "Interface\\Buttons\\UI-SquareButton-Up", "Interface\\Buttons\\UI-SquareButton-Down"
+local SQUARE_HIGHLIGHT = "Interface\\Buttons\\UI-Common-MouseHilight"
+
+local function makeLantern(parent)
+  if hasTemplate("SquareIconButtonTemplate") then
+    local button = CreateFrame("Button", nil, parent, "SquareIconButtonTemplate")
+    button:SetIcon(LANTERN_ICON) -- IconButtonMixin:SetIcon (IconButtonTemplate.lua:40-42)
+    return button
+  end
+  local button = CreateFrame("Button", nil, parent)
+  button:SetSize(32, 32)
+  button:SetNormalTexture(SQUARE_UP)
+  button:SetPushedTexture(SQUARE_DOWN)
+  button:SetHighlightTexture(SQUARE_HIGHLIGHT, "ADD")
+  local icon = button:CreateTexture(nil, "OVERLAY")
+  icon:SetSize(16, 16)
+  icon:SetPoint("CENTER")
+  icon:SetTexture(LANTERN_ICON)
+  button.Icon = icon
+  return button
+end
+
+-- A sound of ours plays only while the account's Sounds setting is on (ui-style.md Rule 5; settings.sound arrived
+-- with account schema 4, Core/SavedData.lua). Read at each sound, so a change applies at once.
+local function playSound(kit)
+  local db = ns.db
+  local settings = type(db) == "table" and db.settings
+  if type(settings) == "table" and settings.sound == true then ns.Env.call("PlaySound", kit) end
+end
 
 -- The character's saved window layout, created when missing; nil while the saved data is read-only (a newer addon
 -- version's), so not even an empty table is written into it.
@@ -35,7 +176,9 @@ local function savedLayout()
   return db.ui.tank
 end
 
+-- Never while the Watch view fills the screen: that is not the window's layout.
 local function saveLayout(frame)
+  if TankWindow.stash and not TankWindow.stash.placed then return end
   local layout = savedLayout()
   if not layout or ns.readOnly then return end
   layout.w, layout.h = frame:GetWidth(), frame:GetHeight()
@@ -121,16 +264,28 @@ function TankWindow:ApplyRenderMode()
   self.modeButton:SetText(MODE_LABEL[mode])
 end
 
+local function restoreAppearance(self)
+  local gripOK, gripError = pcall(self.grip.Show, self.grip)
+  local tintOK, tintError = pcall(tintWater, self.water, DAY_SHADE)
+  self.appearancePending = not gripOK or not tintOK
+  if not gripOK then return false, gripError end
+  return tintOK, tintError
+end
+
 function TankWindow:Create(tank)
   if self.frame then return self.frame end
   self.tank = tank
   self.sprites = {}  -- swimmer id -> texture
   self.free = {}     -- hidden textures for reuse (WoW never frees textures)
 
-  local f = CreateFrame("Frame", FRAME_NAME, UIParent, "BackdropTemplate")
+  -- Keep the controls usable even if the probe failed to load.
+  local guard = ns.Probe and ns.Probe.Guard or function(_, fn) return fn end
+  local f, well, close, border = makeWindow()
   self.frame = f
   local layout = savedLayout() or {}
   f:SetSize(layout.w or DEFAULT_W, layout.h or DEFAULT_H)
+  -- Any place the client's layout cache gave the window when it was made is cleared first (see SetUserPlaced below).
+  f:ClearAllPoints()
   f:SetPoint("CENTER", UIParent, "CENTER", layout.x or 0, layout.y or 0)
   f:SetFrameStrata("MEDIUM")
   f:SetToplevel(true)
@@ -138,52 +293,83 @@ function TankWindow:Create(tank)
   f:SetMovable(true)
   f:SetResizable(true)
   f:SetResizeBounds(MIN_W, MIN_H, MAX_W, MAX_H)
+  -- The window keeps its own layout (savedLayout), so it stays out of the client's layout cache, where a frame moved or
+  -- sized by the mouse goes, as Blizzard's frames that keep their own position do
+  -- (UI/Blizzard_DamageMeter/DamageMeterSourceWindow.lua:142-146; UI/Blizzard_TimeManager/Mainline/
+  -- Blizzard_TimeManager.lua:613-620). Then a logout with the Watch view open stores nothing there. Said once the
+  -- window is movable and resizable, as every one of those frames already is.
+  f:SetUserPlaced(false)
   f:EnableMouse(true)
   f:RegisterForDrag("LeftButton")
-  f:SetScript("OnDragStart", function(frame) frame:StartMoving() end)
-  f:SetScript("OnDragStop", function(frame) frame:StopMovingOrSizing(); saveLayout(frame) end)
-  f:SetBackdrop({ edgeFile = BORDER, edgeSize = 24, insets = { left = 6, right = 6, top = 6, bottom = 6 } })
+  f:SetScript("OnMouseDown", function() ns.Away.Presence("click") end)
+  f:SetScript("OnDragStart", function(frame) if not self.watching then frame:StartMoving() end end)
+  f:SetScript("OnDragStop", function(frame)
+    frame:StopMovingOrSizing()
+    frame:SetUserPlaced(false)
+    saveLayout(frame)
+  end)
   f:Hide()
   table.insert(UISpecialFrames, FRAME_NAME) -- Escape closes it
 
-  -- Water: a vertical gradient, darker at depth.
-  local water = f:CreateTexture(nil, "BACKGROUND")
-  water:SetPoint("TOPLEFT", f, "TOPLEFT", 7, -28)
-  water:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -7, 7)
+  -- The water well is the template's Inset (ui-style.md section 4, item 5). Its first layer of ours is the water
+  -- tint (item 5.2): a vertical gradient, darker at depth, drawn in the Inset over the Inset's own background
+  -- (BACKGROUND sublevel -5: SharedUIPanelTemplates.xml:394-396). Opaque while no backdrop art lies under it.
+  local water = well:CreateTexture(nil, "BACKGROUND")
+  water:SetAllPoints(well)
   water:SetColorTexture(1, 1, 1, 1)
-  water:SetGradient("VERTICAL", CreateColor(0.02, 0.10, 0.20, 1), CreateColor(0.10, 0.38, 0.55, 1))
+  tintWater(water, DAY_SHADE)
   self.water = water
 
-  local titleBar = f:CreateTexture(nil, "BACKGROUND")
-  titleBar:SetPoint("TOPLEFT", f, "TOPLEFT", 7, -7)
-  titleBar:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", -7, -28)
-  titleBar:SetColorTexture(0.06, 0.05, 0.03, 0.95)
-
-  local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  title:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -11)
-  title:SetText("Azeroth Aquarium")
-
-  -- Title-bar toggle: cycles 2D, scene, models (UIPanelButtonTemplate ships in Forever's
-  -- Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:315; Curator UI/Merchant.lua:1277 uses it).
-  local modeButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  modeButton:SetSize(60, 18)
-  modeButton:SetPoint("TOPRIGHT", f, "TOPRIGHT", -32, -7)
-  modeButton:SetScript("OnClick", function() self:SetRenderMode(NEXT_MODE[self:GetRenderMode()]) end)
+  -- The render-mode toggle cycles 2D, scene, models (UIPanelButtonTemplate, 22 px: ui-style.md row 8; it ships in
+  -- Forever's Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:315). It and the fish count sit at the right of
+  -- the band the template leaves between its title bar and the Inset (SharedUIPanelTemplates.xml:597-601,714-718),
+  -- until ui-style.md section 8, steps M5 and M6, move them. Without the template, Blizzard's font object alone draws
+  -- its label (Rule 7: no art of our own).
+  local buttonTemplate = hasTemplate("UIPanelButtonTemplate") and "UIPanelButtonTemplate" or nil
+  local modeButton = CreateFrame("Button", nil, f, buttonTemplate)
+  if not buttonTemplate then modeButton:SetNormalFontObject("GameFontNormal") end
+  modeButton:SetSize(70, 22)
+  modeButton:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -29)
+  modeButton:SetScript("OnClick", function()
+    ns.Away.Presence("click")
+    self:SetRenderMode(NEXT_MODE[self:GetRenderMode()])
+  end)
   self.modeButton = modeButton
 
   local count = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   count:SetPoint("RIGHT", modeButton, "LEFT", -6, 0)
   self.countText = count
 
-  local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-  close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
+  -- The template's close button hides through HideUIPanel, which refuses addon code in combat (ui-style.md
+  -- section 1, Rule 1): ours is a plain Hide, which works in combat too.
+  -- ExitWatch handles a closing click after the deadline check in WatchClosed.
+  local function watchClick()
+    if not self.watching then ns.Away.Presence("click") end
+  end
+  if close then
+    close:SetScript("OnClick", guard("Tank:close", function()
+      watchClick()
+      self:Hide()
+    end))
+  end
 
-  -- The water layer clips its children so fish never draw outside the glass.
-  local layer = CreateFrame("Frame", nil, f)
-  layer:SetPoint("TOPLEFT", water, "TOPLEFT")
-  layer:SetPoint("BOTTOMRIGHT", water, "BOTTOMRIGHT")
+  -- The fish layer fills the well and clips its children, so fish never draw outside the glass.
+  local layer = CreateFrame("Frame", nil, well)
+  layer:SetAllPoints(well)
   layer:SetClipsChildren(true)
   self.layer = layer
+
+  -- Over the fish: Blizzard's shadow on the well's edges, then the Inset's own border (ui-style.md section 4, item
+  -- 5.6), as Forever's stable lays them over its model (UI/Blizzard_StableUI/Camelot/Blizzard_StableUI.xml:160-171).
+  -- The renderers' ModelScene and PlayerModels are the layer's children, a level above it, so the shadow goes two
+  -- levels above the layer, as Blizzard's ScrollBox lifts its shadows over its content
+  -- (UI/Blizzard_SharedXML/Shared/Scroll/ScrollBox.lua:46), and the border one more.
+  if hasTemplate("ShadowOverlayTemplate") then
+    local shadow = CreateFrame("Frame", nil, well, "ShadowOverlayTemplate") -- SharedUIPanelTemplates.xml:163
+    shadow:SetAllPoints(well)
+    shadow:SetFrameLevel(layer:GetFrameLevel() + 2)
+  end
+  if border then border:SetFrameLevel(layer:GetFrameLevel() + 3) end
 
   local grip = CreateFrame("Button", nil, f)
   grip:SetSize(16, 16)
@@ -191,12 +377,123 @@ function TankWindow:Create(tank)
   grip:SetNormalTexture(GRABBER)
   grip:SetPushedTexture(GRABBER_DOWN)
   grip:SetHighlightTexture(GRABBER_HL)
-  grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
-  grip:SetScript("OnMouseUp", function() f:StopMovingOrSizing(); saveLayout(f) end)
+  grip:SetScript("OnMouseDown", function()
+    ns.Away.Presence("click")
+    if not self.watching then f:StartSizing("BOTTOMRIGHT") end
+  end)
+  grip:SetScript("OnMouseUp", function()
+    f:StopMovingOrSizing()
+    f:SetUserPlaced(false)
+    saveLayout(f)
+  end)
+  self.grip = grip
+
+  -- The lantern (ui-style.md row 36), in the band's left part, clear of the portrait (62 px wide from x -5:
+  -- SharedUIPanelTemplates.xml:581-584) and level with the mode button. A click counts as presence unless it closes the
+  -- view during an AFK spell, when the view must stay shut (asap-plan.md section 2.4).
+  -- The template's own OnClick, UIButtonMixin's, would play 856 with no mute (UIButtonTemplate.lua:12-18;
+  -- ui-style.md Rule 5), so ours replaces it: the view's 839 and 840 are the lantern's sounds.
+  local lantern = makeLantern(f)
+  lantern:SetPoint("TOPLEFT", f, "TOPLEFT", 62, -24)
+  lantern:SetScript("OnClick", guard("Tank:lantern", function()
+    watchClick()
+    self:ToggleWatch("lantern")
+  end))
+  lantern:SetScript("OnEnter", showLanternTooltip)
+  lantern:SetScript("OnLeave", function() ns.Env.call("GameTooltip_Hide") end) -- GameTooltip.lua:618-622
+  self.lantern = lantern
+
+  -- "Paused while away" (asap-plan.md section 2.5; idle-progression.md section 2.1, Pause the tank) in the band, from the
+  -- lantern to the fish count, in Blizzard's disabled font object, on one line. OnUpdate shows it while the player is
+  -- away and the Watch view is not open. Nothing else changes: the fish keep swimming, and nothing produces before R1.
+  local paused = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  paused:SetPoint("LEFT", lantern, "RIGHT", 6, 0)
+  paused:SetPoint("RIGHT", count, "LEFT", -6, 0)
+  paused:SetJustifyH("LEFT")
+  paused:SetWordWrap(false)
+  paused:SetText("Paused while away")
+  paused:Hide()
+  self.pausedText = paused
 
   f:SetScript("OnUpdate", function(_, elapsed) self:OnUpdate(elapsed) end)
-  -- Closed windows hold no models (docs/design/gdd.md §7: "models clear on hide").
+  -- Hidden windows hold no models (docs/design/gdd.md §7: "models clear on hide"), hidden with the whole UI too.
   f:SetScript("OnHide", function() if self.renderer then self.renderer:ReleaseAll() end end)
+  -- The window closes when its own shown state goes, whoever hides it: our code, or the client, which hides every shown
+  -- frame in UISpecialFrames at Escape and on its own (UIParentPanelManager.lua:1106-1116). OnHide cannot tell that: it
+  -- follows visibility, so it also runs when only UIParent hides (Alt-Z: UI/Blizzard_ChatFrameBase/Mainline/
+  -- FloatingChatFrame.lua:119), it can come late (UI/Blizzard_SharedXML/HelpTip.lua:415), and [I] it does not run at all
+  -- for a window hidden while the whole UI already is. So the shown state is checked after each call that can change it:
+  -- Show, Hide and SetShown are all the client has (ForeverAPI docs/widgets/Frame.md:111,210,219).
+  local shown = f:IsShown()
+  local checkShown = guard("Tank:hide", function()
+    if f:IsShown() == shown then return end
+    shown = not shown
+    if not shown then self:OnClosed() end
+  end)
+  for _, method in ipairs({ "Show", "Hide", "SetShown" }) do hooksecurefunc(f, method, checkShown) end
+  -- A loading screen is up from PLAYER_LEAVING_WORLD to PLAYER_ENTERING_WORLD, where the client closes every window
+  -- itself. Whether its own frame hears that event before this window or after it is not known here, so loading, which
+  -- hiddenBy and OnAwayAction ask, lasts until the next frame, or through another loading screen that begins before it.
+  -- Then the last open or close Sim/Away asked for meanwhile is done, unless the view has opened or closed since.
+  local screens = 0
+  -- MovieFrame's OnHide shows UIParent and closes windows before our post-hook runs
+  -- (UI/Blizzard_FrameXML/MovieFrame.lua:59-75, UI/Blizzard_Game/Shared/Game.lua:91-93).
+  -- A movie can take over before CinematicStopped (MovieFrame.lua:77-83). Wait for
+  -- both to finish so the second UIParent:Show cannot close the restored tank.
+  local function restoreTank()
+    if self.restoreShown and not self.cinematic and not self.movie then
+      self.restoreShown = nil
+      if self.appearancePending then restoreAppearance(self) end
+      f:Show()
+    end
+  end
+  local movie = ns.Env.resolve("MovieFrame")
+  if movie and movie.HookScript then
+    movie:HookScript("OnShow", function() self.movie = true end)
+    movie:HookScript("OnHide", function()
+      self.movie = false
+      restoreTank()
+    end)
+  end
+  -- The full-screen cinematic closes windows before hiding UIParent. The start notification
+  -- precedes ShowUIPanel (Blizzard_FrameXML/Shared/CinematicFrame.lua:84-89,107).
+  local registry = ns.Env.resolve("EventRegistry")
+  if registry and registry.RegisterCallback then
+    registry:RegisterCallback("CinematicFrame.CinematicStarting", function() self.cinematic = true end, self)
+    registry:RegisterCallback("CinematicFrame.CinematicStopped", function()
+      self.cinematic = false
+      restoreTank()
+    end, self)
+  end
+  -- If the view opened while dead or without control, only a new death or loss is a client close.
+  -- ForeverAPI d7ba56e docs/systems/DeathInfo.md:111 and LossOfControl.md:96.
+  f:RegisterEvent("PLAYER_ALIVE")
+  f:RegisterEvent("PLAYER_CONTROL_GAINED")
+  f:RegisterEvent("PLAYER_LEAVING_WORLD")
+  f:RegisterEvent("PLAYER_ENTERING_WORLD")
+  f:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_ALIVE" then
+      self.alreadyDead = false
+    elseif event == "PLAYER_CONTROL_GAINED" then
+      self.controlLost = false
+    elseif event == "PLAYER_LEAVING_WORLD" then
+      screens, ns.Away.loading, self.loadClosed = screens + 1, true, false
+    else
+      -- With no view to close at world entry, a manual open and Escape before the timer
+      -- are both the player's, even if this crossing never called OnClosed.
+      if not self.watching then self.loadClosed = true end
+      local this = screens
+      C_Timer.After(0, guard("Tank:loading", function()
+        if this ~= screens then return end
+        ns.Away.loading = false
+        local action = self.waiting
+        self.waiting = nil
+        if action and action.kind == "open" and not ns.Away.ConfirmPendingWatch() then return end
+        if action then self:OnAwayAction(action) end
+      end))
+    end
+  end)
+  ns.Away.Subscribe(guard(nil, function(action) self:OnAwayAction(action) end))
   self:ApplyRenderMode()
   return f
 end
@@ -211,6 +508,7 @@ function TankWindow:SpriteFor(swimmer)
 end
 
 function TankWindow:OnUpdate(elapsed)
+  self.pausedText:SetShown(not self.watching and ns.Away.IsAway())
   local tank = self.tank
   if not tank then return end
   tank:Step(elapsed)
@@ -244,7 +542,251 @@ function TankWindow:OnUpdate(elapsed)
   self.countText:SetText(("%d / %d fish"):format(tank:Count(), tank.capacity))
 end
 
+-- The Watch view (docs/design/ui-style.md row 36; docs/design/asap-plan.md section 2.4; docs/design/idle-progression.md
+-- section 2.1): the tank window grown to fill the screen inside its own chrome, at strata HIGH, below the DIALOG strata
+-- where Blizzard's popups and the logout countdown draw (UI/Blizzard_StaticPopup/StaticPopup.lua:908-910). It never
+-- takes the keyboard: Escape reaches it through UISpecialFrames, as it does the window.
+function TankWindow:IsWatching() return self.watching == true end
+
+-- Every value of a call, nils included.
+local function pack(...) return { n = select("#", ...), ... } end
+
+-- The player's own opens of the view: only a refused one prints why (asap-plan.md section 2.4: "a refused manual open
+-- prints one line saying why").
+local MANUAL = { lantern = true, slash = true }
+
+-- A plain true (or false) answer from the client; a secret never counts, as in Adapters/Away.lua.
+local function plainTrue(v) return not ns.Env.isSecret(v) and v == true end
+local function plainFalse(v) return not ns.Env.isSecret(v) and v == false end
+
+-- Why the view cannot open now, or nil: it opens only out of combat and outside instances (ui-style.md row 36).
+local function blocked()
+  local blocker = ns.Away.WatchBlocker()
+  if blocker == "combat" then return "the Watch view opens only out of combat." end
+  if blocker == "instance" then return "the Watch view opens only outside instances." end
+end
+
+-- GDD probe P35's evidence (docs/design/asap-plan.md section 2.6): each open and close of the view, as the client has
+-- the window then: how it came, the strata it draws at, its size against UIParent's, whether it takes the keyboard, and
+-- whether one of Blizzard's popups is up (UI/Blizzard_StaticPopup/StaticPopup.lua:1051-1053). ns.Away keeps it beside
+-- the AFK records, in capture.afk, with their cap and guards.
+local function recordView(open, how)
+  local f = TankWindow.frame
+  local w, h = f:GetSize()
+  local uiw, uih = UIParent:GetSize()
+  ns.Away.Record({ e = "watch", t = ns.Util.round(ns.Env.now(), 3), ts = ns.Env.call("time"), open = open, how = how,
+    strata = f:GetFrameStrata(), w = w, h = h, uiw = uiw, uih = uih, kb = f:IsKeyboardEnabled(),
+    popup = ns.Env.call("StaticPopup_IsAnyDialogShown") })
+end
+
+local function restoreBounds(f, stash)
+  if stash.placed then return end -- the player can move or resize the normal tank after this point
+  f:ClearAllPoints()
+  for _, p in ipairs(stash.points) do f:SetPoint(unpack(p, 1, p.n)) end
+  f:SetSize(stash.w, stash.h)
+  f:SetResizeBounds(MIN_W, MIN_H, MAX_W, MAX_H)
+  stash.placed = true
+end
+
+-- Keep the original geometry until every restore operation has succeeded. A failed
+-- frame call cannot turn a partial layout into the baseline for the next open.
+local function restoreWindow(self, silent)
+  local f = self.frame
+  local stash = self.stash
+  -- A broken cosmetic must not prevent restoring the bounds, especially in combat.
+  local restored, appearanceError = restoreAppearance(self)
+  local sized, sizeError = pcall(restoreBounds, f, stash)
+  if not sized then
+    -- Never leave a full-screen mouse target up after a failed restore. This is
+    -- our own hide, so keep the visibility the player wanted for the next open.
+    local shown = stash.shown
+    f:Hide()
+    stash.shown = shown
+    error(sizeError, 0)
+  end
+  -- A failed Hide must still leave a normal-sized window with its original strata.
+  local hidden, hideError = true, nil
+  if not stash.shown then hidden, hideError = pcall(f.Hide, f) end
+  f:SetFrameStrata(stash.strata)
+  if not hidden then error(hideError, 0) end
+  -- 840 as the view closes: OnClosed plays it when the window hides; one that stays open never hides.
+  if stash.shown and (self.cinematic or self.movie) then
+    -- A flag clear can leave the tank shown under the movie. Hide it before the final
+    -- UIParent sweep and restore silently afterwards. OnClosed owns the one close sound.
+    self.restoreShown = true
+    if f:IsShown() then f:Hide() end
+  elseif stash.shown then
+    if not f:IsShown() then
+      f:Show() -- OnClosed plays 840 for a window hidden by the client.
+    elseif not silent then
+      playSound(SOUND_CLOSE)
+    end
+  end
+  self.stash = nil
+  if not restored and not silent then error(appearanceError, 0) end
+end
+
+local function showWatch(self, how)
+  local f = self.frame
+  if self.stash then restoreWindow(self, true) end
+  -- A move or resize still under way (a key-bound /aquarium watch, mid-drag) ends here, or the mouse would carry the view
+  -- off; then, as at any drag's end, the window leaves the client's layout cache and saves its own layout.
+  f:StopMovingOrSizing()
+  f:SetUserPlaced(false)
+  saveLayout(f)
+  local points = {}
+  for i = 1, f:GetNumPoints() do points[i] = pack(f:GetPoint(i)) end
+  local w, h = f:GetSize()
+  self.controlLost = plainFalse(ns.Env.call("HasFullControl"))
+  self.alreadyDead = plainTrue(ns.Env.call("UnitIsDead", "player"))
+  self.stash = { points = points, w = w, h = h, strata = f:GetFrameStrata(), shown = self.restoreShown or f:IsShown() }
+  self.restoreShown = nil
+  self.watching, self.waiting = true, nil
+  -- The window's own resize cap reaches at least the screen while the view fills it: whether the client applies resize
+  -- bounds to the size anchors give a frame is not known here, and a screen can be larger than the cap in UI units.
+  local uw, uh = UIParent:GetSize()
+  f:SetResizeBounds(MIN_W, MIN_H, math.max(MAX_W, uw), math.max(MAX_H, uh))
+  f:ClearAllPoints()
+  f:SetAllPoints(UIParent)
+  f:SetFrameStrata("HIGH")
+  self.grip:Hide() -- no resizing, dragging or layout saving while it fills the screen
+  tintWater(self.water, NIGHT_SHADE)
+  f:Show()
+  playSound(SOUND_OPEN) -- 839 as the view opens (ui-style.md row 36), over a hidden window or an open one
+  recordView(true, how)
+end
+
+-- how: "lantern" or "slash" for the player's own opens, "afk" for Keep watch's (OnAwayAction). Returns true when the
+-- view opened. The window's anchors, size, strata and shown state are kept, so leaving gives back exactly the window as
+-- it was. Every open and close is told to ns.Away (WatchOpened, WatchClosed: Adapters/Away.lua), as Sim/Away expects: a
+-- close of the player's own ("escape", "lantern", "close" or "slash": PLAYER_CLOSE in Sim/Away.lua) keeps the view shut
+-- for the rest of an AFK spell; any other, such as the client's, does not.
+function TankWindow:EnterWatch(how)
+  local f = self.frame
+  if not f or self.watching then return false end
+  local why = blocked()
+  if why then
+    if MANUAL[how] then ns.Env.print(why) end
+    return false
+  end
+  local ok, err = pcall(showWatch, self, how)
+  if not ok then
+    if self.watching then
+      self.watching = false
+      pcall(restoreWindow, self, true) -- a persistent error leaves the stash for the next open
+    end
+    self.waiting = nil -- even a failure before the first frame change cancels a queued open
+    ns.Away.WatchClosed("failed")
+    error(err, 0)
+  end
+  ns.Away.WatchOpened(how)
+  return true
+end
+
+-- how: "lantern", "slash", "escape" or "close" for the player's own closes, "client" for the client's (hiddenBy), or the
+-- reason Sim/Away gave. Returns true when the view closed.
+function TankWindow:ExitWatch(how)
+  local f = self.frame
+  if not f or not self.watching then return false end
+  -- A failed measurement still reaches the guard, after the window and machine are released.
+  local recorded, measurementError = pcall(recordView, false, how)
+  self.watching, self.waiting = false, nil
+  local ok, err = pcall(restoreWindow, self)
+  ns.Away.WatchClosed(how)
+  if (how == "lantern" or how == "close") and not ns.Away.IsAway() then ns.Away.Presence("click") end
+  if not recorded then error(measurementError, 0) end
+  if not ok then error(err, 0) end
+  return true
+end
+
+-- Who hid the window while the Watch view was up, for ns.Away: "escape" for the player's own key, or "client" for the
+-- client closing every window by itself, as it does (files under UI/Blizzard_Game/):
+--   * as a loading screen ends (Shared/EventImplementation.lua:306-307), so the view may open again after an instance
+--     (idle-progression.md section 2.1);
+--   * when the player loses control of his character off a flight path, to a fear or a charm
+--     (Shared/EventImplementation.lua:168-174; [I] HasFullControl is false by then);
+--   * at any time while the UI is hidden, for Escape then only shows the UI (Shared/Game.lua:29-37).
+--   * when a movie ends (Shared/Game.lua:91-93), or the player dies (Hardcore/EventImplementation.lua:33-36).
+-- In doubt use "escape", which keeps the view shut for the rest of the AFK spell.
+local function hiddenBy()
+  -- A loading screen closes windows once. A second close before the next frame can be Escape.
+  if ns.Away.loading and not TankWindow.loadClosed then
+    TankWindow.loadClosed = true
+    return "client"
+  end
+  if TankWindow.movie or TankWindow.cinematic or not UIParent:IsShown() then return "client" end
+  if not TankWindow.alreadyDead and plainTrue(ns.Env.call("UnitIsDead", "player")) then return "client" end
+  local lost = not TankWindow.controlLost and plainFalse(ns.Env.call("HasFullControl"))
+    and plainFalse(ns.Env.call("UnitOnTaxi", "player"))
+  return lost and "client" or "escape"
+end
+
+-- The window closed, whoever hid it: the Watch view closes with it, and the close sound plays (ui-style.md row 1), as
+-- Blizzard's panels play theirs. The open sound plays where the window opens (TankWindow:Show, EnterWatch).
+function TankWindow:OnClosed()
+  playSound(SOUND_CLOSE) -- the window has closed even if ExitWatch reports a failed measurement
+  if self.watching then
+    self:ExitWatch(hiddenBy())
+  elseif self.stash and not self.restoreShown then
+    self.stash.shown = false -- a later ordinary close supersedes a pending restore
+  end
+end
+
+-- Keep watch (asap-plan.md section 2.4; idle-progression.md section 2.1): the view does what Sim/Away says (its open
+-- and close actions: Adapters/Away.lua). It says open only under Keep watch and on a flag it trusts, and close however
+-- the view was opened. During a loading screen the last of them waits for its end (Create's OnEvent): the client closes
+-- every window there, so a view opened sooner would close with them, and so would a window given back sooner. An open
+-- the window refuses is told as a close, or Sim/Away would go on as if the view were up.
+function TankWindow:OnAwayAction(action)
+  if action.kind ~= "open" and action.kind ~= "close" then return end
+  if action.kind == "open" and self.watching then
+    -- Only supersede a deferred close if the view could actually open now.
+    local blocker = ns.Away.WatchBlocker()
+    if not blocker then
+      self.waiting = nil
+      ns.Away.WatchOpened("afk")
+      return
+    end
+    ns.Away.WatchClosed("refused")
+    action = { kind = "close", reason = blocker }
+  end
+  if ns.Away.loading then
+    self.waiting = action
+  elseif action.kind == "open" then
+    if not self:EnterWatch("afk") then ns.Away.WatchClosed("refused") end
+  else
+    self:ExitWatch(action.reason)
+  end
+end
+
+function TankWindow:ToggleWatch(how)
+  if self.watching then return self:ExitWatch(how) end
+  return self:EnterWatch(how)
+end
+
+-- A plain Hide, never HideUIPanel (ui-style.md section 1, Rules 1 and 6): the close button's action. While watching it
+-- closes the view, and the window goes back to how it was.
+function TankWindow:Hide()
+  if self.watching then return self:ExitWatch("close") end
+  if self.frame then self.frame:Hide() end
+end
+
+-- A plain Show with the open sound (ui-style.md row 1: 839, behind the Sounds setting).
+function TankWindow:Show()
+  if not self.frame then return end
+  if self.stash and not self.watching then
+    restoreWindow(self, true)
+  elseif self.appearancePending and not self.watching then
+    restoreAppearance(self) -- a previously reported cosmetic error cannot block the window
+  end
+  self.restoreShown = nil
+  self.frame:Show()
+  playSound(SOUND_OPEN)
+end
+
+-- /aquarium. While watching it closes the view as /aquarium watch does.
 function TankWindow:Toggle()
   if not self.frame then return end
-  if self.frame:IsShown() then self.frame:Hide() else self.frame:Show() end
+  if self.watching then return self:ExitWatch("slash") end
+  if self.frame:IsShown() then self:Hide() else self:Show() end
 end
