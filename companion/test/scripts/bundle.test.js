@@ -64,6 +64,57 @@ async function buildPage(t) {
   return { out, result: await bundlePage({ outDir: out }) };
 }
 
+// Boot the built page on a simulated 60 Hz display. The secondary monitor draws
+// water without needing a Lua VM. Count actual backgrounds painted by drawTank.
+test('the bundled screensaver hides the pointer and follows battery changes', async (t) => {
+  const { createMockContext } = require('../helpers/mock-canvas.js');
+  const { pathToFileURL } = require('node:url');
+  const { out } = await buildPage(t);
+  const { ctx, record } = createMockContext();
+  const canvas = { clientWidth: 640, clientHeight: 400, getContext: () => ctx };
+  const classes = new Set();
+  const classList = { toggle(name, on) { if (on) classes.add(name); else classes.delete(name); } };
+  let status;
+  let tick;
+  const browser = {
+    document: { documentElement: { classList }, getElementById: () => canvas, addEventListener() {}, hidden: false },
+    window: { aaq: { onStatus(cb) { status = cb; } } },
+    location: { search: '?night=1&water=1' },
+    requestAnimationFrame(cb) { tick = cb; return 1; },
+  };
+  for (const [key, value] of Object.entries(browser)) {
+    t.after(() => { delete globalThis[key]; });
+    globalThis[key] = value;
+  }
+  // The browser loads tank.js as a module even when the temporary directory
+  // sits inside a CommonJS package. Give Node that same instruction.
+  fs.writeFileSync(path.join(out, 'package.json'), '{"type":"module"}');
+  await import(pathToFileURL(path.join(out, 'tank.js')).href);
+  assert.ok(classes.has('night'), 'the night class hides the pointer');
+  const { sceneColors } = await import(path.join(RENDERER, 'palette.js'));
+  const { bubbleRim } = sceneColors(true);
+  let frame = 0;
+  function second(battery) {
+    status({ battery, state: null });
+    record.inks.length = 0;
+    for (let i = 0; i < 60; i += 1) {
+      const next = tick;
+      tick = null;
+      next?.(frame++ * 1000 / 60);
+    }
+    // The first bubble starts at the bottom and rises throughout this short run.
+    const tops = record.inks.filter(({ style }) => style === bubbleRim).map(({ box }) => box[1]);
+    const paints = record.inks.filter(({ op }) => op === 'fillRect').length;
+    assert.ok(tops[tops.length / paints] < tops[0], 'the first bubble rose between paints');
+    return paints;
+  }
+  assert.deepEqual([second(false), second(true), second(false)], [30, 10, 30]);
+  // The same page without the night flag must leave the pointer visible.
+  location.search = '?water=1';
+  await import(pathToFileURL(path.join(out, 'tank.js')).href + '?day');
+  assert.equal(classes.has('night'), false);
+});
+
 test('bundle.mjs builds both pages, each with its style and script, and the bundled liblua5.1.wasm, and nothing else', async (t) => {
   const { out } = await buildPage(t);
   assert.deepEqual(fs.readdirSync(out).sort(), PAGE_FILES);
