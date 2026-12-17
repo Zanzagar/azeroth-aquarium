@@ -21,26 +21,38 @@ function saveFile(folder, account, { path = nodePath } = {}) {
   return path.join(accountsFolder(folder, path), account, 'SavedVariables', 'AzerothAquarium.lua');
 }
 
+function compareSaves(a, b) {
+  return b.mtimeMs - a.mtimeMs || (a.account < b.account ? -1 : a.account > b.account ? 1 : 0);
+}
+
 // findSaves(folder, { fs, path }) -> [{ account, file, mtimeMs, size }], newest first, ties by account name. A
 // missing folder gives []; an account whose save cannot be read is left out.
-async function findSaves(folder, { fs = fsPromises, path = nodePath } = {}) {
+async function findSaves(folder, files) {
+  return (await scanSaves(folder, files)).saves;
+}
+
+// A failed lookup cannot confirm that the active save disappeared.
+// Other unreadable saves are still omitted from the list.
+async function scanSaves(folder, { fs = fsPromises, path = nodePath } = {}, watched) {
   let names;
   try {
     names = await fs.readdir(accountsFolder(folder, path));
   } catch {
-    return [];
+    return { saves: [], uncertain: true };
   }
+  let uncertain = false;
   const found = [];
   for (const account of names) {
     const file = saveFile(folder, account, { path });
     try {
       const st = await fs.stat(file);
       if (st.isFile()) found.push({ account, file, mtimeMs: st.mtimeMs, size: st.size });
-    } catch {
-      // Not there, or not readable: not a candidate.
+    } catch (error) {
+      if (file === watched && error?.code !== 'ENOENT') uncertain = true;
     }
   }
-  return found.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.account < b.account ? -1 : a.account > b.account ? 1 : 0));
+  found.sort(compareSaves);
+  return { saves: found, uncertain };
 }
 
-module.exports = { DEFAULT_WOW_FOLDER, wowFolder, saveFile, findSaves };
+module.exports = { DEFAULT_WOW_FOLDER, wowFolder, saveFile, findSaves, scanSaves, compareSaves };

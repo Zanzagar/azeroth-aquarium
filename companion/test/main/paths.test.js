@@ -5,7 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const nodePath = require('node:path');
-const { DEFAULT_WOW_FOLDER, wowFolder, findSaves } = require('../../src/main/paths.js');
+const { DEFAULT_WOW_FOLDER, wowFolder, findSaves, scanSaves } = require('../../src/main/paths.js');
 
 // An in-memory, read-only file system in one path flavour. `files` maps full paths to { mtimeMs, size }; `dirs` adds
 // folders with nothing in them, and folders named like the save file. Any method but readdir and stat throws, so a
@@ -111,4 +111,26 @@ test('POSIX paths work the same (a Wine prefix, or the headless smoke on Linux)'
   assert.deepEqual(await findSaves(folder, { fs, path: P }), [
     { account: 'KEEPER', file: `${folder}/WTF/Account/KEEPER/SavedVariables/AzerothAquarium.lua`, mtimeMs: 1000, size: 10 },
   ]);
+});
+
+test('a failed account listing cannot establish whether the watched save is missing', async () => {
+  const fs = { readdir: async () => { throw new Error('folder is busy'); } };
+  assert.deepEqual(await scanSaves(FF, { fs, path: W }, save(FF, 'ACTIVE')), { saves: [], uncertain: true });
+});
+
+test('a successful listing distinguishes a missing save from an unreadable one', async () => {
+  const current = save(FF, 'ACTIVE');
+  const files = { [save(FF, 'OTHER')]: { mtimeMs: 2000, size: 20 } };
+  const base = fakeFs(W, files, [W.join(FF, 'WTF', 'Account', 'ACTIVE')]);
+  const others = [{ account: 'OTHER', file: save(FF, 'OTHER'), mtimeMs: 2000, size: 20 }];
+  assert.deepEqual(await scanSaves(FF, { fs: base, path: W }, current), { saves: others, uncertain: false });
+  const fs = {
+    readdir: base.readdir,
+    async stat(file) {
+      if (file === current) throw Object.assign(new Error('busy'), { code: 'EACCES' });
+      return base.stat(file);
+    },
+  };
+  assert.deepEqual(await scanSaves(FF, { fs, path: W }, current), { saves: others, uncertain: true });
+  assert.deepEqual(await scanSaves(FF, { fs, path: W }, save(FF, 'OTHER')), { saves: others, uncertain: false });
 });
