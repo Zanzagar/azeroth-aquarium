@@ -73,6 +73,11 @@ They still need to be checked in Forever.
 - A replay tool that turns the developer's fishing sessions into automatic tests (the first session
   is still to come).
 
+**Preparing for the first fishing session.** We’re testing the offline report with simulated
+catches. The [Lantern branch](https://github.com/Zanzagar/azeroth-aquarium/tree/side/w1-lantern)
+checks whether repeated loot readings could fit the recorded fishing times. When it reaches
+its search limit, it shows every recorded loot window and skips scoring that list.
+
 **Next up** are the in-game Keep watch checks and the first fishing session.
 
 ### A Windows tank and screensaver

@@ -1,6 +1,6 @@
 # W1 Keep watch and the separate loot report
 
-Codex (GPT-6), 2026-12-13 to 2026-12-16, session `01a271bf-7cc8-7163-a3a6-d98ae3751e28`.
+Codex (GPT-6), 2026-12-13 to 2026-12-17, session `01a271bf-7cc8-7163-a3a6-d98ae3751e28`.
 
 ## Start here
 
@@ -82,7 +82,15 @@ Published on Lantern, separately from the installed client build
 - `bd4a1bf` checks the order of adjacent readings. One subtraction cannot produce two
   different saved ages. A later close deadline can also force two reads onto the same instant.
   Stub-verified with 2,225 tests and ten named mutations.
-- WSL-verified for these seven commits. The pinned reviews approved, lint was clean, all 17,416
+- `52790b1` checks whether each earlier channel started within the window fits
+  in the time left before the last rejoin.
+  Identical reads on either side of a close share a timing check and keep the deadline.
+  Stub-verified with 2,240 tests and 30 named mutations. The regression with 32 windows
+  kept all 4,160 loot reads and scored after previously exhausting the retry limit.
+- `1bffccf` detects when two distinct ages require readings closer together than the
+  clock allows. The test now distinguishes a proven conflict from an unfinished search.
+  Stub-verified with 2,247 tests and 18 named mutations.
+- WSL-verified for these nine commits. The pinned reviews approved, lint was clean, all 17,416
   saved report lines matched, private scans found zero matches and GitHub matched each push.
 
 The two published mob captures contain 2,268 channel ages including the general event copies.
@@ -96,12 +104,10 @@ Continue from the live branch head
 1. Check the latest scratch notes in `continue-1215`, the branch head, cumulative diff and review verdict.
    Save the tree before editing. The December 16 interruption preserved the working files and the
    snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
-2. After `ageorder`, the timing checks split again at the five-pass limit.
-   `starttime`, `channelcost`, `startfit` and `readstep` landed through `bd4a1bf`. Check each
-   later commit and its approval before resuming the remaining slices in this order.
-   - `joinoffset` reached the five-pass limit. Continue with `tickcost` to check the durations
-     allowed by individual channel readings, then `chronochain` to check their order across
-     a rejoin. Preserve event order through subsequent channel starts. Equal timestamps
+2. The five-pass splits of `joinoffset` and `tickcost` led to `aligngrid` and
+   `costlimit`, published through `1bffccf`. Check the later commits and their approvals.
+   - `chronochain` checks whether all the individual channels can fit the same opening
+     in order. Preserve event order through subsequent channel starts. Equal timestamps
      are allowed. The two-second deadline applies to the rejoining read. See
      `joinoffset-f-red` in scratch.
    - `priorgrid` checks a continuing channel against the clock spacing of the two reads.
@@ -109,7 +115,10 @@ Continue from the live branch head
      wants a bounded search. If unresolved, show all rows with “timing search limit reached”
      and withhold scores and fishing conclusions. A stub recorder produced 2,049 events
      needing two retries. The draft allows those two passes even for a full buffer.
-     Stub stress results in `budget-clock` cover 400 windows. Recheck on the final branch.
+     The `splitflow` draft in the `clockscale-0031` stub check took 0.29 CPU seconds
+     for 400 consistent windows and 0.40 for a contradictory list of the same size.
+     The 48-event example kept all rows and withheld scores at 95 visits. It scored
+     at 96. Repeat the measurements on the final branch.
    - In `copyevent`, keep the timing constraints separate from the earlier evidence used
      to detect a lost receipt during a pause. See `overflow-split-red` in scratch. Use
      actual differences between simulated GetTime readings for fractional channel ages.
