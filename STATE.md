@@ -10,7 +10,25 @@ One page, current truth. Correct a line where it stands; history lives in git.
   Keep watch is display-only. The full-screen view still needs client verification.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
-  1. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
+  1. DC1 Spyglass is in testing on `side/dc1-spyglass`. W1 is integrated.
+     Startup settings protection and temporary save warnings are on GitHub.
+     The frozen trial at `0f3e1b0` built the Windows zip and drew two test fish in WSL.
+     Both reviews found blockers. The package file list and tests are fixed through
+     `a8e83c9`. Battery checks continue during slow searches.
+     A denied lookup keeps the current tank on screen. Each watch tracks
+     failures separately from the last successful check. Manual choices
+     recheck the file. Pinned accounts start loading without waiting for discovery.
+     Through `4414d2d` the viewer and screensaver settings keep no-tray tanks
+     framed and focusable in WSL tests. Windows verification remains open.
+     **Resume in spyglass with the nine unstaged settings files.** Reproduce
+     both claims from `protect-a.txt` first. The December 18 transfer in the
+     W1 handoff locates the snapshot, picker, lock and cache drafts. Follow
+     the [owner decisions](docs/design/owner-forks.md#decided-spyglass-controls-2026-12-18).
+     Finish discovery, settings, lock cleanup, cache and screensaver checks.
+     Repeat the full gate before merging.
+     Run the manual workflow on main before a beta tag. Check the client smoke steps
+     in `docs/release.md`, including one real catch and persistence after `/reload`.
+  2. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
      Through `2e7bde5` a later channel start can limit the deadline for
      copied receipts, even if the last loot read has no channel age.
      A lone opening needs a possible age. Channel fields on a close
@@ -26,21 +44,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
      Then finish upper bounds and alternate histories.
      The W1 handoff lists the remaining receipt and capture changes.
      Preserve the report changes when integrating the client split. Run a separate full gate.
-  2. Pull the next Forever captures when the owner reaches the checklist stops. Finish
+  3. Pull the next Forever captures when the owner reaches the checklist stops. Finish
      the P33 and P34 trials, test P35 and repeat P36 with a fish in the tank.
-  3. DC1 Spyglass is in testing on `side/dc1-spyglass`. W1 is integrated.
-     Startup settings protection and temporary save warnings are on GitHub.
-     The frozen trial at `0f3e1b0` built the Windows zip and drew two test fish in WSL.
-     Both reviews found blockers. The package file list and tests are fixed through
-     `a8e83c9`. Battery checks continue during slow searches.
-     A denied lookup keeps the current tank on screen. Each watch tracks
-     failures separately from the last successful check. Through `45c3a43`
-     a manual choice rechecks the file before switching tanks. A superseded
-     final lookup can no longer reset a later choice. Finish the picker,
-     automatic account selection, settings, window controls, lock cleanup and
-     screensaver checks in the handoff. Repeat the full gate before merging.
-     Run the manual workflow on main before a beta tag. Check the client smoke steps
-     in `docs/release.md`, including one real catch and persistence after `/reload`.
   4. The private U1–U12 page and Brookwater preview are ready under the scratch folder’s `pages/`.
      Keep the answers private.
      Apply choices only after the owner sends them back.

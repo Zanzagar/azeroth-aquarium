@@ -343,3 +343,21 @@ read-back with "OK". His comments are quoted verbatim.
 - Claude designs the "best of both worlds" plans (V30, V39) and the Fishing band under
   `brief.md#decided-lean-clarified-2026-12-08`: keep the depth, and no look-alike systems.
 
+<a id="decided-spyglass-controls-2026-12-18"></a>
+## Spyglass account selection, window controls and file recovery (2026-12-18)
+
+- **Newest save** follows the account that saved last. Picking an account pins it, even if its save disappears.
+  Keep the option to return to **Newest save** visible for a lone pin. Remember the mode across launches.
+- Without a tray icon, keep tank windows opened by the viewer or screensaver settings framed and
+  focusable so the player can close them. The full-screen `/s` screensaver stays frameless.
+  Explain that saved **Borderless** and
+  **Do not take focus** choices apply on the next viewer launch with a tray. If settings are also
+  read-only, show their values and disable those two controls. **Always on top** still applies.
+- If an existing settings file disappears, becomes unreadable or uses a newer version, keep edits in
+  memory for that session. Warn in Status and preserve any file that appears later. On a fresh install
+  Spyglass can still create the file.
+- An occupied settings lock may contain someone else's files. A process number alone cannot establish
+  ownership. Leave ambiguous files alone, show the pending-save warning and retry. An empty lock
+  directory can still be reclaimed after waiting. For a temporary file verified as ours, move it
+  to a unique recovery name inside the lock and check again before deleting it. If the file changed
+  during the move, preserve it under the recovery name, warn and retry.

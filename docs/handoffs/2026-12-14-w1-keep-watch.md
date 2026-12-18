@@ -2,7 +2,77 @@
 
 Codex (GPT-6), 2026-12-13 to 2026-12-18, session `01a271bf-7cc8-7163-a3a6-d98ae3751e28`.
 
-## Start here
+## December 18 transfer
+
+The owner requested a handoff. Resume with **Spyglass** in
+`~/projects/azeroth-aquarium-wt/spyglass`. The addon has not changed.
+The [owner’s decisions](../design/owner-forks.md#decided-spyglass-controls-2026-12-18)
+cover account selection, windows without a tray icon, settings and lock recovery.
+Give a recommendation and mark its option “(recommended)” when asking a new question.
+
+**First action** — preserve the nine unstaged files on `side/dc1-spyglass` at
+`4414d2d`. All paths below are relative to
+`~/.cache/azeroth-aquarium-scratch/session-1218/spyglass-0137/`.
+Read `handoff/RESUME.md`. Compare the worktree diff with `handoff/spyglass.diff`
+using `git diff --binary --full-index` from the worktree root.
+Read the end of `protect-a.txt`. Its first pinned review needs attention.
+Reproduce these two **unverified claims** as separate failing tests before any fixes.
+
+1. A post-flush read observes invalid or newer settings. A repair before the next
+   read might allow a write despite the decision to protect this session.
+2. First-run creation fails. Another writer creates a file, the next edit sees
+   it but fails to save, and the file disappears. A retry might recreate it.
+
+**WSL-verified** on this draft with 652 Node tests, zero skips, 23 mutations
+caught and clean lint on 60 files. **Stub-verified** with 1,253 Lua tests.
+Review and verify the revised diff before committing. The draft has no GitHub commit.
+
+### Published on the Spyglass branch
+
+| Commit | Behavior under test | WSL Node passes | Mutations caught |
+|---|---|---:|---:|
+| `6415cca` | Start polling the pinned tank while other accounts load | 638 | 3 |
+| `c46ebcf` | Keep no-tray tanks framed and focusable in both viewer and settings mode | 642 | 16 |
+| `4414d2d` | Disable the two unavailable controls only if saving is also unavailable | 643 | 6 |
+
+All three had pinned approval, independent static checks, zero Node skips,
+clean lint on 60 files, commit checks, zero-match scans and remote verification.
+Each passed 1,253 **stub** tests. Timing checks missed under load during development.
+Keep the failed logs and rerun with the original limits. No new **desktop-verified**
+or **client-verified** results. The previous packaged smoke predates these commits.
+
+### Drafts to carry forward individually
+
+- `newest/` restores automatic selection from a pin, even a missing one.
+  **WSL-verified** with 147 focused tests in isolation. Merge carefully with
+  the settings and checkbox changes, then run mutations and review.
+  The separate discovery and polling work in the earlier checkpoint still applies.
+- `lock-a.diff` and `lock-b.diff` are draft patches outside the worktree.
+  Their reviews in `lock-a.txt` and `lock-b.txt` both requested changes.
+  In `defend/companion/` the third draft uses an
+  exclusive file handle and file identity. **WSL** tests reproduced the second
+  review’s claims. The corrected identity fixture is in `lock-id-red2.log`.
+  `lock-c-handles.log` passed 180 of 181 focused tests. Cleanup still fails
+  when the file changes just before removal. Update that test for the owner’s
+  recovery-name decision, check the warning and retry, then implement it.
+  Test temporary rename failures too. Reconcile the settings reread before
+  applying this draft. Recheck the static write restrictions and Electron smoke.
+- `cache/` covers the separate last-good copy. Its 177 focused **WSL** tests
+  passed on an older lock draft. Reconcile with the final file handling.
+  `joined2/` was a 238-test integration trial on older drafts. Do not publish it.
+- Finish installation and screensaver checks and repeat the complete branch gate.
+  No new package, beta or merge. Lantern remains at `2e7bde5`, with its own
+  outstanding work below. Keep progression choices private and wait for the owner’s
+  answers and real captures at the stated gates.
+
+**Transfer checks on main** — WSL verified all nine probe checks in full-access
+mode, Codex CLI 0.178.0, 83 guard cases, clean lint on 60 files, all three branch
+heads against GitHub and the installed addon against main. The addon matches
+`eb6cc57` and Catch matches `7f9dbc9`. The **stub** suite passed 1,253 tests.
+Both real capture replays were entirely NO-VERDICT (343 and 400 windows,
+zero mismatches). They establish no new fishing verdicts.
+
+## In-game checks
 
 The in-game build `eb6cc57` is on main and installed. The owner chose to gate the addon separately
 on December 16. The W1 client branch at `6d9464f` carries the original three slices and their repairs.
