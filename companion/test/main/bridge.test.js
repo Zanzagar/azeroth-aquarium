@@ -15,7 +15,7 @@ const SAVES = [
 // Electron's displays, of which only the id counts here.
 const DISPLAYS = [{ id: 2528732444 }, { id: 1 }];
 
-function setUp({ findSaves = async () => SAVES } = {}) {
+function setUp({ findSaves = async () => SAVES, checkSave } = {}) {
   const did = [];
   const shell = {
     showTank: (...args) => did.push(['showTank', ...args]),
@@ -23,7 +23,7 @@ function setUp({ findSaves = async () => SAVES } = {}) {
     quit: (...args) => did.push(['quit', ...args]),
     openSaveFolder: (...args) => did.push(['openSaveFolder', ...args]),
     findSaves,
-    checkSave: async (save) => ({ isFile: () => SAVES.includes(save) }),
+    checkSave: checkSave ?? (async (save) => ({ isFile: () => SAVES.includes(save) })),
     findDisplays: () => DISPLAYS,
     installScreensaver: (...args) => did.push(['installScreensaver', ...args]),
     removeScreensaver: (...args) => did.push(['removeScreensaver', ...args]),
@@ -131,4 +131,31 @@ test('a call that fails inside main answers false, and the page learns nothing e
   const mainFrame = { url: 'app://aquarium/status.html' };
   assert.equal(await handlers.get('aaq:openSaveFolder')({ senderFrame: mainFrame, sender: { mainFrame } }), false);
   assert.equal(warnings.length, 1);
+});
+
+for (const result of ['missing', 'failed', 'found']) {
+  test('a superseded ' + result + ' listing cannot reject or recheck the old selection', async () => {
+    const pending = [];
+    const checked = [];
+    const { ask, did, warnings } = setUp({
+      findSaves: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+      checkSave: async (save) => {
+        checked.push(save.account);
+        return { isFile: () => true };
+      },
+    });
+    const old = ask('chooseSave', SAVES[1].file);
+    const current = ask('chooseSave', SAVES[0].file);
+    pending[1].resolve(SAVES);
+    assert.equal(await current, true);
+    if (result === 'failed') pending[0].reject(new Error('stale listing failed'));
+    else pending[0].resolve(result === 'found' ? SAVES : []);
+    assert.deepEqual([await old, warnings, checked, did], [true, [], ['KEEPER'], [['chooseAccount', 'KEEPER']]]);
+  });
+}
+
+test('a current listing failure still tells Status to restore its selection', async () => {
+  const { ask, did, warnings } = setUp({ findSaves: async () => { throw new Error('listing failed'); } });
+  assert.equal(await ask('chooseSave', SAVES[0].file), false);
+  assert.deepEqual([warnings, did], [['chooseSave refused: listing failed'], []]);
 });

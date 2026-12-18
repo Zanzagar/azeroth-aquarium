@@ -25,13 +25,12 @@ function createCalls(shell) {
     async chooseSave(file) {
       picks += 1;
       const pick = picks;
-      const save = (await shell.findSaves()).find((s) => s.file === file);
-      if (!save) throw new TypeError('not one of the saves found');
-      // Discovery may have stalled on another account after it
-      // saw this file. Recheck the matched path from main.
-      if (pick !== picks) return;
-      let info;
+      let save, info;
       try {
+        save = (await shell.findSaves()).find((s) => s.file === file);
+        if (pick !== picks) return;
+        if (!save) throw new TypeError('not one of the saves found');
+        // Discovery can stall after it sees the file.
         info = await shell.checkSave(save);
       } catch (error) {
         // Only the current request can make Status revert the picker.
