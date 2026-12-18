@@ -361,3 +361,15 @@ read-back with "OK". His comments are quoted verbatim.
   directory can still be reclaimed after waiting. For a temporary file verified as ours, move it
   to a unique recovery name inside the lock and check again before deleting it. If the file changed
   during the move, preserve it under the recovery name, warn and retry.
+
+<a id="decided-spyglass-installation-2026-12-18"></a>
+## Spyglass screensaver installation and removal (2026-12-18)
+
+- If two copies install or repair the same screensaver at once, keep the first verified
+  installation. Ask the second copy to retry if needed.
+- Keep a backup of the previous screensaver until the replacement passes verification.
+  If verification fails, including when Spyglass cannot read the replacement, restore
+  the backup only when Spyglass can prove the failed replacement is still its own.
+  Otherwise keep the backup and warn in Status.
+- If the Windows screensaver selection changes during removal or Spyglass cannot verify it,
+  stop immediately. Leave the selection alone and show manual removal instructions in Status.
