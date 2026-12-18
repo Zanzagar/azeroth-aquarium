@@ -325,6 +325,9 @@ async function startShell(electron, {
   else {
     // A directory read can stall while the tank is still animating.
     nextBattery = timers.setTimeout(checkBattery, SLOW_MS);
+    // A saved account already identifies its file. Let the tank
+    // load it while Status looks for the other accounts.
+    if (settings.account !== null) watchChosen();
     await search();
   }
   screensaver.repair(); // last, for where links do not work it copies the whole app

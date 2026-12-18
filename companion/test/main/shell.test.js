@@ -731,6 +731,24 @@ test('the tank page gets the snapshot and { state } when it loads, and again at 
   for (const status of t.sentTo(win, 'aaq:status')) assert.deepEqual(Object.keys(status), ['state', 'battery'], 'the tank page is told no more than it draws');
 });
 
+test('a pinned tank can load and refresh before the first account search finishes', async () => {
+  const t = setUp({ settings: { account: 'FIRST' }, saves: { FIRST: payloadOf(4), SECOND: payloadOf(8) } });
+  let release;
+  t.memory.fs.promises.readdir = () => new Promise((resolve) => { release = resolve; });
+  await t.start();
+  await t.load(t.tank());
+  await t.time.advance(1500);
+  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1)?.seq, 4);
+  t.memory.put(saveOf('FIRST'), fileOf(payloadOf(5)));
+  await t.time.advance(3500);
+  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1)?.seq, 5);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(9)));
+  release(['SECOND', 'FIRST']);
+  await t.time.settle();
+  await t.time.advance(3500);
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot').map((p) => p?.seq), [undefined, 4, 5]);
+});
+
 test('a stalled account search cannot delay battery changes or keep a timer alive after Quit', async () => {
   const t = setUp({ settings: { account: 'KEEPER' }, saves: { KEEPER: payloadOf(7) } });
   await t.start();
