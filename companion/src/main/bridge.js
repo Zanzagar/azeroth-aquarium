@@ -30,7 +30,14 @@ function createCalls(shell) {
       // Discovery may have stalled on another account after it
       // saw this file. Recheck the matched path from main.
       if (pick !== picks) return;
-      const info = await shell.checkSave(save);
+      let info;
+      try {
+        info = await shell.checkSave(save);
+      } catch (error) {
+        // Only the current request can make Status revert the picker.
+        if (pick !== picks) return;
+        throw error;
+      }
       if (pick !== picks) return; // A later pick won during the final check.
       if (!info.isFile()) throw new TypeError('no longer a save file');
       shell.chooseAccount(save.account);

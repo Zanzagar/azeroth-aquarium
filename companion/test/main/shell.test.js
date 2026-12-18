@@ -1466,3 +1466,34 @@ for (const failure of ['directory', 'denied']) {
     assert.equal(t.settingsNow().account, 'FIRST');
   });
 }
+
+test('an old final lookup failure cannot roll back a newer choice in Status', async () => {
+  const t = setUp({ args: ['--status'], settings: { account: 'FIRST' },
+    saves: { FIRST: payloadOf(4), SECOND: payloadOf(3), THIRD: payloadOf(1) } });
+  await t.start();
+  await t.load(t.panel());
+  const fs = t.memory.fs.promises;
+  const stat = fs.stat;
+  let checks = 0, release, fail;
+  fs.stat = async (file) => {
+    if (file === saveOf('SECOND') && ++checks === 2) {
+      await new Promise((resolve) => { fail = resolve; });
+      throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+    }
+    if (file === saveOf('THIRD') && checks >= 3 && !release) await new Promise((resolve) => { release = resolve; });
+    return stat(file);
+  };
+  const older = t.ask(t.panel(), 'chooseSave', saveOf('SECOND'));
+  await t.time.settle();
+  const newer = t.ask(t.panel(), 'chooseSave', saveOf('THIRD'));
+  await t.time.settle();
+  fail();
+  // A refusal makes the panel revert to its previous choices.
+  assert.equal(await older, true);
+  assert.equal(t.settingsNow().account, 'FIRST');
+  release();
+  assert.equal(await newer, true);
+  await t.time.settle();
+  assert.equal(t.sentTo(t.panel(), 'aaq:status').at(-1).save.account, 'THIRD');
+  assert.equal(t.settingsNow().account, 'THIRD');
+});
