@@ -44,6 +44,7 @@ async function startShell(electron, {
   let tray = null;
   let quitting = false;
   let nextSearch = null;
+  let nextBattery = null;
   let nextCheck = null;
 
   hardenSession(electron, { appPath, fs, path, onRequest });
@@ -124,6 +125,8 @@ async function startShell(electron, {
 
   // Electron tells of a change to battery power on macOS only, so it is asked.
   function checkBattery() {
+    if (quitting) return;
+    nextBattery = timers.setTimeout(checkBattery, SLOW_MS);
     const now = powerMonitor.isOnBatteryPower();
     if (now === battery) return;
     battery = now;
@@ -145,7 +148,6 @@ async function startShell(electron, {
     if (quitting) return;
     watchChosen();
     tellPanel();
-    checkBattery();
     timers.clearTimeout(nextSearch);
     // With nothing to watch yet, the first save shows within seconds.
     nextSearch = timers.setTimeout(search, watched === null ? POLL_MS : SLOW_MS);
@@ -274,7 +276,7 @@ async function startShell(electron, {
     tank.rest();
     if (firstRun || unsaved.length > 0) storeChanges();
     poller.stop();
-    for (const timer of [nextSearch, nextStore]) timers.clearTimeout(timer);
+    for (const timer of [nextSearch, nextStore, nextBattery]) timers.clearTimeout(timer);
   });
   app.on('window-all-closed', () => { if (tray === null) quit(); });
 
@@ -310,7 +312,11 @@ async function startShell(electron, {
   }
   if (showStatus || smoke) openStatus();
   if (smoke) poller.watch({ account: 'smoke', file: smoke });
-  else await search();
+  else {
+    // A directory read can stall while the tank is still animating.
+    nextBattery = timers.setTimeout(checkBattery, SLOW_MS);
+    await search();
+  }
   screensaver.repair(); // last, for where links do not work it copies the whole app
   return { tank: tank.win, panel: () => panel, copy: () => poller.view().copy };
 }

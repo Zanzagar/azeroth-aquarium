@@ -731,6 +731,29 @@ test('the tank page gets the snapshot and { state } when it loads, and again at 
   for (const status of t.sentTo(win, 'aaq:status')) assert.deepEqual(Object.keys(status), ['state', 'battery'], 'the tank page is told no more than it draws');
 });
 
+test('a stalled account search cannot delay battery changes or keep a timer alive after Quit', async () => {
+  const t = setUp({ settings: { account: 'KEEPER' }, saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  await t.load(t.tank());
+  await t.time.advance(1500);
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  let searching = false;
+  t.memory.fs.promises.readdir = () => { searching = true; return held; };
+  t.trays[0].pick('Status');
+  await t.load(t.panel());
+  assert.equal(searching, true);
+  for (const battery of [true, false]) {
+    t.electron.powerMonitor.onBattery = battery;
+    await t.time.advance(60000);
+    assert.equal(t.sentTo(t.tank(), 'aaq:status').at(-1).battery, battery);
+  }
+  t.trays[0].pick('Quit');
+  release(['KEEPER']);
+  await t.time.settle();
+  assert.equal(t.time.pending(), 0);
+});
+
 test('the tank is told when the PC runs on battery, at the start and within a minute of a change', async () => {
   const t = setUp({ saves: { KEEPER: payloadOf(7) } });
   t.electron.powerMonitor.onBattery = true;
