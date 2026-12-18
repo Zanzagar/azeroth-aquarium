@@ -30,8 +30,10 @@ The default is **Pause the tank**. Watching gives no idle rewards.
 log out or use `/reload`. The viewer and screensaver share the addon's day and night water
 colors. A Linux test opened the packaged app and drew two sample fish. In simulated
 file tests, losing access to a save kept the current tank on screen. Battery checks
-continued even when the account search stalled. Testing on Windows and with a real
-catch is still ahead.
+continued even when the account search stalled. In those tests, Spyglass also
+rechecked the chosen save before switching tanks. If you picked another account
+while it was checking, the newer choice won. Windows testing and a real catch
+are still ahead.
 
 **Living Barrel** will be the first playable milestone. Milestones 1 to 7 make up v1.0.
 There’s no release date yet.

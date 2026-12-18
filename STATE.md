@@ -11,13 +11,17 @@ One page, current truth. Correct a line where it stands; history lives in git.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
   1. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
-     Through `75f95b2` a lone opening needs a possible channel age, and channel
-     fields on a close keep the evidence visible but prevent scoring.
+     Through `2e7bde5` a later channel start can limit the deadline for
+     copied receipts, even if the last loot read has no channel age.
+     A lone opening needs a possible age. Channel fields on a close
+     keep the evidence visible but prevent scoring.
      Keep every row and withhold disputed scores. The owner chose to count each
      request once. A spare can support a hidden start even on a tied timestamp.
      If both histories fit and the receipt timing changes the verdict, say
      “receipt timing uncertain” and keep the rows. The wording is in a draft.
-     Finish the split timeout and elapsed-time checks in the W1 handoff.
+     Split the paused START and STOP cases from the elapsed-time changes.
+     The W1 handoff records the five reproductions and independent trials.
+     Recheck duplicate events across logins before merging the report.
      Review request counts in windows separately from the general log.
      Then finish upper bounds and alternate histories.
      The W1 handoff lists the remaining receipt and capture changes.
@@ -28,9 +32,12 @@ One page, current truth. Correct a line where it stands; history lives in git.
      Startup settings protection and temporary save warnings are on GitHub.
      The frozen trial at `0f3e1b0` built the Windows zip and drew two test fish in WSL.
      Both reviews found blockers. The package file list and tests are fixed through
-     `a8e83c9`. Through `be01ae4` battery checks continue during slow searches
-     and a denied lookup keeps the current tank on screen. Finish automatic
-     account selection, settings, window controls, lock cleanup and
+     `a8e83c9`. Battery checks continue during slow searches.
+     A denied lookup keeps the current tank on screen. Each watch tracks
+     failures separately from the last successful check. Through `45c3a43`
+     a manual choice rechecks the file before switching tanks. A superseded
+     final lookup can no longer reset a later choice. Finish the picker,
+     automatic account selection, settings, window controls, lock cleanup and
      screensaver checks in the handoff. Repeat the full gate before merging.
      Run the manual workflow on main before a beta tag. Check the client smoke steps
      in `docs/release.md`, including one real catch and persistence after `/reload`.

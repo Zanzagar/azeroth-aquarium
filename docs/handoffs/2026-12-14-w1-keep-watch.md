@@ -1,6 +1,6 @@
 # W1 Keep watch, the separate loot report and DC1 Spyglass
 
-Codex (GPT-6), 2026-12-13 to 2026-12-17, session `01a271bf-7cc8-7163-a3a6-d98ae3751e28`.
+Codex (GPT-6), 2026-12-13 to 2026-12-18, session `01a271bf-7cc8-7163-a3a6-d98ae3751e28`.
 
 ## Start here
 
@@ -18,6 +18,163 @@ replaces the login evidence. For P35, move just before each `/afk`, wait five mi
 on the first automatic view and movement on the second. Open Watch manually for the `/camp` countdown.
 Pull again after logout and repeat the AAQ 1 check with a populated tank.
 
+## December 18 checkpoint
+
+Keep the deployed W1 addon at `eb6cc57`. No new **client-verified** evidence.
+The private pages are ready for the owner. Neither the report nor Spyglass
+needs those choices. The next two items can proceed without fishing.
+Evidence folders below are under `session-1217` in scratch. Pinned Lantern
+reviews are under `session-1213/w1-01a271bf`.
+
+1. **WSL-verified** on Spyglass. `ac7e7d2` rechecks the file main found
+   before changing tanks. A late result cannot restart a watch after
+   Quit or replace a newer choice. The review's minor claim reproduced
+   in `next-milestones/oldpick-a-red.log`. An obsolete lookup failure
+   could still tell Status to reset the picker. `45c3a43` ignores that
+   failure. Both commits passed pinned review, independent static checks,
+   clean lint on 60 files, the commit gate and zero-match privacy scans.
+   Node passed 636 then 637 tests, with zero skips. Six and four named
+   mutations were caught. **Stub-verified** with 1,253 Lua tests on each.
+   Both commits are on the public branch. No new Windows build.
+   - The fifth review of the larger picker change found four further
+     cases. All reproduced in `next-milestones/pick2312-fifth-red.log`.
+     The manual checks above were split out. The first trial timed
+     out on a mutation. Three survived in
+     `evening-2052/pick-split/assembled/trials2.log`.
+     **WSL-verified** in `evening-2052/pick-split/joined-late` after
+     strengthening those tests and integrating `45c3a43`. All 193 focused
+     tests passed. All 51 targeted mutations failed as intended. The
+     `trials` script runs the named test for each mutation. Use an isolated
+     copy. Bring just the outstanding picker changes to the branch, check
+     all mutations with the complete suite and review before committing.
+   - `evening-2052/auto-after-late` includes the picker and the automatic
+     search draft. **WSL-verified** in 244 shell, poller and bridge tests.
+     The shell and poller subset passed 233 cases. Six mutations in
+     `sweep.log` and 52 in `progress.log` failed as intended. Reconcile
+     this local trial with the reviewed picker before using it.
+2. Lantern is published through `2e7bde5`. A channel start recorded after
+   the last loot read limits the receipt deadline. This includes a
+   repeated read and a read with no saved channel age. The rest of the
+   timeout work below is local. **Stub-verified** with three reproductions
+   and seven focused passes in `evening-2052/before-0102`. All seven
+   mutations were caught. Under load, the genetics refusal test took
+   509 ms against a 500 ms limit in `loaded.suite`. All 72 genetics tests
+   passed in isolation and the unchanged suite passed all 2,286 tests.
+   **WSL-verified** with clean lint on 60 files plus the report, three
+   identical saved reports, pinned approval, independent static
+   verification and a zero-match privacy scan. See
+   `afternoon/gate/ledger/before0102.verify` and `before0102.review`.
+   Preserve the new repeat-read test when splitting the drafts.
+   The latest combined trial is in `evening-2052/after-2e7bde5`. It
+   includes the five fixes below and the replacement cases. Against
+   the published code, 42 of 56 focused tests failed. **Stub-verified**
+   on the trial with all 56 passing and 2,335 passes in the full suite.
+   In `after-2e7bde5-checks`, nine targeted mutations in `results` and
+   17 in `earlier` were caught. **WSL-verified** with clean lint on
+   both changed files and identical output on three saved reports.
+   This is a local integration test. Each split needs its own review.
+
+   **Stub-verified** in Lantern. The first independent review of
+   `bounds2317` raised four issues. All reproduced in
+   `evening-2052/tail-bounds/red-tree`. A repeat can put a receipt past
+   the five-second tail even when rounding hides the delay. Resolve the
+   later clock before reusing its upper limit. Check reads after chat
+   and retain the pre-pause deadline when a hidden START fills the cast.
+   The next draft passed 24 focused cases and 1,123 report tests.
+   It caught 31 mutations. The additional check in `control-result`
+   confirms the new three-window control detects a missing third result.
+   The first full suite missed the 5 ms login target at 20.4 ms.
+   See `evening-2052/slow-login/bounds2317b-checked.suite`. All eight
+   login tests passed in isolation and all 2,303 tests passed on an
+   unchanged rerun. **WSL-verified** with clean lint on 60 files plus
+   the report, and 17,416 unchanged lines across the three captures.
+   See `afternoon/gate/ledger/bounds2317b.verify`.
+   - The second review found five issues. All reproduced in
+     `evening-2052/tail-bounds/c/red-branch`, including the combined
+     START and STOP case for Fishing spell ID 7620. The synthetic ID alone
+     missed a spell lookup. Keep both. The new draft checks ages on
+     a shared channel and carries elapsed time over a second START.
+     **Stub-verified** with six new failures before the change and 30
+     focused passes afterward. The same test with 7620 and no spell
+     name failed before the fix and passed afterward. The full suite
+     passed 2,309 tests and caught 37 mutations in separate runs.
+     **WSL-verified** with clean lint and unchanged output on all three
+     captures. See `bounds2317b.review` for the five findings.
+   - The third review is `bounds2317c.review`. **Stub-verified** in
+     `evening-2052/tail-bounds/c/d`. Four cases failed in `red-branch`.
+     Count the full elapsed time across a
+     recorded START. A start strictly after expiry leaves less than
+     five seconds for a copied receipt. A silent restart can change
+     which clock a read belongs to. A START, STOP and opening can round
+     to the same millisecond. The fifth finding was a test gap. An
+     earlier receipt exposed a missing spell lookup in `unknown-run.log`.
+     The fourth draft passed all 36 focused tests and 2,315 in the full
+     suite. All 43 named mutations were caught. **WSL-verified** with
+     clean lint on 60 files and the report. All 17,416 saved report
+     lines were unchanged. See `afternoon/gate/ledger/bounds2317d.verify`.
+   - The fourth review found three more issues. **Stub-verified** in
+     `evening-2052/tail-bounds/c/d/e`. All four examples failed in
+     `red-branch`. A retained START can hide a second START on the same
+     spell, with a fishing or crafting request. Use attainable ages
+     for a five-second tie across two starts. A request after the last
+     loot read can leave both missing channel events in the successor's
+     snapshot alone. The first mutation run missed a lost remainder.
+     See `survivor`. A receipt just inside the deadline caught that
+     mutation in `control-mutation.result`. All 43 focused checks then
+     passed, including on each of the four later cast drafts in isolation.
+     The fifth draft passed 2,322 tests and caught all 49 mutations.
+     **WSL-verified** with clean lint on 60 files and the report, and
+     17,416 unchanged lines in `afternoon/gate/ledger/bounds2317e.verify`.
+   - The fifth review found five more cases. Split this work before
+     further review. **Stub-verified** in `evening-2052/tail-bounds/c/d/e/new`.
+     In `log`, three cases scored and two missed the uncertainty warning.
+     In `check`, all 48 passed. The proposed fixes passed 1,147 report
+     tests in `trial-full`, caught nine targeted mutations and retained
+     the correct labels and scores in 162 recorder trials. **WSL-verified**
+     with clean lint on the report and its evidence tests and unchanged
+     output across the three saved reports. Keep `code` and `tests`
+     together. They still include the fifth draft. Port the cases for
+     START and STOP after a recorded request separately from the cases
+     for a restarted clock and a copy after the continuous deadline.
+     Each needs new tests against the published base and its own review.
+   - Keep the separate replacement checks in `evening-2052/trial-hidden2317-e`.
+     **Stub-verified** with seven failures before the change, 50 focused
+     passes afterward and 17 mutations caught. The earlier combined
+     trials in `trial-hidden2317-c` and `trial-hidden2317-d` passed 37
+     and 43 focused checks respectively. The first full run of the
+     latter lacked the design files. With those restored it passed all
+     2,322 tests in `full2`. On the fifth combined trial the login
+     check took 5.5 ms against its 5 ms limit under load. All eight
+     login tests passed in isolation and the same full suite passed all
+     2,329 tests in `rerun`. The file checks in `rerun.files` matched.
+     In the fourth and fifth drafts, with and without the replacements,
+     both windows remained visible in all 162 stub recordings. All 54
+     paused cases said “receipt timing uncertain” and withheld the
+     score. All 108 continuous controls scored. **WSL-verified** with
+     clean lint on the report and its evidence tests and unchanged
+     output across the three reports. Review the replacements separately
+     and repeat both branch merge gates before integration.
+   - `evening-2052/queue14` combines the copied-event and expiry fixes
+     with the later drafts. A local variable in the first integration
+     shadowed the elapsed time. The corrected draft calls the receipt
+     position `afterGap`. **Stub-verified** with 1,171 focused tests on
+     order and 1,196 through prefix. **WSL-verified** with clean report
+     lint and unchanged output across all three captures. Use the pairs
+     described under the December 17 queue. Each step needs its own
+     review. This integration includes the fifth draft with the
+     separate replacement changes. It predates the five fixes in
+     `tail-bounds/c/d/e/new`. Keep both sets of tests when
+     reconciling changes to elapsed time and shared clocks.
+
+**WSL-verified** with CLI 0.178.0. All nine full-access probes passed.
+The reviewer reported read-only mode and warned about bubblewrap missing
+from PATH. **Stub-verified** with all 83 synthetic guard cases passing.
+**WSL-verified** on main, Lantern and Spyglass. The addon matches
+`eb6cc57` and Catch matches `7f9dbc9`. **Stub-verified** with both
+replays on all three trees. The 343 and 400 mob windows all returned
+NO-VERDICT with no mismatches. See `evening-2052/gatecheck/overnight`.
+Fishing remains unverified.
+
 ## December 17 evening
 
 W1 remains installed at `eb6cc57`. This evening’s work did not change the deployed
@@ -32,10 +189,11 @@ returned choices before changing progression.
   None of these windows establishes a fishing result.
 - **WSL-verified** in Spyglass. `ff37246` gives battery checks their own
   minute timer, including during stalled directory searches. `be01ae4`
-  keeps polling the displayed save if the folder or the file cannot be
-  read. If only the active file lookup fails, Status offers other readable
-  saves. A failed directory search returns no choices. The Node suites passed
-  622 and 624 tests with no skips and caught four and six mutations.
+  keeps polling the displayed save if the directory search or the file
+  metadata check fails. If only the active file lookup fails, Status offers
+  other saves it can locate. Listing a file does not establish that its
+  contents can be read. A failed directory search returns no choices.
+  The Node suites passed 622 and 624 tests with no skips and caught four and six mutations.
   **Stub-verified** with 1,253 Lua tests on each. Lint was clean across 60
   files. See `session-1217/next-milestones/{powerclock-a,lookupeve-a}`.
 - **Stub-verified** in Lantern. A request can coincide with an unrecorded
@@ -43,8 +201,9 @@ returned choices before changing progression.
   a missing receipt, but continuing the first cast requires a copy. Keep both
   windows and withhold the score. The matching copy is the clean control.
   The owner chose “receipt timing uncertain” when both histories fit.
-  An impossible receipt or missing evidence of a second cast still warrants
-  the damage warning. The wording is in a separate draft.
+  An impossible receipt still warrants the damage warning. A pause
+  can hide both a request and a start before a recorded request replaces
+  the cast. One visible request can therefore leave the timing uncertain.
 - **Stub-verified** in Lantern. The fifth pinned review of `band2052g`
   split the work again. All three claims reproduced. Two additions cannot
   both cross the same clock boundary. A new channel can only shorten the
@@ -74,7 +233,16 @@ returned choices before changing progression.
   trials all 54 paused histories retained both windows without scoring and
   the 108 continuous controls scored. Check `evening-2052/silent/all-rows.result`.
   **WSL-verified** with clean lint and unchanged output on the three captures.
-  The report branch still needs review before publishing.
+  In the next draft, `finalread2052e2`, the same 162 recorder trials
+  gave the same counts. All four additional recorder cases with one
+  or two visible requests gave “receipt timing uncertain” and no score.
+  See `evening-2052/silent/{all-rows,replacement2}.e2-final`.
+  After a run interrupted under memory pressure, all 2,302 tests passed
+  and 35 mutations were caught. Lint was clean and the three saved
+  reports were unchanged. The fifth review found three more cases.
+  All reproduced in `evening-2052/expiry3/red`. Keep the timeout limit
+  from a handler in the general log separate from later channel bounds
+  and from the warning about hidden requests.
 - **WSL-verified** in the Spyglass account selection draft `auct-d`.
   The five findings on `auct-c` reproduced in `auct-d-red.log`. After the
   fixes, 674 Node tests passed with zero skips and 62 mutations were caught.
@@ -86,20 +254,79 @@ returned choices before changing progression.
   interleaving cases in the next split. The fifth review found four more
   races. All reproduced in `next-milestones/auct-split-red.log`. The frozen
   source and the four failing tests are in `evening-2052/auto-split`.
-  Start with direct poll errors. Keep automatic selection separate from
-  the pinned picker. Verify both files before committing a switch and
-  protect picker timestamps when an older search finishes last.
-- For the remaining report changes use `session-1217/evening-2052/queue4`.
+  The local combined draft passed 194 poller and shell tests and caught
+  four mutations. The later automatic switch draft below includes
+  the picker work. Verify both files before committing a switch.
+- **WSL-verified** in Spyglass at `dd04f31`. The current watch remembers
+  its last denied lookup or read separately from the last successful file
+  check. A repeated denial refreshes the time. A delayed failure on the
+  old watch cannot affect the new one, even on the same file. All 630
+  Node tests passed with zero skips and 15 mutations were caught.
+  **Stub-verified** with 1,253 Lua tests. Lint was clean across 60 files.
+  See `session-1217/next-milestones/direct2052c`.
+- **WSL-verified** on Spyglass draft `pick2312f`. Two workers recheck
+  disputed files. A listing that sees a deletion invalidates a pending
+  check. A direct miss can also invalidate selection itself. The previous
+  draft could repopulate a deleted entry or even select it. The four
+  review reproductions and a fifth case are in
+  `next-milestones/pick2312-red8.log`. All 663 Node tests passed with zero
+  skips and 43 mutations were caught. Lint was clean across 60 files.
+  **Stub-verified** with 1,253 Lua tests.
+- **WSL-verified** on the unpublished combined draft in
+  `evening-2052/auto-after-f`. Two stalled automatic searches could
+  prevent the picker from refreshing after a manual selection. The draft
+  reserves separate capacity after the selection. All 232 shell, bridge
+  and poller tests passed. The shell and poller subset passed 221 tests
+  and caught six mutations. All 52 additional mutation runs in
+  `progressive.log` failed at the named checks. See `second.res`, `sweep.log`
+  and `progressive2`. Keep the tests that take the active file away
+  between discovery and verification. Compare `picker-shell` and
+  `picker-tests` against the final picker, then run the full suite,
+  all mutations and a fresh pinned review before use.
+- **Stub-verified** on Lantern draft `outside2310g`. A handler in the
+  general log can limit expiry even when the last matched event has
+  lost its time. All 2,293 tests passed and 29 mutations were caught.
+  **WSL-verified** with clean lint and unchanged output across three
+  reports in `afternoon/gate/ledger/outside2310g.verify`. The fifth
+  review found three more duplicate sequences. All reproduced in
+  `evening-2052/expiry3/fifth-red`. Split the handler checks from the
+  duplicate matching before another review. Neither is on the branch.
+- **Stub-verified** in `evening-2052/copied5`. Reject bounds before
+  the earliest expiry, allow a recorded login to explain a clock reset
+  and avoid assigning a duplicate's delayed judgment to the prefix.
+  All 1,208 evidence tests passed in `evidence2`. **WSL-verified** with
+  clean lint on the report and its evidence tests. The three saved reports
+  had 17,416 unchanged lines.
+  The first lint attempt lacked the project's configuration. Use `lint`.
+  This copy starts from `75f95b2` and includes the unapproved handler
+  checks. Port both parts separately and verify their interaction.
+- **Stub-verified** on the independent `expiry3/bounds` draft.
+  The tests exposed 13 failures before the fix. All 2,299 tests passed
+  afterward and 26 mutations were caught. **WSL-verified** with clean
+  lint and unchanged output across all three reports. Follow with
+  `expiry3/with-label` and `with-tests`. A replacement request during
+  the expiry millisecond tests the timing warning without relying on
+  the general log. The first independent trial missed this mutation.
+  The revised draft passed 27 focused cases and caught all 17 mutations
+  in `evening-2052/trial-hidden2317-independent`.
+- Earlier **stub-verified** trials with `outside2310g` included are in
+  `trial-bounds2317-q10` and `trial-hidden2317-q10` under `evening-2052`.
+  The initial scratch trials lacked the addon and are invalid.
+  On complete fixtures both drafts retained the 54 paused histories
+  without scoring and scored all 108 continuous controls. **WSL-verified**
+  with clean lint and unchanged output on the three captures.
+- For the remaining report changes use `session-1217/evening-2052/queue10`.
   Each pair is `<name>.lua` and `<name>-tests`. The runners ending in
   `-suite` have absolute paths. Start with `order`, then `elapsed`,
-  `dispatch`, `window`, `prefix` and `wording`. Carry forward any later
-  fixes to the branch. The wording stage extends the local spare-request
-  check to the full request history. The elapsed test keeps a five-second tie after
+  `dispatch`, `window` and `prefix`. These drafts include `outside2310g`
+  and the two earlier `expiry3` changes. Reconcile them with the
+  independent splits and the new replacement timing test before use.
+  The elapsed test keeps a five-second tie after
   the age `7 + 3/65536` is saved at 16 significant digits. Carry the
   remaining duration separately across starts. See `evening-2052/elapsed`.
-  **Stub-verified** with 1,129 focused cases for order and 1,154 through
-  wording. The earlier `queue1` draft caught nine mutations. **WSL-verified** with
-  clean lint and 17,416 unchanged report lines for both. The drafts need
+  **Stub-verified** with 1,143 focused cases for order and 1,168 through
+  prefix. Order caught 20 named mutations in `evening-2052/order10/trial.log`.
+  **WSL-verified** with clean lint and 17,416 unchanged report lines for both. The drafts need
   separate pinned reviews and the full report merge gate.
 
 ## December 17 afternoon
@@ -364,7 +591,7 @@ Continue from the live branch head
    Save the tree before editing. The December 16 interruption preserved the working files and the
    snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
 2. The separate report commits have reached `75f95b2`. Check the live branch for newer work.
-   - Use the December 17 evening queue first. Earlier evidence is in
+   - Read the December 18 checkpoint before the December 17 queue. Earlier evidence is in
      `session-1217/afternoon/gate/ledger`. The fifth timing review
      `channelspan.review.e` found five further cases. All reproduced in
      `dispatch-mc-check`. The two recovery commits above are already on the
