@@ -28,9 +28,10 @@ The default is **Pause the tank**. Watching gives no idle rewards.
 
 **Spyglass is the standalone Windows companion.** It can display the tank saved when you
 log out or use `/reload`. The viewer and screensaver share the addon's day and night water
-colors. A Linux test opened the packaged app and drew two sample fish. We’re checking
-that the right account’s tank stays on screen if a save is damaged. Testing on Windows
-and with a real catch is still ahead.
+colors. A Linux test opened the packaged app and drew two sample fish. In simulated
+file tests, losing access to a save kept the current tank on screen. Battery checks
+continued even when the account search stalled. Testing on Windows and with a real
+catch is still ahead.
 
 **Living Barrel** will be the first playable milestone. Milestones 1 to 7 make up v1.0.
 There’s no release date yet.

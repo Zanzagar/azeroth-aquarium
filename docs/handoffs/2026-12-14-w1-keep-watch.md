@@ -18,6 +18,90 @@ replaces the login evidence. For P35, move just before each `/afk`, wait five mi
 on the first automatic view and movement on the second. Open Watch manually for the `/camp` countdown.
 Pull again after logout and repeat the AAQ 1 check with a populated tank.
 
+## December 17 evening
+
+W1 remains installed at `eb6cc57`. This evening’s work did not change the deployed
+addon or the owner's Windows settings. No additional **client-verified** results.
+The owner can review the private pages while work continues. Wait for the
+returned choices before changing progression.
+
+- **WSL-verified** on both worktrees. The addon files matched `eb6cc57`.
+  Catch matched `7f9dbc9`. **Stub-verified** replays of both client captures
+  returned 343 and 400 NO-VERDICT windows on each branch with no mismatches.
+  Use main’s absolute fixture paths. Lantern predates the second fixture.
+  None of these windows establishes a fishing result.
+- **WSL-verified** in Spyglass. `ff37246` gives battery checks their own
+  minute timer, including during stalled directory searches. `be01ae4`
+  keeps polling the displayed save if the folder or the file cannot be
+  read. If only the active file lookup fails, Status offers other readable
+  saves. A failed directory search returns no choices. The Node suites passed
+  622 and 624 tests with no skips and caught four and six mutations.
+  **Stub-verified** with 1,253 Lua tests on each. Lint was clean across 60
+  files. See `session-1217/next-milestones/{powerclock-a,lookupeve-a}`.
+- **Stub-verified** in Lantern. A request can coincide with an unrecorded
+  second channel start. In the two-request fixture a replacement can explain
+  a missing receipt, but continuing the first cast requires a copy. Keep both
+  windows and withhold the score. The matching copy is the clean control.
+  The owner chose “receipt timing uncertain” when both histories fit.
+  An impossible receipt or missing evidence of a second cast still warrants
+  the damage warning. The wording is in a separate draft.
+- **Stub-verified** in Lantern. The fifth pinned review of `band2052g`
+  split the work again. All three claims reproduced. Two additions cannot
+  both cross the same clock boundary. A new channel can only shorten the
+  age. An opening after a gap gives an independent lower bound on later
+  chat. See `session-1217/evening-2052/fifth-red2` and `order/trial3.log`.
+  The earlier stress check on `band2052g` retained all 400 windows in
+  each list. A consistent list scored in 0.32 CPU seconds. A contradiction
+  in the final age withheld scores in 0.33 CPU seconds.
+- **Stub-verified** in `finalread2052b`. Both expiry findings reproduced
+  and the first split caught 16 mutations. One run missed the 5 ms login
+  target at 5.5 ms. All eight login tests passed in isolation and the
+  unchanged full suite passed all 2,292 tests on rerun. **WSL-verified**
+  with clean lint and 17,416 unchanged lines across the three saved reports.
+  The initial timing failure is preserved in `evening-2052/slow-login`.
+  The review flagged two further histories where later observations
+  decide between reusing a channel and replacing it after expiry.
+  Both reproduced in `evening-2052/silent/red-c.out` and the two
+  targeted checks passed on the next draft, `finalread2052c`.
+  An independent verifier also found a silent pause can hide a START
+  before expiry. **Stub-verified** with the recorder in `evening-2052/silent-gap`.
+  Under a silent pause the draft kept both windows visible and used
+  “receipt timing uncertain” without scoring. Continuous recording scored
+  in both controls. See `evening-2052/silent/green-c`.
+- **Stub-verified** on `finalread2052d2`. All 2,300 tests passed and 30
+  mutations were caught. A regression in the first draft dropped an earlier
+  clock bound across two channel starts. Keep that check. In 162 recorder
+  trials all 54 paused histories retained both windows without scoring and
+  the 108 continuous controls scored. Check `evening-2052/silent/all-rows.result`.
+  **WSL-verified** with clean lint and unchanged output on the three captures.
+  The report branch still needs review before publishing.
+- **WSL-verified** in the Spyglass account selection draft `auct-d`.
+  The five findings on `auct-c` reproduced in `auct-d-red.log`. After the
+  fixes, 674 Node tests passed with zero skips and 62 mutations were caught.
+  **Stub-verified** with 1,253 Lua tests. No change to Windows settings.
+  See `session-1217/next-milestones`. Three further races reproduced in
+  `auct-e-red2.log` after review. With the new checks all 151 shell tests
+  passed. `auct-e` passed 678 Node tests without skips and caught all
+  67 mutations. **Stub-verified** with 1,253 Lua tests. Preserve the
+  interleaving cases in the next split. The fifth review found four more
+  races. All reproduced in `next-milestones/auct-split-red.log`. The frozen
+  source and the four failing tests are in `evening-2052/auto-split`.
+  Start with direct poll errors. Keep automatic selection separate from
+  the pinned picker. Verify both files before committing a switch and
+  protect picker timestamps when an older search finishes last.
+- For the remaining report changes use `session-1217/evening-2052/queue4`.
+  Each pair is `<name>.lua` and `<name>-tests`. The runners ending in
+  `-suite` have absolute paths. Start with `order`, then `elapsed`,
+  `dispatch`, `window`, `prefix` and `wording`. Carry forward any later
+  fixes to the branch. The wording stage extends the local spare-request
+  check to the full request history. The elapsed test keeps a five-second tie after
+  the age `7 + 3/65536` is saved at 16 significant digits. Carry the
+  remaining duration separately across starts. See `evening-2052/elapsed`.
+  **Stub-verified** with 1,129 focused cases for order and 1,154 through
+  wording. The earlier `queue1` draft caught nine mutations. **WSL-verified** with
+  clean lint and 17,416 unchanged report lines for both. The drafts need
+  separate pinned reviews and the full report merge gate.
+
 ## December 17 afternoon
 
 The owner has deferred fishing. The last installed build is still W1. Use
@@ -280,7 +364,8 @@ Continue from the live branch head
    Save the tree before editing. The December 16 interruption preserved the working files and the
    snapshot but truncated the running review and several scratch logs. Fresh checks replaced them.
 2. The separate report commits have reached `75f95b2`. Check the live branch for newer work.
-   - Start in `session-1217/afternoon/gate/ledger`. The fifth timing review
+   - Use the December 17 evening queue first. Earlier evidence is in
+     `session-1217/afternoon/gate/ledger`. The fifth timing review
      `channelspan.review.e` found five further cases. All reproduced in
      `dispatch-mc-check`. The two recovery commits above are already on the
      branch. Split the remaining changes into absolute timeout bounds and

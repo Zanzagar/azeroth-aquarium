@@ -28,7 +28,7 @@ For any agent (Claude, Codex, human) arriving cold. As of `main`, 2026-12-17. Co
   its copy of the harness's `implement-slices` workflow.
 - `companion/` (Electron, the Windows viewer and screensaver) exists only on `side/dc1-spyglass` until DC1 merges.
 
-## Checks and what green looks like (2026-12-16)
+## Checks and what green looks like (2026-12-17)
 
 Run suites, Node and packaging under `tools/capped.sh` from main. In a worktree prefix the command with
 `~/projects/azeroth-aquarium/tools/capped.sh`. Suites and local replays are **stub-verified**.
@@ -40,9 +40,9 @@ The replay inputs are **client-verified** captures. Lint, git and deployment che
 | lint | `make lint` (once per clone: `make setup`) | `Total: 0 warnings / 0 errors in 60 files` |
 | replay | `make replay FILE=fixtures/captures/capture-20261207-161832-1.lua` | `343 windows: 0 MATCH, 0 MISMATCH, 343 NO-VERDICT`, exit 0 |
 | replay | `make replay FILE=fixtures/captures/capture-20261210-190730-1.lua` | `400 windows: ... 0 MISMATCH, 400 NO-VERDICT` (all mob loot: it cannot fail yet) |
-| worktree suite | in the worktree: `~/projects/azeroth-aquarium/tools/lua51/bin/lua tests/run.lua tests/test_*.lua` | w1-client `1248 passed` at the client gate, Lantern `2184 passed` at `9fe9943`, spyglass `1253 passed` at `2996ef3` |
+| worktree suite | in the worktree: `~/projects/azeroth-aquarium/tools/lua51/bin/lua tests/run.lua tests/test_*.lua` | w1-client `1248 passed` at the client gate, Lantern `2283 passed` at `75f95b2`, spyglass `1253 passed` at `be01ae4` |
 | worktree lint | in the worktree: `~/projects/azeroth-aquarium/tools/luacheck --no-color AzerothAquarium tests` | lantern 0/0 in 60 files, spyglass 0/0 in 60 |
-| companion | in spyglass, pass the absolute path to main’s interpreter in `make LUA=... companion-test` | WSL-verified at `2996ef3`, 585 passed including all six cross-codec tests. Require zero skips. |
+| companion | in spyglass, pass the absolute path to main’s interpreter in `make LUA=... companion-test` | WSL-verified at `be01ae4`, 624 passed including all six cross-codec tests. Require zero skips. |
 | Catch untouched | `git log -1 --format=%h -- AzerothAquarium/Adapters/Catch.lua` | `7f9dbc9` |
 | commit gate | `git commit` (hook through `core.hooksPath=.githooks`, set in this clone) | the commit goes through |
 | private scan | `tools/private-scan.sh` | `matches: unpushed 0 ... untracked 0`, exit 0 |

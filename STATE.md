@@ -15,7 +15,9 @@ One page, current truth. Correct a line where it stands; history lives in git.
      fields on a close keep the evidence visible but prevent scoring.
      Keep every row and withhold disputed scores. The owner chose to count each
      request once. A spare can support a hidden start even on a tied timestamp.
-     Split the timeout and elapsed-time tests as recorded in the W1 handoff.
+     If both histories fit and the receipt timing changes the verdict, say
+     “receipt timing uncertain” and keep the rows. The wording is in a draft.
+     Finish the split timeout and elapsed-time checks in the W1 handoff.
      Review request counts in windows separately from the general log.
      Then finish upper bounds and alternate histories.
      The W1 handoff lists the remaining receipt and capture changes.
@@ -26,9 +28,9 @@ One page, current truth. Correct a line where it stands; history lives in git.
      Startup settings protection and temporary save warnings are on GitHub.
      The frozen trial at `0f3e1b0` built the Windows zip and drew two test fish in WSL.
      Both reviews found blockers. The package file list and tests are fixed through
-     `a8e83c9`. Through `e009a61` the file poller remembers successful checks
-     and the directory reader distinguishes failed lookups from missing files.
-     Connect those checks to account selection. Finish settings, window controls, lock cleanup and
+     `a8e83c9`. Through `be01ae4` battery checks continue during slow searches
+     and a denied lookup keeps the current tank on screen. Finish automatic
+     account selection, settings, window controls, lock cleanup and
      screensaver checks in the handoff. Repeat the full gate before merging.
      Run the manual workflow on main before a beta tag. Check the client smoke steps
      in `docs/release.md`, including one real catch and persistence after `/reload`.
