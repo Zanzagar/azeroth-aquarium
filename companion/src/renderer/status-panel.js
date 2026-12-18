@@ -73,6 +73,9 @@ export function createPanel(document, host) {
     showScreensaver(words.screensaver);
     const trayNote = get('tray-note');
     trayNote.hidden = !status.noTray;
+    for (const name of ['borderless', 'noFocus']) {
+      get(name).disabled = Boolean(status.noTray && status.settingsReadOnly);
+    }
     if (status.noTray) {
       trayNote.textContent = status.settingsReadOnly
         ? 'Borderless and Do not take focus are unavailable without a tray icon. This window keeps its close button.'

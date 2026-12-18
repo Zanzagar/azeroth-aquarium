@@ -255,3 +255,14 @@ test('a pending save shows the retry and screensaver warning until settings are 
   assert.equal(note.hidden, true);
   assert.equal(note.textContent, '');
 });
+
+test('window preferences stay visible and editable whenever they can apply now or later', async () => {
+  const { get, show } = await setUp();
+  const choices = ['borderless', 'noFocus'];
+  for (const [noTray, settingsReadOnly] of [[true, false], [true, true], [false, true]]) {
+    show({ ...STATUS, noTray, settingsReadOnly, options: { ...STATUS.options, borderless: true, noFocus: true } });
+    assert.deepEqual(choices.map((id) => get(id).checked), [true, true]);
+    assert.deepEqual(choices.map((id) => get(id).disabled), choices.map(() => noTray && settingsReadOnly));
+    assert.equal(get('alwaysOnTop').disabled, false);
+  }
+});
