@@ -71,6 +71,13 @@ export function createPanel(document, host) {
     get('screensaverDisplay').disabled = !!status.settingsReadOnly;
     displays.show(words.displays.map(({ id, name, chosen }) => ({ value: id, name, chosen })));
     showScreensaver(words.screensaver);
+    const trayNote = get('tray-note');
+    trayNote.hidden = !status.noTray;
+    if (status.noTray) {
+      trayNote.textContent = status.settingsReadOnly
+        ? 'Borderless and Do not take focus are unavailable without a tray icon. This window keeps its close button.'
+        : 'This window keeps its close button. Saved choices for Borderless and Do not take focus apply next time the viewer has a tray icon.';
+    }
     for (const name of OPTIONS) get(name).checked = status.options[name];
   }
 

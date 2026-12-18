@@ -954,6 +954,7 @@ test('the status panel is told all it shows when it loads', async () => {
     wow: true,
     addon: 'v0.1.0-beta1',
     options: { alwaysOnTop: false, borderless: false, noFocus: true },
+    noTray: false,
     screensaver: { displays: [{ id: '1', name: 'DELL S2721DGF, 2560 x 1440', chosen: false }, { id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }],
       folder: 'C:\\Apps\\AzerothAquarium', outcome: null },
   });
@@ -1234,6 +1235,43 @@ test('settings that cannot be read at start are the defaults for this run, with 
   assert.equal(t.tank().options.focusable, true);
   assert.ok(t.warnings.some((w) => /settings\.json/.test(w)), t.warnings.join('; '));
 });
+
+for (const mode of ['constructor', 'menu', 'settings']) {
+  test('a tank without a tray stays closable and remembers preferences, ' + mode, async () => {
+    const t = setUp({ args: mode === 'settings' ? ['/c'] : ['--status'], execPath: mode === 'settings' ? SCR : EXE,
+      settings: { borderless: true, noFocus: true } });
+    let cleaned = false;
+    if (mode === 'constructor') t.electron.Tray = class { constructor() { throw new Error('unavailable'); } };
+    if (mode === 'menu') t.electron.Tray = class extends t.electron.Tray {
+      setContextMenu() { throw new Error('menu unavailable'); }
+      destroy() { cleaned = true; }
+    };
+    await t.start();
+    if (mode === 'menu') assert.equal(cleaned, true);
+    await t.load(t.panel());
+    if (mode === 'settings') await t.ask(t.panel(), 'showTank');
+    const win = t.tank();
+    assert.deepEqual([win.options.frame, win.options.focusable], [true, true]);
+    const status = () => t.sentTo(t.panel(), 'aaq:status').at(-1);
+    assert.equal(status().noTray, true);
+    for (const value of [false, true]) {
+      for (const option of ['borderless', 'noFocus']) {
+        await t.ask(t.panel(), 'setOption', option, value);
+        assert.equal(status().options[option], value);
+        assert.equal(t.settingsNow()[option], value);
+        assert.equal(t.tank(), win);
+      }
+    }
+    await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+    assert.equal(win.onTop, true);
+    t.panel().close();
+    win.close();
+    assert.equal(t.app.hasQuit, true);
+    const again = setUp({ time: t.time, memory: t.memory });
+    await again.start();
+    assert.deepEqual([again.tank().options.frame, again.tank().options.focusable], [false, false]);
+  });
+}
 
 test('without a tray the app is an ordinary window: closing the tank quits instead of hiding it where nobody can reach it', async () => {
   const t = setUp();

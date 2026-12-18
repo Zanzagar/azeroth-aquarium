@@ -42,6 +42,8 @@ async function startShell(electron, {
   let outcome = null; // how "Use as screensaver" or "Remove screensaver" went (install.js), until the panel is closed
   let panel = null;
   let tray = null;
+  // The unpackaged headless smoke exercises normal tray controls without a desktop.
+  const needsFrame = () => tray === null && !smoke;
   let quitting = false;
   let nextSearch = null;
   let nextBattery = null;
@@ -173,7 +175,9 @@ async function startShell(electron, {
     openPage,
     screen,
     timers,
-    settings: () => settings,
+    // Without a tray the tank needs a taskbar entry and its own
+    // close button. Keep the requested options for the next viewer.
+    settings: () => !needsFrame() ? settings : { ...settings, borderless: false, noFocus: false },
     keepWindow: (edit) => change((s) => withWindow(s, edit(s.window))),
     hides: () => tray !== null && !quitting,
     onLoad() {
@@ -228,6 +232,7 @@ async function startShell(electron, {
       wow,
       addon,
       options: optionsOf(settings),
+      noTray: needsFrame(),
       screensaver: {
         displays: displayChoices({ displays: screen.getAllDisplays(), primaryId: screen.getPrimaryDisplay().id, saved: settingsReadOnly ? null : settings.screensaverDisplay }),
         folder: path.dirname(execPath),
@@ -299,17 +304,23 @@ async function startShell(electron, {
   function makeTray() {
     try {
       tray = new Tray(icon);
+      tray.setToolTip('Azeroth Aquarium');
+      tray.setContextMenu(Menu.buildFromTemplate([
+        { label: 'Show tank', click: () => tank.show() },
+        { label: 'Status', click: () => openStatus() },
+        { label: 'Quit', click: () => quit() },
+      ]));
+      tray.on('click', () => tank.show());
     } catch (err) {
+      const partial = tray;
+      tray = null;
       warn(`no tray icon: ${err.message}`);
-      return;
+      try {
+        partial?.destroy();
+      } catch (cleanup) {
+        warn(`could not remove the tray icon: ${cleanup.message}`);
+      }
     }
-    tray.setToolTip('Azeroth Aquarium');
-    tray.setContextMenu(Menu.buildFromTemplate([
-      { label: 'Show tank', click: () => tank.show() },
-      { label: 'Status', click: () => openStatus() },
-      { label: 'Quit', click: () => quit() },
-    ]));
-    tray.on('click', () => tank.show());
   }
 
   if (mode === 'viewer') {

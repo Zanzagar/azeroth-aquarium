@@ -36,6 +36,9 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   - *Borderless*. Drag the window by its water.
   - *Do not take focus*: a click on the tank leaves WoW in front. Windows gives such a window no taskbar button, so
     use the tray icon to bring it back.
+- **Without a tray icon**, the tank keeps its close button and can take focus. This also applies
+  to a tank opened from the screensaver settings. You can still save *Borderless* and *Do not
+  take focus* for the next viewer with a tray icon.
 - **Its own files** are in `%LOCALAPPDATA%\AzerothAquarium\`: `settings.json`, `last-good.json` (the last good copy of
   your tank) and one folder of Chromium's data per mode. The one file it makes elsewhere is the screensaver, beside
   the `.exe`.

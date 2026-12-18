@@ -66,6 +66,21 @@ test('a status fills every line of the panel', async () => {
   assert.equal(get('open-folder').disabled, true, 'there is no folder to open');
 });
 
+test('Status explains the tray fallback without hiding the saved window choices', async () => {
+  const { get, show } = await setUp();
+  const note = get('tray-note');
+  show(STATUS);
+  assert.equal(note.hidden, true);
+  show({ ...STATUS, noTray: true });
+  assert.equal(note.hidden, false);
+  assert.match(note.textContent, /Borderless.*Do not take focus.*next.*tray/i);
+  show({ ...STATUS, noTray: true, settingsReadOnly: true });
+  assert.match(note.textContent, /unavailable.*tray/i);
+  assert.doesNotMatch(note.textContent, /next/i);
+  show({ ...STATUS, noTray: true, settingsPending: true });
+  assert.match(note.textContent, /saved/i);
+});
+
 test('the panel explains session-only settings with and without a WoW save', async () => {
   const { get, show } = await setUp();
   const note = get('settings-note');
