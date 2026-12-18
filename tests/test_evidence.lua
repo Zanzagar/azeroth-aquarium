@@ -5145,6 +5145,49 @@ T.describe("The capture report", function()
     T.truthy(hasLine(Report.lines(db), "score:"))
   end)
 
+  T.it("a later opening narrows the prior read through an intervening channel start", function()
+    local first, last = ready(100, false, 0), ready(221, false, 0)
+    first.channelSpell, last.channelSpell = FISHING, FISHING
+    first.channelAge, last.channelAge = 6, 121 + 1 / 2048
+    local start = { t = 100, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local a = window("1.1", 100, { ev = { first, start }, closes = 0, ended = "timeout" })
+    local r = { t = 225.001, itemID = FISH, count = 1 }
+    local b = window("1.2", 221, { ev = { last, chat(r), closed(r.t, 0) }, receipts = { r } })
+    a.cast, b.cast = nil, nil
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.truthy(hasLine(Report.lines(db), "pipeline: 2 ok"))
+    a.receipts[1] = r
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a later opening narrows an unaged last read before the first channel start", function()
+    local start = { t = 100, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local a = window("1.1", 100, { ev = { ready(100, false, 0), start }, closes = 0, ended = "timeout" })
+    local last = ready(221, false, 0)
+    last.channelSpell, last.channelAge = FISHING, 121 + 1 / 2048
+    local r = { t = 225.001, itemID = FISH, count = 1 }
+    local b = window("1.2", 221, { ev = { last, chat(r), closed(r.t, 0) }, receipts = { r } })
+    a.cast, b.cast = nil, nil
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.truthy(hasLine(Report.lines(db), "pipeline: 2 ok"))
+    a.receipts[1] = r
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
+  T.it("a later opening narrows the repeat before a later channel start", function()
+    local start = { t = 100, e = "UNIT_SPELLCAST_CHANNEL_START", spellID = FISHING }
+    local a = window("1.1", 99.999, { ev = { ready(99.999, false, 0), ready(100, false, 0), start }, closes = 0, ended = "timeout" })
+    local last = ready(221, false, 0)
+    last.channelSpell, last.channelAge = FISHING, 121 + 1 / 2048
+    local r = { t = 225.001, itemID = FISH, count = 1 }
+    local b = window("1.2", 221, { ev = { last, chat(r), closed(r.t, 0) }, receipts = { r } })
+    a.cast, b.cast = nil, nil
+    local db = { schema = 1, capture = { windows = { a, b } } }
+    T.truthy(hasLine(Report.lines(db), "pipeline: 2 ok"))
+    a.receipts[1] = r
+    T.falsy(hasLine(Report.lines(db), "score:"))
+  end)
+
   T.it("identical ages cap a repeat's clock before its late Log", function()
     local a = window("1.1", 1006, { ended = "timeout", closes = 0, ev = { ready(1006, false, 0), ready(1006.001, false, 0) } })
     a.cast = nil

@@ -3987,6 +3987,7 @@ local function receiptPeriod(w, successor, history)
   history.lastRead, history.joined, history.joinedAt = w.ev[1], nil, nil
   history.readAt = earliestOpening(w, history)
   history.expiryAge = w.ev[1].channelAge
+  local timeoutRead = w.ev[1]
   local anchor, lastReadBy = history.readAt, latestOpening(w, history)
   history.requestBounds[w.ev[1]] = { low = anchor, high = lastReadBy, clock = history.clock,
     minimum = history.clock.minimum, openFloor = history.openFloor }
@@ -4229,6 +4230,7 @@ local function receiptPeriod(w, successor, history)
         else
           baseAge = e.channelAge
           anchor, history.expiryAge = history.readAt, e.channelAge
+          timeoutRead = e
           lastReadBy = math.min(readBy, latestRead)
           deadline = math.max(previous, e.t - ONE_MS) + Report.WINDOW_TIMEOUT
         end
@@ -4360,7 +4362,7 @@ local function receiptPeriod(w, successor, history)
     if after < math.huge then latestExpiry = math.min(latestExpiry, adjacent(after, -1)) end
     history.deadlines[w] = latestExpiry
     if latestExpiry < expires then return end
-    return { first = expires, last = latestExpiry, timeout = expires }
+    return { first = expires, last = latestExpiry, timeout = expires, timeoutRead = timeoutRead }
   end
   if (w.ended == "tail" and lastClose) or w.ended == nil then return {} end
 end
@@ -4433,6 +4435,14 @@ local function receiptsComplete(ws, i, period, history)
   local w, successor = ws[i], ws[i + 1]
   if successor and session(successor) ~= session(w) then successor = nil end
   local through, timeout, latest = period.first, period.timeout, period.last
+  if timeout then
+    -- The last read preceded the first subsequent START in this
+    -- window. A later age can narrow that START even when the
+    -- read itself had no channel age. Bound expiry before checking
+    -- either gap receipts or copies from later windows.
+    local start = history.requestBounds[period.timeoutRead].beforeStart
+    if start then latest = math.min(latest, start.receiptUpper + Report.WINDOW_TIMEOUT) end
+  end
   -- Earlier receipt copies can limit the requests in this timeout.
   if timeout and not timeoutFits(w, history.sample.timeout, timeout, latest, history) then return false end
   -- A later window on the same channel can narrow the earliest
