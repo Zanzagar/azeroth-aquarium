@@ -1364,3 +1364,30 @@ test('a failed move save warns before the next Status refresh', async () => {
   await t.time.advance(1000);
   assert.equal(t.sentTo(t.panel(), 'aaq:status').at(-1).settingsPending, true);
 });
+
+for (const failure of ['folder', 'file']) {
+  test('a failed ' + failure + ' lookup keeps the active tank while Status lists readable saves', async () => {
+    const t = setUp({ saves: { FIRST: payloadOf(4) } });
+    await t.start();
+    await t.load(t.tank());
+    await t.time.advance(1600);
+    const fs = t.memory.fs.promises;
+    const { readdir, stat } = fs;
+    const denied = () => { throw Object.assign(new Error('busy'), { code: 'EACCES' }); };
+    if (failure === 'folder') fs.readdir = denied;
+    else fs.stat = async (file) => file === saveOf('FIRST') ? denied() : stat(file);
+    t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+    t.memory.put(saveOf('THIRD'), fileOf(payloadOf(2)));
+    t.trays[0].pick('Status');
+    await t.load(t.panel());
+    await t.time.advance(4200);
+    const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+    assert.equal(status.save?.account, 'FIRST');
+    assert.deepEqual(status.saves.map((s) => s.account), failure === 'folder' ? [] : ['SECOND', 'THIRD']);
+    assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1)?.seq, 4);
+    assert.equal(JSON.parse(t.memory.text(HOME + '\\last-good.json')).account, 'FIRST');
+    Object.assign(fs, { readdir, stat });
+    await t.time.advance(62000);
+    assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1)?.seq, 3);
+  });
+}

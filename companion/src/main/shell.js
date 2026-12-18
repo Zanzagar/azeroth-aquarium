@@ -9,7 +9,7 @@ const { readAddonVersion } = require('./addon-version.js');
 const { displayChoices } = require('./displays.js');
 const { createInstaller } = require('./install.js');
 const { parseCopy, formatCopy } = require('./last-good.js');
-const { saveFile, findSaves } = require('./paths.js');
+const { saveFile, findSaves, scanSaves } = require('./paths.js');
 const { POLL_MS, createPoller } = require('./poller.js');
 const { parseSettings, formatSettings, withOption, withAccount, withWindow, optionsOf } = require('./settings.js');
 const { SETTINGS, LAST_GOOD } = require('./store.js');
@@ -144,9 +144,13 @@ async function startShell(electron, {
   }
 
   async function search() {
-    saves = await findSaves(folder, files);
+    const file = watched;
+    const { saves: found, uncertain } = await scanSaves(folder, files, file);
     if (quitting) return;
-    watchChosen();
+    // Status can offer readable alternatives even when we cannot tell
+    // whether the current save still wins. Keep polling it in that case.
+    saves = found;
+    if (file === watched && (!file || !uncertain)) watchChosen();
     tellPanel();
     timers.clearTimeout(nextSearch);
     // With nothing to watch yet, the first save shows within seconds.
