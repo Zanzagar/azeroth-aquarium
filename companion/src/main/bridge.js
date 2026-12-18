@@ -7,7 +7,7 @@ const { ORIGIN } = require('./app-protocol.js');
 const { checkOption } = require('./settings.js');
 
 // createCalls(shell) -> the calls, by the names the preload gives them. shell does the work: { showTank, openStatus,
-// quit, openSaveFolder, findSaves, chooseAccount, findDisplays, setOption, installScreensaver, removeScreensaver }
+// quit, openSaveFolder, findSaves, checkSave, chooseAccount, findDisplays, setOption, installScreensaver, removeScreensaver }
 // (shell.js).
 function createCalls(shell) {
   let picks = 0;
@@ -27,7 +27,13 @@ function createCalls(shell) {
       const pick = picks;
       const save = (await shell.findSaves()).find((s) => s.file === file);
       if (!save) throw new TypeError('not one of the saves found');
-      if (pick === picks) shell.chooseAccount(save.account); // else a later pick has taken its place meanwhile
+      // Discovery may have stalled on another account after it
+      // saw this file. Recheck the matched path from main.
+      if (pick !== picks) return;
+      const info = await shell.checkSave(save);
+      if (pick !== picks) return; // A later pick won during the final check.
+      if (!info.isFile()) throw new TypeError('no longer a save file');
+      shell.chooseAccount(save.account);
     },
     openSaveFolder: () => shell.openSaveFolder(),
     setOption(name, value) {

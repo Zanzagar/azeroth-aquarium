@@ -1391,3 +1391,78 @@ for (const failure of ['folder', 'file']) {
     assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1)?.seq, 3);
   });
 }
+
+for (const quit of [false, true]) {
+  test('a choice stalled on a different account is rejected after ' + (quit ? 'Quit' : 'deletion'), async () => {
+    const t = setUp({ args: ['--status'], settings: { account: 'FIRST' },
+      saves: { FIRST: payloadOf(4), SECOND: payloadOf(3), THIRD: payloadOf(1) } });
+    await t.start();
+    await t.load(t.panel());
+    const fs = t.memory.fs.promises;
+    const stat = fs.stat;
+    let finish, reads = 0;
+    fs.stat = async (file) => {
+      if (file === saveOf('SECOND')) reads++;
+      const result = await stat(file);
+      if (file === saveOf('THIRD') && !finish) await new Promise((resolve) => { finish = resolve; });
+      return result;
+    };
+    const choice = t.ask(t.panel(), 'chooseSave', saveOf('SECOND'));
+    await t.time.settle();
+    if (quit) t.trays[0].pick('Quit');
+    else t.memory.remove(saveOf('SECOND'));
+    finish();
+    assert.equal(await choice, false);
+    await t.time.settle();
+    assert.equal(t.settingsNow().account, 'FIRST');
+    assert.equal(reads, quit ? 1 : 2);
+    if (quit) assert.equal(t.time.pending(), 0);
+  });
+}
+
+for (const quit of [false, true]) {
+  test('the last file check cannot change the account after ' + (quit ? 'Quit' : 'another pick'), async () => {
+    const t = setUp({ args: ['--status'], settings: { account: 'FIRST' },
+      saves: { FIRST: payloadOf(4), SECOND: payloadOf(3), THIRD: payloadOf(1) } });
+    await t.start();
+    await t.load(t.panel());
+    const fs = t.memory.fs.promises;
+    const stat = fs.stat;
+    let finish, reads = 0;
+    fs.stat = async (file) => {
+      const result = await stat(file);
+      if (file === saveOf('SECOND') && ++reads === 2) await new Promise((resolve) => { finish = resolve; });
+      return result;
+    };
+    const choice = t.ask(t.panel(), 'chooseSave', saveOf('SECOND'));
+    await t.time.settle();
+    assert.equal(typeof finish, 'function');
+    assert.equal(t.settingsNow().account, 'FIRST');
+    if (quit) t.trays[0].pick('Quit');
+    else assert.equal(await t.ask(t.panel(), 'chooseSave', saveOf('THIRD')), true);
+    finish();
+    assert.equal(await choice, !quit);
+    assert.equal(t.settingsNow().account, quit ? 'FIRST' : 'THIRD');
+    if (quit) assert.equal(t.time.pending(), 0);
+  });
+}
+
+for (const failure of ['directory', 'denied']) {
+  test('the final check refuses a ' + failure + ' result without replacing the tank', async () => {
+    const t = setUp({ args: ['--status'], settings: { account: 'FIRST' }, saves: { FIRST: payloadOf(4), SECOND: payloadOf(3) } });
+    await t.start();
+    await t.load(t.panel());
+    const fs = t.memory.fs.promises;
+    const stat = fs.stat;
+    let reads = 0;
+    fs.stat = async (file) => {
+      if (file === saveOf('SECOND') && ++reads === 2) {
+        if (failure === 'denied') throw Object.assign(new Error('busy'), { code: 'EACCES' });
+        return { isFile: () => false };
+      }
+      return stat(file);
+    };
+    assert.equal(await t.ask(t.panel(), 'chooseSave', saveOf('SECOND')), false);
+    assert.equal(t.settingsNow().account, 'FIRST');
+  });
+}

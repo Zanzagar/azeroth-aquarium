@@ -157,7 +157,13 @@ async function startShell(electron, {
     nextSearch = timers.setTimeout(search, watched === null ? POLL_MS : SLOW_MS);
   }
 
+  function checkSave(save) {
+    if (quitting) throw new Error('cannot check a save during shutdown');
+    return files.fs.stat(save.file);
+  }
+
   function chooseAccount(account) {
+    if (quitting) throw new Error('cannot select a save during shutdown');
     change((s) => withAccount(s, account));
     watchChosen();
   }
@@ -285,7 +291,7 @@ async function startShell(electron, {
   app.on('window-all-closed', () => { if (tray === null) quit(); });
 
   registerBridge(electron.ipcMain, createCalls({
-    showTank: tank.show, openStatus, quit, openSaveFolder, findSaves: () => findSaves(folder, files), chooseAccount,
+    showTank: tank.show, openStatus, quit, openSaveFolder, findSaves: () => findSaves(folder, files), checkSave, chooseAccount,
     findDisplays: () => screen.getAllDisplays(), setOption, installScreensaver: screensaver.install, removeScreensaver: screensaver.remove,
   }), warn);
 

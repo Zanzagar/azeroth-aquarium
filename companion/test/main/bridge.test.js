@@ -23,6 +23,7 @@ function setUp({ findSaves = async () => SAVES } = {}) {
     quit: (...args) => did.push(['quit', ...args]),
     openSaveFolder: (...args) => did.push(['openSaveFolder', ...args]),
     findSaves,
+    checkSave: async (save) => ({ isFile: () => SAVES.includes(save) }),
     findDisplays: () => DISPLAYS,
     installScreensaver: (...args) => did.push(['installScreensaver', ...args]),
     removeScreensaver: (...args) => did.push(['removeScreensaver', ...args]),
