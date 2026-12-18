@@ -18,7 +18,7 @@ const RETRIED = new Set(['torn', 'checksum', 'unreadable']);
 
 const GONE = 'gone';
 
-// createPoller({ fs, clock, timers, copies, copy, onSnapshot, onStatus, warn }) -> { watch, stop, view, lastSeen }
+// createPoller({ fs, clock, timers, copies, copy, onSnapshot, onStatus, warn }) -> { watch, stop, view, lastSeen, lastAccessError }
 //   fs          { stat, readFile }, as fs.promises;
 //   clock       () -> milliseconds, never going back (performance.now);
 //   timers      { setTimeout, clearTimeout };
@@ -33,6 +33,8 @@ const GONE = 'gone';
 // null before the first read. stale says the save on disk is older than the copy shown (snapshot.js).
 // lastSeen() gives account discovery the last successful stat of the current file,
 // even when it did not change. Failed checks leave that observation intact.
+// lastAccessError() gives the time of the last failed lookup or read
+// for this watch, excluding missing paths. A later miss cannot erase it.
 function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSnapshot, onStatus, warn }) {
   let run = null; // the watch under way. Each watch() makes a new one, and work still in flight for an old one is dropped.
   let copy = firstCopy;
@@ -42,6 +44,12 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
 
   const view = () => ({ save: run && run.save, state, stale, copy });
 
+  function recordFailure(mine, error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return true;
+    mine.accessError = clock();
+    return false;
+  }
+
   // What tells one state of the file from another: its size and time, or why they cannot be read.
   async function marksOf(mine) {
     try {
@@ -50,15 +58,16 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
       if (stat.isFile()) mine.seen = { at: clock(), mtimeMs };
       return `${size} bytes at ${mtimeMs}`;
     } catch (err) {
-      return err.code === 'ENOENT' || err.code === 'ENOTDIR' ? GONE : `error ${err.code}`;
+      return recordFailure(mine, err) ? GONE : `error ${err?.code}`;
     }
   }
 
-  async function read(file) {
+  async function read(mine) {
     let bytes;
     try {
-      bytes = await fs.readFile(file);
-    } catch {
+      bytes = await fs.readFile(mine.save.file);
+    } catch (err) {
+      recordFailure(mine, err);
       return { status: 'unreadable' };
     }
     return decode(bytes);
@@ -95,7 +104,7 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
     if (mine.settled) return POLL_MS;
     const quiet = clock() - mine.changedAt;
     if (quiet < QUIET_MS) return QUIET_MS - quiet;
-    const result = marks === GONE ? { status: 'missing' } : await read(mine.save.file);
+    const result = marks === GONE ? { status: 'missing' } : await read(mine);
     if (mine !== run) return 0;
     // Changed while it was being read: the next look sees that, and the wait starts again.
     const after = await marksOf(mine);
@@ -143,7 +152,8 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
   }
 
   const lastSeen = () => run?.seen ? { ...run.seen } : null;
-  return { watch, stop, view, lastSeen };
+  const lastAccessError = () => run?.accessError ?? null;
+  return { watch, stop, view, lastSeen, lastAccessError };
 }
 
 module.exports = { POLL_MS, createPoller };

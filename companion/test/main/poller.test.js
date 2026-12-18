@@ -533,3 +533,91 @@ test('a directory or denied stat does not count as seeing the save', async () =>
   await t.time.advance(2000);
   assert.equal(t.poller.lastSeen(), null);
 });
+
+test('a denied look interrupts an absence even when the save stays missing', async () => {
+  const t = setUp();
+  t.file.write(fileOf(G2.payload), 42);
+  t.start();
+  await t.time.advance(1500);
+  const success = t.poller.lastSeen();
+  t.file.failStats('EACCES');
+  await t.time.advance(2000);
+  assert.equal(t.poller.lastAccessError(), t.time.clock());
+  await t.time.advance(1500); // Still denied when the new marks settle.
+  const denied = t.time.clock();
+  assert.equal(t.poller.lastAccessError(), denied);
+  assert.deepEqual(t.poller.lastSeen(), success);
+  t.file.failStats(null);
+  t.file.remove();
+  await t.time.advance(3500);
+  assert.equal(t.poller.lastAccessError(), denied);
+  t.file.write(fileOf(G2.payload), 43);
+  await t.time.advance(3500);
+  assert.equal(t.poller.lastAccessError(), denied);
+  t.poller.stop();
+  assert.equal(t.poller.lastAccessError(), null);
+});
+
+test('a new watch starts with no access errors, including after a late failure', async () => {
+  const t = setUp();
+  let fail;
+  t.file.fs.stat = () => new Promise((_, reject) => { fail = reject; });
+  t.start();
+  const old = fail;
+  t.poller.watch({ account: 'SECOND', file: FILE + '.second' });
+  old(Object.assign(new Error('denied'), { code: 'EACCES' }));
+  await t.time.settle();
+  assert.equal(t.poller.lastAccessError(), null);
+  fail(Object.assign(new Error('busy'), { code: 'EBUSY' }));
+  await t.time.settle();
+  assert.equal(t.poller.lastAccessError(), t.time.clock());
+});
+
+test('a read denied after a successful stat records when it failed', async () => {
+  const t = setUp();
+  t.file.write(fileOf(G2.payload));
+  let fail;
+  t.file.fs.readFile = () => new Promise((_, reject) => { fail = reject; });
+  t.start();
+  await t.time.advance(2100);
+  fail(Object.assign(new Error('denied'), { code: 'EPERM' }));
+  await t.time.settle();
+  assert.equal(t.poller.lastAccessError(), t.time.clock());
+  assert.equal(t.state(), null); // The usual retries still precede a visible warning.
+});
+
+test('a late read failure belongs to the previous watch even for the same save', async () => {
+  const t = setUp();
+  t.file.write(fileOf(G2.payload));
+  let fail;
+  t.file.fs.readFile = () => new Promise((_, reject) => { fail = reject; });
+  t.start();
+  await t.time.advance(1500);
+  t.start();
+  fail(Object.assign(new Error('denied'), { code: 'EPERM' }));
+  await t.time.settle();
+  assert.equal(t.poller.lastAccessError(), null);
+});
+
+test('a missing save does not manufacture an access error', async () => {
+  const t = setUp();
+  t.start();
+  await t.time.advance(1500);
+  assert.equal(t.poller.lastAccessError(), null);
+  assert.equal(t.state(), 'missing');
+});
+
+test('a save disappearing between stat and read is still a missing path', async () => {
+  for (const code of ['ENOENT', 'ENOTDIR']) {
+    const t = setUp();
+    t.file.write(fileOf(G2.payload));
+    t.file.failReads(code);
+    t.start();
+    await t.time.advance(1500);
+    assert.equal(t.poller.lastAccessError(), null);
+    t.file.failStats(code);
+    await t.time.advance(3000);
+    assert.equal(t.poller.lastAccessError(), null);
+    assert.equal(t.state(), 'missing');
+  }
+});
