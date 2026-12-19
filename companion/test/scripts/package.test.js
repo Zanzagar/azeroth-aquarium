@@ -261,3 +261,12 @@ test('the download explains how to avoid losing an external settings edit', asyn
   assert.ok(guide.includes('Spyglass replaces the complete file in one step. If an external editor changes or deletes it '
     + 'between the final read and the rename, Spyglass can overwrite the change or recreate the file.'));
 });
+
+test('both guides explain the optional numeric settings version without suggesting a downgrade', async () => {
+  const { texts } = await load();
+  for (const text of [texts().get('README-FIRST.txt'), read(COMPANION, 'README.md')]) {
+    const guide = text.replace(/\s+/g, ' ');
+    assert.ok(guide.includes('For a newer settings file, update Spyglass instead of changing its version.'));
+    assert.ok(guide.includes('In a new file, omit "v" or use the number 1, without quotes.'));
+  }
+});

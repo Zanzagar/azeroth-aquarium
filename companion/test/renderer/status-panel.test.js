@@ -88,7 +88,8 @@ test('the panel explains session-only settings with and without a WoW save', asy
     show({ ...STATUS, save, settingsReadOnly: true });
     assert.equal(note.hidden, false);
     assert.match(note.textContent, /C:\\settings\.json.*only to this session.*repair.*restart/i);
-    assert.match(note.textContent, /newer.*update/i);
+    assert.ok(note.textContent.includes('In a new file, omit "v" or use the number 1, without quotes.'));
+    assert.ok(note.textContent.includes('For a newer settings file, update Spyglass instead of changing its version.'));
     assert.match(note.textContent, /UTF-8 JSON object.*one leading byte-order mark/);
     assert.match(note.textContent, /Quit.*tray.*tank window/i);
     assert.match(note.textContent, /hard links.*missing.*\{\}/i);

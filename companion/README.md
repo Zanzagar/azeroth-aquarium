@@ -56,8 +56,11 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   selection and window placement apply to this run only. The screensaver display picker is
   disabled. After detecting the problem, Spyglass leaves the file alone for the rest of this run.
   Select **Quit** in the viewer’s tray menu. Close every screensaver settings and tank window.
-  If there is no tray icon, close every Status and tank window. For a newer file, update Spyglass. Otherwise, repair the JSON or restore access,
-  then restart. If the drive lacks hard links and there is no settings file, create it with `{}` first.
+  If there is no tray icon, close every Status and tank window.
+  For a newer settings file, update Spyglass instead of changing its version.
+  Otherwise, repair the JSON or restore access, then restart.
+  In a new file, omit "v" or use the number 1, without quotes.
+  If the drive lacks hard links and there is no settings file, create it with `{}` first.
   Use a UTF-8 JSON object with at most one leading byte-order mark. If the file is a link, check
   that its target still exists. Only changes made after a successful restart are saved.
 - **On battery** the tank draws 10 frames a second instead of 30. A change shows within a minute, in the screensaver
