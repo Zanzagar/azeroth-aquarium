@@ -374,10 +374,10 @@ test('duplicate byte-order marks and invalid UTF-8 are preserved byte for byte i
 
 test('a bad encoding introduced after launch keeps edits in memory and preserves the bytes', async () => {
   for (const execPath of [EXE, SCR]) {
-    const t = setUp({ execPath, args: execPath === SCR ? ['/c'] : ['--status'], settings: { account: 'FIRST', noFocus: true } });
-    await t.start();
-    await t.load(t.panel());
     for (const byte of [0x93, 0xFF]) {
+      const t = setUp({ execPath, args: execPath === SCR ? ['/c'] : ['--status'], settings: { account: 'FIRST', noFocus: true } });
+      await t.start();
+      await t.load(t.panel());
       const file = HOME + '\\settings.json';
       const bytes = Buffer.concat([Buffer.from('{"account":"A'), Buffer.from([byte]), Buffer.from('"}')]);
       t.memory.put(file, bytes);
@@ -389,6 +389,121 @@ test('a bad encoding introduced after launch keeps edits in memory and preserves
       assert.deepEqual(t.memory.fs.readFileSync(file), bytes);
     }
   }
+});
+
+for (const problem of ['bad encoding', 'missing', 'denied', 'newer', 'invalid JSON']) {
+  test('session-only edits after settings become ' + problem + ' while open', async () => {
+    for (const execPath of [EXE, SCR]) {
+      const t = setUp({ execPath, args: execPath === SCR ? ['/c'] : ['--status'], settings: { account: 'FIRST', noFocus: true } });
+      await t.start();
+      await t.load(t.panel());
+      const file = HOME + '\\settings.json';
+      if (problem === 'bad encoding') t.memory.put(file, Buffer.from([0xFF]));
+      if (problem === 'missing') t.memory.remove(file);
+      if (problem === 'newer') t.memory.put(file, '{"v":2,"extra":"future"}');
+      if (problem === 'invalid JSON') t.memory.put(file, '{ "wowFolder": "D:\\Games\\WoW", }');
+      const bytes = () => t.memory.text(file) === null ? null : t.memory.fs.readFileSync(file);
+      const before = bytes();
+      if (problem === 'denied') t.memory.fail('readFileSync', 'EACCES');
+      await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+      t.memory.fail('readFileSync', null);
+      assert.deepEqual(bytes(), before);
+      const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+      assert.deepEqual([status.settingsReadOnly, status.settingsPending], [true, false]);
+      assert.deepEqual([status.options.noFocus, status.options.alwaysOnTop, status.save.account], [true, true, 'FIRST']);
+      t.memory.put(file, '{"account":"SECOND"}');
+      await t.ask(t.panel(), 'setOption', 'noFocus', false);
+      await t.time.advance(60000);
+      if (execPath === SCR) t.panel().close(); else t.trays[0].pick('Quit');
+      assert.equal(t.memory.text(file), '{"account":"SECOND"}');
+    }
+  });
+}
+
+for (const [problem, bytes] of [['malformed', '{'], ['newer', '{"v":2}'], ['bad encoding', Buffer.from([0xff])]]) {
+  test('a post-flush read of ' + problem + ' settings protects even an immediate repair', async () => {
+    for (const secondRace of [true, false]) {
+      const t = setUp({ args: ['--status'], settings: { noFocus: true } });
+      await t.start();
+      await t.load(t.panel());
+      const file = HOME + '\\settings.json';
+      const repaired = '{"account":"SECOND"}';
+      const { readFileSync } = t.memory.fs;
+      let reads = 0;
+      t.memory.fs.readFileSync = (name, ...args) => {
+        if (name !== file || ++reads === 1) return readFileSync(name, ...args);
+        if (secondRace && reads <= 3) {
+          t.memory.put(file, '{"account":"FIRST"}');
+          return readFileSync(name, ...args);
+        }
+        t.memory.put(file, bytes);
+        const damaged = readFileSync(name, ...args);
+        t.memory.put(file, repaired);
+        t.memory.fs.readFileSync = readFileSync;
+        return damaged;
+      };
+      await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+      const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+      assert.deepEqual([status.settingsReadOnly, status.settingsPending, status.options.alwaysOnTop], [true, false, true]);
+      await t.time.advance(60000);
+      t.trays[0].pick('Quit');
+      assert.equal(t.memory.text(file), repaired);
+    }
+  });
+}
+
+test('a failed first save cannot recreate settings seen during a failed edit', async () => {
+  const t = setUp({ args: ['--status'] });
+  const file = HOME + '\\settings.json';
+  t.memory.fail('linkSync', 'EIO');
+  await t.start();
+  await t.load(t.panel());
+  t.memory.fail('linkSync', null);
+  t.memory.put(file, '{"account":"SECOND"}');
+  t.memory.fail('renameSync', 'EIO');
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  const status = () => t.sentTo(t.panel(), 'aaq:status').at(-1);
+  assert.equal(status().settingsPending, true);
+  t.memory.fail('renameSync', null);
+  t.memory.remove(file);
+  await t.time.advance(60000);
+  assert.equal(t.memory.text(file), null);
+  assert.deepEqual([status().settingsReadOnly, status().settingsPending, status().options.alwaysOnTop], [true, false, true]);
+  t.memory.put(file, '{"account":"FIRST"}');
+  t.trays[0].pick('Quit');
+  assert.equal(t.memory.text(file), '{"account":"FIRST"}');
+});
+
+test('a future settings version is protected from the first launch', async () => {
+  const t = setUp({ args: ['--status'] });
+  const file = HOME + '\\settings.json';
+  const future = '{"v":2,"account":"SECOND","extra":true}';
+  t.memory.put(file, future);
+  await t.start();
+  await t.load(t.panel());
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+  assert.deepEqual([status.settingsReadOnly, status.save], [true, null]);
+  t.trays[0].pick('Quit');
+  assert.equal(t.memory.text(file), future);
+});
+
+test('a pending write that finds a newer settings file stops retrying', async () => {
+  const t = setUp({ args: ['--status'], settings: { noFocus: true } });
+  await t.start();
+  await t.load(t.panel());
+  await t.time.advance(250); // Keep the regular Status refresh separate from the retry.
+  t.memory.fail('renameSync', 'EACCES');
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  const status = () => t.sentTo(t.panel(), 'aaq:status').at(-1);
+  assert.equal(status().settingsPending, true);
+  t.memory.fail('renameSync', null);
+  const file = HOME + '\\settings.json';
+  t.memory.put(file, '{"v":2}');
+  await t.time.advance(60000);
+  assert.deepEqual([status().settingsReadOnly, status().settingsPending, status().options.alwaysOnTop], [true, false, true]);
+  t.trays[0].pick('Quit');
+  assert.equal(t.memory.text(file), '{"v":2}');
 });
 
 test('an unreadable file stays untouched through repair, timers and exit until the next launch', async () => {
@@ -590,15 +705,6 @@ test('a setting changed by another copy of the app is not undone: each change is
   t.memory.put(`${HOME}\\settings.json`, JSON.stringify({ ...t.settingsNow(), alwaysOnTop: false }));
   await t.ask(t.panel(), 'setOption', 'borderless', true);
   assert.deepEqual([t.settingsNow().alwaysOnTop, t.settingsNow().borderless], [false, true], 'nor is a change of our own made twice');
-});
-
-test('a settings.json broken by hand while the app runs does not reset the other options', async () => {
-  const t = setUp({ args: ['--status'], settings: { noFocus: true, account: 'SECOND' } });
-  await t.start();
-  t.memory.put(`${HOME}\\settings.json`, '{ "wowFolder": "D:\\Games\\WoW", }'); // unescaped backslashes and a stray comma
-  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
-  const { noFocus, account, alwaysOnTop } = t.settingsNow();
-  assert.deepEqual({ noFocus, account, alwaysOnTop }, { noFocus: true, account: 'SECOND', alwaysOnTop: true });
 });
 
 test('settings that cannot be stored, or even read, still apply, and the failure is reported', async () => {
@@ -1556,4 +1662,120 @@ test('an old final lookup failure cannot roll back a newer choice in Status', as
   await t.time.settle();
   assert.equal(t.sentTo(t.panel(), 'aaq:status').at(-1).save.account, 'THIRD');
   assert.equal(t.settingsNow().account, 'THIRD');
+});
+
+for (const problem of ['denied', 'missing', 'newer']) {
+  test('a lock failure cannot hide ' + problem + ' settings from the retry decision', async () => {
+    const t = setUp({ args: ['--status'], settings: { account: 'FIRST' } });
+    const file = HOME + '\\settings.json';
+    await t.start();
+    await t.load(t.panel());
+    t.memory.fail('mkdirSync', 'EACCES');
+    if (problem === 'denied') t.memory.fail('readFileSync', 'EACCES');
+    if (problem === 'missing') t.memory.remove(file);
+    if (problem === 'newer') t.memory.put(file, '{"v":2}');
+    await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+    const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+    t.memory.fail('mkdirSync', null);
+    t.memory.fail('readFileSync', null);
+    t.memory.put(file, '{"account":"SECOND"}');
+    await t.time.advance(60000);
+    t.trays[0].pick('Quit');
+    assert.deepEqual([status.settingsReadOnly, status.settingsPending, status.options.alwaysOnTop], [true, false, true]);
+    assert.equal(t.memory.text(file), '{"account":"SECOND"}');
+  });
+}
+
+test('a lock failure with readable settings keeps the retry and merges the later edit', async () => {
+  const t = setUp({ args: ['--status'], settings: { account: 'FIRST' } });
+  await t.start();
+  await t.load(t.panel());
+  t.memory.fail('mkdirSync', 'EACCES');
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+  assert.deepEqual([status.settingsReadOnly, status.settingsPending], [false, true]);
+  t.memory.fail('mkdirSync', null);
+  t.memory.put(HOME + '\\settings.json', '{"account":"SECOND"}');
+  await t.time.advance(60000);
+  assert.deepEqual([t.settingsNow().account, t.settingsNow().alwaysOnTop], ['SECOND', true]);
+});
+
+test('the retry check remembers a file seen during a failed first-run save', async () => {
+  const t = setUp({ args: ['--status'] });
+  const file = HOME + '\\settings.json';
+  t.memory.fail('linkSync', 'EIO');
+  await t.start();
+  await t.load(t.panel());
+  t.memory.fail('linkSync', null);
+  t.memory.put(file, '{}');
+  t.memory.fail('mkdirSync', 'EACCES');
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  t.memory.fail('mkdirSync', null);
+  t.memory.remove(file);
+  await t.time.advance(60000);
+  const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+  assert.deepEqual([status.settingsReadOnly, status.settingsPending, t.memory.text(file)], [true, false, null]);
+});
+
+test('a failed first save cannot recreate settings lost during the failed rename itself', async () => {
+  const t = setUp({ args: ['--status'] });
+  t.memory.fail('linkSync', 'EIO');
+  await t.start();
+  await t.load(t.panel());
+  t.memory.fail('linkSync', null);
+  const file = HOME + '\\settings.json';
+  t.memory.put(file, '{}');
+  const { renameSync } = t.memory.fs;
+  t.memory.fs.renameSync = (from, to) => {
+    if (to !== file) return renameSync(from, to);
+    t.memory.remove(file);
+    throw Object.assign(new Error('write failed'), { code: 'EIO' });
+  };
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+  t.memory.fs.renameSync = renameSync;
+  await t.time.advance(60000);
+  assert.deepEqual([status.settingsReadOnly, status.settingsPending, t.memory.text(file)], [true, false, null]);
+});
+
+test('a first-run lock failure that finds completed settings leaves no pending edit', async () => {
+  const t = setUp({ args: ['--status'] });
+  const file = HOME + '\\settings.json';
+  const { mkdirSync } = t.memory.fs;
+  t.memory.fs.mkdirSync = (folder, ...args) => {
+    if (folder !== file + '.lock') return mkdirSync(folder, ...args);
+    t.memory.fs.mkdirSync = mkdirSync;
+    t.memory.put(file, '{"account":"SECOND"}');
+    throw Object.assign(new Error('busy'), { code: 'EACCES' });
+  };
+  await t.start();
+  await t.load(t.panel());
+  const status = () => t.sentTo(t.panel(), 'aaq:status').at(-1);
+  assert.deepEqual([status().settingsReadOnly, status().settingsPending], [false, false]);
+  await t.time.advance(60000);
+  assert.equal(status().settingsPending, false);
+  assert.equal(t.memory.text(file), '{"account":"SECOND"}');
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  assert.deepEqual([t.settingsNow().account, t.settingsNow().alwaysOnTop], ['SECOND', true]);
+});
+
+test('a repair during a retry check cannot hide a missing established file', async () => {
+  const t = setUp({ args: ['--status'], settings: { account: 'FIRST' } });
+  const file = HOME + '\\settings.json';
+  const repaired = '{"account":"SECOND"}';
+  await t.start();
+  await t.load(t.panel());
+  t.memory.fail('mkdirSync', 'EACCES');
+  t.memory.remove(file);
+  const { lstatSync } = t.memory.fs;
+  t.memory.fs.lstatSync = (target, ...args) => {
+    if (target === file) t.memory.put(file, repaired);
+    return lstatSync(target, ...args);
+  };
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+  t.memory.fail('mkdirSync', null);
+  await t.time.advance(60000);
+  t.trays[0].pick('Quit');
+  assert.deepEqual([status.settingsReadOnly, status.settingsPending, t.memory.text(file)], [true, false, repaired]);
 });

@@ -115,3 +115,12 @@ test('the chosen account and the window\'s place are the app\'s own changes', ()
   const window = { display: '1', bounds: { 1: { x: 0, y: 0, width: 800, height: 500 } } };
   assert.deepEqual(withWindow(DEFAULTS, window), { ...DEFAULTS, window });
 });
+
+test('only unversioned and v1 settings may be edited', () => {
+  for (const v of [2, 0, null, '1', true]) {
+    const text = JSON.stringify({ v, noFocus: true });
+    assert.equal(parseSettings(text, win32, null), null);
+    assert.deepEqual(parse(text), DEFAULTS);
+  }
+  for (const v of [undefined, 1]) assert.equal(parseSettings(JSON.stringify({ v, noFocus: true }), win32, null).noFocus, true);
+});

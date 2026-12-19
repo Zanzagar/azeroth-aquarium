@@ -50,6 +50,9 @@ function parseSettings(text, path = nodePath, known) {
   } catch {
     file = null;
   }
+  // Files created by hand may omit v. Never downgrade another
+  // version by rewriting the fields we happen to recognize.
+  if (isObject(file) && file.v !== undefined && file.v !== VERSION) file = null;
   if (known !== undefined && !isObject(file)) return known;
   const settings = { v: VERSION, wowFolder: null, account: null };
   if (isFolder(get(file, 'wowFolder'), path)) settings.wowFolder = file.wowFolder;

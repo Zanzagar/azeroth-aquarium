@@ -51,10 +51,12 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   Spyglass replaces the complete file in one step. If an external editor changes or deletes
   the file between the final read and the rename, Spyglass can overwrite that change or
   recreate the file.
-- **If settings cannot be read at startup**, Status shows the file path and a warning. Options, account
-  selection and window placement apply to this run only. The screensaver display picker is disabled. The companion leaves the file untouched.
+- **If settings become unreadable**, disappear after launch, or use an unsupported
+  version, Status warns on the next attempted save. Startup checks the file too. Options, account
+  selection and window placement apply to this run only. The screensaver display picker is
+  disabled. After detecting the problem, Spyglass leaves the file alone for the rest of this run.
   Select **Quit** in the viewer’s tray menu. Close every screensaver settings and tank window.
-  If there is no tray icon, close every Status and tank window. Repair the JSON or restore access,
+  If there is no tray icon, close every Status and tank window. For a newer file, update Spyglass. Otherwise, repair the JSON or restore access,
   then restart. If the drive lacks hard links and there is no settings file, create it with `{}` first.
   Use a UTF-8 JSON object with at most one leading byte-order mark. If the file is a link, check
   that its target still exists. Only changes made after a successful restart are saved.

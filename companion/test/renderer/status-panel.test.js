@@ -88,6 +88,7 @@ test('the panel explains session-only settings with and without a WoW save', asy
     show({ ...STATUS, save, settingsReadOnly: true });
     assert.equal(note.hidden, false);
     assert.match(note.textContent, /C:\\settings\.json.*only to this session.*repair.*restart/i);
+    assert.match(note.textContent, /newer.*update/i);
     assert.match(note.textContent, /UTF-8 JSON object.*one leading byte-order mark/);
     assert.match(note.textContent, /Quit.*tray.*tank window/i);
     assert.match(note.textContent, /hard links.*missing.*\{\}/i);
@@ -259,7 +260,7 @@ test('a pending save shows the retry and screensaver warning until settings are 
 test('window preferences stay visible and editable whenever they can apply now or later', async () => {
   const { get, show } = await setUp();
   const choices = ['borderless', 'noFocus'];
-  for (const [noTray, settingsReadOnly] of [[true, false], [true, true], [false, true]]) {
+  for (const [noTray, settingsReadOnly] of [[true, false], [true, true], [false, true], [false, false]]) {
     show({ ...STATUS, noTray, settingsReadOnly, options: { ...STATUS.options, borderless: true, noFocus: true } });
     assert.deepEqual(choices.map((id) => get(id).checked), [true, true]);
     assert.deepEqual(choices.map((id) => get(id).disabled), choices.map(() => noTray && settingsReadOnly));

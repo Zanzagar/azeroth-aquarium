@@ -57,7 +57,7 @@ async function startShell(electron, {
   // --- Settings. This copy of the app follows its own: what settings.json held when it started, and the changes made here
   // since. The file gets each change too, made to what it holds at that moment, because the viewer and the .scr's settings
   // can both be open, and neither may undo the other's. A change that could not be stored holds here all the same, and is
-  // stored with the next one, within a minute, or on quitting. A file we could not read at startup
+  // stored with the next one, within a minute, or on quitting. A file we can no longer read
   // is different. Keep edits in memory and never queue them for this run.
   let unsaved = [];
   let nextStore = null;
@@ -69,27 +69,50 @@ async function startShell(electron, {
     storeChanges();
   }
 
+  // Even creating the lock can fail before the first read. A write
+  // failure is retryable only while the settings remain readable.
+  function canRetrySave() {
+    try {
+      const text = store.read(SETTINGS, firstRun);
+      if (text === null) return firstRun;
+      firstRun = false; // This lookup may be our first sight of the file.
+      return parseSettings(text, path, null) !== null;
+    } catch {
+      return false;
+    }
+  }
+
   function storeChanges() {
     const wasPending = nextStore !== null;
     timers.clearTimeout(nextStore);
     if (settingsReadOnly || (!firstRun && !unsaved.length)) return;
     try {
       const readable = store.change(SETTINGS, (text) => {
-        // Electron can take time to start. Another copy or an editor
-        // may have created the file since our first read.
-        if (firstRun && text !== null) {
-          if (!parseSettings(text, path, null)) settingsReadOnly = true;
-          if (settingsReadOnly || unsaved.length === 0) return null;
+        // Only the initial creation may start from a missing file.
+        // Another copy may have created it while Electron started.
+        // Once seen, it stays protected even if this write fails.
+        if (text !== null) firstRun = false;
+        const current = firstRun && text === null ? settings : parseSettings(text, path, null);
+        if (!current) {
+          settingsReadOnly = true;
+          return null;
         }
-        return formatSettings(unsaved.reduce((all, edit) => edit(all), parseSettings(text, path, settings)));
-      }, firstRun);
+        if (text !== null && !unsaved.length) return null;
+        return formatSettings(unsaved.reduce((all, edit) => edit(all), current));
+      }, firstRun, (text) => parseSettings(text, path, null) !== null);
       if (!readable) settingsReadOnly = true;
-      firstRun = false;
-      unsaved = [];
       nextStore = null;
     } catch (err) {
       warn(`${SETTINGS} could not be stored: ${err.message}`);
-      nextStore = timers.setTimeout(storeChanges, SLOW_MS);
+      settingsReadOnly = settingsReadOnly || !canRetrySave();
+      // Another copy can finish the first save before the retry
+      // check. Without an edit of our own there is nothing left to do.
+      const needed = firstRun || unsaved.length > 0;
+      nextStore = settingsReadOnly || !needed ? null : timers.setTimeout(storeChanges, SLOW_MS);
+    }
+    if (nextStore === null) {
+      firstRun = false;
+      unsaved = [];
     }
     if (panel && (settingsReadOnly || wasPending !== (nextStore !== null))) tellPanel();
   }

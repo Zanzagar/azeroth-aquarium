@@ -749,3 +749,16 @@ test('a generic caller must approve a competing creator seen during the absence 
   const result = store.change('settings.json', () => 'mine', null, (text) => { seen.push(text); return false; });
   assert.deepEqual([result, seen, store.read('settings.json')], [false, ['other'], 'other']);
 });
+
+test('a second intervening version still needs approval when no merge retries remain', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'settings.json');
+  fs.writeFileSync(file, 'first');
+  const seen = [];
+  const store = storeIn(dir);
+  const result = store.change('settings.json', (text) => {
+    fs.writeFileSync(file, text === 'first' ? 'second' : 'third');
+    return 'my edit';
+  }, false, (text) => { seen.push(text); return text !== 'third'; });
+  assert.deepEqual([result, seen.at(-1), store.read('settings.json')], [false, 'third', 'third']);
+});
