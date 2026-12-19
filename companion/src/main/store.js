@@ -33,9 +33,15 @@ const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0
 //   pid        goes into the temporary names, so two copies of the app never share one.
 //   sleep      (ms) waits without giving way, as everything here does.
 // read(name) -> text (empty for malformed settings bytes), or null when missing. write(name, text) throws when it could not be stored.
-// change(name, edit) stores edit(text), given the file's text at that moment, and throws when it could not.
+// change(name, edit, starting, canMerge) stores edit(text) or throws on a failed write.
+// Pass starting = false for settings already seen, true for the first
+// save. A generic edit may create a missing file.
+// Check each intervening edit with canMerge, even when out of retries.
+// If supplied, canMerge also checks a competing creator and the fresh
+// input on retry. Without it, only generic edits may retry a changed
+// file after the flush. The first-run editor can handle a new file.
 // If edit returns null, leave that file untouched. If another writer creates
-// the file first, repeat the edit on the new contents. A startup read
+// the file first, repeat the edit on the new contents. A settings read
 // failure returns false so the shell can protect the file for this run.
 // makeFolder(mode) -> the path of that mode's folder, which then exists.
 function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid = process.pid, sleep = pause }) {
@@ -53,7 +59,7 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     fs.mkdirSync(folder, { recursive: true });
   }
 
-  function read(name, retry = true) {
+  function read(name, retry = true, strict = false, onCreator) {
     const file = fileOf(name);
     try {
       if (name !== SETTINGS) return fs.readFileSync(file, 'utf8');
@@ -64,8 +70,8 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
         return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
       } catch (err) {
         // As with an empty file, there is no usable JSON. The caller
-        // protects it at startup or falls back to known settings later.
-        if (err instanceof TypeError) return '';
+        // protects it for the rest of the session.
+        if (!strict && err instanceof TypeError) return '';
         throw err;
       }
     } catch (err) {
@@ -75,7 +81,13 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
         if (name !== SETTINGS) return null;
         const entry = fs.lstatSync(file, { throwIfNoEntry: false });
         if (!entry) return null;
-        if (retry && entry.isFile()) return read(name, false);
+        // Only an initial lookup without an established file can accept one that appeared
+        // after ENOENT. Losing that file again is a failed read.
+        if (retry && entry.isFile()) {
+          onCreator?.();
+          const fresh = read(name, false, strict);
+          if (fresh !== null) return fresh;
+        }
       }
       throw err;
     }
@@ -106,8 +118,9 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
   // would then undo the first. So a change holds a lock from the read to the rename: a folder beside the file, where this
   // copy's temporary file lies, and no other's. The rename takes it out of there. So a copy that was stalled, and whose
   // lock was taken over meanwhile, finds its file gone and changes nothing, however long it was.
-  function change(name, edit, starting = false) {
+  function change(name, edit, starting = null, canMerge = null) {
     const file = fileOf(name);
+    const established = name === SETTINGS && starting === false;
     makeOutsideWow(dir);
     const lock = inOwnFolder(`${name}.lock`);
     const mine = `${pid}.tmp`;
@@ -116,25 +129,47 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
       const temp = path.join(lock, mine);
       for (let attempt = 0; attempt < 2; attempt += 1) {
         let current;
+        let competing = starting || attempt > 0;
         try {
-          current = read(name);
+          current = read(name, starting !== false && attempt === 0, true, () => { competing = true; });
         } catch (err) {
-          if (!starting) throw err;
+          if (name !== SETTINGS) throw err;
           warn(`${name} could not be read: ${err.message}`);
           return false; // No safe starting point for edits.
         }
+        // A retry means we have already seen another file at this name.
+        if ((established || attempt) && current === null) return false;
+        // A creator may have beaten us, or another version may have
+        // arrived since we approved the contents seen during the flush.
+        if (competing && current !== null && canMerge && !canMerge(current)) return false;
         const next = edit(current);
         if (next === null) return true;
         try {
           // Without O_CREAT a takeover leaves the old writer no file.
+          fs.writeFileSync(temp, next, { encoding: 'utf8', flag: REWRITE, flush: true });
           if (current !== null) {
-            put(next, temp, file, REWRITE);
+            // Editors do not use our lock. Check again after flushing,
+            // while there is still time to abandon the replacement.
+            let latest;
+            try {
+              latest = read(name, false, true);
+            } catch (err) {
+              warn(`${name} could not be rechecked: ${err.message}`);
+              return false;
+            }
+            if (latest === null) return false;
+            if (latest !== current) {
+              // The next read may see a repair. Protect the exact version we saw.
+              if (canMerge ? !canMerge(latest) : starting !== null) return false;
+              if (attempt) throw new Error(`${name} changed again during the save`);
+              continue;
+            }
+            fs.renameSync(temp, file);
             return true;
           }
           // A rename could overwrite an editor's file. Link the finished
           // contents only if the name is still free, then remove the temp
           // in clear(). A competing creator gets one fresh locked read.
-          fs.writeFileSync(temp, next, { encoding: 'utf8', flag: REWRITE, flush: true });
           try {
             fs.linkSync(temp, file);
             return true;

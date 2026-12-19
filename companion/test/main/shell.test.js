@@ -372,17 +372,21 @@ test('duplicate byte-order marks and invalid UTF-8 are preserved byte for byte i
   }
 });
 
-test('a bad encoding introduced after launch uses the known settings on the next edit', async () => {
+test('a bad encoding introduced after launch keeps edits in memory and preserves the bytes', async () => {
   for (const execPath of [EXE, SCR]) {
     const t = setUp({ execPath, args: execPath === SCR ? ['/c'] : ['--status'], settings: { account: 'FIRST', noFocus: true } });
     await t.start();
     await t.load(t.panel());
     for (const byte of [0x93, 0xFF]) {
-      t.memory.put(HOME + '\\settings.json', Buffer.concat([Buffer.from('{"account":"A'), Buffer.from([byte]), Buffer.from('"}')]));
+      const file = HOME + '\\settings.json';
+      const bytes = Buffer.concat([Buffer.from('{"account":"A'), Buffer.from([byte]), Buffer.from('"}')]);
+      t.memory.put(file, bytes);
       const value = byte === 0x93;
       await t.ask(t.panel(), 'setOption', 'alwaysOnTop', value);
-      const { noFocus, account, alwaysOnTop } = t.settingsNow();
-      assert.deepEqual({ noFocus, account, alwaysOnTop }, { noFocus: true, account: 'FIRST', alwaysOnTop: value });
+      const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+      assert.deepEqual([status.settingsReadOnly, status.options.noFocus, status.save.account, status.options.alwaysOnTop],
+        [true, true, 'FIRST', value]);
+      assert.deepEqual(t.memory.fs.readFileSync(file), bytes);
     }
   }
 });

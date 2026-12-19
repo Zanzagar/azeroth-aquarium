@@ -449,7 +449,10 @@ test('a drive refusing first-run publication reports session-only settings', (t)
 test('a broken settings link during an edit reports the read error and releases the lock', (t) => {
   const dir = tempDir(t);
   fs.symlinkSync('missing.json', path.join(dir, 'settings.json'));
-  assert.throws(() => storeIn(dir).change('settings.json', () => '{}'), { code: 'ENOENT' });
+  const warnings = [];
+  const store = storeIn(dir, { warn: (text) => warnings.push(text) });
+  assert.equal(store.change('settings.json', () => assert.fail('edited unreadable settings')), false);
+  assert.match(warnings[0], /ENOENT/);
   assert.deepEqual(fs.readdirSync(dir), ['settings.json']);
 });
 
@@ -533,4 +536,216 @@ test('the Windows test drive treats a folder as an occupied name during a settin
   assert.equal(memory.text(file), null);
   assert.equal(memory.hasFolder(file), true);
   assert.deepEqual(unknownCalls(), []);
+});
+
+test('a change cannot recreate a file removed or upgraded while the edit runs', (t) => {
+  for (const newer of [null, '{"v":2}']) {
+    const dir = tempDir(t);
+    const file = path.join(dir, 'settings.json');
+    fs.writeFileSync(file, '{}');
+    const store = storeIn(dir, { warn() {} });
+    const result = store.change('settings.json', (text) => {
+      if (text !== '{}') return null;
+      if (newer === null) fs.unlinkSync(file);
+      else fs.writeFileSync(file, newer);
+      return '{"v":1}';
+    }, false, (text) => JSON.parse(text).v === 1);
+    assert.equal(result, false);
+    assert.equal(store.read('settings.json'), newer);
+  }
+});
+
+test('a change merges once into a file edited during the flush and refuses another race', (t) => {
+  for (const twice of [false, true]) {
+    const dir = tempDir(t);
+    const file = path.join(dir, 'settings.json');
+    fs.writeFileSync(file, 'one');
+    let edits = 0;
+    const api = Object.create(fs);
+    api.writeFileSync = (target, data, options) => {
+      fs.writeFileSync(target, data, options);
+      if (options.flush && (edits === 1 || twice)) fs.writeFileSync(file, edits === 1 ? 'two' : 'three');
+    };
+    const publish = () => storeIn(dir, { fs: api }).change('settings.json', (text) => {
+      edits += 1;
+      return text + ' edit';
+    });
+    if (twice) assert.throws(publish, /changed again/);
+    else publish();
+    assert.deepEqual([edits, fs.readFileSync(file, 'utf8')], [2, twice ? 'three' : 'two edit']);
+  }
+});
+
+test('a read failure after flushing settings protects the file for this session', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'settings.json');
+  fs.writeFileSync(file, 'old');
+  let reads = 0;
+  const { api } = recording(fs, (name, [target]) => {
+    if (name === 'readFileSync' && target === file && ++reads > 1) throw new Error('denied');
+  });
+  const warnings = [];
+  const store = storeIn(dir, { fs: api, warn: (message) => warnings.push(message) });
+  assert.equal(store.change('settings.json', () => 'new'), false);
+  assert.deepEqual([fs.readFileSync(file, 'utf8'), fs.readdirSync(dir)], ['old', ['settings.json']]);
+  assert.match(warnings[0], /denied/);
+});
+
+test('a file seen during the absence check cannot disappear into a first run', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'settings.json');
+  let checks = 0;
+  const { api } = recording(fs, (name) => {
+    if (name === 'lstatSync' && ++checks === 1) fs.writeFileSync(file, '{}');
+    if (name === 'readFileSync' && checks) fs.unlinkSync(file);
+  });
+  assert.throws(() => storeIn(dir, { fs: api }).read('settings.json'), { code: 'ENOENT' });
+});
+
+test('a competing creator that disappears before the fresh read ends first-run creation', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'settings.json');
+  let collided = false;
+  const { api } = recording(fs, (name) => {
+    if (name === 'linkSync' && !collided) {
+      collided = true;
+      fs.writeFileSync(file, '{}');
+    }
+    if (name === 'readFileSync' && collided) fs.unlinkSync(file);
+  });
+  const store = storeIn(dir, { fs: api });
+  assert.equal(store.change('settings.json', () => '{}', true), false);
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+for (const [index, phase] of ['initial edit', 'after flushing', 'merge retry'].entries()) {
+  test('a repair during the absence check protects established settings at ' + phase, (t) => {
+    const dir = tempDir(t);
+    const file = path.join(dir, 'settings.json');
+    const restored = '{"account":"SECOND"}';
+    fs.writeFileSync(file, '{}');
+    let reads = 0;
+    const { api } = recording(fs, (name, [target]) => {
+      if (target !== file) return;
+      if (name === 'lstatSync' && !fs.existsSync(file)) fs.writeFileSync(file, restored);
+      if (name !== 'readFileSync') return;
+      reads += 1;
+      if (phase === 'merge retry' && reads === 2) fs.writeFileSync(file, '{"account":"FIRST"}');
+      if (reads === index + 1) fs.unlinkSync(file);
+    });
+    const store = storeIn(dir, { fs: api, warn() {} });
+    assert.equal(store.change('settings.json', () => '{"v":1}', false, () => true), false);
+    assert.equal(fs.readFileSync(file, 'utf8'), restored);
+  });
+}
+
+test('a repair after a competing first publication stays protected', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'settings.json');
+  let collided = false;
+  const { api } = recording(fs, (name, [target]) => {
+    if (name === 'linkSync' && !collided) {
+      collided = true;
+      fs.writeFileSync(file, '{}');
+    } else if (target === file && collided) {
+      if (name === 'readFileSync' && fs.readFileSync(file, 'utf8') === '{}') fs.unlinkSync(file);
+      if (name === 'lstatSync') fs.writeFileSync(file, '{"v":1}');
+    }
+  });
+  const store = storeIn(dir, { fs: api, warn() {} });
+  assert.equal(store.change('settings.json', () => '{}', true), false);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"v":1}');
+});
+
+test('an established settings edit cannot create the file even with an unconditional editor', (t) => {
+  const dir = tempDir(t);
+  const store = storeIn(dir);
+  let edited = false;
+  const changed = store.change('settings.json', () => { edited = true; return '{}'; }, false);
+  assert.deepEqual([changed, edited, fs.readdirSync(dir)], [false, false, []]);
+});
+
+test('an established save requires permission to merge a change seen during the flush', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'settings.json');
+  fs.writeFileSync(file, '{}');
+  const store = storeIn(dir);
+  const result = store.change('settings.json', () => {
+    fs.writeFileSync(file, '{"v":2}');
+    return '{"v":1}';
+  }, false);
+  assert.deepEqual([result, store.read('settings.json')], [false, '{"v":2}']);
+});
+
+test('a second version on the merge retry needs its own approval before editing', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'settings.json');
+  fs.writeFileSync(file, 'one');
+  const store = storeIn(dir);
+  const seen = [];
+  const edited = [];
+  const result = store.change('settings.json', (current) => {
+    edited.push(current);
+    if (current === 'one') fs.writeFileSync(file, 'two');
+    return 'my change';
+  }, false, (text) => {
+    seen.push(text);
+    fs.writeFileSync(file, 'three');
+    return text === 'two';
+  });
+  assert.deepEqual([result, store.read('settings.json'), seen, edited], [false, 'three', ['two', 'three'], ['one']]);
+});
+
+for (const phase of ['before locking', 'at publication']) {
+  test('a competing creator needs merge approval ' + phase, (t) => {
+    const dir = tempDir(t);
+    const file = path.join(dir, 'settings.json');
+    const store = storeIn(dir);
+    if (phase === 'before locking') fs.writeFileSync(file, 'other');
+    const seen = [];
+    const result = store.change('settings.json', (current) => {
+      if (current === null) fs.writeFileSync(file, 'other');
+      return 'my change';
+    }, true, (text) => { seen.push(text); return false; });
+    assert.deepEqual([result, store.read('settings.json'), seen], [false, 'other', ['other']]);
+  });
+}
+
+for (const initial of [true, false]) {
+  test('malformed bytes cannot pass for an empty file ' + (initial ? 'before editing' : 'during a flush'), (t) => {
+    const dir = tempDir(t);
+    const file = path.join(dir, 'settings.json');
+    const bad = Buffer.from([0xff]);
+    fs.writeFileSync(file, initial ? bad : '');
+    const store = storeIn(dir, { warn() {} });
+    const result = store.change('settings.json', () => {
+      assert.equal(initial, false, 'the editor must never see malformed input');
+      fs.writeFileSync(file, bad);
+      return 'new';
+    }, false, () => true);
+    assert.deepEqual([result, fs.readFileSync(file)], [false, bad]);
+  });
+}
+
+test('a generic change can edit a regular file that appeared during its first absence check', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'settings.json');
+  const { api } = recording(fs, (name, [target]) => {
+    if (name === 'lstatSync' && target === file) fs.writeFileSync(file, 'other');
+  });
+  const store = storeIn(dir, { fs: api, warn() {} });
+  assert.equal(store.change('settings.json', (text) => text + ' edit'), true);
+  assert.equal(store.read('settings.json'), 'other edit');
+});
+
+test('a generic caller must approve a competing creator seen during the absence check', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'settings.json');
+  const { api } = recording(fs, (name, [target]) => {
+    if (name === 'lstatSync' && target === file) fs.writeFileSync(file, 'other');
+  });
+  const store = storeIn(dir, { fs: api });
+  const seen = [];
+  const result = store.change('settings.json', () => 'mine', null, (text) => { seen.push(text); return false; });
+  assert.deepEqual([result, seen, store.read('settings.json')], [false, ['other'], 'other']);
 });
