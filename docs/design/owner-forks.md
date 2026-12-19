@@ -373,3 +373,12 @@ read-back with "OK". His comments are quoted verbatim.
   Otherwise keep the backup and warn in Status.
 - If the Windows screensaver selection changes during removal or Spyglass cannot verify it,
   stop immediately. Leave the selection alone and show manual removal instructions in Status.
+
+<a id="decided-spyglass-editor-2026-12-18"></a>
+## Editing Spyglass settings outside the app (2026-12-18)
+
+Keep publishing a complete settings file in one step. Tell players to quit Spyglass before
+editing `settings.json`. If an external editor replaces or deletes the file between the final
+read and the rename, Spyglass can overwrite the edit or recreate the file. The owner accepts
+that narrow window. The [session protection rules](#decided-spyglass-controls-2026-12-18)
+still apply to every problem Spyglass observes, even if a subsequent read would succeed.

@@ -40,9 +40,9 @@ The replay inputs are **client-verified** captures. Lint, git and deployment che
 | lint | `make lint` (once per clone: `make setup`) | `Total: 0 warnings / 0 errors in 60 files` |
 | replay | `make replay FILE=fixtures/captures/capture-20261207-161832-1.lua` | `343 windows: 0 MATCH, 0 MISMATCH, 343 NO-VERDICT`, exit 0 |
 | replay | `make replay FILE=fixtures/captures/capture-20261210-190730-1.lua` | `400 windows: ... 0 MISMATCH, 400 NO-VERDICT` (all mob loot: it cannot fail yet) |
-| worktree suite | in the worktree: `~/projects/azeroth-aquarium/tools/lua51/bin/lua tests/run.lua tests/test_*.lua` | w1-client `1248 passed` at the client gate, Lantern `2286 passed` at `2e7bde5`, spyglass `1253 passed` at `4414d2d` |
+| worktree suite | in the worktree: `~/projects/azeroth-aquarium/tools/lua51/bin/lua tests/run.lua tests/test_*.lua` | w1-client `1248 passed` at the client gate, Lantern `2286 passed` at `2e7bde5`, spyglass `1253 passed` at `0a9a589` |
 | worktree lint | in the worktree: `~/projects/azeroth-aquarium/tools/luacheck --no-color AzerothAquarium tests` | lantern 0/0 in 60 files, spyglass 0/0 in 60 |
-| companion | in spyglass, pass the absolute path to main’s interpreter in `make LUA=... companion-test` | WSL-verified at `4414d2d`, 643 passed including all six cross-codec tests. Require zero skips. |
+| companion | in spyglass, pass the absolute path to main’s interpreter in `make LUA=... companion-test` | WSL-verified at `0a9a589`, 648 passed including all six cross-codec tests. Require zero skips. |
 | Catch untouched | `git log -1 --format=%h -- AzerothAquarium/Adapters/Catch.lua` | `7f9dbc9` |
 | commit gate | `git commit` (hook through `core.hooksPath=.githooks`, set in this clone) | the commit goes through |
 | private scan | `tools/private-scan.sh` | `matches: unpushed 0 ... untracked 0`, exit 0 |
@@ -62,7 +62,8 @@ Worktrees lack `tools/lua51/` and `tools/.cache/`: run the main tree's interpret
   - `night-asap-b3/spyglass/`: `01-shell.*`, and `screensaver/` (both Codex passes, `battery/`, `npm-test-*.txt`,
     `ci-package.txt`, `zip-check-beta.txt`, `snapshot.sh`, `tree-hash.sh`; tree hash 34cea03854b75f20).
   - `session-1218/spyglass-0137/handoff/` holds the settings diff, base, draft checksums and local resume instructions.
-    Its parent holds the reviews and logs. Start with the December 18 transfer in the W1 handoff.
+    Its parent holds the reviews and logs. Start with the [December 18 Spyglass handoff](../handoffs/2026-12-18-spyglass.md)
+    and the updated scratch notes under `session-1218/spyglass-0137/resume-1755/next/`.
   - `session-1217/next-milestones/` holds the Spyglass snapshot, slice 4 report, tests, reviews and trial package checks.
   - `session-1211/verify/out/results.json`: the 2026-12-11 verification. Keys `audit:<w1-watch|w1-export|dc1-shell|dc1-saver>`
     (requirements with a status, findings, overall), `refute:*` (verdicts), `study:<rewards|map|depths|shore|feel>` (the

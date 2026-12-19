@@ -20,11 +20,12 @@ One page, current truth. Correct a line where it stands; history lives in git.
      recheck the file. Pinned accounts start loading without waiting for discovery.
      Through `4414d2d` the viewer and screensaver settings keep no-tray tanks
      framed and focusable in WSL tests. Windows verification remains open.
-     **Resume in spyglass with the nine unstaged settings files.** Reproduce
-     both claims from `protect-a.txt` first. The December 18 transfer in the
-     W1 handoff locates the snapshot, picker, lock and cache drafts. Follow
-     the [owner decisions](docs/design/owner-forks.md#decided-spyglass-controls-2026-12-18).
-     Finish discovery, settings, lock cleanup, cache and screensaver checks.
+     `91357ef` ignores superseded account listings, including errors.
+     Both editing guides through `0a9a589` explain the one-step save tradeoff.
+     **Resume with ten unstaged files in spyglass.** The settings fixes
+     need smaller reviews. See the [December 18 Spyglass handoff](docs/handoffs/2026-12-18-spyglass.md)
+     and [owner decisions](docs/design/owner-forks.md#decided-spyglass-controls-2026-12-18).
+     Finish automatic selection, lock cleanup, cache and screensaver checks.
      Repeat the full gate before merging.
      Run the manual workflow on main before a beta tag. Check the client smoke steps
      in `docs/release.md`, including one real catch and persistence after `/reload`.

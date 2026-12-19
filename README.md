@@ -34,6 +34,12 @@ to start, the tank kept its close button and could take focus. A tank opened fro
 screensaver settings did the same.
 Windows testing and a real catch are still ahead.
 
+**Before editing `settings.json` outside Spyglass**, choose **Quit** from each viewer’s tray menu.
+Close all Status and tank windows, including any opened from screensaver settings,
+and close screensaver settings too. Spyglass saves `settings.json` in one step.
+If an external editor changes or deletes the file between the final read and the
+rename, Spyglass can overwrite the change or recreate the file.
+
 **Living Barrel** will be the first playable milestone. Milestones 1 to 7 make up v1.0.
 There’s no release date yet.
 
