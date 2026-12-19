@@ -251,3 +251,13 @@ test('the zip holds the folder and the readme beside it, and replaces an older o
   zipUp(from, zip);
   assert.ok(!fs.readFileSync(zip).equals(whole), 'and a new one that is whole takes its place');
 });
+
+test('the download explains how to avoid losing an external settings edit', async () => {
+  const { texts } = await load();
+  const guide = section(texts().get('README-FIRST.txt'), 'The tank, and its status');
+  assert.match(guide, /Before editing settings\.json, use Quit in each viewer's tray menu\./);
+  assert.match(guide, /Close all Status and tank windows, including any opened from screensaver settings\./);
+  assert.match(guide, /Close screensaver settings too\./);
+  assert.ok(guide.includes('Spyglass replaces the complete file in one step. If an external editor changes or deletes it '
+    + 'between the final read and the rename, Spyglass can overwrite the change or recreate the file.'));
+});

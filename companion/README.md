@@ -45,6 +45,12 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 - **If a settings save is pending**, Status shows a warning. Spyglass retries within a minute,
   on your next edit and when you quit. Until the save succeeds, the separate screensaver uses
   the last saved display or the primary display.
+- **Before editing `settings.json`**, select **Quit** in each viewer’s tray menu.
+  Close all Status and tank windows, including any opened from screensaver settings.
+  Close screensaver settings too.
+  Spyglass replaces the complete file in one step. If an external editor changes or deletes
+  the file between the final read and the rename, Spyglass can overwrite that change or
+  recreate the file.
 - **If settings cannot be read at startup**, Status shows the file path and a warning. Options, account
   selection and window placement apply to this run only. The screensaver display picker is disabled. The companion leaves the file untouched.
   Select **Quit** in the viewer’s tray menu. Close every screensaver settings and tank window.

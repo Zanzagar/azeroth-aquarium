@@ -37,6 +37,11 @@ The tank, and its status
 The window shows your tank as it was at your last logout or /reload. Closing the window hides it.
 The gold fish among the icons at the clock brings it back, and has Status and Quit.
 
+Before editing settings.json, use Quit in each viewer's tray menu. Close all Status and tank
+windows, including any opened from screensaver settings. Close screensaver settings too.
+Spyglass replaces the complete file in one step. If an external editor changes or deletes it
+between the final read and the rename, Spyglass can overwrite the change or recreate the file.
+
 
 The screensaver
 ---------------
