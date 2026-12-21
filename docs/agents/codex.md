@@ -75,10 +75,25 @@ session: if it holds more than about 6 GB, ask him to restart it. The host check
 
 ## Reviews (the owner, 2026-12-13: Claude review off by default)
 
-1. **Every slice: a fresh Codex reviewer.** `tools/codex-review.sh <worktree> <outfile> "<focus>"`: pinned
-   `gpt-6.3-astra` at ultra, read-only, its own session. It sees the uncommitted diff and `AGENTS.md`, never the
-   implementer's reasoning. Findings are claims: reproduce each as a failing test, or reject it with evidence. It stops at
-   `Verdict: approve`; a run without that last line did not finish. In the sandboxed session it needs an escalation.
+1. **Individual changes.** Use `tools/codex-review.sh <worktree> <outfile> "<focus>"` for a fresh, read-only
+   `gpt-6.3-astra` session at ultra. Use a unique output path. Check the process exit code first, then the exact
+   final line of the answer. Only exit 0 and `Verdict: approve` count as approval. Reproduce findings as failing
+   tests or reject them with evidence. Keep the review independent of the implementer's reasoning.
+
+   **If the pinned CLI cannot start or authenticate** (owner, 2026-12-21), record the startup failure.
+   An approved launch can still lack access to the saved login. Keep credentials private. For individual
+   changes only, use the following fallback while that condition persists.
+
+   - Freeze the base commit, tracked diff, file list and contents including untracked source. Record file modes.
+   - Start two independent Codex reviewers with `fork_turns="none"`, leaving the model unset. Give each the
+     same full change and scope. Exclude prior reasoning and verdicts. Instruct each to write nothing. These
+     reviewers inherit the parent model and permissions. Check the frozen inputs after each review.
+   - Require two explicit approvals of the same unchanged files. A missing answer, a change to the inputs or
+     a request for fixes blocks approval. After edits, repeat both reviews. Address any earlier findings from
+     the pinned reviewer too. Keep the evidence in private scratch.
+   - Then run the separate verifiers and all the usual checks. Both merge reviews below still require the
+     pinned CLI. A negative verdict still needs a response.
+
 2. **A whole branch** (a merge gate): the review sees only uncommitted changes, so review a frozen copy:
 
        R=~/.cache/azeroth-aquarium-scratch/review-<name>
@@ -100,10 +115,10 @@ subagents; `max` is the deepest single-reviewer reasoning. The reviews use `ultr
 
 ## Build runs (several agents)
 
-What binds any run, whoever runs it: tracks are file-disjoint and one agent owns each file; each slice is built test-first,
-and every assertion added names the one-line mutation that breaks it; the pinned review approves it (at most 4-5 passes);
-then write-nothing verifiers each try to break one claim. Agents never run state-mutating git: the session that started the
-run commits, under each slice's trailer. Count agents started against agents returned: a slice that returns blocked or
+Keep tracks file-disjoint with one agent per file. Build each slice test-first. For every added assertion, name the
+one-line mutation that breaks it. Apply the individual review process above (at most 4-5 passes). After approval,
+run separate write-nothing verifiers, each trying to break one claim. Only the session that started the run changes
+git state and commits under each slice's trailer. Count agents started against agents returned: a slice that returns blocked or
 partial, or a dead verifier, leaves the run incomplete. After each slice, snapshot the worktree's cumulative diff:
 
     { git diff --full-index; git ls-files --others --exclude-standard |
@@ -114,9 +129,9 @@ done and what is left. Delete any symlink a cut-off agent left in its scratch fi
 
 Claude runs these through its Workflow tool and `.claude/workflows/implement-slices.js`. Codex has no Workflow tool. Today:
 
-- Run one slice at a time in the session, following the steps above, with `tools/codex-review.sh` as the review.
-- Codex's own subagents (`spawn_agent`) share the session's one sandbox and return free text: use them for small
-  read-only waves only. The project config removes their model override, and the guard hook denies one.
+- Run one slice at a time in the session, following the review rules above.
+- Codex's own subagents (`spawn_agent`) share the session's sandbox and return free text. Keep reviews
+  and verification read-only. The project config removes their model override, and the guard hook denies one.
 - A verifier as its own run, read-only except its scratch folder (`V`):
 
       codex exec --json --ephemeral -C <worktree> -m gpt-6.3-astra -c 'approval_policy="never"' \
