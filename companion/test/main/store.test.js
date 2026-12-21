@@ -65,7 +65,7 @@ test('a write goes to a temporary file in the same folder, then takes the old fi
   const writeFileSync = (file, text, options) => { flushed = options.flush === true; api.writeFileSync(file, text, options); };
   storeIn(dir, { fs: new Proxy(api, { get: (target, name) => (name === 'writeFileSync' ? writeFileSync : target[name]) }) }).write('last-good.json', 'new');
   const temp = path.join(dir, 'last-good.json.4242.tmp');
-  const changes = log.filter(([name]) => name !== 'realpathSync');
+  const changes = log.filter(([name]) => name !== 'realpathSync' && name !== 'lstatSync');
   assert.deepEqual(changes, [['mkdirSync', dir], ['rmSync', temp], ['writeFileSync', temp, 'new'], ['renameSync', temp, path.join(dir, 'last-good.json')]]);
   assert.equal(flushed, true, 'on the disk before it is renamed, or a power cut could leave an empty file in its place');
 });
@@ -351,7 +351,7 @@ test('a folder inside the WoW folder is refused before anything is made there', 
     for (const make of [() => store.write('settings.json', '{}'), () => store.change('settings.json', () => '{}'), () => store.makeFolder('viewer')]) {
       assert.throws(make, (err) => err.message.includes('is inside the WoW folder') && err.message.includes(`(${wow})`));
     }
-    assert.ok(log.every(([name]) => name === 'realpathSync'), JSON.stringify(log));
+    assert.ok(log.every(([name]) => name === 'realpathSync' || name === 'lstatSync'), JSON.stringify(log));
   }
   assert.deepEqual(fs.readdirSync(wow), ['Interface']);
   assert.deepEqual(fs.readdirSync(path.join(wow, 'Interface', 'AddOns')), []);
@@ -761,4 +761,85 @@ test('a second intervening version still needs approval when no merge retries re
     return 'my edit';
   }, false, (text) => { seen.push(text); return text !== 'third'; });
   assert.deepEqual([result, seen.at(-1), store.read('settings.json')], [false, 'third', 'third']);
+});
+
+for (const code of ['EACCES', 'ENOENT', 'ELOOP']) {
+  test('a failed lookup of an existing WoW link stops the write on ' + code, (t) => {
+    const root = tempDir(t);
+    const wow = path.join(root, 'wow');
+    const actual = path.join(root, 'game');
+    fs.mkdirSync(actual);
+    fs.symlinkSync(actual, wow);
+    const unavailable = Object.create(fs);
+    // Fail only the link lookup. A successful parent lookup cannot
+    // establish where this link goes.
+    unavailable.realpathSync = { native(target) {
+      if (target === wow) throw Object.assign(new Error('lookup unavailable'), { code });
+      return fs.realpathSync.native(target);
+    } };
+    const store = storeIn(path.join(actual, 'prefs'), { fs: unavailable, wowFolder: () => wow });
+    assert.throws(() => store.change('settings.json', () => 'mine', true), { code });
+    assert.deepEqual(fs.readdirSync(actual), []);
+  });
+}
+
+for (const side of ['game', 'destination']) {
+  test('a dangling link on the ' + side + ' path blocks directory creation', (t) => {
+    const root = tempDir(t);
+    const link = path.join(root, 'junction');
+    const missing = path.join(root, 'missing');
+    fs.symlinkSync(missing, link);
+    const wow = side === 'game' ? link : path.join(root, 'game');
+    const dir = path.join(side === 'game' ? missing : link, 'prefs');
+    const { api, log } = recording(fs);
+    const store = storeIn(dir, { fs: api, wowFolder: () => wow });
+    assert.throws(() => store.change('settings.json', () => 'mine', true), { code: 'ENOENT' });
+    assert.deepEqual([fs.existsSync(missing), log.some(([name]) => name === 'mkdirSync')], [false, false]);
+  });
+}
+
+test('a dangling game link with trailing separators cannot be treated as a missing folder', (t) => {
+  const root = tempDir(t);
+  const link = path.join(root, 'wow');
+  const missing = path.join(root, 'game');
+  fs.symlinkSync(missing, link);
+  const store = storeIn(path.join(missing, 'prefs'), { wowFolder: () => link + path.sep + path.sep });
+  assert.throws(() => store.change('settings.json', () => 'mine', true), { code: 'ENOENT' });
+  assert.equal(fs.existsSync(missing), false);
+});
+
+test('an inaccessible lock link stops cleanup before it touches the other directory', (t) => {
+  const root = tempDir(t);
+  const dir = path.join(root, 'app');
+  const other = path.join(root, 'other');
+  const file = path.join(other, 'keep.txt');
+  const lock = path.join(dir, 'settings.json.lock');
+  fs.mkdirSync(dir);
+  fs.mkdirSync(other);
+  fs.writeFileSync(file, 'keep');
+  fs.symlinkSync(other, lock);
+  const { api } = recording(fs, (name, [target]) => {
+    if (name === 'realpathSync' && target === lock) throw Object.assign(new Error('cannot resolve'), { code: 'EACCES' });
+  });
+  const store = storeIn(dir, { fs: api, sleep() {}, warn() {} });
+  try {
+    assert.throws(() => store.change('settings.json', () => 'mine'), { code: 'EACCES' });
+  } finally {
+    assert.equal(fs.existsSync(file) && fs.readFileSync(file, 'utf8'), 'keep');
+  }
+});
+
+test('a directory supplied by another launch gets a fresh lookup before use', (t) => {
+  const dir = path.join(tempDir(t), 'prefs');
+  const api = Object.create(fs);
+  let lookups = 0;
+  api.realpathSync = { native(target) {
+    if (target === dir && ++lookups === 1) {
+      fs.mkdirSync(dir);
+      throw Object.assign(new Error('new directory'), { code: 'ENOENT' });
+    }
+    return fs.realpathSync.native(target);
+  } };
+  assert.doesNotThrow(() => storeIn(dir, { fs: api }).write('last-good.json', 'first'));
+  assert.deepEqual([lookups, fs.readFileSync(path.join(dir, 'last-good.json'), 'utf8')], [2, 'first']);
 });

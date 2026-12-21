@@ -153,7 +153,7 @@ test('a start changes nothing while the .exe is the same, nor when the player ne
   const unused = setUp(t);
   unused.installer.repair();
   assert.deepEqual(unused.names(), ['AzerothAquarium.exe']);
-  for (const { calls } of [used, unused]) assert.deepEqual(calls.filter((name) => name !== 'statSync'), []);
+  for (const { calls } of [used, unused]) assert.deepEqual(calls.filter((name) => name !== 'statSync' && name !== 'lstatSync'), []);
 });
 
 test('the .scr\'s own settings do the same, however Windows spells the .scr: it can even delete itself, for its file has the .exe\'s name too', async (t) => {
@@ -445,4 +445,11 @@ test('a .scr that is a copy cannot delete itself: Windows no longer names it, th
   assert.deepEqual([u.registry.value, u.names().length, u.told.at(-1)], [null, 2, 'inUse']);
   await u.start().remove();
   assert.deepEqual([u.names(), u.told.at(-1)], [['AzerothAquarium.exe'], 'removed']);
+});
+
+test('a dangling link above WoW stops installation before creating the screensaver', async (t) => {
+  const u = setUp(t);
+  fs.symlinkSync(path.join(u.root, 'missing'), path.join(u.root, 'World of Warcraft'));
+  await assert.rejects(u.installer.install(), { code: 'ENOENT' });
+  assert.deepEqual([u.names(), u.ran, u.told], [['AzerothAquarium.exe'], [], ['folder']]);
 });
