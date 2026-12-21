@@ -213,7 +213,7 @@ test('a lock that leads out of the companion\'s folder is refused, and nothing g
 
 // Real threads, each a copy of the app. In each round they all find the same lock left behind, start together, and each tries
 // once to add 1 to the number in the file. Gives each round's [changes made, the number, what is left in the folder].
-async function race(t, { copies, rounds, waitMs }) {
+async function race(t, { copies, rounds, wait }) {
   const lock = path.join(tempDir(t), 'settings.json.lock');
   const script = `
     const fs = require('node:fs');
@@ -223,7 +223,8 @@ async function race(t, { copies, rounds, waitMs }) {
     const [HERE, STARTS, MADE] = [0, 1, 2];
     const lock = ${JSON.stringify(lock)};
     const dir = path.dirname(lock);
-    const sleep = () => { if (${waitMs} > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${waitMs}); };
+    // Only the no-wait stress test overrides the store's normal lock delays.
+    const sleep = ${wait} ? undefined : () => {};
     const store = createStore({ dir, wowFolder: () => ${JSON.stringify(WOW)}, pid: copy, sleep });
     function together() { // waits until every copy is here
       const start = Atomics.load(shared, STARTS);
@@ -243,7 +244,12 @@ async function race(t, { copies, rounds, waitMs }) {
       }
       together();
       try {
-        store.change('settings.json', (text) => String(Number(text) + 1));
+        const saved = store.change('settings.json', (text) => {
+          // Hold the first edit long enough to exercise the other writers' wait.
+          if (${wait} && round === 0 && text === '0') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 180);
+          return String(Number(text) + 1);
+        });
+        if (saved !== true) throw new Error('The concurrent edit was refused');
         Atomics.add(shared, MADE, 1);
       } catch (err) {
         if (!/another copy/.test(err.message)) throw err;
@@ -262,13 +268,13 @@ async function race(t, { copies, rounds, waitMs }) {
 }
 
 test('however many copies are at it at once, and however often one overtakes another, every change made is in the file, and no other', async (t) => {
-  const seen = await race(t, { copies: 4, rounds: 100, waitMs: 0 }); // with no waiting, they overtake each other all the time
+  const seen = await race(t, { copies: 4, rounds: 100, wait: false }); // with no waiting, they overtake each other all the time
   for (const [made, number, left] of seen) assert.deepEqual([number, left], [made, ['settings.json']]);
   assert.ok(seen.reduce((sum, [made]) => sum + made, 0) > seen.length, 'most of the time somebody gets in');
 });
 
-test('with a little waiting, every one of them gets in, though all find the same lock left behind', async (t) => {
-  assert.deepEqual(await race(t, { copies: 4, rounds: 5, waitMs: 1 }), Array(5).fill([4, 4, ['settings.json']]));
+test('with normal lock delays all four copies save after a stale lock and a slow edit', async (t) => {
+  assert.deepEqual(await race(t, { copies: 4, rounds: 5, wait: true }), Array(5).fill([4, 4, ['settings.json']]));
 });
 
 test('a lock that cannot be made for another reason says that reason at once, and leaves nothing behind', (t) => {
