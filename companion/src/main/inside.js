@@ -10,7 +10,8 @@ function isInside(folder, target, path = nodePath) {
 }
 
 // Where a path really leads, links followed. The part that does not exist yet is taken as written.
-function realPlace(target, files) {
+// A caller can supply a stricter entry inspection for the final component only.
+function realPlace(target, files, inspectEntry) {
   const { fs, path } = files;
   try {
     return fs.realpathSync.native(target);
@@ -21,7 +22,7 @@ function realPlace(target, files) {
     // A trailing separator makes even lstat follow the last link.
     const root = path.parse(target).root;
     while (target.length > root.length && (target.endsWith(path.sep) || target.endsWith('/'))) target = target.slice(0, -1);
-    const entry = fs.lstatSync(target, { throwIfNoEntry: false });
+    const entry = inspectEntry ? inspectEntry(target) : fs.lstatSync(target, { throwIfNoEntry: false });
     if (entry) {
       if (!entry.isDirectory()) throw error;
       // Another copy may have just made this folder. Require a
@@ -41,4 +42,4 @@ function realPlace(target, files) {
 // Compare both locations after following links on disk.
 const leadsInside = (folder, target, files) => isInside(realPlace(folder, files), realPlace(target, files), files.path);
 
-module.exports = { isInside, leadsInside };
+module.exports = { isInside, leadsInside, realPlace };

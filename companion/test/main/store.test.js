@@ -120,29 +120,66 @@ function lockOf(dir, pid) {
   return () => fs.rmSync(lock, { recursive: true });
 }
 
-test('a lock that is given back during the wait, or just as it looks at it, is taken, and the change goes on', (t) => {
+test('a lock that is given back during the wait, or just before acquisition, is taken, and the change goes on', (t) => {
   const dir = tempDir(t);
   let waits = 0;
   let give = lockOf(dir, 99);
   storeIn(dir, { sleep: () => { waits += 1; if (waits === 3) give(); } }).change('settings.json', () => 'one');
   assert.deepEqual([storeIn(dir).read('settings.json'), waits, fs.readdirSync(dir)], ['one', 3, ['settings.json']]);
   give = lockOf(dir, 99);
-  const look = (name) => { if (name === 'readdirSync' && give) { give(); give = null; } };
+  const look = (name, [file]) => { if (name === 'mkdirSync' && file.endsWith('.lock') && give) { give(); give = null; } };
   storeIn(dir, { fs: recording(fs, look).api, sleep: () => {} }).change('settings.json', () => 'two');
   assert.deepEqual([storeIn(dir).read('settings.json'), fs.readdirSync(dir)], ['two', ['settings.json']]);
 });
 
-test('a lock that one copy keeps for the whole wait is taken over, a second later at most: that copy was ended in the middle of a change', (t) => {
+test('an empty lock left behind is reclaimed after waiting', (t) => {
   const dir = tempDir(t);
-  for (const leave of [() => lockOf(dir, 99), () => fs.mkdirSync(path.join(dir, 'settings.json.lock'))]) { // before or after its file was in it
-    const waits = [];
-    leave();
-    storeIn(dir, { sleep: (ms) => waits.push(ms) }).change('settings.json', (text) => `${text ?? ''}new`);
-    const waited = waits.reduce((sum, ms) => sum + ms, 0);
-    assert.ok(waited >= 500 && waited <= 1000, `waited ${waited} ms`);
-    assert.deepEqual(fs.readdirSync(dir), ['settings.json']);
-  }
-  assert.equal(storeIn(dir).read('settings.json'), 'newnew');
+  const waits = [];
+  fs.mkdirSync(path.join(dir, 'settings.json.lock'));
+  storeIn(dir, { sleep: (ms) => waits.push(ms) }).change('settings.json', () => 'new');
+  const waited = waits.reduce((sum, ms) => sum + ms, 0);
+  assert.ok(waited >= 500 && waited <= 1000, `waited ${waited} ms`);
+  assert.deepEqual(fs.readdirSync(dir), ['settings.json']);
+  assert.equal(storeIn(dir).read('settings.json'), 'new');
+});
+
+for (const name of ['keep.txt', '99.tmp', '4242.tmp']) {
+  test('an occupied lock survives the wait and a later retry succeeds, ' + name, (t) => {
+    const dir = tempDir(t);
+    const lock = path.join(dir, 'settings.json.lock');
+    fs.mkdirSync(lock);
+    const entry = path.join(lock, name);
+    fs.writeFileSync(entry, 'unrelated');
+    const { api, log } = recording(fs);
+    let waited = 0;
+    const store = storeIn(dir, { fs: api, sleep: (ms) => { waited += ms; } });
+    store.write('settings.json', 'original');
+    const update = () => store.change('settings.json', (text) => text + ' edit');
+    assert.throws(update, /another copy/);
+    assert.ok(waited >= 500 && waited <= 1000);
+    assert.equal(fs.readFileSync(entry, 'utf8'), 'unrelated');
+    assert.equal(store.read('settings.json'), 'original');
+    const removed = log.some(([op, target]) =>
+      (op === 'rmdirSync' && target === lock) || (op === 'rmSync' && target === entry));
+    assert.equal(removed, false);
+    fs.unlinkSync(entry);
+    update();
+    assert.equal(store.read('settings.json'), 'original edit');
+  });
+}
+
+test('a redirected lock inside the data folder leaves the link and its contents alone', (t) => {
+  const dir = tempDir(t);
+  const lock = path.join(dir, 'settings.json.lock');
+  const backup = path.join(dir, 'backup');
+  fs.mkdirSync(backup);
+  fs.writeFileSync(path.join(backup, '99.tmp'), 'backup');
+  fs.symlinkSync(backup, lock);
+  const { api, log } = recording(fs);
+  const store = storeIn(dir, { fs: api, sleep() {} });
+  assert.throws(() => store.change('settings.json', () => 'new'), /another copy/);
+  assert.equal(log.some(([call]) => call === 'rmdirSync' || call === 'rmSync'), false);
+  assert.equal(fs.readFileSync(path.join(lock, '99.tmp'), 'utf8'), 'backup');
 });
 
 test('a lock that passes from one copy to another during the wait is left to that one: nothing is changed, and it says so', (t) => {
@@ -156,20 +193,20 @@ test('a lock that passes from one copy to another during the wait is left to tha
   assert.deepEqual([store.read('settings.json'), fs.readdirSync(path.join(dir, 'settings.json.lock'))], ['old', ['99.tmp']]);
 });
 
-test('a copy that is overtaken in the middle of a change makes none, and says so: what the other one stored stays', (t) => {
+test('a slow writer keeps its lock until it finishes, then the other copy retries', (t) => {
   const dir = tempDir(t);
   const [slow, quick] = [1, 2].map((pid) => storeIn(dir, { pid, sleep: () => {} }));
   slow.write('settings.json', 'old');
-  assert.throws(() => slow.change('settings.json', (text) => { // stalled here, as when the PC sleeps
-    quick.change('settings.json', (now) => `${now}, quick`);
-    return `${text}, slow`;
-  }), /another copy/); // The workers above retry this case.
-  assert.deepEqual([slow.read('settings.json'), fs.readdirSync(dir)], ['old, quick', ['settings.json']]);
-  slow.change('settings.json', (text) => `${text}, slow`); // tried again, as the app does
-  assert.equal(slow.read('settings.json'), 'old, quick, slow');
+  const competing = () => quick.change('settings.json', (now) => now + ', quick');
+  slow.change('settings.json', (text) => {
+    assert.throws(competing, /another copy/);
+    return text + ', slow';
+  });
+  competing();
+  assert.deepEqual([slow.read('settings.json'), fs.readdirSync(dir)], ['old, slow, quick', ['settings.json']]);
 });
 
-test('nor does it when the other one is still at it: it leaves that one its lock, with nothing of its own in there', (t) => {
+test('a writer whose lock was replaced leaves the new lock intact', (t) => {
   const dir = tempDir(t);
   const lock = path.join(dir, 'settings.json.lock');
   const store = storeIn(dir);
@@ -240,7 +277,7 @@ async function race(t, { copies, rounds, wait }) {
         Atomics.store(shared, MADE, 0);
         store.write('settings.json', '0');
         fs.mkdirSync(lock);
-        fs.writeFileSync(path.join(lock, '99.tmp'), 'half of');
+        // Only an empty lock may be reclaimed. Occupied locks are tested separately.
       }
       together();
       try {
@@ -848,4 +885,286 @@ test('a directory supplied by another launch gets a fresh lookup before use', (t
   } };
   assert.doesNotThrow(() => storeIn(dir, { fs: api }).write('last-good.json', 'first'));
   assert.deepEqual([lookups, fs.readFileSync(path.join(dir, 'last-good.json'), 'utf8')], [2, 'first']);
+});
+
+test('a settings lock on a different volume is retryable without entering it', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'settings.json');
+  const lock = file + '.lock';
+  fs.writeFileSync(file, 'old');
+  fs.mkdirSync(lock);
+  const marker = path.join(lock, 'keep');
+  fs.writeFileSync(marker, 'other');
+  // Model a mounted folder reported as a directory by lstat. The
+  // device numbers differ by one above Number's exact integer range.
+  const { api, log } = recording(fs);
+  const volume = 2n ** 54n;
+  const drive = Object.create(api);
+  for (const method of ['statSync', 'lstatSync']) {
+    drive[method] = (target, options) => {
+      const info = api[method](target, options);
+      if (!info) return info;
+      const dev = target === lock ? volume + 1n : volume;
+      info.dev = options?.bigint ? dev : Number(dev);
+      return info;
+    };
+  }
+  const store = storeIn(dir, { fs: drive, sleep() {} });
+  try {
+    assert.throws(() => store.change('settings.json', () => 'mine', false), /another copy/);
+  } finally {
+    const access = log.filter(([op, target]) => ['mkdirSync', 'rmdirSync', 'readdirSync', 'rmSync'].includes(op) &&
+      (target === lock || target === marker));
+    assert.deepEqual([access, store.read('settings.json'), fs.existsSync(marker) && fs.readFileSync(marker, 'utf8')],
+      [[], 'old', 'other']);
+  }
+});
+
+test('a lock redirected during the wait cannot be reclaimed', (t) => {
+  const dir = tempDir(t);
+  const lock = path.join(dir, 'settings.json.lock');
+  const other = path.join(dir, 'other');
+  fs.mkdirSync(lock);
+  fs.mkdirSync(other);
+  let switched = false;
+  const { api, log } = recording(fs);
+  const store = storeIn(dir, { fs: api, warn() {}, sleep() {
+    if (switched) return;
+    switched = true;
+    fs.rmdirSync(lock);
+    fs.symlinkSync(other, lock);
+  } });
+  assert.throws(() => store.change('settings.json', () => 'mine'), /another copy/);
+  const touched = log.some(([op, target]) => target === lock && (op === 'readdirSync' || op === 'rmdirSync'));
+  assert.deepEqual([switched, fs.readlinkSync(lock), touched], [true, other, false]);
+});
+
+test('waiting on a lock with a nested folder never attempts removal', (t) => {
+  const dir = tempDir(t);
+  const lock = path.join(dir, 'settings.json.lock');
+  const child = path.join(lock, 'other');
+  fs.mkdirSync(child, { recursive: true });
+  const { api, log } = recording(fs);
+  const store = storeIn(dir, { fs: api, sleep() {} });
+  assert.throws(() => store.change('settings.json', () => 'new'), /another copy/);
+  const attempts = log.filter(([name]) => name === 'rmSync' || name === 'rmdirSync');
+  assert.deepEqual([attempts, fs.readdirSync(lock)], [[], ['other']]);
+});
+
+test('a different volume detected after listing stops all further lock attempts', (t) => {
+  const dir = tempDir(t);
+  const lock = path.join(dir, 'settings.json.lock');
+  fs.mkdirSync(lock);
+  const { api, log } = recording(fs);
+  const drive = Object.create(api);
+  let listed = false;
+  drive.readdirSync = (target) => {
+    const files = api.readdirSync(target);
+    if (target === lock) listed = true;
+    return files;
+  };
+  drive.lstatSync = (target, options) => {
+    const info = api.lstatSync(target, options);
+    if (listed && target === lock) info.dev += 1n;
+    return info;
+  };
+  const store = storeIn(dir, { fs: drive, sleep() {} });
+  assert.throws(() => store.change('settings.json', () => 'new'), /another copy/);
+  const after = log.slice(log.findIndex(([call]) => call === 'readdirSync') + 1);
+  const attempts = after.filter(([call]) => call === 'mkdirSync' || call === 'rmdirSync');
+  assert.deepEqual([listed, attempts.length], [true, 0]);
+});
+
+test('a lock missing during listing does not authorize removing a new lock', (t) => {
+  const dir = tempDir(t);
+  const lock = path.join(dir, 'settings.json.lock');
+  fs.mkdirSync(lock);
+  fs.utimesSync(lock, 1, 1);
+  const marker = path.join(lock, '99.tmp');
+  const { api, log } = recording(fs, (call, [target]) => {
+    if (call !== 'readdirSync' || target !== lock || fs.existsSync(marker)) return;
+    // Model a missed lookup and a new writer with the same directory
+    // identity and timestamp. Only the failed listing distinguishes it.
+    fs.writeFileSync(marker, 'new lock');
+    fs.utimesSync(lock, 1, 1);
+    throw Object.assign(new Error('lock disappeared'), { code: 'ENOENT' });
+  });
+  const store = storeIn(dir, { fs: api, sleep() {} });
+  assert.throws(() => store.change('settings.json', () => 'new'), /another copy/);
+  const attempts = log.filter(([call]) => call === 'rmdirSync' || call === 'rmSync');
+  assert.deepEqual([fs.readFileSync(marker, 'utf8'), attempts.length], ['new lock', 0]);
+});
+
+test('an empty listing cannot authorize removal after the lock directory changes', (t) => {
+  const dir = tempDir(t);
+  const lock = path.join(dir, 'settings.json.lock');
+  const old = path.join(dir, 'old');
+  fs.mkdirSync(lock);
+  fs.utimesSync(lock, 1, 1); // A replacement can share this timestamp.
+  const { api, log } = recording(fs);
+  const drive = Object.create(api);
+  drive.readdirSync = (target) => {
+    const files = api.readdirSync(target);
+    if (target === lock && !fs.existsSync(old)) {
+      fs.renameSync(lock, old);
+      fs.mkdirSync(lock);
+      fs.writeFileSync(path.join(lock, '99.tmp'), 'new');
+      fs.utimesSync(lock, 1, 1);
+    }
+    return files;
+  };
+  const store = storeIn(dir, { fs: drive, sleep() {} });
+  assert.throws(() => store.change('settings.json', () => 'new'), /another copy/);
+  assert.deepEqual([fs.existsSync(old), log.some(([op]) => op === 'rmdirSync')], [true, false]);
+});
+
+for (const phase of ['during the wait', 'after listing']) {
+  test('a same-volume redirect ' + phase + ' stops lock takeover', (t) => {
+    const dir = tempDir(t);
+    const lock = path.join(dir, 'settings.json.lock');
+    const other = path.join(dir, 'backup');
+    fs.mkdirSync(lock);
+    fs.mkdirSync(other);
+    // Model a junction where lstat reports an ordinary directory on the
+    // same device, but native resolution follows it to a different path.
+    let redirected = false;
+    let detected = false;
+    const attempts = [];
+    const { api } = recording(fs, (op, [target]) => {
+      if (target !== lock) return;
+      if (redirected && ['readdirSync', 'rmdirSync'].includes(op)) attempts.push(op);
+      // The wait may continue until the first lookup sees the redirect.
+      if (detected && op === 'mkdirSync') attempts.push(op);
+      if (op === 'readdirSync' && phase === 'after listing') redirected = true;
+    });
+    const drive = Object.create(api);
+    drive.realpathSync = { native(target) {
+      if (target === lock && redirected) {
+        detected = true;
+        return fs.realpathSync.native(other);
+      }
+      return fs.realpathSync.native(target);
+    } };
+    const store = storeIn(dir, { fs: drive, sleep() {
+      if (phase === 'during the wait') redirected = true;
+    } });
+    try {
+      assert.throws(() => store.change('settings.json', () => 'new'), /another copy/);
+    } finally {
+      assert.deepEqual([detected, attempts, fs.existsSync(lock)], [true, [], true]);
+    }
+  });
+}
+
+test('a lock released during native resolution allows a fresh acquisition', (t) => {
+  const dir = tempDir(t);
+  const lock = path.join(dir, 'settings.json.lock');
+  fs.mkdirSync(lock);
+  let waiting = false;
+  let released = false;
+  const { api } = recording(fs, (call, [target]) => {
+    if (call === 'realpathSync' && target === lock && waiting && !released) {
+      fs.rmdirSync(lock);
+      released = true;
+    }
+  });
+  const store = storeIn(dir, { fs: api, sleep() { waiting = true; } });
+  store.change('settings.json', () => 'saved');
+  assert.deepEqual([released, store.read('settings.json'), fs.readdirSync(dir)], [true, 'saved', ['settings.json']]);
+});
+
+for (const lookup of ['initial lookup', 'retry after a miss']) {
+  test('a lock redirect on the ' + lookup + ' still blocks takeover after the link is gone', (t) => {
+    const dir = tempDir(t);
+    const lock = path.join(dir, 'settings.json.lock');
+    const backup = path.join(dir, 'backup');
+    fs.mkdirSync(backup);
+    if (lookup === 'initial lookup') fs.symlinkSync(backup, lock);
+    const { api, log } = recording(fs);
+    const drive = Object.create(api);
+    let retry = false;
+    drive.realpathSync = { native(target) {
+      if (target !== lock || !fs.existsSync(backup)) return api.realpathSync.native(target);
+      if (lookup === 'retry after a miss' && !retry) {
+        // A concurrent creator supplies a directory, triggering a second lookup.
+        fs.mkdirSync(lock);
+        retry = true;
+        throw Object.assign(new Error('missing lock'), { code: 'ENOENT' });
+      }
+      if (retry) {
+        fs.rmdirSync(lock);
+        fs.symlinkSync(backup, lock);
+      }
+      const resolved = api.realpathSync.native(lock);
+      fs.unlinkSync(lock);
+      fs.renameSync(backup, lock);
+      return resolved;
+    } };
+    const store = storeIn(dir, { fs: drive, sleep() {} });
+    store.write('settings.json', 'old');
+    const save = () => store.change('settings.json', () => 'new');
+    try {
+      assert.throws(save, /another copy/);
+    } finally {
+      const touched = log.some(([op, file]) => file === lock && ['mkdirSync', 'readdirSync', 'rmdirSync'].includes(op));
+      assert.deepEqual([touched, fs.existsSync(backup), fs.existsSync(lock), store.read('settings.json')],
+        [false, false, true, 'old']);
+    }
+    fs.rmdirSync(lock);
+    save();
+    assert.equal(store.read('settings.json'), 'new');
+  });
+}
+
+test('a different volume seen only on the first lock miss stops takeover', (t) => {
+  const dir = tempDir(t);
+  const lock = path.join(dir, 'settings.json.lock');
+  fs.mkdirSync(lock);
+  const { api, log } = recording(fs);
+  const drive = Object.create(api);
+  let missed = false;
+  let mounted = false;
+  drive.realpathSync = { native(target) {
+    if (target === lock && !missed) {
+      missed = true;
+      throw Object.assign(new Error('missing lock'), { code: 'ENOENT' });
+    }
+    return api.realpathSync.native(target);
+  } };
+  drive.lstatSync = (target, options) => {
+    const info = api.lstatSync(target, options);
+    // Only the fallback inspection sees the mount. Every later
+    // lookup sees the original empty directory on the local volume.
+    if (target === lock && missed && !mounted) {
+      mounted = true;
+      info.dev += options?.bigint ? 1n : 1;
+    }
+    return info;
+  };
+  const store = storeIn(dir, { fs: drive, sleep() {} });
+  try {
+    assert.throws(() => store.change('settings.json', () => 'new'), /another copy/);
+  } finally {
+    const touched = log.some(([op, file]) => file === lock && ['mkdirSync', 'readdirSync', 'rmdirSync'].includes(op));
+    assert.deepEqual([mounted, touched, fs.existsSync(lock), store.read('settings.json')], [true, false, true, null]);
+  }
+});
+
+test('a writer changing the empty directory after listing prevents a removal attempt', (t) => {
+  const dir = tempDir(t);
+  const lock = path.join(dir, 'settings.json.lock');
+  const marker = path.join(lock, '99.tmp');
+  fs.mkdirSync(lock);
+  fs.utimesSync(lock, 1, 1); // Distinguish the edit even on a coarse clock.
+  const { api, log } = recording(fs);
+  const drive = Object.create(api);
+  drive.readdirSync = (target) => {
+    const files = api.readdirSync(target);
+    if (target === lock) fs.writeFileSync(marker, 'active');
+    return files;
+  };
+  const store = storeIn(dir, { fs: drive, sleep() {} });
+  assert.throws(() => store.change('settings.json', () => 'mine'), /another copy/);
+  const removed = log.some(([op]) => op === 'rmdirSync' || op === 'rmSync');
+  assert.deepEqual([removed, fs.readFileSync(marker, 'utf8')], [false, 'active']);
 });

@@ -10,7 +10,7 @@
 // kilobytes and change rarely, and a write is then finished when the call returns, also while the app is quitting.
 const nodeFs = require('node:fs');
 const nodePath = require('node:path');
-const { leadsInside } = require('./inside.js');
+const { isInside, leadsInside, realPlace } = require('./inside.js');
 
 const SETTINGS = 'settings.json';
 const LAST_GOOD = 'last-good.json';
@@ -122,7 +122,7 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     const file = fileOf(name);
     const established = name === SETTINGS && starting === false;
     makeOutsideWow(dir);
-    const lock = inOwnFolder(`${name}.lock`);
+    const lock = inOwnFolder(`${name}.lock`, { lock: true });
     const mine = `${pid}.tmp`;
     if (!take(lock, mine)) throw new Error(`another copy of the app is changing ${name}`);
     try {
@@ -190,12 +190,48 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     }
   }
 
-  // Whether this copy has the lock now. It waits a little for another one. A copy that kept it all that time was ended at
-  // its work, or is stalled, and loses it. Then this copy waits once more, because others may have seen the same.
+  // A mounted volume can look like an ordinary directory. Check the
+  // entry without following a link and compare exact device numbers.
+  function lockEntry(lock) {
+    const entry = fs.lstatSync(lock, { bigint: true, throwIfNoEntry: false });
+    if (entry && (!entry.isDirectory?.() || entry.isSymbolicLink?.() ||
+        entry.dev !== fs.statSync(dir, { bigint: true }).dev)) {
+      throw new Error(`another copy may own the lock at ${lock}`);
+    }
+    return entry;
+  }
+
+  function inspectLock(lock) {
+    const entry = lockEntry(lock);
+    if (!entry) return;
+    // Some junctions present as ordinary directories even to lstat.
+    // Resolve both paths so a redirected data folder is handled too.
+    const expected = path.join(fs.realpathSync.native(dir), path.basename(lock));
+    try {
+      if (fs.realpathSync.native(lock) !== expected) throw new Error(`another copy may own the redirected lock at ${lock}`);
+      return entry;
+    } catch (err) {
+      // Released during lookup. Only a fresh acquisition is safe.
+      if (err.code !== 'ENOENT') throw err;
+    }
+  }
+
+  // A timeout says nothing about ownership. Only an empty directory
+  // may be reclaimed. Removing it fails if another writer has arrived.
   function take(lock, mine) {
-    const found = filesIn(lock);
+    inspectLock(lock);
     if (waitFor(lock, mine)) return true;
-    clear(lock, found);
+    const before = inspectLock(lock);
+    // A missing listing is not an empty one. A new directory at the
+    // same path cannot inherit the previous directory's listing.
+    const empty = before && filesIn(lock)?.length === 0;
+    const after = inspectLock(lock);
+    // A changed timestamp invalidates the listing. Equal timestamps
+    // can miss a new writer, so removal must still be nonrecursive.
+    if (empty && after && before.dev === after.dev && before.ino === after.ino &&
+        before.mtimeNs === after.mtimeNs) {
+      clear(lock, []);
+    }
     return waitFor(lock, mine);
   }
 
@@ -220,7 +256,7 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     let alone = false;
     try {
       fs.writeFileSync(path.join(lock, mine), '', { flag: 'wx' });
-      alone = filesIn(lock).join() === mine;
+      alone = filesIn(lock)?.join() === mine;
     } catch (err) {
       if (err.code !== 'ENOENT') throw err;
     } finally {
@@ -233,7 +269,7 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     try {
       return fs.readdirSync(lock);
     } catch (err) {
-      if (err.code === 'ENOENT') return [];
+      if (err.code === 'ENOENT') return undefined;
       throw err;
     }
   }
@@ -248,9 +284,14 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     }
   }
 
-  function inOwnFolder(name) {
+  function inOwnFolder(name, { lock = false } = {}) {
     const folder = path.join(dir, name);
-    if (!leadsInside(dir, folder, { fs, path })) throw new Error(`${folder} leads out of the companion's folder`);
+    const base = realPlace(dir, { fs, path });
+    const resolved = realPlace(folder, { fs, path }, lock ? lockEntry : undefined);
+    if (!isInside(base, resolved, path)) throw new Error(`${folder} leads out of the companion's folder`);
+    // A link can disappear before the next inspection. Even a redirect
+    // within the data folder makes the lock unsafe to reclaim.
+    if (lock && resolved !== path.join(base, name)) throw new Error(`another copy may own the redirected lock at ${folder}`);
     return folder;
   }
 
