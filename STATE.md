@@ -6,7 +6,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
   (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first. Both agents
   have the `wow-addon-dev` plugin and the `wow` MCP server (`codex.md`, WoW tools).
 - **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. Forever loaded schema 4 and
-  recorded two AFK timer runs and six empty tank exports. The default is **Pause the tank**.
+  recorded two AFK timer runs. Export 19 still has no fish. The default is **Pause the tank**.
   Keep watch is display-only. The full-screen view still needs client verification.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
@@ -33,7 +33,10 @@ One page, current truth. Correct a line where it stands; history lives in git.
      reading settings and after account discovery. A detected change
      skips repair. At `f23064a`, installation and repair use separate temporary
      names and preserve occupied ones. WSL tests cover links and copies.
-     Backup, replacement and cleanup after creation remain open.
+     At `fea7e72`, failed updates stop before Windows opens. Use as screensaver
+     compares separate copies before requesting the dialog. At `75a66ce` the Windows
+     package includes a [file helper](docs/handoffs/2026-12-21-spyglass.md#installation-and-client-evidence-on-december-22).
+     The app does not call it yet. Backup, replacement and cleanup remain open.
      **Four files remain unstaged in spyglass.** The directory retry and game
      path trials need separate work. Keep first creation and cleanup distinct.
      See the [December 22 update](docs/handoffs/2026-12-21-spyglass.md#read-only-screensaver-removal-on-december-22).
@@ -138,6 +141,9 @@ One page, current truth. Correct a line where it stands; history lives in git.
     Session 64 added 144 loot windows and session 66 added seven. None recorded a fishing
     verdict. All six empty AAQ 1 exports decoded in WSL with matching sequences 1–6.
     See `fixtures/captures/README.md`.
+  - Client-verified in the December 22 save on build 71542. Of 197 retained player AFK
+    readings, 172 were secret and all 25 plain readings agreed with chat. The save
+    contained zero catches and no Watch events. Export 19 decoded in WSL with zero residents.
   - Still awaiting client verification are the Watch view, any fishing window, the bench,
     the comm test, ReloadUI, the 3D models, and anything social.
 - **Deploys:** every build merged to `main` that passes `make check` is deployed at once, even mid-session; the owner
