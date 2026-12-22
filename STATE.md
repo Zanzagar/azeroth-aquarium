@@ -31,12 +31,16 @@ One page, current truth. Correct a line where it stands; history lives in git.
      after Electron starts. A failed check keeps edits in memory through Quit.
      At `e3ab20a`, automatic repair checks the app and screensaver before
      reading settings and after account discovery. A detected change
-     skips repair. Changes during copying and removal remain open.
+     skips repair. At `f23064a`, installation and repair use separate temporary
+     names and preserve occupied ones. WSL tests cover links and copies.
+     Backup, replacement and cleanup after creation remain open.
      **Four files remain unstaged in spyglass.** The directory retry and game
      path trials need separate work. Keep first creation and cleanup distinct.
-     See the [December 21 handoff](docs/handoffs/2026-12-21-spyglass.md).
+     See the [December 22 update](docs/handoffs/2026-12-21-spyglass.md#screensaver-installation-on-december-22).
      **Do not use Remove screensaver on the branch.** It can still clear the Windows
-     selection and delete a file. The read-only trial needs a separate launch check.
+     selection and delete a file. **Keep desktop testing on hold.** Startup
+     repair can replace an existing screensaver. The read-only trial checks
+     launch identity and redirects in scratch and remains unapproved.
      Finish automatic selection, lock cleanup, cache and screensaver checks.
      Repeat the full gate before merging.
      Run the manual workflow on main before a beta tag. Check the client smoke steps
