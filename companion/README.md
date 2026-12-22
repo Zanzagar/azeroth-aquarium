@@ -151,15 +151,21 @@ holds no image, sound or font file.
   - The status panel: `status-text.js` (its words), `status-panel.js` (its controls) and `status.js`.
 - `src/cli/read-export.js`: decodes a save file's export line from the command line.
 - `scripts/`: build steps. `copy-lua.mjs` copies the addon's six Lua files into `lua/`; `bundle.mjs` bundles the
-  pages; `make-icon.mjs` draws the icon; `build-app.mjs` puts the whole app into `out/app/`; `package.mjs` makes the
-  Windows download; `smoke.mjs` is the headless smoke. Everything they make is gitignored.
+  pages; `make-icon.mjs` draws the icon; `build-app.mjs` puts the portable app into `out/app/`. For the
+  Windows download, `package.mjs` also compiles `native/placement.c` into `src/main/placement.node`
+  inside the app archive. The installer does not call this helper yet. `smoke.mjs` is the headless smoke. Everything they make is gitignored.
 - `README-FIRST.txt` and `licenses/`: the texts that go into the download. What it holds of others is in
   `THIRD-PARTY-NOTICES.md`.
 - `test/`: `node --test` suites. Every test file is named `*.test.js`.
 
 ## Build and test
 
-You need Node 22.12.0 or later for the Electron build tools. Run this from the repository root.
+You need Node 22.12.0 or later for the Electron build tools on Linux. Testing also needs GCC and
+Node headers under `../include/node` relative to the Node executable's directory. One test
+loads a Linux build of the placement helper with simulated Windows file handles. Only a
+Windows run can check loading in Electron and actual NTFS operations.
+
+Run this from the repository root.
 
 ```sh
 make companion-test
@@ -193,7 +199,9 @@ is, and runs it with no display on a test save. It fails unless the tank page dr
 after *Borderless* has made its window anew, the status panel shows the save, every request is the app's own, Chromium
 itself used no network, and the app keeps its settings and its last good copy, under `companion/out/smoke/` only.
 
-To build the Windows download, on Linux, with about 1 GB of memory free and `python3` for the zip:
+To build the Windows download on Linux, allow about 1 GB of free memory. Install `python3` for
+the zip and `x86_64-w64-mingw32-gcc-posix` for the Windows helper (Ubuntu package
+`gcc-mingw-w64-x86-64-posix`). The dry run and Linux smoke do not use the cross-compiler.
 
 ```sh
 make companion-package

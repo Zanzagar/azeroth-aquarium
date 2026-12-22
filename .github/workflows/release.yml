@@ -74,6 +74,9 @@ jobs:
         working-directory: companion
         run: npm test
 
+      - name: Install the Windows x64 C compiler
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix
+
       - name: Build the Windows zip
         working-directory: companion
         run: npm run package

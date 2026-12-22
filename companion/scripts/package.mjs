@@ -2,7 +2,7 @@
 // 3.6). It builds the app folder (build-app.mjs: the Lua copy, the pages, the icon), lets @electron/packager put it into
 // Electron for Windows, sets the .exe's fuses, adds README-FIRST.txt and the licences, checks the result and zips it.
 // Linux does all of it: the packager edits the .exe in plain JavaScript, so there is no wine (asap-plan.md S3). It takes
-// about 0.9 GB of memory, and python3 for the zip.
+// about 0.9 GB of memory, MinGW-w64 for the placement helper and python3 for the zip.
 //
 // Usage: npm run package. With --dry-run it only lists what goes into the download beside Electron's own files.
 import { spawnSync } from 'node:child_process';
@@ -10,10 +10,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { listPackage, uncache } from '@electron/asar';
+import { extractFile, listPackage, statFile, uncache } from '@electron/asar';
 import { flipFuses, FuseState, FuseV1Options, FuseVersion, getCurrentFuseWire } from '@electron/fuses';
 import { packager } from '@electron/packager';
-import { buildApp } from './build-app.mjs';
+import { APP_DIR, buildApp } from './build-app.mjs';
 
 const COMPANION = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = path.resolve(COMPANION, '..');
@@ -27,6 +27,7 @@ const TITLE = 'Azeroth Aquarium';
 const NAME = 'AzerothAquarium'; // the folder's and the .exe's: install.js looks for that one
 const EXE = `${NAME}/${NAME}.exe`;
 const ASAR = `${NAME}/resources/app.asar`;
+const PLACEMENT = 'src/main/placement.node';
 const README = 'README-FIRST.txt'; // beside the folder, so it is seen before the app's many files
 const FROM_ELECTRON = [EXE, `${NAME}/LICENSE`, `${NAME}/LICENSES.chromium.html`];
 
@@ -56,10 +57,27 @@ export function texts() {
 const filesUnder = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory())
   .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/')).toSorted();
 
-// dryRun({ outDir }) -> the path in the download of every file that we add to Electron's. It builds the app in outDir.
+// List the files we add to Electron's. Build the portable app and reserve the Windows helper's name.
 export async function dryRun({ outDir } = {}) {
   const app = filesUnder(await buildApp({ outDir }));
-  return [...texts().keys(), ...app.map((file) => `${ASAR}/${file}`)];
+  return [...texts().keys(), ...app.map((file) => `${ASAR}/${file}`), `${ASAR}/${PLACEMENT}`];
+}
+
+// buildApp clears the previous output. Only a Windows build adds the freshly compiled helper.
+export async function stageWindows({ outDir = APP_DIR } = {}) {
+  const planned = await dryRun({ outDir });
+  const output = path.resolve(outDir, PLACEMENT);
+  const headers = path.resolve(path.dirname(process.execPath), '../include/node');
+  // The linker uses the output name to choose the image base. Give it the same name in every checkout.
+  const result = spawnSync('x86_64-w64-mingw32-gcc-posix', [
+    '-std=gnu11', '-O2', '-shared', '-Wall', '-Wextra', '-Werror', '-fno-ident',
+    '-Wl,--no-insert-timestamp', '-s', '-I', headers,
+    path.join(COMPANION, 'native', 'placement.c'), '-lntdll', '-o', path.basename(output),
+  ], { cwd: path.dirname(output), encoding: 'utf8' });
+  if (result.error || result.status !== 0) {
+    throw new Error(`Cannot build the Windows placement helper. Check MinGW-w64 and Node headers. ${result.error?.message ?? result.stderr}`);
+  }
+  return { planned, placement: fs.readFileSync(output) };
 }
 
 // Game art, sound, models and fonts, whoever made them, and anything that came from the WoW folder: none of it ever ships
@@ -67,13 +85,21 @@ export async function dryRun({ outDir } = {}) {
 const NEVER = [/\.(?:blp|m2|skin|anim|ogg|mp3|wav|tga|ttf|otf)$/i, /(?:^|[\\/])(?:Interface|WTF)[\\/]/i];
 export const refused = (files) => files.filter((file) => NEVER.some((kind) => kind.test(file)));
 
-// filesIn(stage) -> every file of a finished package, those inside its asar too.
-export function filesIn(stage) {
+// List the finished package, including the asar. Its directory alone cannot tell us whether the helper is inside.
+export function filesIn(stage, placement) {
+  if (!fs.lstatSync(path.join(stage, ASAR)).isFile()) throw new Error('Expected a regular app archive');
   return filesUnder(stage).flatMap((file) => {
     if (file !== ASAR) return [file];
     const asar = path.join(stage, file);
     uncache(asar); // the library remembers an asar by its path
     const entries = listPackage(asar, { isPack: false }).map((entry) => entry.replace(/^[\\/]/, '').replaceAll('\\', '/'));
+    if (entries.includes(PLACEMENT)) {
+      const entry = statFile(asar, PLACEMENT, false);
+      if (entry.unpacked || entry.link !== undefined || !entry.size || entry.offset === undefined) {
+        throw new Error(`${PLACEMENT} is not packed as a regular file`);
+      }
+      if (!extractFile(asar, PLACEMENT).equals(placement)) throw new Error(`${PLACEMENT} differs from the build`);
+    }
     return entries.filter((entry) => !entries.some((other) => other.startsWith(`${entry}/`))).map((entry) => `${ASAR}/${entry}`);
   });
 }
@@ -83,6 +109,7 @@ export function problemsWith(files, planned) {
   return [
     ...[...planned, ...FROM_ELECTRON].filter((file) => !files.includes(file)).map((file) => `missing: ${file}`),
     ...files.filter((file) => file.startsWith(`${ASAR}/`) && !planned.includes(file)).map((file) => `not planned: ${file}`),
+    ...files.filter((file) => /\.node$/i.test(file) && file !== `${ASAR}/${PLACEMENT}`).map((file) => `unexpected native module: ${file}`),
     ...refused(files).map((file) => `never ships: ${file}`),
   ];
 }
@@ -102,7 +129,7 @@ export function packagerOptions({ appDir, out, version }) {
     electronVersion: require('electron/package.json').version,
     // The hashes in the electron package, which package-lock.json pins, not those beside the download.
     download: { checksums: require('electron/checksums.json') },
-    asar: true,
+    asar: {}, // The boolean shorthand unpacks every .node beside the archive.
     name: NAME,
     icon: path.join(appDir, 'assets', 'icon.ico'),
     appVersion: version,
@@ -183,8 +210,8 @@ export function zipUp(stage, zip) {
 export async function packageApp(say, env = process.env) {
   const version = versionOf(env, JSON.parse(readText(COMPANION, 'package.json')).version);
   for (const old of [BUILT, STAGE]) fs.rmSync(old, { recursive: true, force: true });
-  const planned = await dryRun();
-  const [built] = await packager(packagerOptions({ appDir: path.join(OUT, 'app'), out: BUILT, version }));
+  const { planned, placement } = await stageWindows();
+  const [built] = await packager(packagerOptions({ appDir: APP_DIR, out: BUILT, version }));
   fs.mkdirSync(STAGE, { recursive: true });
   fs.renameSync(built, path.join(STAGE, NAME));
   for (const [name, text] of texts()) fs.writeFileSync(path.join(STAGE, name), text);
@@ -192,7 +219,7 @@ export async function packageApp(say, env = process.env) {
   const exe = path.join(STAGE, EXE);
   const fuses = await setFuses(exe);
   const program = checkProgram(headOf(exe, 4096));
-  const files = filesIn(STAGE);
+  const files = filesIn(STAGE, placement);
   const problems = problemsWith(files, planned);
   if (problems.length > 0) throw new Error(`the package is wrong:\n  ${problems.join('\n  ')}`);
 

@@ -33,7 +33,8 @@ test('the version is the release tag\'s, else package.json\'s', async () => {
 
 test('a dry run lists what the download adds to Electron: the app, the texts, and no file of Blizzard\'s or of the WoW folder', async (t) => {
   const { dryRun, refused } = await load();
-  const files = await dryRun({ outDir: path.join(tempDir(t), 'app') });
+  const outDir = path.join(tempDir(t), 'app');
+  const files = await dryRun({ outDir });
   const inApp = (name) => `AzerothAquarium/resources/app.asar/${name}`;
   for (const file of ['README-FIRST.txt', 'AzerothAquarium/LICENSE-AzerothAquarium.txt', 'AzerothAquarium/LICENSE-wasmoon-lua5.1.txt', 'AzerothAquarium/LICENSE-Lua-5.1.txt',
     ...['package.json', 'src/main/main.js', 'src/main/screensaver.js', 'src/main/install.js', 'page/index.html', 'page/tank.js', 'page/liblua5.1.wasm', 'assets/icon.ico'].map(inApp)]) {
@@ -42,7 +43,9 @@ test('a dry run lists what the download adds to Electron: the app, the texts, an
   assert.deepEqual(files.filter((file) => /\.(?:blp|m2|skin|anim|ogg|mp3|wav|tga|ttf|otf)$/i.test(file)), []);
   assert.deepEqual(files.filter((file) => /(?:^|\/)(?:Interface|WTF)\//i.test(file)), []);
   assert.deepEqual(refused(files), []);
-  assert.deepEqual([...new Set(files.map((file) => path.extname(file)))].toSorted(), ['.css', '.html', '.ico', '.js', '.json', '.png', '.txt', '.wasm']);
+  assert.deepEqual(files.filter((file) => /\.node$/i.test(file)), [inApp('src/main/placement.node')]);
+  assert.ok(!fs.existsSync(path.join(outDir, 'src/main/placement.node')), 'a dry run needs no cross-compiler');
+  assert.deepEqual([...new Set(files.map((file) => path.extname(file)))].toSorted(), ['.css', '.html', '.ico', '.js', '.json', '.node', '.png', '.txt', '.wasm']);
 });
 
 test('the same check refuses each of those kinds wherever it lies, and no other', async () => {
@@ -168,7 +171,7 @@ test('the packager makes a 64-bit Windows app, its code in an asar, under our na
   const { download, ...options } = packagerOptions({ appDir: '/out/app', out: '/out/packager', version: '0.2.0-beta1' });
   assert.deepEqual(options, {
     dir: '/out/app', out: '/out/packager', overwrite: true, tmpdir: '/out/packager', quiet: true, prune: false,
-    platform: 'win32', arch: 'x64', electronVersion, asar: true, name: 'AzerothAquarium', icon: '/out/app/assets/icon.ico', appVersion: '0.2.0-beta1',
+    platform: 'win32', arch: 'x64', electronVersion, asar: {}, name: 'AzerothAquarium', icon: '/out/app/assets/icon.ico', appVersion: '0.2.0-beta1',
     appCopyright: 'Copyright (c) 2026 Zanzagar', win32metadata: { CompanyName: 'Zanzagar', ProductName: 'Azeroth Aquarium', FileDescription: 'Azeroth Aquarium' },
   });
   assert.equal(electronVersion, '45.6.1');
@@ -214,28 +217,56 @@ test('the .exe must be a 64-bit Windows program with a window, not a console', a
   assert.throws(() => checkProgram(Buffer.from('MZ')), /not a 64-bit Windows program/);
 });
 
+test('Windows staging rebuilds the placement helper and stops when compilation fails', async (t) => {
+  const { dryRun, stageWindows } = await load();
+  const root = tempDir(t);
+  const outDir = path.join(root, 'Windows app');
+  const planned = await dryRun({ outDir });
+  const output = path.join(outDir, 'src/main/placement.node');
+  fs.writeFileSync(output, 'stale');
+
+  // Like the zip test's python3, a stand-in keeps this test independent of a real toolchain.
+  const compiler = path.join(root, 'x86_64-w64-mingw32-gcc-posix');
+  const PATH = process.env.PATH;
+  t.after(() => { process.env.PATH = PATH; });
+  process.env.PATH = `${root}:${PATH}`;
+  fs.writeFileSync(compiler, '#!/bin/sh\ntest ! -e placement.node && printf "%s\\n" "$@" > placement.node\n', { mode: 0o755 });
+  const built = await stageWindows({ outDir });
+  assert.deepEqual(built.planned, planned);
+  assert.deepEqual(fs.readFileSync(output), built.placement);
+  const args = built.placement.toString().trim().split('\n');
+  assert.ok(args.includes('-shared'));
+  assert.deepEqual(args.slice(-6), ['-I', path.resolve(path.dirname(process.execPath), '../include/node'),
+    path.join(COMPANION, 'native', 'placement.c'), '-lntdll', '-o', 'placement.node']);
+  fs.writeFileSync(compiler, '#!/bin/sh\necho partial > placement.node\necho failed >&2\nexit 1\n');
+  await assert.rejects(stageWindows({ outDir }), /MinGW-w64.*failed/);
+});
+
 // A packaged app in small: Electron's own files, and an asar with what a dry run lists.
 async function stage(t) {
-  const { createPackage } = await import('@electron/asar');
+  const { createPackageWithOptions } = await import('@electron/asar');
   const { dryRun, texts } = await load();
   const root = tempDir(t);
-  const planned = await dryRun({ outDir: path.join(root, 'app') });
+  const app = path.join(root, 'app');
+  const planned = await dryRun({ outDir: app });
+  const placement = Buffer.from([0x4D, 0x5A, 0, 0xFF]);
+  fs.writeFileSync(path.join(app, 'src/main/placement.node'), placement);
   const dir = path.join(root, 'stage');
   const put = (name, text = '') => { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), text); };
   for (const [name, text] of texts()) put(name, text);
   for (const name of ['AzerothAquarium.exe', 'LICENSE', 'LICENSES.chromium.html', 'ffmpeg.dll', 'locales/en-US.pak']) put(`AzerothAquarium/${name}`, 'x');
   fs.mkdirSync(path.join(dir, 'AzerothAquarium', 'resources'));
-  const pack = () => createPackage(path.join(root, 'app'), path.join(dir, 'AzerothAquarium', 'resources', 'app.asar'));
+  const pack = (options = {}) => createPackageWithOptions(app, path.join(dir, 'AzerothAquarium', 'resources', 'app.asar'), options);
   await pack();
-  return { dir, planned, put, pack, app: path.join(root, 'app') };
+  return { dir, planned, put, pack, app, placement };
 }
 
 test('a finished package holds all that was planned, inside its asar too, Electron\'s licences, and nothing refused', async (t) => {
   const { filesIn, problemsWith } = await load();
-  const { dir, planned, put, pack, app } = await stage(t);
-  const problems = () => problemsWith(filesIn(dir), planned);
+  const { dir, planned, put, pack, app, placement } = await stage(t);
+  const problems = () => problemsWith(filesIn(dir, placement), planned);
   assert.deepEqual(problems(), []);
-  assert.ok(filesIn(dir).includes('AzerothAquarium/resources/app.asar/src/main/main.js'));
+  assert.ok(filesIn(dir, placement).includes('AzerothAquarium/resources/app.asar/src/main/main.js'));
   for (const name of ['AzerothAquarium/LICENSE', 'AzerothAquarium/LICENSES.chromium.html', 'AzerothAquarium/AzerothAquarium.exe', 'README-FIRST.txt']) {
     const text = fs.readFileSync(path.join(dir, name));
     fs.rmSync(path.join(dir, name));
@@ -251,6 +282,37 @@ test('a finished package holds all that was planned, inside its asar too, Electr
   await pack();
   assert.deepEqual(problems().toSorted(), ['missing: AzerothAquarium/resources/app.asar/page/tank.css', 'never ships: AzerothAquarium/resources/app.asar/page/splash.OGG',
     'not planned: AzerothAquarium/resources/app.asar/page/notes.txt', 'not planned: AzerothAquarium/resources/app.asar/page/splash.OGG']);
+});
+
+test('only the planned placement helper may ship and it must be packed', async (t) => {
+  const { filesIn, problemsWith } = await load();
+  const { dir, planned, put, pack, app, placement } = await stage(t);
+  const check = () => problemsWith(filesIn(dir, placement), planned);
+  const extra = 'AzerothAquarium/resources/extra.NODE';
+  put(extra, placement);
+  assert.deepEqual(check(), [`unexpected native module: ${extra}`]);
+  fs.unlinkSync(path.join(dir, extra));
+  const helper = path.join(app, 'src/main/placement.node');
+  fs.unlinkSync(helper);
+  await pack();
+  assert.deepEqual(check(), ['missing: AzerothAquarium/resources/app.asar/src/main/placement.node']);
+  fs.symlinkSync('store.js', helper);
+  await pack();
+  assert.throws(check, /placement\.node is not packed/);
+  fs.unlinkSync(helper);
+  fs.writeFileSync(helper, placement);
+  await pack({ unpack: '**/*.node' });
+  assert.throws(check, /placement\.node is not packed/);
+});
+
+test('the packed placement helper must match the fresh build byte for byte', async (t) => {
+  const { filesIn } = await load();
+  const { dir, app, pack, placement } = await stage(t);
+  const stale = Buffer.from(placement);
+  stale[stale.length - 1] ^= 1;
+  fs.writeFileSync(path.join(app, 'src/main/placement.node'), stale);
+  await pack();
+  assert.throws(() => filesIn(dir, placement), /differs from the build/);
 });
 
 test('the zip holds the folder and the readme beside it, and replaces an older one of the same name only when it is whole', async (t) => {
@@ -301,3 +363,20 @@ test('both guides explain the optional numeric settings version without suggesti
     assert.ok(guide.includes('In a new file, omit "v" or use the number 1, without quotes.'));
   }
 });
+
+for (const kind of ['directory', 'symlink']) {
+  test('a ' + kind + ' cannot stand in for the app archive', async (t) => {
+    const { filesIn, problemsWith } = await load();
+    const { dir, planned, app, placement } = await stage(t);
+    const asar = path.join(dir, 'AzerothAquarium', 'resources', 'app.asar');
+    const original = path.join(app, '..', 'original.asar');
+    fs.renameSync(asar, original);
+    if (kind === 'directory') {
+      fs.cpSync(app, asar, { recursive: true });
+      fs.writeFileSync(path.join(asar, 'src/main/placement.node'), Buffer.alloc(placement.length));
+    } else {
+      fs.symlinkSync(original, asar);
+    }
+    assert.throws(() => problemsWith(filesIn(dir, placement), planned), /regular app archive/);
+  });
+}

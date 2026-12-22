@@ -80,7 +80,7 @@ companion-smoke:
 # The companion's Windows download (asap-plan.md section 3.6): builds the app, puts it into Electron for Windows, sets the
 # .exe's fuses, adds README-FIRST.txt and the licences, checks the result, and zips it into
 # companion/dist/AzerothAquarium-Companion-<version>-win-x64.zip. Linux builds it with no wine, in about 0.9 GB of memory;
-# the zip takes python3. Electron's Windows build comes through @electron/get, which keeps it in ~/.cache/electron.
+# the helper takes x86_64-w64-mingw32-gcc-posix and the zip takes python3. Electron's Windows build comes through @electron/get, which keeps it in ~/.cache/electron.
 companion-package:
 	cd companion && npm ci --ignore-scripts --no-audit --no-fund && npm run package
 

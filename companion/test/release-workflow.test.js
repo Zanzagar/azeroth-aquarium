@@ -25,10 +25,11 @@ test('every action in the workflow is pinned by its full commit, with its versio
   for (const use of uses) assert.match(use, /^[\w-]+\/[\w-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
 });
 
-test('it tests with Node 26 and a Lua 5.1 before it builds, and installs only what the lockfile pins, no package\'s scripts', () => {
+test('it tests with Node 26 and a Lua 5.1 before installing the Windows compiler and runs no dependency scripts', () => {
   assert.equal(valueOf(only(steps.filter((step) => step.includes('actions/setup-node@'))), 'node-version'), '26');
   const runs = steps.map((step) => [valueOf(step, 'working-directory') ?? '.', valueOf(step, 'run')]).filter(([, run]) => run);
   assert.deepEqual(runs, [['.', './tools/setup-lua.sh'], ['companion', 'npm ci --ignore-scripts --no-audit --no-fund'], ['companion', 'npm test'],
+    ['.', 'sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix'],
     ['companion', 'npm run package'], ['.', 'gh release upload "$GITHUB_REF_NAME" companion/dist/*.zip']]);
 });
 
