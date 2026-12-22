@@ -201,7 +201,8 @@ test('the scan reads every source file the slices add', () => {
     'main/windows.js', 'main/tank-window.js', 'main/preload.js', 'main/bridge.js', 'main/poller.js', 'main/store.js', 'main/last-good.js',
     'main/settings.js', 'main/dirs.js', 'main/placement.js', 'main/inside.js', 'main/app-protocol.js', 'main/request-filter.js',
     'main/programs.js', 'main/addon-version.js', 'main/smoke.js', 'renderer/status.js', 'renderer/status-panel.js', 'renderer/status-text.js',
-    'main/exitpolicy.js', 'main/displays.js', 'main/screensaver.js', 'main/install.js']) {
+    'main/exitpolicy.js', 'main/displays.js', 'main/screensaver.js', 'main/install.js',
+    'main/selection.js', 'main/screensaver-files.js', 'main/removal.js']) {
     assert.ok(rels.includes(rel), `the scan missed ${rel}`);
   }
 });
