@@ -12,7 +12,8 @@ const unknown = [];
 const unknownCalls = () => unknown.splice(0);
 
 function createMemoryFs(clock) {
-  const files = new Map(); // lower-cased path -> { path, bytes, mtimeMs }
+  const files = new Map(); // lower-cased path -> { path, bytes, mtimeMs, ino }
+  let nextInode = 0n;
   const folders = new Set(); // lower-cased paths
   const changes = [];
   const listings = []; // when a folder was listed
@@ -26,7 +27,7 @@ function createMemoryFs(clock) {
   };
   const put = (p, text) => {
     addFolders(p);
-    files.set(key(p), { path: win32.normalize(p), bytes: Buffer.from(text, 'utf8'), mtimeMs: clock() });
+    files.set(key(p), { path: win32.normalize(p), bytes: Buffer.from(text, 'utf8'), mtimeMs: clock(), ino: ++nextInode });
   };
   const take = (p) => {
     const file = files.get(key(p));
@@ -64,11 +65,16 @@ function createMemoryFs(clock) {
       return encoding ? bytes.toString(encoding) : Buffer.from(bytes);
     },
   }, 'fs.promises');
-  function stat(p, { throwIfNoEntry = true } = {}) {
+  function stat(p, { throwIfNoEntry = true, bigint = false } = {}) {
     if (folders.has(key(p))) return { isFile: () => false, isDirectory: () => true };
     if (!throwIfNoEntry && !files.has(key(p))) return undefined;
-    const { bytes, mtimeMs } = take(p);
-    return { isFile: () => true, size: bytes.length, mtimeMs, atime: new Date(mtimeMs), mtime: new Date(mtimeMs) };
+    const { bytes, mtimeMs, ino } = take(p);
+    const dates = { atime: new Date(mtimeMs), mtime: new Date(mtimeMs) };
+    if (bigint) {
+      const time = BigInt(Math.floor(mtimeMs * 1e6));
+      return { ...dates, isFile: () => true, dev: 1n, ino, size: BigInt(bytes.length), birthtimeNs: time, mtimeNs: time, ctimeNs: time };
+    }
+    return { isFile: () => true, size: bytes.length, mtimeMs, ...dates };
   }
   const fs = strict({
     promises,

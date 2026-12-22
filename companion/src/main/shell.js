@@ -26,7 +26,7 @@ const SLOW_MS = 60000;
 // smoke watches (smoke.js), else null: then there is no tray, and the WoW folder is left alone. onRequest hears of every
 // address a page asks for.
 async function startShell(electron, {
-  mode, showStatus, firstRun, settingsReadOnly, settings: firstSettings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn, smoke, onRequest,
+  repairFiles, mode, showStatus, firstRun, settingsReadOnly, settings: firstSettings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn, smoke, onRequest,
 }) {
   const { app, Menu, powerMonitor, Tray, screen } = electron;
   const appPath = app.getAppPath();
@@ -238,7 +238,7 @@ async function startShell(electron, {
   }
 
   const screensaver = platform === 'win32' && app.isPackaged
-    ? createInstaller({ execPath, wowFolder: () => folder, programs, tell: screensaverWent, warn, fs, path })
+    ? createInstaller({ repairFiles, execPath, wowFolder: () => folder, programs, tell: screensaverWent, warn, fs, path })
     : { install: windowsOnly, remove: windowsOnly, repair: () => {} };
 
   for (const change of ['display-added', 'display-removed']) screen.on(change, () => tellPanel());

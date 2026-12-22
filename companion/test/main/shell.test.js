@@ -1811,3 +1811,129 @@ for (const mode of ['viewer', 'settings']) {
     });
   }
 }
+
+for (const mode of ['viewer', 'settings']) {
+  for (const change of ['screensaver', 'application', 'appeared', 'unreadable', 'stable']) {
+    test('startup repair checks the files from before Electron was ready, ' + mode + ' ' + change, async () => {
+      const t = setUp(mode === 'viewer' ? { args: ['--status'] } : { execPath: SCR, args: ['/c'] });
+      t.memory.put(EXE, 'updated app');
+      if (change !== 'appeared') t.memory.put(SCR, 'old');
+      // File sizes and the simulated clock stay unchanged on replacement.
+      const { lstatSync } = t.memory.fs;
+      let waiting = false;
+      t.memory.fs.lstatSync = (file, ...args) => {
+        if (!waiting && file === SCR && change === 'unreadable') throw new Error('temporarily unreadable');
+        return lstatSync(file, ...args);
+      };
+      const starting = t.start();
+      waiting = true;
+      if (change === 'screensaver' || change === 'appeared') t.memory.put(SCR, 'new');
+      if (change === 'application') t.memory.put(EXE, 'another app');
+      const before = t.memory.text(SCR);
+      await starting;
+      const writes = t.memory.changes.filter(([, file]) => file.startsWith(SCR));
+      const repair = change === 'stable';
+      assert.deepEqual([t.memory.text(SCR), writes.length > 0, t.ran, t.errors, Boolean(t.panel())],
+        [repair ? 'updated app' : before, repair, [], [], true]);
+    });
+  }
+}
+
+for (const mode of ['viewer', 'settings']) {
+  for (const during of ['settings read', 'account search']) {
+    test('repair skips a file replaced during the first ' + during + ' in ' + mode, async () => {
+      const t = setUp({ settings: {}, ...(mode === 'viewer' ? { args: ['--status'] } : { execPath: SCR, args: ['/c'] }) });
+      t.memory.put(EXE, 'updated app');
+      t.memory.put(SCR, 'old');
+      const disk = t.memory.fs;
+      if (during === 'settings read') {
+        const read = disk.readFileSync;
+        disk.readFileSync = (file, ...args) => {
+          if (file === win32.join(HOME, 'settings.json')) {
+            disk.readFileSync = read;
+            t.memory.put(SCR, 'new');
+          }
+          return read(file, ...args);
+        };
+        await t.start();
+      } else {
+        let release;
+        disk.promises.readdir = () => new Promise((resolve) => { release = resolve; });
+        await t.start();
+        t.memory.put(SCR, 'new');
+        release([]);
+        await t.time.settle();
+      }
+      const writes = t.memory.changes.filter(([, file]) => file.startsWith(SCR));
+      assert.deepEqual([t.memory.text(SCR), writes, t.errors, Boolean(t.panel())], ['new', [], [], true]);
+    });
+  }
+}
+
+for (const file of [EXE, SCR]) {
+  test('repair uses one checked pair for the build decision on ' + win32.extname(file), async () => {
+    const t = setUp();
+    t.memory.put(EXE, 'this build');
+    t.memory.put(SCR, 'this build');
+    // A separate lookup for the build could see a temporary replacement.
+    const { statSync } = t.memory.fs;
+    t.memory.fs.statSync = (name, ...args) => {
+      const current = statSync(name, ...args);
+      return name === file ? { ...current, size: 1 } : current;
+    };
+    await t.start();
+    assert.deepEqual([t.memory.changes.filter(([, name]) => name.startsWith(SCR)), t.errors, Boolean(t.tank())], [[], [], true]);
+  });
+}
+
+for (const mode of ['viewer', 'settings']) {
+  for (const problem of ['deleted', 'unreadable']) {
+    test('repair stops when the file becomes ' + problem + ' during account search in ' + mode, async () => {
+      const t = setUp(mode === 'viewer' ? { args: ['--status'] } : { execPath: SCR, args: ['/c'] });
+      t.memory.put(EXE, 'updated app');
+      t.memory.put(SCR, 'old');
+      let release;
+      t.memory.fs.promises.readdir = () => new Promise((resolve) => { release = resolve; });
+      await t.start();
+      if (problem === 'deleted') t.memory.remove(SCR);
+      else {
+        const { lstatSync } = t.memory.fs;
+        t.memory.fs.lstatSync = (file, ...args) => {
+          if (file === SCR) throw new Error('temporarily unreadable');
+          return lstatSync(file, ...args);
+        };
+      }
+      release([]);
+      await t.time.settle();
+      const writes = t.memory.changes.filter(([, file]) => file.startsWith(SCR));
+      assert.deepEqual([t.memory.text(SCR), writes, t.errors, Boolean(t.panel())],
+        [problem === 'deleted' ? null : 'old', [], [], true]);
+    });
+  }
+}
+
+for (const file of [EXE, SCR]) {
+  for (const field of ['ino', 'dev', 'birthtimeNs', 'mtimeNs', 'ctimeNs', 'size']) {
+    test('startup repair requires reliable ' + field + ' for ' + win32.extname(file), async () => {
+      const t = setUp();
+      t.memory.put(EXE, 'updated app');
+      t.memory.put(SCR, 'old');
+      const { lstatSync } = t.memory.fs;
+      let waiting = false;
+      t.memory.fs.lstatSync = (name, ...args) => {
+        const entry = lstatSync(name, ...args);
+        // The file ID is unavailable throughout, or just one field changes while waiting.
+        if (name === file) {
+          if (field === 'ino') entry.ino = 0n;
+          else if (waiting) entry[field] += 1n;
+        }
+        return entry;
+      };
+      const starting = t.start();
+      waiting = true;
+      await starting;
+      const writes = t.memory.changes.filter(([, name]) => name.startsWith(SCR));
+      assert.deepEqual([writes, t.memory.text(SCR), t.errors, Boolean(t.tank())], [[], 'old', [], true]);
+    });
+  }
+}

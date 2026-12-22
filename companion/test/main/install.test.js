@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createInstaller } = require('../../src/main/install.js');
+const { captureRepairFiles, createInstaller } = require('../../src/main/install.js');
 
 const DESKTOP = 'HKCU\\Control Panel\\Desktop';
 const failure = (code) => Object.assign(new Error(`${code}: as planted`), { code });
@@ -85,8 +85,9 @@ function setUp(t, { value = '', short = {}, typed = false, broken = {}, fails = 
   const start = (execPath = exe) => {
     running.clear();
     running.add(windowsPath(execPath));
-    return createInstaller({ execPath, wowFolder: () => path.join(root, 'World of Warcraft', '_forever_'), programs: { run, start: startProgram },
-      tell: (outcome) => told.push(outcome), warn: (text) => warnings.push(text), fs: api, path });
+    const files = { execPath, fs: api, path, warn: (text) => warnings.push(text) };
+    return createInstaller({ ...files, repairFiles: captureRepairFiles(files), wowFolder: () => path.join(root, 'World of Warcraft', '_forever_'),
+      programs: { run, start: startProgram }, tell: (outcome) => told.push(outcome) });
   };
   return { root, folder, exe, scr, registry, ran, told, warnings, calls, broken, fails, running, start, installer: start(),
     names: () => fs.readdirSync(folder).sort(), sameFile: () => fs.statSync(exe).ino === fs.statSync(scr).ino,
@@ -194,13 +195,15 @@ test('an app that lies inside the WoW folder writes nothing there, by any path, 
     await assert.rejects(installer.install(), /inside the WoW folder/);
   }
   fs.symlinkSync(u.folder, path.join(elsewhere.root, 'linked'));
-  const linked = createInstaller({ execPath: path.join(elsewhere.root, 'linked', 'AzerothAquarium.exe'), wowFolder: () => path.dirname(u.folder),
-    programs, tell: (o) => u.told.push(o), warn: () => {}, fs, path });
-  await assert.rejects(linked.install(), /inside the WoW folder/);
+  const files = { execPath: path.join(elsewhere.root, 'linked', 'AzerothAquarium.exe'), warn: () => {}, fs, path };
+  const linked = () => createInstaller({ ...files, repairFiles: captureRepairFiles(files), wowFolder: () => path.dirname(u.folder),
+    programs, tell: (o) => u.told.push(o) });
+  await assert.rejects(linked().install(), /inside the WoW folder/);
   assert.deepEqual([u.names(), u.told], [['AzerothAquarium.exe'], ['folder', 'folder', 'folder']]);
   fs.writeFileSync(u.scr, 'put there by hand');
-  await assert.rejects(linked.remove(), /inside the WoW folder/);
-  linked.repair();
+  const withFile = linked();
+  await assert.rejects(withFile.remove(), /inside the WoW folder/);
+  withFile.repair();
   assert.equal(fs.readFileSync(u.scr, 'utf8'), 'put there by hand', 'deleting or replacing a file is writing too');
   assert.equal(u.told.at(-1), 'folder');
 });
@@ -453,3 +456,94 @@ test('a dangling link above WoW stops installation before creating the screensav
   await assert.rejects(u.installer.install(), { code: 'ENOENT' });
   assert.deepEqual([u.names(), u.ran, u.told], [['AzerothAquarium.exe'], [], ['folder']]);
 });
+
+for (const file of ['scr', 'exe']) {
+  for (const change of ['rewrite', 'symlink']) {
+    test('automatic repair leaves the folder alone after a ' + change + ' of the ' + file, (t) => {
+      const u = setUp(t);
+      fs.writeFileSync(u.scr, 'old');
+      const name = u[file];
+      if (change === 'symlink') {
+        fs.renameSync(name, name + '.saved');
+        fs.symlinkSync(name + '.saved', name);
+      }
+      const installer = u.start();
+      if (change === 'rewrite') {
+        fs.writeFileSync(name, 'x'.repeat(fs.statSync(name).size));
+        fs.utimesSync(name, 1700000000, 1700000000);
+      }
+      const before = fs.lstatSync(u.scr).ino;
+      fs.writeFileSync(u.scr + '.new', 'pending');
+      installer.repair();
+      assert.deepEqual([fs.lstatSync(u.scr).ino, fs.existsSync(u.scr + '.new'), u.told, u.ran],
+        [before, true, [], []]);
+    });
+  }
+}
+
+test('automatic repair tolerates a copy timestamp less than one millisecond away in either direction', (t) => {
+  const u = setUp(t);
+  fs.utimesSync(u.exe, 1700000000, 1700000000);
+  const repaired = [];
+  for (const delta of [-0.0015, -0.0005, 0.0005, 0.0015]) {
+    fs.copyFileSync(u.exe, u.scr);
+    fs.utimesSync(u.scr, 1700000000, 1700000000 + delta);
+    u.start().repair();
+    repaired.push(u.sameFile());
+    fs.unlinkSync(u.scr);
+  }
+  assert.deepEqual(repaired, [true, false, false, true]);
+});
+
+test('a fallback repair uses the checked timestamps once and the next start keeps that copy', (t) => {
+  const u = setUp(t);
+  fs.writeFileSync(u.scr, 'old');
+  fs.utimesSync(u.exe, 1700000000, 1700000000);
+  const lookups = { statSync: 0, lstatSync: 0 };
+  const copies = [];
+  const disk = {
+    ...fs,
+    linkSync() { throw failure('EPERM'); },
+    utimesSync(name, access, modified) {
+      copies.push([access.getTime(), modified.getTime()]);
+      fs.utimesSync(name, access, modified);
+    },
+  };
+  for (const method of ['statSync', 'lstatSync']) {
+    disk[method] = (file, options) => {
+      const entry = fs[method](file, options);
+      if (file === u.exe || file === u.scr) lookups[method]++;
+      if (file === u.exe && options?.bigint) {
+        // A timestamp just short of the next millisecond. Truncating it and
+        // then rounding down again in utimes can lose a full millisecond.
+        entry.mtimeNs = 1700000000001999999n;
+        entry.mtimeMs = entry.mtimeNs / 1000000n;
+      }
+      return entry;
+    };
+  }
+  const files = { execPath: u.exe, fs: disk, path, warn: (text) => u.warnings.push(text) };
+  for (let start = 0; start < 2; start++) {
+    createInstaller({ ...files, repairFiles: captureRepairFiles(files), wowFolder: () => path.join(u.root, 'game') }).repair();
+  }
+  // Two files checked twice at each of the two starts.
+  assert.deepEqual([lookups, copies, fs.readFileSync(u.scr, 'utf8'), u.warnings],
+    [{ statSync: 0, lstatSync: 8 }, [[1700000000000, 1700000000002]], 'build one', []]);
+});
+
+for (const delta of [-1000000n, 1000000n]) {
+  test('automatic repair replaces a copy exactly one millisecond apart at ' + delta + ' ns', (t) => {
+    const u = setUp(t);
+    fs.copyFileSync(u.exe, u.scr);
+    // Inject exact differences without converting fractional milliseconds through a Date.
+    const time = fs.lstatSync(u.exe, { bigint: true }).mtimeNs;
+    const disk = { ...fs, lstatSync(file, options) {
+      const entry = fs.lstatSync(file, options);
+      if (file === u.scr && options?.bigint) entry.mtimeNs = time + delta;
+      return entry;
+    } };
+    const files = { execPath: u.exe, fs: disk, path, warn: (text) => u.warnings.push(text) };
+    createInstaller({ ...files, repairFiles: captureRepairFiles(files), wowFolder: () => path.join(u.root, 'game') }).repair();
+    assert.deepEqual([u.sameFile(), u.warnings], [true, []]);
+  });
+}

@@ -17,10 +17,44 @@ const DESKTOP = 'HKCU\\Control Panel\\Desktop';
 const VALUE = 'SCRNSAVE.EXE';
 
 // One build has one size and time, whether linked or copied. Times are stored in units finer than a millisecond.
-const sameBuild = (a, b) => a.size === b.size && Math.abs(a.mtimeMs - b.mtimeMs) < 1;
+function sameBuild(a, b) {
+  const difference = a.mtimeNs - b.mtimeNs;
+  return a.size === b.size && difference > -1000000n && difference < 1000000n;
+}
+
+function installation(execPath, path) {
+  const folder = path.dirname(execPath);
+  const scr = path.join(folder, SCR);
+  const exe = path.extname(execPath).toLowerCase() === '.scr' ? path.join(folder, EXE) : execPath;
+  return { folder, exe, scr };
+}
+
+// Capture both names before settings, Electron readiness and account discovery. A missing
+// screensaver or an uncertain reading rules out automatic repair for this start.
+function captureRepairFiles({ execPath, fs, path, warn }) {
+  const { exe, scr } = installation(execPath, path);
+  try {
+    const installed = fs.lstatSync(scr, { bigint: true, throwIfNoEntry: false });
+    if (!installed) return null;
+    const app = fs.lstatSync(exe, { bigint: true });
+    if (!installed.isFile() || !app.isFile() || !installed.ino || !app.ino) {
+      throw new Error('could not identify both files');
+    }
+    return { installed, app };
+  } catch (err) {
+    warn(`skipping screensaver repair: ${err.message}`);
+    return null;
+  }
+}
+
+function unchanged(a, b) {
+  return a.dev === b.dev && a.ino === b.ino && a.birthtimeNs === b.birthtimeNs &&
+    a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.size === b.size;
+}
 
 // createInstaller({ ... }) -> { install, remove, repair }
 //   execPath   the running .exe, or the .scr when its settings are open;
+//   repairFiles  captureRepairFiles at launch, or null to skip repair;
 //   wowFolder  () -> the WoW folder in use now;
 //   programs   programs.js's { run, start };
 //   tell       (outcome) what the player must hear of (renderer/status-text.js has the words): 'dialog', Windows' dialog is
@@ -29,11 +63,12 @@ const sameBuild = (a, b) => a.size === b.size && Math.abs(a.mtimeMs - b.mtimeMs)
 //   warn       (text) for what the player need not hear.
 // install() and remove() reject when they could not do it. repair() runs at each start, and makes a .scr that is there
 // follow an .exe that changed.
-function createInstaller({ execPath, wowFolder, programs, tell, warn, fs = nodeFs, path = nodePath }) {
-  const folder = path.dirname(execPath);
-  const scr = path.join(folder, SCR);
-  const exe = path.extname(execPath).toLowerCase() === '.scr' ? path.join(folder, EXE) : execPath;
-  const marksOfScr = () => fs.statSync(scr, { throwIfNoEntry: false });
+function createInstaller({
+  execPath, wowFolder, programs, tell, warn, fs = nodeFs, path = nodePath,
+  repairFiles = null,
+}) {
+  const { folder, exe, scr } = installation(execPath, path);
+  const marksOfScr = () => fs.statSync(scr, { bigint: true, throwIfNoEntry: false });
 
   function checkFolder() {
     if (leadsInside(wowFolder(), folder, { fs, path })) throw new Error(`${folder} is inside the WoW folder, where the companion never writes`);
@@ -52,10 +87,24 @@ function createInstaller({ execPath, wowFolder, programs, tell, warn, fs = nodeF
   }
 
   // Makes the .scr, unless it is there and of this build. The old one stays until the new one is whole.
-  function place() {
+  function place(expected) {
     checkFolder();
-    const want = fs.statSync(exe);
-    const have = marksOfScr();
+    let want, have;
+    if (expected) {
+      // Use these same readings for the build comparison and any copy timestamps.
+      // A separate lookup could see a temporary replacement during startup.
+      const now = captureRepairFiles({ execPath, fs, path, warn });
+      if (!now) return;
+      if (!unchanged(expected.app, now.app) || !unchanged(expected.installed, now.installed)) {
+        warn('skipping screensaver repair because the files changed during startup');
+        return;
+      }
+      want = now.app;
+      have = now.installed;
+    } else {
+      want = fs.statSync(exe, { bigint: true });
+      have = marksOfScr();
+    }
     if (have && sameBuild(have, want)) return;
     const part = `${scr}.new`;
     deleteName(part);
@@ -68,18 +117,21 @@ function createInstaller({ execPath, wowFolder, programs, tell, warn, fs = nodeF
     }
   }
 
-  function linkOrCopy(part, { atime, mtime }) {
+  function linkOrCopy(part, { atime, mtimeNs }) {
     try {
       fs.linkSync(exe, part);
     } catch {
       fs.copyFileSync(exe, part, nodeFs.constants.COPYFILE_EXCL);
-      fs.utimesSync(part, atime, mtime); // or the next start would take the copy for another build
+      // BigInt stats truncate the Date to milliseconds. Round instead so that another
+      // fraction lost when storing the time cannot put the copy a millisecond out.
+      const modified = new Date(Math.round(Number(mtimeNs) / 1e6));
+      fs.utimesSync(part, atime, modified);
     }
   }
 
   function repair() {
     try {
-      if (marksOfScr()) place();
+      if (repairFiles) place(repairFiles);
     } catch (err) {
       warn(`the screensaver is still of another build: ${err.message}`);
     }
@@ -185,4 +237,4 @@ function createInstaller({ execPath, wowFolder, programs, tell, warn, fs = nodeF
   return { install, remove, repair };
 }
 
-module.exports = { createInstaller };
+module.exports = { captureRepairFiles, createInstaller };

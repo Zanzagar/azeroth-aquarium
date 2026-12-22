@@ -5,6 +5,7 @@ const nodeFs = require('node:fs');
 const nodePath = require('node:path');
 const { SCHEME } = require('./app-protocol.js');
 const { dataDir } = require('./dirs.js');
+const { captureRepairFiles } = require('./install.js');
 const { modeOf } = require('./mode.js');
 const { wowFolder } = require('./paths.js');
 const { createPrograms } = require('./programs.js');
@@ -32,6 +33,9 @@ function launch(electron, {
   const smoke = app.isPackaged ? null : smokeFile(argv);
 
   async function start() {
+    // Only a packaged Windows viewer or settings window will try to repair an existing screensaver.
+    const repairFiles = platform === 'win32' && app.isPackaged && !saver
+      ? captureRepairFiles({ execPath, fs, path, warn }) : null;
     const requests = [];
     const dir = smoke ? path.join(path.dirname(app.getAppPath()), 'data') : dataDir({ env, fallback: () => app.getPath('appData'), path });
     let folder = wowFolder();
@@ -69,7 +73,7 @@ function launch(electron, {
       await startScreensaver(electron, { settings, folder, store, fs, path, clock, timers, warn });
       return;
     }
-    const shell = await startShell(electron, { mode, showStatus, firstRun, settingsReadOnly, settings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn,
+    const shell = await startShell(electron, { repairFiles, mode, showStatus, firstRun, settingsReadOnly, settings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn,
       smoke, onRequest: smoke ? (url) => requests.push(url) : () => {} });
     if (smoke) await runSmoke({ app, shell, requests, clock, timers, out });
   }
