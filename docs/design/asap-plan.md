@@ -348,8 +348,18 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
   re-linked at each start when the exe changed, and falls back to a copy when a link fails.
   - The verb passes `%l` unquoted, so the companion passes the one argument string `desk.cpl,InstallScreenSaver <path>`
     with `windowsVerbatimArguments`; otherwise Node would quote the path, which has a space [I].
-  - "Remove screensaver" clears `SCRNSAVE.EXE` only when it names our file after `fs.realpathSync.native` and case
-    folding, because Windows may store an 8.3 short path there [I].
+  - "Remove screensaver" reads `SCRNSAVE.EXE` and leaves the choice to Windows
+    ([owner, 2026-12-18](owner-forks.md#decided-spyglass-windows-selection-2026-12-18)).
+    Check the [Windows policy override](https://learn.microsoft.com/en-us/windows/win32/devnotes/scrnsave-exe)
+    as well as the ordinary setting. Stop if the policy applies or cannot be checked.
+    Resolve paths with `fs.realpathSync.native` and compare without case, including 8.3 names.
+    Compare file identities too. If the paths and identities disagree or either check is uncertain,
+    leave the selection and all files alone. Two folders may differ only in case.
+    If this copy is selected, tell the player how to switch in Windows and retry in Status.
+    Keep all files in place. If the file is missing, say so. If it exists, verify that it belongs to the launched application.
+    Check the physical folder, application identity and local file. Require the same file or a byte-for-byte copy of the
+    application. Stop on a change or any uncertainty. Only after verification and two consistent checks showing that
+    Windows uses another screensaver or none, [guide the player through final removal in Explorer](owner-forks.md#decided-spyglass-explorer-2026-12-18).
 - **Screensaver windows:** one frameless, full-screen, always-on-top window per display, including negative x
   (screensaver-tech.md §2.2). It quits on a key, a click, the wheel, a mouse move over 12 px, or a drop in
   `powerMonitor.getSystemIdleTime()` after a 2 s grace (GetLastInputInfo [L]).
@@ -413,10 +423,27 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
   - the window shows the residents the in-game tank had at his last logout;
   - after a `/reload` it refreshes within about 5 s;
   - a click on it leaves WoW at foreground fps;
-  - "Use as screensaver" selects it in Windows' dialog, and "Remove screensaver" clears it again;
+  - "Use as screensaver" selects this copy in the Windows dialog.
   - `/s` covers both monitors (one at negative x) and exits on mouse and key;
   - he notes whether a focused WoW stops the screensaver from starting;
   - he records 10-minute CPU, GPU and memory figures in both modes, and the SmartScreen prompt.
+  - Test removal last. Skip this test until the build includes read-only removal. First quit every copy
+    of Spyglass and close screensaver settings. From the verified app folder, start the intended read-only build
+    with `.\AzerothAquarium.exe --status`. If you cannot confirm the build and folder, stop before clicking.
+  - With this copy selected in Windows, press "Remove screensaver". Wait for the result.
+    Status must identify the selected copy, including when Windows uses an 8.3 short path.
+    Check that Windows still has this copy selected and the file remains in place.
+    Stop unless Status positively identifies the intended selected copy. On a policy warning, an error,
+    a mismatch or any doubt, keep the files and Windows selection unchanged.
+  - Switch to another screensaver or (None) in Windows, click OK and close Screen Saver Settings.
+    Retry "Remove screensaver" in Status. Verify the new choice and file both remain. Require explicit
+    Explorer instructions for the intended folder. If the file or selection changed during the check,
+    or anything is uncertain, leave all files in place.
+  - Only after that confirmation, quit all copies and close screensaver settings. Show file name
+    extensions in File Explorer and delete only `Azeroth Aquarium.scr` in the verified folder. Leave
+    the folder and every other file in place. To confirm absence, relaunch the same
+    `.\AzerothAquarium.exe --status` from that folder and press "Remove screensaver" again.
+    Check that it reports the missing file and leaves the new Windows selection unchanged.
 
 ## 4. The stack, by spike
 
@@ -667,7 +694,7 @@ K1-K70 citations stay valid (`tests/test_constants.lua:70-84`). Run `make check`
 | Electron as a screensaver on the secure ScreenSaver desktop | The owner's PC has it off (`ScreenSaverIsSecure` 0: screensaver-tech.md §1); its own userData per mode; checked in DC2 |
 | Hard link refused (another volume, no write access) | Copy fallback; a status line saying to move the app under `%LOCALAPPDATA%\Programs\AzerothAquarium` |
 | `InstallScreenSaver` gets a quoted path, because Node quotes an argument with a space and the verb passes `%l` unquoted [I] | One verbatim argument string (`windowsVerbatimArguments`), as the verb runs it; a unit test pins the exact command line; checked by the owner's "Use as screensaver" step (§3.8) |
-| `SCRNSAVE.EXE` holds an 8.3 short path, so "Remove screensaver" never sees ours [I] | Compare after `fs.realpathSync.native` and case folding; checked by the owner's "Use as screensaver" step and its removal (§3.8) |
+| `SCRNSAVE.EXE` holds an 8.3 short path, so "Remove screensaver" misses a selected copy [I] | Resolve and case-fold both paths. Require matching file identities before reporting this copy as selected. Stop on disagreement. The Windows choice and the file must stay unchanged until the player switches (§3.8). |
 | A 158.6 MB unsigned download meets SmartScreen | README-FIRST's steps; SignPath and the Store in DC2 |
 | WSLg shows a test window on the owner's screen | Every Electron run here unsets DISPLAY and WAYLAND_DISPLAY and uses the headless platform (a binding line in the args) |
 | A fresh Lua table per frame through wasmoon's proxies grows the Lua heap without bound (S10) | One table made once and read with `$detach`, or a packed string; a test keeps Lua memory under 2 MB over 20,000 steps; a verifier re-checks it |

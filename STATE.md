@@ -27,9 +27,13 @@ One page, current truth. Correct a line where it stands; history lives in git.
      `a6dd1ec` tightened folder lookups and `8fa3ff2` tests concurrent saves with real delays.
      At `bfdb183`, a timed-out save leaves an occupied lock alone. Spyglass checks
      for redirects and volume changes before reclaiming an empty lock.
-     **Four files remain unstaged in spyglass.** Review the separate trial for
-     an existing settings folder next. Keep first creation and writer cleanup
-     separate. See the [December 21 handoff](docs/handoffs/2026-12-21-spyglass.md).
+     At `9a8bfc7`, the viewer and screensaver settings recheck an existing file
+     after Electron starts. A failed check keeps edits in memory through Quit.
+     **Four files remain unstaged in spyglass.** The directory retry and game
+     path trials need separate work. Keep first creation and cleanup distinct.
+     See the [December 21 handoff](docs/handoffs/2026-12-21-spyglass.md).
+     **Do not use Remove screensaver on the branch.** It can still clear the Windows
+     selection and delete a file. The read-only trial needs a separate launch check.
      Finish automatic selection, lock cleanup, cache and screensaver checks.
      Repeat the full gate before merging.
      Run the manual workflow on main before a beta tag. Check the client smoke steps

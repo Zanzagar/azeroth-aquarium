@@ -374,6 +374,33 @@ read-back with "OK". His comments are quoted verbatim.
 - If the Windows screensaver selection changes during removal or Spyglass cannot verify it,
   stop immediately. Leave the selection alone and show manual removal instructions in Status.
 
+<a id="decided-spyglass-windows-selection-2026-12-18"></a>
+## Windows controls the screensaver selection during removal (2026-12-18)
+
+**Remove screensaver** never changes the Windows selection. A separate command to clear it
+could erase a different choice made after Spyglass checked. This replaces the earlier
+automatic clearing step in [the companion plan](asap-plan.md#35-modes-and-windows).
+
+If Windows has this copy selected, leave its file in place. Status tells the player to
+choose **(None)** or another screensaver in Windows, click **OK**, then retry removal in
+Spyglass. Preserve the new choice. If the selection changes during removal or cannot be
+verified, keep the files and show instructions. A player who is unsure which copy Windows
+uses should leave the selection alone.
+
+<a id="decided-spyglass-explorer-2026-12-18"></a>
+## The player deletes the screensaver in File Explorer (2026-12-18)
+
+DC1's **Remove screensaver** checks the selection and the local file. It never moves,
+replaces or deletes a file. Another program could replace the file or its backup between
+a check and a deletion by name. Keep the [Windows selection rule](#decided-spyglass-windows-selection-2026-12-18)
+and retry the check in Status after switching in Windows.
+
+If Windows is no longer using this copy and the checks agree, show the app folder and the
+exact file name. Tell the player to quit all copies, close screensaver settings and delete
+only this copy's `Azeroth Aquarium.scr` in File Explorer. If the file or selection changed,
+or the player is unsure, leave everything in place and check again. If the file is already
+absent, there is no local screensaver file to delete.
+
 <a id="decided-spyglass-editor-2026-12-18"></a>
 ## Editing Spyglass settings outside the app (2026-12-18)
 
