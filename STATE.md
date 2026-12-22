@@ -36,11 +36,12 @@ One page, current truth. Correct a line where it stands; history lives in git.
      Backup, replacement and cleanup after creation remain open.
      **Four files remain unstaged in spyglass.** The directory retry and game
      path trials need separate work. Keep first creation and cleanup distinct.
-     See the [December 22 update](docs/handoffs/2026-12-21-spyglass.md#screensaver-installation-on-december-22).
-     **Do not use Remove screensaver on the branch.** It can still clear the Windows
-     selection and delete a file. **Keep desktop testing on hold.** Startup
-     repair can replace an existing screensaver. The read-only trial checks
-     launch identity and redirects in scratch and remains unapproved.
+     See the [December 22 update](docs/handoffs/2026-12-21-spyglass.md#read-only-screensaver-removal-on-december-22).
+     At `16524fe`, **Remove screensaver** checks the local files and Windows
+     settings without changing them. Only a verified, unselected copy gets
+     manual deletion instructions. Older builds can change the selection and
+     delete the file. **Keep desktop testing on hold.** Startup repair can still
+     replace an existing screensaver before the player presses the button.
      Finish automatic selection, lock cleanup, cache and screensaver checks.
      Repeat the full gate before merging.
      Run the manual workflow on main before a beta tag. Check the client smoke steps
