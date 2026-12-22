@@ -11,15 +11,16 @@ const unknown = [];
 // The calls made, since it was last asked, that are not here.
 const unknownCalls = () => unknown.splice(0);
 
-function createMemoryFs(clock) {
+function createMemoryFs(clock, resolve = (name) => name) {
   const files = new Map(); // lower-cased path -> { path, bytes, mtimeMs, ino }
   let nextInode = 0n;
+  const folderIds = new Map();
   const folders = new Set(); // lower-cased paths
   const changes = [];
   const listings = []; // when a folder was listed
   const failing = new Map(); // call name -> error code
   const key = (p) => {
-    const name = win32.normalize(p).toLowerCase();
+    const name = win32.normalize(resolve(p)).toLowerCase();
     return name.endsWith(win32.sep) && name !== win32.parse(name).root ? name.slice(0, -1) : name;
   };
   const addFolders = (p) => {
@@ -36,7 +37,7 @@ function createMemoryFs(clock) {
   };
   const realpath = (p) => {
     if (!files.has(key(p)) && !folders.has(key(p))) throw fail('ENOENT', p);
-    return win32.normalize(p);
+    return win32.normalize(resolve(p));
   };
   const strict = (api, name) => new Proxy(api, {
     get(target, property) {
@@ -66,7 +67,12 @@ function createMemoryFs(clock) {
     },
   }, 'fs.promises');
   function stat(p, { throwIfNoEntry = true, bigint = false } = {}) {
-    if (folders.has(key(p))) return { isFile: () => false, isDirectory: () => true };
+    if (folders.has(key(p))) {
+      const name = key(p);
+      if (!folderIds.has(name)) folderIds.set(name, ++nextInode);
+      const marks = bigint ? { dev: 1n, ino: folderIds.get(name), size: 0n, mtimeNs: 1n, ctimeNs: 1n, birthtimeNs: 1n } : {};
+      return { ...marks, isFile: () => false, isDirectory: () => true };
+    }
     if (!throwIfNoEntry && !files.has(key(p))) return undefined;
     const { bytes, mtimeMs, ino } = take(p);
     const dates = { atime: new Date(mtimeMs), mtime: new Date(mtimeMs) };
@@ -94,6 +100,7 @@ function createMemoryFs(clock) {
       if (namesIn(p).length > 0) throw fail('ENOTEMPTY', p);
       changes.push(['remove', p]);
       folders.delete(key(p));
+      folderIds.delete(key(p));
     },
     writeFileSync(p, text, { flag }) {
       if (!folders.has(key(win32.dirname(p)))) throw fail('ENOENT', p);

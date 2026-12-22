@@ -5,17 +5,33 @@
 // through its own dialog, as the Install verb of a .scr does it (screensaver-tech.md section 2.1).
 //
 // Beside store.js this is the only module that writes to the disk: that .scr, and the name it is made under. It never
-// writes inside the WoW folder, so an app that was put there is asked to move.
+// writes inside the WoW folder, so installation inside WoW is refused.
 const nodeFs = require('node:fs');
 const nodePath = require('node:path');
+const { checkRemoval } = require('./removal.js');
+const { observeInstallation, unchanged } = require('./screensaver-files.js');
 const { leadsInside } = require('./inside.js');
 
 const EXE = 'AzerothAquarium.exe';
 const SCR = 'Azeroth Aquarium.scr';
 let attempt = 0;
-// Where Windows keeps the current screensaver's path (screensaver-tech.md section 2.4).
-const DESKTOP = 'HKCU\\Control Panel\\Desktop';
-const VALUE = 'SCRNSAVE.EXE';
+
+class StagingError extends Error {}
+
+// An uncertain new file must neither be published nor removed by name.
+// Never offer an existing screensaver to Windows after this check fails.
+function preparedFile(fs, part, want, linked) {
+  try {
+    const file = fs.lstatSync(part, { bigint: true });
+    if (!file.isFile() || !file.ino || !sameBuild(file, want) ||
+        (linked && (file.dev !== want.dev || file.ino !== want.ino))) {
+      throw new Error('The temporary file changed');
+    }
+    return file;
+  } catch (cause) {
+    throw new StagingError('Could not verify the temporary screensaver file', { cause });
+  }
+}
 
 // One build has one size and time, whether linked or copied. Times are stored in units finer than a millisecond.
 function sameBuild(a, b) {
@@ -26,17 +42,41 @@ function sameBuild(a, b) {
 function installation(execPath, path) {
   const folder = path.dirname(execPath);
   const scr = path.join(folder, SCR);
-  const exe = path.extname(execPath).toLowerCase() === '.scr' ? path.join(folder, EXE) : execPath;
-  return { folder, exe, scr };
+  const launcher = path.extname(execPath).toLowerCase() === '.scr' ? execPath : null;
+  const exe = launcher ? path.join(folder, EXE) : execPath;
+  return { folder, exe, scr, launcher };
 }
 
 // Capture both names before settings, Electron readiness and account discovery. A missing
 // screensaver or an uncertain reading rules out automatic repair for this start.
-function captureRepairFiles({ execPath, fs, path, warn }) {
+function captureLaunch(options) {
+  const { execPath, fs, path } = options;
+  // Read the screensaver first. A file arriving or changing while we
+  // inspect the app must never become the starting point for repair.
+  const first = readRepairPair(options);
+  const stopped = { observed: null, repairFiles: null };
+  if (!first) return stopped;
+  const observed = observeInstallation({ ...installation(execPath, path), fs, path });
+  if (!observed || Boolean(first.installed) !== Boolean(observed.installed) ||
+      (first.installed && (!unchanged(first.installed, observed.installed) || !unchanged(first.app, observed.app)))) {
+    if (first.installed || observed?.installed) options.warn('skipping screensaver repair: launch files could not be confirmed');
+    return stopped;
+  }
+  return { observed, repairFiles: first.installed ? first : null };
+}
+
+function captureRepairFiles(options) {
+  const pair = readRepairPair(options);
+  return pair?.installed ? pair : null;
+}
+
+// A confirmed absence still permits a later, read-only check. A failed
+// lookup leaves neither repair nor removal with a trustworthy reference.
+function readRepairPair({ execPath, fs, path, warn }) {
   const { exe, scr } = installation(execPath, path);
   try {
     const installed = fs.lstatSync(scr, { bigint: true, throwIfNoEntry: false });
-    if (!installed) return null;
+    if (!installed) return { installed };
     const app = fs.lstatSync(exe, { bigint: true });
     if (!installed.isFile() || !app.isFile() || !installed.ino || !app.ino) {
       throw new Error('could not identify both files');
@@ -48,29 +88,25 @@ function captureRepairFiles({ execPath, fs, path, warn }) {
   }
 }
 
-function unchanged(a, b) {
-  return a.dev === b.dev && a.ino === b.ino && a.birthtimeNs === b.birthtimeNs &&
-    a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.size === b.size;
-}
-
-// createInstaller({ ... }) -> { install, remove, repair }
-//   execPath   the running .exe, or the .scr when its settings are open;
-//   repairFiles  captureRepairFiles at launch, or null to skip repair;
-//   wowFolder  () -> the WoW folder in use now;
-//   programs   programs.js's { run, start };
-//   tell       (outcome) what the player must hear of (renderer/status-text.js has the words): 'dialog', Windows' dialog is
-//              opening; 'noDialog', it could not start; 'folder', the .scr cannot be made there; 'occupied', retry a collision;
-//              'removed' or 'unverified' (check Windows manually); 'registry',
-//              Windows' setting could not be read or cleared; 'inUse', the .scr is a copy that runs, so it stays;
-//   warn       (text) for what the player need not hear.
-// install() and remove() reject when they could not do it. repair() runs at each start, and makes a .scr that is there
-// follow an .exe that changed.
+// In the packaged app, launch.js supplies the initial observation and repair files.
+// A standalone installer observes its installation at creation. An explicit null
+// always means verification failed. Do not take a fresh reference on a later click.
+// Only install() and repair() write. Removal reports its result in Status.
 function createInstaller({
-  execPath, wowFolder, programs, tell, warn, fs = nodeFs, path = nodePath,
-  repairFiles = null,
+  execPath, wowFolder, programs, tell: report, begin, warn, fs = nodeFs, path = nodePath,
+  observed = observeInstallation({ ...installation(execPath, path), fs, path }), repairFiles = null,
 }) {
   const { folder, exe, scr } = installation(execPath, path);
   const marksOfScr = () => fs.statSync(scr, { bigint: true, throwIfNoEntry: false });
+
+  // A late answer cannot restore advice after another action or a panel close.
+  let request = 0;
+  function cancel() { request++; }
+  function start() {
+    const id = ++request;
+    begin?.();
+    return (outcome) => { if (id === request) report(outcome); };
+  }
 
   function checkFolder() {
     if (leadsInside(wowFolder(), folder, { fs, path })) throw new Error(`${folder} is inside the WoW folder, where the companion never writes`);
@@ -120,9 +156,11 @@ function createInstaller({
         const modified = new Date(Math.round(Number(want.mtimeNs) / 1e6));
         fs.utimesSync(part, want.atime, modified);
       }
+      const prepared = preparedFile(fs, part, want, linked);
       fs.renameSync(part, scr);
+      observed?.placed(want, prepared);
     } catch (err) {
-      deleteName(part);
+      if (!(err instanceof StagingError)) deleteName(part);
       throw err;
     }
   }
@@ -149,9 +187,14 @@ function createInstaller({
   // Windows' dialog may stay open for as long as the player likes, also after the companion has ended. It is not opened
   // with windowsHide: libuv would then have rundll32 hide the dialog itself.
   async function install() {
+    const tell = start();
     try {
       place();
     } catch (err) {
+      if (err instanceof StagingError) {
+        tell('staging');
+        throw err;
+      }
       if (err.code === 'EEXIST') {
         tell('occupied');
         throw err;
@@ -172,82 +215,13 @@ function createInstaller({
     tell('dialog');
   }
 
-  const reg = (verb, ...rest) => programs.run('reg.exe', [verb, DESKTOP, '/v', VALUE, ...rest], { windowsHide: true });
-
-  // reg.exe on Windows prints four spaces between fields, including before
-  // an empty value. Keep the data exactly as printed, including whitespace.
-  const header = /^\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n/i;
-  const setting = /^    SCRNSAVE\.EXE    (REG_SZ|REG_EXPAND_SZ)    ([^\r\n]*)\r\n\r\n$/i;
-
-  // Exit 1 covers a missing value and other failures. Only a successful
-  // listing of the Desktop key without SCRNSAVE.EXE can confirm the former.
-  function confirmsAbsence(stdout) {
-    if (!header.test(stdout) || !stdout.endsWith('\r\n')) return false;
-    const rows = stdout.replace(header, '').slice(0, -2).split('\r\n');
-    const value = /^    (.+?)    REG_(?:SZ|EXPAND_SZ|MULTI_SZ|DWORD|QWORD|BINARY|NONE|LINK|DWORD_BIG_ENDIAN|RESOURCE_LIST|FULL_RESOURCE_DESCRIPTOR|RESOURCE_REQUIREMENTS_LIST)    .*$/i;
-    for (const row of rows) {
-      if (/^HKEY_CURRENT_USER\\Control Panel\\Desktop\\.+/i.test(row) || !row) continue;
-      const entry = value.exec(row);
-      if (!entry || entry[1].trim().toUpperCase() === VALUE) return false;
-    }
-    // A header alone cannot distinguish an empty key from a truncated listing.
-    return rows.some(Boolean);
-  }
-
-  async function current() {
-    let reply;
-    try {
-      reply = await reg('query');
-    } catch (err) {
-      if (err.code !== 1) throw err;
-      const { stdout } = await programs.run('reg.exe', ['query', DESKTOP], { windowsHide: true });
-      if (!confirmsAbsence(stdout)) throw err;
-      return '';
-    }
-    const match = header.test(reply.stdout) && setting.exec(reply.stdout.replace(header, ''));
-    if (!match) throw new Error('Unexpected SCRNSAVE.EXE reply');
-    const value = match[2];
-    // Expanding variables here could resolve to a different file in another environment.
-    return match[1].toUpperCase() === 'REG_EXPAND_SZ' && value ? null : value;
-  }
-
-  // Windows may have stored the path in its 8.3 form or in other letters [I], so both are looked up as files.
-  // An unresolved path leaves ownership unknown, even if its spelling matches.
-  function isOurs(value) {
-    if (value === '') return false;
-    if (value === null) return null;
-    // A bare name depends on the working folder. A Windows path with only
-    // a leading slash still depends on the working drive.
-    if (value !== value.trim() || !path.isAbsolute(value) || (path.sep === '\\' && path.parse(value).root.length === 1)) return null;
-    const real = (file) => fs.realpathSync.native(file).toLowerCase();
-    try {
-      return real(value) === real(scr);
-    } catch {
-      return null;
-    }
-  }
-
   async function remove() {
-    const orTell = async (outcome, step) => {
-      try {
-        await step();
-      } catch (err) {
-        tell(outcome);
-        throw err;
-      }
-    };
-    await orTell('folder', checkFolder);
-    let ours;
-    await orTell('registry', async () => {
-      ours = isOurs(await current());
-      if (ours) await reg('delete', '/f');
-    });
-    await orTell('inUse', () => deleteName(scr));
-    if (ours === null) tell('unverified');
-    else tell('removed');
+    // A first account search can still be waiting to start automatic repair.
+    repairFiles = null;
+    return checkRemoval({ observed, programs, tell: start() });
   }
 
-  return { install, remove, repair };
+  return { install, remove, repair, cancel, launchFolder: observed?.location };
 }
 
-module.exports = { captureRepairFiles, createInstaller };
+module.exports = { captureLaunch, captureRepairFiles, createInstaller };

@@ -30,10 +30,12 @@ test('tasklist runs from System32 by its full path, with the arguments and optio
     options: { timeout: 15000, windowsHide: true } }]);
 });
 
-test('reg runs from System32 too', async () => {
-  const { started, run } = setUp();
-  await run('reg.exe', ['query', 'HKCU\\Control Panel\\Desktop'], { windowsHide: true });
-  assert.deepEqual(started, [{ file: 'C:\\Windows\\System32\\reg.exe', args: ['query', 'HKCU\\Control Panel\\Desktop'], options: { timeout: 15000, windowsHide: true } }]);
+test('reg runs from System32 and preserves the original bytes of registry values', async () => {
+  const bytes = Buffer.from([0x75, 0xe9, 0x00]);
+  const { started, run } = setUp({ answer: (done) => done(null, bytes) });
+  const args = ['query', 'HKCU\\Control Panel\\Desktop'];
+  assert.deepEqual(await run('reg.exe', args, { windowsHide: true }), { stdout: bytes });
+  assert.deepEqual(started, [{ file: 'C:\\Windows\\System32\\reg.exe', args, options: { timeout: 15000, windowsHide: true, encoding: 'buffer' } }]);
 });
 
 test('rundll32 is only started, also from System32 and with the caller\'s options: apart from the app, so its dialog outlives the app, and with no time limit', async () => {
@@ -88,4 +90,20 @@ test('a tasklist that fails or hangs means unknown too', async () => {
   const { run } = setUp({ answer: (done) => done(new Error('timed out'), '', '') });
   assert.equal(await wowRunning(run), null);
   assert.equal(await wowRunning(setUp().run), true);
+});
+
+test('neither program launcher accepts a registry change or shell command', async () => {
+  const { started, run, start } = setUp();
+  for (const launch of [run, start]) {
+    for (const action of ['delete', 'add', 'import']) {
+      await assert.rejects(launch('reg.exe', [action, 'HKCU\\Control Panel\\Desktop']), /query/);
+    }
+    await assert.rejects(launch('reg.exe', ['query', 'HKCU'], { shell: true }), /query/);
+  }
+  assert.deepEqual(started, []);
+});
+
+test('a diagnostic on a successful registry query makes the reply uncertain', async () => {
+  const { run } = setUp({ answer: (done) => done(null, Buffer.from('reply'), Buffer.from('warning')) });
+  await assert.rejects(run('reg.exe', ['query', 'HKCU']), /registry/);
 });

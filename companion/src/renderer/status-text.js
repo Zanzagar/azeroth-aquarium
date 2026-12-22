@@ -36,22 +36,47 @@ function accountsOf({ save, saves }) {
   return all.length < 2 ? [] : all.map(({ file, account }) => ({ file, name: account, chosen: Boolean(save) && file === save.file }));
 }
 
-// How "Use as screensaver" or "Remove screensaver" went (src/main/install.js), and what to do next.
+// How "Use as screensaver" or "Remove screensaver" went, and what to do next.
+const checkFolder = (folder) => `\n${folder}\n`
+  + 'Check that this is the intended folder. Stop if it differs, if the file or selection changed, if policy applies or if you are unsure. '
+  + 'In that case, leave files and the Windows selection unchanged and check again in Status.\n';
+
+const noFile = (folder) => `No "Azeroth Aquarium.scr" was found in ${folder}.`;
+const stopped = 'Removal stopped. ';
+const keep = ' Leave files and the Windows selection unchanged.';
+const retry = keep + ' Resolve the problem and check again in Status.';
+const policyWarning = 'Windows policy may control the screensaver or could not be checked.' + keep + ' Ask your administrator before retrying.';
+const uncertain = 'The Windows selection changed or could not be verified.' + retry;
+const unreadable = 'Spyglass could not read the Windows screensaver setting.' + retry;
+
 const WENT = {
   dialog: () => ['Windows\' own screensaver dialog is opening, with Azeroth Aquarium chosen. Set how long to wait there, then press OK. Its small '
     + 'preview stays blank.', 'info'],
   noDialog: (folder) => [`Windows' own screensaver dialog did not open. In ${folder}, right-click "Azeroth Aquarium.scr" and choose Install instead.`, 'error'],
-  folder: (folder) => [`The screensaver cannot be kept in the app's own folder, ${folder}. Quit the app, move that folder to `
-    + '%LOCALAPPDATA%\\Programs\\AzerothAquarium, start it there and try again.', 'error'],
+  folder: (folder) => [`Spyglass could not install the screensaver in ${folder}. `
+    + 'Quit the app. Extract a fresh copy into an empty writable folder outside WoW. Start it there and try again.', 'error'],
+  staging: () => ['Installation stopped. Spyglass could not verify the temporary screensaver file. '
+    + 'Leave all files and the Windows selection unchanged. Check folder access before trying again.', 'error'],
   occupied: () => ['Installation stopped because a file already exists. '
     + 'Leave all files in place. Try "Use as screensaver" again when other installations have finished.', 'warn'],
-  removed: () => ['Removed. This copy of Azeroth Aquarium no longer provides a screensaver.', 'info'],
-  unverified: (folder) => ['The local screensaver file is gone. The Windows setting could not be verified and was left unchanged. '
-    + `In Windows Screen Saver Settings, choose (None) and click OK only if the selected screensaver belongs to this copy in ${folder}. Otherwise leave the selection unchanged.`, 'warn'],
-  registry: () => ['The Windows screensaver setting could not be read or changed. '
-    + 'Nothing was removed. Leave the selection alone and try again later.', 'error'],
-  inUse: () => ['"Azeroth Aquarium.scr" is running, so it could not be deleted. Close its settings window, start AzerothAquarium.exe, and '
-    + 'press Remove screensaver there.', 'error'],
+  ready: (folder) => ['Spyglass verified this copy of "Azeroth Aquarium.scr". Windows did not have it selected at the time of the check.' + checkFolder(folder)
+    + 'If the checks still agree, note the folder and file name. Then quit all copies and close screensaver settings. Use Quit in each tray menu. Without a tray icon, close every Status and tank window.\n'
+    + 'In File Explorer, show file name extensions. Confirm the folder above and the exact name. If anything changed or you are unsure, stop. Delete only "Azeroth Aquarium.scr". '
+    + 'Leave the folder and all other files in place.', 'info'],
+  selected: (folder) => ['Windows had this copy of "Azeroth Aquarium.scr" selected. The check left the selection and files unchanged.' + checkFolder(folder)
+    + 'If the checks still agree, open Screen Saver Settings in Windows. If this copy is still selected, choose (None) or another screensaver and click OK. '
+    + 'If it changed or you are unsure, leave the selection alone. Keep all files in place. Close Screen Saver Settings and retry Remove screensaver in Status.', 'warn'],
+  absent: (folder) => [noFile(folder) + ' There is no screensaver file to delete here. Leave other copies and the Windows selection alone.', 'info'],
+  gone: (folder) => [stopped + noFile(folder) + ' Spyglass found it earlier in this session.' + keep, 'warn'],
+  missing: (folder) => [stopped + noFile(folder) + ' ' + uncertain, 'warn'],
+  missingRegistry: (folder) => [stopped + noFile(folder) + ' ' + unreadable, 'error'],
+  missingPolicy: (folder) => [stopped + noFile(folder) + ' ' + policyWarning, 'error'],
+  policy: () => [stopped + policyWarning, 'error'],
+  restart: () => [stopped + 'Spyglass could not verify the original app and folder.' + keep
+    + ' Startup can replace an existing screensaver. Quit all copies. Verify the app, folder and any existing screensaver before restarting.', 'error'],
+  localFile: (folder) => [stopped + `Spyglass could not verify that "Azeroth Aquarium.scr" in ${folder} belongs to this app.` + retry, 'error'],
+  unverified: () => [stopped + uncertain, 'warn'],
+  registry: () => [stopped + unreadable, 'error'],
   windowsOnly: () => ['Only the Windows app can be a screensaver.', 'error'],
 };
 

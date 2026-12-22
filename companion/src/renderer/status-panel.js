@@ -52,6 +52,8 @@ export function createPanel(document, host) {
     if (went) note.scrollIntoView({ block: 'nearest' });
   }
 
+  const remove = get('remove-screensaver');
+
   function show(status) {
     // A failed save can leave a pending selection in an otherwise unchanged list.
     if (status.settingsReadOnly && !last?.settingsReadOnly) displays.forget();
@@ -70,6 +72,8 @@ export function createPanel(document, host) {
     // The screensaver runs separately and can only read a saved choice.
     get('screensaverDisplay').disabled = !!status.settingsReadOnly;
     displays.show(words.displays.map(({ id, name, chosen }) => ({ value: id, name, chosen })));
+    remove.disabled = Boolean(status.screensaver.repairPending);
+    remove.textContent = remove.disabled ? 'Remove screensaver (waiting for startup)' : 'Remove screensaver';
     showScreensaver(words.screensaver);
     const trayNote = get('tray-note');
     trayNote.hidden = !status.noTray;
@@ -99,6 +103,8 @@ export function createPanel(document, host) {
   for (const name of OPTIONS) get(name).addEventListener('change', ({ target }) => ask(host.setOption(name, target.checked)));
   get('screensaverDisplay').addEventListener('change', ({ target }) => ask(host.setOption('screensaverDisplay', target.value)));
   get('use-screensaver').addEventListener('click', () => host.installScreensaver());
-  get('remove-screensaver').addEventListener('click', () => host.removeScreensaver());
+  remove.addEventListener('click', () => {
+    if (last && !remove.disabled) return host.removeScreensaver();
+  });
   host.onStatus(show);
 }

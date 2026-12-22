@@ -27,7 +27,8 @@ function filesIn(dir, base = dir) {
 
 const MAIN = [
   'addon-version', 'app-protocol', 'bridge', 'dirs', 'displays', 'exitpolicy', 'inside', 'install', 'last-good', 'launch',
-  'main', 'mode', 'paths', 'placement', 'poller', 'preload', 'programs', 'request-filter', 'screensaver', 'settings',
+  'main', 'mode', 'paths', 'placement', 'poller', 'preload', 'programs', 'removal', 'request-filter', 'screensaver',
+  'screensaver-files', 'selection', 'settings',
   'shell', 'smoke', 'store', 'tank-window', 'windows', 'wow',
 ].map((name) => `src/main/${name}.js`);
 

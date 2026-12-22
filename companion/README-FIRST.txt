@@ -8,7 +8,11 @@ with the addon on, and your fish are here.
 
 To install it
 -------------
-1. Unzip everything: right-click the zip and choose "Extract All".
+Use an empty destination for the app. Never merge a new installation with an existing folder.
+Startup can replace an existing "Azeroth Aquarium.scr" beside the app, even on the first run.
+This can happen when you open the viewer or screensaver settings.
+
+1. Unzip everything into a fresh folder. Right-click the zip and choose "Extract All".
 2. Press Windows+R, type %LOCALAPPDATA% and press Enter.
    Open Programs or create a folder named Programs if it is missing.
    To keep two copies, choose a separate empty folder for each.
@@ -54,21 +58,50 @@ in Windows' dialog stays blank in this version.
 
 To update it
 ------------
-Quit the app (the gold fish, Quit). Move the new AzerothAquarium folder over the old one and let
-Windows replace the files. Then start AzerothAquarium.exe once, and the screensaver follows.
+Quit all copies and close screensaver settings. Check the old app folder and its files.
+If the folder is shared or you are unsure, stop.
+Startup can replace an existing "Azeroth Aquarium.scr" during automatic repair.
+Check that any existing screensaver belongs to this copy before continuing.
+Copy the contents of the new AzerothAquarium folder into the old app folder.
+Let Windows replace the app files, then start AzerothAquarium.exe once.
 
 
 To remove it
 ------------
-Quit all running copies using the tray icon and close any screensaver settings windows.
-Start AzerothAquarium.exe in the folder you want to remove.
-In Status, press "Remove screensaver". Wait for the result before deleting files.
-If screensaver removal reports an error, stop. Leave all files in place and retry removal
-after resolving the error.
-If the app cannot verify the path, check Screen Saver Settings in Windows.
-Choose (None) and click OK only if the selection belongs to this copy.
-If you use another copy or are unsure, leave the selection unchanged.
-Quit the app from the tray. Return to the folder you started it from.
+Quit all running copies using Quit in each tray menu.
+Without a tray icon, close every Status and tank window. Close screensaver settings.
+Before starting, verify the build and folder. Use this build with read-only removal.
+Older builds can change your selection and delete files. Starting Spyglass to open Status
+can replace an existing "Azeroth Aquarium.scr" during automatic repair, before you press any
+button. Check that the file belongs to this installation. If unsure, stop before launch.
+
+In File Explorer, open the intended app folder, type cmd in the address bar and press Enter.
+In Command Prompt, run .\AzerothAquarium.exe --status
+Wait for startup to finish if the button is disabled.
+In Status, press "Remove screensaver". Wait for the result.
+This check leaves files and the Windows selection unchanged.
+
+Check the folder shown in Status. Stop on any error or failed check.
+Stop if the folder differs or is missing, if the file or selection changed or if you are unsure.
+In these cases, leave files and the Windows selection unchanged.
+If Windows policy applies or cannot be checked, ask your administrator.
+
+- Only if Status confirms this copy is selected, open Screen Saver Settings in Windows.
+  If this copy is still selected, choose (None) or another screensaver and click OK.
+  Otherwise leave the selection unchanged. Keep all files in place.
+  Close Screen Saver Settings and retry Remove screensaver in Status. Wait for the new result.
+- If Status reports no local screensaver file and gives no warning, there is nothing to delete.
+  Leave other copies and the Windows selection alone.
+- Only if Status verified this copy, found it unselected and gave File Explorer instructions,
+  note the folder and file name. Then quit all copies and close screensaver settings.
+  In File Explorer, show file name extensions. Confirm the folder and exact name.
+  If anything changed or you are unsure, stop.
+  Delete only "Azeroth Aquarium.scr" in the folder shown in Status.
+  Leave the folder and all other files in place.
+
+To remove the app as well, first confirm in Status that the screensaver file is absent
+without a warning. If necessary, repeat the check above. Quit all copies and close
+screensaver settings. Close Command Prompt.
 
 Do not delete the shared data folder as part of removing the app, even if you installed it there.
 If you installed elsewhere, check the app folder first.

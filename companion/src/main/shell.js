@@ -26,7 +26,7 @@ const SLOW_MS = 60000;
 // smoke watches (smoke.js), else null: then there is no tray, and the WoW folder is left alone. onRequest hears of every
 // address a page asks for.
 async function startShell(electron, {
-  repairFiles, mode, showStatus, firstRun, settingsReadOnly, settings: firstSettings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn, smoke, onRequest,
+  screensaverLaunch, mode, showStatus, firstRun, settingsReadOnly, settings: firstSettings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn, smoke, onRequest,
 }) {
   const { app, Menu, powerMonitor, Tray, screen } = electron;
   const appPath = app.getAppPath();
@@ -237,8 +237,13 @@ async function startShell(electron, {
     throw new Error('only the Windows app can be a screensaver');
   }
 
+  // A click crosses IPC. If the initial search finishes before the click
+  // arrives, synchronous repair could replace a file after the click.
+  // Offer removal only after this instance can no longer start repair.
+  let repairPending = Boolean(screensaverLaunch?.repairFiles);
   const screensaver = platform === 'win32' && app.isPackaged
-    ? createInstaller({ repairFiles, execPath, wowFolder: () => folder, programs, tell: screensaverWent, warn, fs, path })
+    ? createInstaller({ ...screensaverLaunch, execPath, wowFolder: () => folder, programs, tell: screensaverWent, warn, fs, path,
+      begin: () => screensaverWent(null) })
     : { install: windowsOnly, remove: windowsOnly, repair: () => {} };
 
   for (const change of ['display-added', 'display-removed']) screen.on(change, () => tellPanel());
@@ -261,8 +266,10 @@ async function startShell(electron, {
       options: optionsOf(settings),
       noTray: needsFrame(),
       screensaver: {
+        repairPending,
         displays: displayChoices({ displays: screen.getAllDisplays(), primaryId: screen.getPrimaryDisplay().id, saved: settingsReadOnly ? null : settings.screensaverDisplay }),
-        folder: path.dirname(execPath),
+        folder: outcome === 'noDialog' || outcome === 'folder' ? path.dirname(execPath)
+          : screensaver.launchFolder ?? path.dirname(execPath),
         outcome,
       },
     };
@@ -293,6 +300,7 @@ async function startShell(electron, {
       panel = openPage('status.html', { width: 560, height, minWidth: 380, minHeight: 360 }, tellPanel);
       panel.on('closed', () => {
         panel = null;
+        screensaver.cancel?.();
         outcome = null;
         timers.clearTimeout(nextCheck);
       });
@@ -369,6 +377,10 @@ async function startShell(electron, {
     await search();
   }
   screensaver.repair(); // last, for where links do not work it copies the whole app
+  if (repairPending) {
+    repairPending = false;
+    tellPanel();
+  }
   return { tank: tank.win, panel: () => panel, copy: () => poller.view().copy };
 }
 

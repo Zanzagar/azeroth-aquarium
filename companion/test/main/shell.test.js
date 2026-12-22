@@ -29,7 +29,7 @@ const payloadOf = (seq, savedAt = 1795000000 + seq) => ({ ...G2.payload, seq, sa
 
 // time and memory are another copy's, for two copies of the app on one PC.
 function setUp({ execPath = EXE, args = [], settings, saves = {}, lastGood, toc, tasklist = '"Wow.exe","1"\r\n', time = createTime(1000000),
-  memory = createMemoryFs(time.clock), platform = 'win32', ...electronOptions } = {}) {
+  memory = createMemoryFs(time.clock), platform = 'win32', selected = () => '', ...electronOptions } = {}) {
   for (const [account, payload] of Object.entries(saves)) memory.put(saveOf(account), fileOf(payload));
   if (settings !== undefined) memory.put(`${HOME}\\settings.json`, typeof settings === 'string' ? settings : JSON.stringify(settings));
   if (lastGood !== undefined) memory.put(`${HOME}\\last-good.json`, typeof lastGood === 'string' ? lastGood : JSON.stringify(lastGood));
@@ -41,7 +41,10 @@ function setUp({ execPath = EXE, args = [], settings, saves = {}, lastGood, toc,
     async run(file, args, options) {
       if (file !== 'tasklist.exe') {
         ran.push([file, args, options]);
-        return { stdout: '\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    SCRNSAVE.EXE    REG_SZ    \r\n\r\n' };
+        if (args[1]?.startsWith('HKCU\\Software\\Policies')) {
+          return { stdout: '\r\nHKEY_CURRENT_USER\\Software\\Policies\\Microsoft\\Windows\\Control Panel\\Desktop\r\n    ScreenSaveActive    REG_SZ    1\r\n\r\n' };
+        }
+        return { stdout: '\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    SCRNSAVE.EXE    REG_SZ    ' + await selected() + '\r\n\r\n' };
       }
       asked.push([file, time.clock()]);
       const stdout = await tasklist;
@@ -61,7 +64,7 @@ function setUp({ execPath = EXE, args = [], settings, saves = {}, lastGood, toc,
   };
   const load = async (win) => { win.webContents.emit('did-finish-load'); await time.settle(); };
   const settingsNow = () => JSON.parse(memory.text(`${HOME}\\settings.json`));
-  return { ...e, time, memory, asked, ran, warnings, start, load, settingsNow,
+  return { ...e, time, memory, programs, asked, ran, warnings, start, load, settingsNow,
     tank: () => e.windows.filter((w) => !w.isDestroyed() && w.webContents.mainFrame.url.startsWith('app://aquarium/index.html')).at(-1),
     panel: () => e.windows.filter((w) => !w.isDestroyed() && w.webContents.mainFrame.url === 'app://aquarium/status.html').at(-1) };
 }
@@ -1065,7 +1068,7 @@ test('the status panel is told all it shows when it loads', async () => {
     addon: 'v0.1.0-beta1',
     options: { alwaysOnTop: false, borderless: false, noFocus: true },
     noTray: false,
-    screensaver: { displays: [{ id: '1', name: 'DELL S2721DGF, 2560 x 1440', chosen: false }, { id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }],
+    screensaver: { repairPending: false, displays: [{ id: '1', name: 'DELL S2721DGF, 2560 x 1440', chosen: false }, { id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }],
       folder: 'C:\\Apps\\AzerothAquarium', outcome: null },
   });
   assert.deepEqual(t.sentTo(t.panel(), 'aaq:snapshot'), [], 'the fish are the tank page\'s');
@@ -1231,16 +1234,18 @@ test('Use as screensaver makes the .scr beside the .exe, opens Windows\' dialog,
   }
 });
 
-test('Remove screensaver takes the .scr away again, and asks Windows first which one it uses', async () => {
+test('Remove screensaver checks Windows and leaves deletion to the player', async () => {
   const t = setUp({ args: ['--status'] });
   t.memory.put(EXE, 'the app');
   await t.start();
   await t.load(t.panel());
   await t.ask(t.panel(), 'installScreensaver');
   assert.equal(await t.ask(t.panel(), 'removeScreensaver'), true);
-  assert.equal(t.memory.text(SCR), null);
-  assert.deepEqual(t.ran.slice(1), [['reg.exe', ['query', 'HKCU\\Control Panel\\Desktop', '/v', 'SCRNSAVE.EXE'], { windowsHide: true }]]);
-  assert.equal(saverOf(t).outcome, 'removed');
+  assert.equal(t.memory.text(SCR), 'the app');
+  const policy = ['reg.exe', ['query', 'HKCU\\Software\\Policies\\Microsoft\\Windows\\Control Panel\\Desktop'], { windowsHide: true }];
+  const query = ['reg.exe', ['query', 'HKCU\\Control Panel\\Desktop', '/v', 'SCRNSAVE.EXE'], { windowsHide: true }];
+  assert.deepEqual(t.ran.slice(1), [policy, query, policy, query]);
+  assert.equal(saverOf(t).outcome, 'ready');
 });
 
 test('a screensaver that cannot be made answers false, and the panel learns why and where the app is', async () => {
@@ -1937,3 +1942,284 @@ for (const file of [EXE, SCR]) {
     });
   }
 }
+
+test('Status stops for a selected copy and retries after the player changes Windows', async () => {
+  let current = SCR;
+  const t = setUp({ args: ['--status'], selected: () => current });
+  t.memory.put(EXE, 'the app');
+  await t.start();
+  await t.load(t.panel());
+  await t.ask(t.panel(), 'installScreensaver');
+  assert.equal(await t.ask(t.panel(), 'removeScreensaver'), false);
+  assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome], ['the app', 'selected']);
+  current = 'C:\\Windows\\Other.scr';
+  t.memory.put(current, 'other');
+  assert.equal(await t.ask(t.panel(), 'removeScreensaver'), true);
+  assert.deepEqual([t.memory.text(SCR), t.memory.text(current), saverOf(t).outcome], ['the app', 'other', 'ready']);
+  assert.deepEqual(t.ran.slice(1).map(([, [verb]]) => verb), Array(8).fill('query'));
+});
+
+for (const newer of ['selected', 'install', 'closed']) {
+  test('a late Explorer instruction cannot replace a newer Status result after ' + newer, async () => {
+    let release;
+    const pending = new Promise((resolve) => { release = resolve; });
+    let calls = 0;
+    const t = setUp({ args: ['--status'], selected: () => {
+      calls++;
+      if (calls === 2) return pending;
+      return calls > 2 ? SCR : '';
+    } });
+    t.memory.put(EXE, 'the app');
+    await t.start();
+    await t.load(t.panel());
+    await t.ask(t.panel(), 'installScreensaver');
+    const first = t.ask(t.panel(), 'removeScreensaver');
+    await t.time.settle();
+    assert.equal(calls, 2);
+    if (newer === 'selected') await t.ask(t.panel(), 'removeScreensaver');
+    if (newer === 'install') await t.ask(t.panel(), 'installScreensaver');
+    if (newer === 'closed') {
+      t.panel().close();
+      t.trays[0].pick('Status');
+      await t.load(t.panel());
+    }
+    release('');
+    await first;
+    await t.time.settle();
+    assert.equal(saverOf(t).outcome, { selected: 'selected', install: 'dialog', closed: null }[newer]);
+  });
+}
+
+test('starting a fresh check clears an earlier invitation to delete', async () => {
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  let busy = false;
+  const t = setUp({ args: ['--status'], selected: () => busy ? pending : '' });
+  t.memory.put(EXE, 'the app');
+  await t.start();
+  await t.load(t.panel());
+  await t.ask(t.panel(), 'installScreensaver');
+  await t.ask(t.panel(), 'removeScreensaver');
+  assert.equal(saverOf(t).outcome, 'ready');
+  busy = true;
+  const retry = t.ask(t.panel(), 'removeScreensaver');
+  await t.time.settle();
+  const during = saverOf(t).outcome;
+  release(SCR);
+  await retry;
+  assert.deepEqual([during, saverOf(t).outcome], [null, 'selected']);
+});
+
+test('Status displays the physical folder verified for removal', async () => {
+  const launch = win32.dirname(EXE);
+  const physical = 'C:\\Actual\\Aquarium';
+  const time = createTime(1000000);
+  const memory = createMemoryFs(time.clock, (name) => name.replace(launch, physical));
+  const t = setUp({ args: ['--status'], time, memory });
+  t.memory.put(EXE, 'the app');
+  await t.start();
+  await t.load(t.panel());
+  await t.ask(t.panel(), 'installScreensaver');
+  await t.ask(t.panel(), 'removeScreensaver');
+  const status = saverOf(t);
+  assert.equal(t.memory.text(win32.join(status.folder, win32.basename(SCR))), 'the app');
+  assert.deepEqual([status.outcome, status.folder], ['ready', physical]);
+});
+
+for (const [mode, options] of [
+  ['full screen', {execPath: SCR, args: ['/s']}],
+  ['preview', {execPath: SCR, args: ['/p', '1']}],
+  ['unpackaged', {isPackaged: false, args: ['app.asar','--status']}],
+  ['Linux', {platform: 'linux', args: ['--status']}],
+]) {
+  test('skip startup file inspections in ' + mode, async () => {
+    const t = setUp(options);
+    t.memory.put(SCR, 'old');
+    t.memory.put(EXE, 'updated');
+    const reads = [];
+    const { lstatSync } = t.memory.fs;
+    t.memory.fs.lstatSync = (name, ...args) => {
+      if (name === SCR || name === EXE) reads.push(name);
+      return lstatSync(name, ...args);
+    };
+    await t.start();
+    assert.deepEqual([reads, t.errors], [[], []]);
+  });
+}
+
+for (const mode of ['viewer', 'settings']) {
+  for (const selection of ['ours', 'none']) {
+    test('removal checks the original application before Electron readiness in ' + mode + ' with ' + selection, async () => {
+      const t = setUp({ ...(mode === 'viewer' ? { args: ['--status'] } : { execPath: SCR, args: ['/c'] }),
+        selected: () => selection === 'ours' ? SCR : '' });
+      t.memory.put(EXE, 'old build');
+      if (mode === 'settings') t.memory.fs.linkSync(EXE, SCR);
+      const starting = t.start();
+      t.memory.put(EXE, 'new build');
+      if (mode === 'settings') t.memory.remove(SCR);
+      t.memory.fs.linkSync(EXE, SCR);
+      const before = t.memory.changes.length;
+      await starting;
+      await t.load(t.panel());
+      const ok = await t.ask(t.panel(), 'removeScreensaver');
+      const changes = t.memory.changes.slice(before).filter(([, name]) => name.startsWith(SCR));
+      assert.deepEqual([ok, saverOf(t).outcome, changes, t.ran], [false, 'restart', [], []]);
+    });
+  }
+}
+
+test('a removal request during discovery prevents a delayed automatic replacement', async () => {
+  const t = setUp({ args: ['--status'] });
+  t.memory.put(EXE, 'a new build');
+  t.memory.put(SCR, 'another file');
+  let release;
+  t.memory.fs.promises.readdir = () => new Promise((resolve) => { release = resolve; });
+  await t.start();
+  await t.load(t.panel());
+  await t.ask(t.panel(), 'removeScreensaver');
+  release([]);
+  await t.time.settle();
+  const writes = t.memory.changes.filter(([, name]) => name.startsWith(SCR));
+  assert.deepEqual([t.memory.text(SCR), writes, saverOf(t).outcome], ['another file', [], 'localFile']);
+});
+
+test('a failed early lookup cannot acquire a fresh reference when settings open', async () => {
+  const t = setUp({ args: ['--status'] });
+  t.memory.put(EXE, 'updated app');
+  t.memory.fs.linkSync(EXE, SCR);
+  const { lstatSync } = t.memory.fs;
+  t.memory.fs.lstatSync = (name, ...args) => {
+    if (name === EXE) throw new Error('application temporarily unavailable');
+    return lstatSync(name, ...args);
+  };
+  const starting = t.start();
+  t.memory.fs.lstatSync = lstatSync;
+  await starting;
+  await t.load(t.panel());
+  const ok = await t.ask(t.panel(), 'removeScreensaver');
+  assert.deepEqual([ok, saverOf(t).outcome, t.ran, t.memory.text(SCR)], [false, 'restart', [], 'updated app']);
+});
+
+for (const change of ['replacement', 'renamed', 'unreadable']) {
+  for (const selected of [false, true]) {
+    test('settings removal requires the actual launcher throughout a ' + change + ' with selected ' + selected, async () => {
+      const execPath = change === 'renamed' ? win32.join(win32.dirname(SCR), 'Other.scr') : SCR;
+      const t = setUp({ execPath, args: ['/c'], selected: () => selected ? SCR : '' });
+      t.memory.put(EXE, 'new build');
+      if (change !== 'unreadable') t.memory.put(execPath, 'old build');
+      if (execPath !== SCR) t.memory.fs.linkSync(EXE, SCR);
+      const starting = t.start();
+      if (change === 'replacement') {
+        t.memory.fs.linkSync(SCR, SCR + '.old');
+        t.memory.remove(SCR);
+      }
+      if (change !== 'renamed') t.memory.fs.linkSync(EXE, SCR);
+      const before = t.memory.changes.length;
+      await starting;
+      await t.load(t.panel());
+      const ok = await t.ask(t.panel(), 'removeScreensaver');
+      const writes = t.memory.changes.slice(before).filter(([, file]) => file.startsWith(SCR));
+      assert.deepEqual([ok, saverOf(t).outcome, writes, t.ran], [false, 'restart', [], []]);
+    });
+  }
+}
+
+for (const selected of [true, false]) {
+  test('viewer detects a byte-identical screensaver replacement before removal with selected ' + selected, async () => {
+    const t = setUp({ args: ['--status'], selected: () => selected ? SCR : '' });
+    t.memory.put(EXE, 'app');
+    t.memory.put(SCR, 'app');
+    const starting = t.start();
+    t.memory.put(SCR, 'app');
+    await starting;
+    await t.load(t.panel());
+    const ok = await t.ask(t.panel(), 'removeScreensaver');
+    assert.deepEqual([ok, saverOf(t).outcome, t.ran, t.memory.text(SCR)], [false, 'localFile', [], 'app']);
+  });
+}
+
+test('failed install dialog refers to the installation path even after a junction changes', async () => {
+  const launch = win32.dirname(EXE);
+  let physical = 'C:\\First';
+  const time = createTime(1000000);
+  const memory = createMemoryFs(time.clock, (name) => name.replace(launch, physical));
+  const t = setUp({ args: ['--status'], time, memory });
+  t.programs.start = async () => { throw new Error('dialog unavailable'); };
+  t.memory.put(EXE, 'one');
+  await t.start();
+  await t.load(t.panel());
+  physical = 'C:\\Second';
+  t.memory.put(EXE, 'two');
+  await t.ask(t.panel(), 'installScreensaver');
+  const status = saverOf(t);
+  assert.deepEqual([status.outcome, status.folder, t.memory.text(SCR)], ['noDialog', launch, 'two']);
+});
+
+for (const mode of ['viewer', 'settings']) {
+  for (const change of ['replaced', 'missing', 'unreadable', 'new app']) {
+    test('startup retains the first screensaver reading in ' + mode + ' when ' + change, async () => {
+      const t = setUp(mode === 'viewer' ? { args: ['--status'] } : { execPath: SCR, args: ['/c'] });
+      t.memory.put(EXE, 'the application');
+      if (change !== 'missing') t.memory.put(SCR, 'first copy');
+      const { lstatSync } = t.memory.fs;
+      let changed = false;
+      t.memory.fs.lstatSync = (file, ...args) => {
+        if (!changed && change === 'unreadable' && file === SCR) {
+          changed = true;
+          throw new Error('initial read failed');
+        }
+        const entry = lstatSync(file, ...args);
+        if (!changed && file === EXE) {
+          changed = true;
+          if (change === 'new app') t.memory.put(EXE, 'another application');
+          else t.memory.put(SCR, 'unrelated');
+        }
+        return entry;
+      };
+      await t.start();
+      await t.load(t.panel());
+      const ok = await t.ask(t.panel(), 'removeScreensaver');
+      const writes = t.memory.changes.filter(([, name]) => name.startsWith(SCR));
+      const expected = change === 'new app' || change === 'unreadable' ? 'first copy' : 'unrelated';
+      assert.deepEqual([changed, t.memory.text(SCR), writes, ok, saverOf(t).outcome, t.ran],
+        [true, expected, [], false, 'restart', []]);
+      assert.ok(t.warnings.some((message) => message.includes('skipping screensaver repair')));
+    });
+  }
+}
+
+for (const mode of ['viewer', 'settings']) {
+  test('Status waits for possible startup repair before offering Remove in ' + mode, async () => {
+    const t = setUp(mode === 'viewer' ? { args: ['--status'] } : { execPath: SCR, args: ['/c'] });
+    t.memory.put(EXE, 'updated app');
+    t.memory.put(SCR, 'old');
+    let finish;
+    t.memory.fs.promises.readdir = () => new Promise((resolve) => { finish = resolve; });
+    await t.start();
+    await t.load(t.panel());
+    // IPC from a renderer click could arrive after discovery and repair.
+    // Record each Status update alongside the actual file at delivery.
+    const before = [saverOf(t).repairPending, t.memory.text(SCR)];
+    const panel = t.panel();
+    const send = panel.webContents.send.bind(panel.webContents);
+    const messages = [];
+    panel.webContents.send = (channel, value) => {
+      if (channel === 'aaq:status') messages.push([value.screensaver.repairPending, t.memory.text(SCR)]);
+      return send(channel, value);
+    };
+    finish([]);
+    await t.time.settle();
+    const enabled = messages.filter(([pending]) => !pending);
+    assert.deepEqual([before, enabled[0], saverOf(t).repairPending],
+      [[true, 'old'], [false, 'updated app'], false]);
+  });
+}
+
+test('a viewer without a screensaver can offer Remove during a stalled account search', async () => {
+  const t = setUp({ args: ['--status'] });
+  t.memory.put(EXE, 'new app');
+  t.memory.fs.promises.readdir = () => new Promise(() => {});
+  await t.start();
+  await t.load(t.panel());
+  assert.equal(saverOf(t).repairPending, false);
+});

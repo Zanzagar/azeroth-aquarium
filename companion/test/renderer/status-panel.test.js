@@ -165,14 +165,17 @@ test('the screensaver\'s two buttons ask for theirs, and how it went shows under
   await get('use-screensaver').fire('click');
   await get('remove-screensaver').fire('click');
   assert.deepEqual(calls, [['installScreensaver'], ['removeScreensaver']]);
-  for (const [outcome, tone, words] of [['folder', 'error', /move that folder to %LOCALAPPDATA%\\Programs\\AzerothAquarium/], ['removed', 'info', /^Removed\./]]) {
+  for (const [outcome, tone, words] of [
+    ['folder', 'error', /extract a fresh copy into an empty writable folder outside WoW/i],
+    ['ready', 'info', /Stop if .*changed.*quit all copies.*File Explorer.*unsure, stop.*Delete only "Azeroth Aquarium\.scr"/s],
+  ]) {
     show({ ...STATUS, screensaver: { ...STATUS.screensaver, outcome } });
     const note = get('screensaver-note');
     assert.deepEqual([note.hidden, note.dataset.tone], [false, tone]);
     assert.match(note.textContent, words);
   }
   assert.equal(get('screensaver-note').broughtIntoView, 2, 'on a small screen it would be below what shows');
-  show({ ...STATUS, wow: true, screensaver: { ...STATUS.screensaver, outcome: 'removed' } });
+  show({ ...STATUS, wow: true, screensaver: { ...STATUS.screensaver, outcome: 'ready' } });
   assert.equal(get('screensaver-note').broughtIntoView, 2, 'once: a later status does not take the page from the player');
   show(STATUS);
   assert.deepEqual([get('screensaver-note').hidden, get('screensaver-note').textContent, get('screensaver-note').broughtIntoView], [true, '', 2]);
@@ -267,4 +270,23 @@ test('window preferences stay visible and editable whenever they can apply now o
     assert.deepEqual(choices.map((id) => get(id).disabled), choices.map(() => noTray && settingsReadOnly));
     assert.equal(get('alwaysOnTop').disabled, false);
   }
+});
+
+test('the screensaver instructions preserve spaces in the exact folder name', () => {
+  assert.match(read('status.css'), /#screensaver-note\s*\{[^}]*white-space:\s*pre-wrap;/);
+});
+
+test('Remove cannot send a click before the first status or during startup repair', async () => {
+  const { get, calls, show } = await setUp();
+  const remove = get('remove-screensaver');
+  assert.match(read('status.html'), /id="remove-screensaver" disabled/);
+  await remove.fire('click');
+  show({ ...STATUS, screensaver: { ...STATUS.screensaver, repairPending: true } });
+  await remove.fire('click');
+  assert.deepEqual([remove.disabled, remove.textContent, calls],
+    [true, 'Remove screensaver (waiting for startup)', []]);
+  show({ ...STATUS, screensaver: { ...STATUS.screensaver, repairPending: false } });
+  await remove.fire('click');
+  assert.deepEqual([remove.disabled, remove.textContent, calls],
+    [false, 'Remove screensaver', [['removeScreensaver']]]);
 });

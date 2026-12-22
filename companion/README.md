@@ -18,7 +18,7 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 - It never reads the game's memory, sends keys or touches the running game. It learns whether WoW is running from the
   Windows process list (`tasklist`) only, and asks only while the status panel is open.
 - It starts two other Windows programs, and only for its two screensaver buttons: `rundll32`, which opens Windows' own
-  screensaver dialog, and `reg`, which reads which screensaver Windows uses and clears that when it is this one.
+  screensaver dialog, and `reg`, which reads the Windows screensaver selection and policy.
 - It makes no network request. Its pages load only their own files, through the app's own `app://` address, under a
   content security policy that allows nothing else. A request filter cancels anything that is not the app's, and
   Chromium looks up no network name.
@@ -71,13 +71,12 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 
 ## The screensaver
 
-- **Use as screensaver**, in the status panel, makes `Azeroth Aquarium.scr` beside `AzerothAquarium.exe`: a second name
-  for the same file, or a copy where the disk takes no such links. Then Windows' own dialog opens with it chosen. After
-  an update, the app's next start makes the `.scr` anew.
-- **Remove screensaver** clears the Windows setting only when both paths resolve to our `.scr`, then
-  deletes that file. If a path cannot be verified, the setting stays as it was. Choose **(None)** in Screen Saver Settings
-  and click **OK** only if the selected screensaver belongs to the copy you are removing.
-  If you use another copy or are unsure, leave the selection unchanged.
+- **Before first launch or an update**, check the app folder. Use a fresh, empty folder for a new installation.
+  Starting the viewer or screensaver settings can replace an existing `Azeroth Aquarium.scr` during automatic
+  repair. Stop before launch if you cannot identify the file.
+- **Use as screensaver**, in the status panel, makes `Azeroth Aquarium.scr` beside `AzerothAquarium.exe` as a second name
+  for the same file, or a copy where the disk takes no such links. Then Windows' own dialog opens with it chosen.
+- **Remove screensaver** checks the local file and the Windows selection. [Follow the steps for your result](#removing-the-screensaver).
 - **While it runs**, the tank is at night on the display you picked (*Tank on*; else the primary one), and every other
   display shows night water. It reads your save once, as it starts; when the save does not read, the last good copy
   shows. It writes nothing but Chromium's own data.
@@ -89,6 +88,36 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 - **It does not keep the displays on.** Your power plan decides that.
 - **In Windows' dialog**, *Settings* opens the status panel, and the small preview stays blank. An option changed in
   that panel reaches a tank window that is already open when the app starts next.
+
+## Removing the screensaver
+
+Quit all running copies using **Quit** in each tray menu. Without a tray icon, close every Status and tank window.
+Close screensaver settings. Before starting, verify the build and folder. Use this build with read-only removal.
+Older builds can change your selection and delete files. Starting Spyglass to open Status can replace an existing
+`Azeroth Aquarium.scr` during automatic repair, before you press any button.
+Check that the file belongs to this installation. If unsure, stop before launch.
+
+In File Explorer, open the intended app folder, type `cmd` in the address bar and press Enter.
+In Command Prompt, run `.\AzerothAquarium.exe --status`.
+Wait for startup to finish if the button is disabled. In Status, press **Remove screensaver**.
+Wait for the result. This check leaves files and the Windows selection unchanged.
+
+Check the folder shown in Status. Stop on any error or failed check.
+Stop if the folder differs or is missing, if the file or selection changed or if you are unsure.
+In these cases, leave files and the Windows selection unchanged.
+If Windows policy applies or cannot be checked, ask your administrator.
+
+- Only if Status confirms this copy is selected, open **Screen Saver Settings** in Windows.
+  If this copy is still selected, choose **(None)** or another screensaver and click **OK**.
+  Otherwise leave the selection unchanged. Keep all files in place.
+  Close Screen Saver Settings and retry **Remove screensaver** in Status. Wait for the new result.
+- If Status reports no local screensaver file and gives no warning, there is nothing to delete.
+  Leave other copies and the Windows selection alone.
+- Only if Status verified this copy, found it unselected and gave File Explorer instructions,
+  note the folder and file name. Then quit all copies and close screensaver settings.
+  In File Explorer, show file name extensions. Confirm the folder and exact name.
+  If anything changed or you are unsure, stop.
+  Delete only `Azeroth Aquarium.scr` in the folder shown in Status. Leave the folder and all other files in place.
 
 ## The tank page
 

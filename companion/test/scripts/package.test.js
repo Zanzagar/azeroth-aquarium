@@ -88,20 +88,51 @@ test('README-FIRST says where to put it, how to get past SmartScreen, and whose 
   for (const line of readme.split('\r\n')) assert.ok(line.length <= 100, line);
 });
 
+test('the download warns about screensaver repair before first launch and updates', async () => {
+  const { texts } = await load();
+  const guide = texts().get('README-FIRST.txt');
+  inOrder(section(guide, 'To install it'), ['Use an empty destination', 'Startup can replace an existing "Azeroth Aquarium.scr"',
+    'This can happen when you open the viewer or screensaver settings.',
+    'Move the AzerothAquarium folder', 'start AzerothAquarium.exe']);
+  inOrder(section(guide, 'To update it'), ['Quit all copies', 'If the folder is shared or you are unsure, stop.',
+    'Startup can replace an existing "Azeroth Aquarium.scr"', 'Copy the contents', 'start AzerothAquarium.exe']);
+});
+
+test('both removal guides require verified results before a Windows change or deletion', async () => {
+  const { texts } = await load();
+  const download = section(texts().get('README-FIRST.txt'), 'To remove it');
+  const repo = read(COMPANION, 'README.md').split('## Removing the screensaver')[1]?.split('## ')[0] || '';
+  for (const guide of [download, repo]) {
+    const removal = guide.replace(/[*`"]/g, '').replace(/\s+/g, ' ');
+    inOrder(removal, ['Quit all running copies', 'Without a tray icon, close every Status and tank window.',
+      'Close screensaver settings.', 'verify the build and folder', 'Starting Spyglass to open Status can replace',
+      'an existing Azeroth Aquarium.scr during automatic repair, before you press any button.', 'Check that the file belongs to this installation.',
+      'If unsure, stop before launch.', 'type cmd in the address bar', 'run .\\AzerothAquarium.exe --status',
+      'Wait for startup to finish if the button is disabled.', 'press Remove screensaver', 'Wait for the result.', 'leaves files and the Windows selection unchanged']);
+    inOrder(removal, ['Wait for the result.', 'Check the folder shown in Status.',
+      'Stop if the folder differs or is missing, if the file or selection changed or if you are unsure.',
+      'In these cases, leave files and the Windows selection unchanged.', 'If Windows policy applies or cannot be checked, ask your administrator.',
+      'Only if Status confirms this copy is selected', 'Screen Saver Settings in Windows',
+      'If this copy is still selected, choose (None) or another screensaver and click OK.',
+      'Close Screen Saver Settings and retry Remove screensaver in Status.', 'Wait for the new result.']);
+    inOrder(removal, ['Wait for the new result.', 'If Status reports no local screensaver file and gives no warning',
+      'Only if Status verified this copy, found it unselected and gave File Explorer instructions',
+      'note the folder and file name.', 'quit all copies and close screensaver settings.', 'In File Explorer, show file name extensions.',
+      'Confirm the folder and exact name.', 'If anything changed or you are unsure, stop.',
+      'Delete only Azeroth Aquarium.scr', 'Leave the folder and all other files in place.']);
+    assert.doesNotMatch(removal, /\bmove\b/i, 'a shared folder can be anywhere, including under WoW');
+  }
+});
+
 test('removing a second installation starts the right copy and preserves shared data', async () => {
   const { texts } = await load();
   const removal = section(texts().get('README-FIRST.txt'), 'To remove it');
-  assert.match(removal, /Quit all running copies .*close any screensaver settings windows\. Start AzerothAquarium\.exe in the folder you want to remove\. In Status, press "Remove screensaver"/);
-  assert.match(removal, /press "Remove screensaver"\. Wait for the result before deleting files\./);
-  assert.match(removal, /If screensaver removal reports an error, stop\. Leave all files in place and retry removal/);
-  inOrder(removal, ['Quit all running copies', 'Start AzerothAquarium.exe', 'press "Remove screensaver"', 'Wait for the result',
-    'If screensaver removal reports an error', 'If the app cannot verify the path', 'Choose (None)', 'leave the selection unchanged',
-    'Quit the app from the tray', 'Do not delete the shared data folder', 'Delete that folder',
+  inOrder(removal, ['Quit all running copies', 'run .\\AzerothAquarium.exe --status', 'press "Remove screensaver"',
+    'Wait for the result.', 'Delete only "Azeroth Aquarium.scr"', 'Leave the folder and all other files in place.',
+    'To remove the app as well', 'confirm in Status that the screensaver file is absent without a warning', 'Close Command Prompt',
+    'Do not delete the shared data folder', 'Delete that folder',
     'In the shared data folder or any mixed folder, remove only', 'Only if this was your last copy']);
-  assert.match(removal, /cannot verify the path, check Screen Saver Settings in Windows\. Choose \(None\) and click OK only if the selection belongs to this copy\./);
-  assert.match(removal, /If you use another copy or are unsure, leave the selection unchanged\./);
   assert.match(removal, /Do not delete the shared data folder as part of removing the app/);
-  assert.match(removal, /Quit the app from the tray\. Return to the folder you started it from\./);
   assert.match(removal, /Delete that folder only if it contains just this copy of the app\. In the shared data folder or any mixed folder, remove only this copy's installed files listed in the zip\. Leave all other files in place\./);
   assert.match(removal, /Only if this was your last copy, you can also remove settings\.json and last-good\.json from %LOCALAPPDATA%\\AzerothAquarium$/);
 });

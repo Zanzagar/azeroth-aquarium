@@ -18,7 +18,8 @@ const SOURCES = {
   main: [
     'addon-version.js', 'app-protocol.js', 'bridge.js', 'dirs.js', 'displays.js', 'exitpolicy.js', 'inside.js',
     'install.js', 'last-good.js', 'launch.js', 'main.js', 'mode.js', 'paths.js', 'placement.js', 'poller.js',
-    'preload.js', 'programs.js', 'request-filter.js', 'screensaver.js', 'settings.js', 'shell.js', 'smoke.js',
+    'preload.js', 'programs.js', 'removal.js', 'request-filter.js', 'screensaver.js',
+    'screensaver-files.js', 'selection.js', 'settings.js', 'shell.js', 'smoke.js',
     'store.js', 'tank-window.js', 'windows.js', 'wow.js',
   ],
   shared: ['aaq1.js', 'snapshot.js'],
