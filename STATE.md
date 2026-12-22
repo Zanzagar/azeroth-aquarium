@@ -29,6 +29,9 @@ One page, current truth. Correct a line where it stands; history lives in git.
      for redirects and volume changes before reclaiming an empty lock.
      At `9a8bfc7`, the viewer and screensaver settings recheck an existing file
      after Electron starts. A failed check keeps edits in memory through Quit.
+     At `e3ab20a`, automatic repair checks the app and screensaver before
+     reading settings and after account discovery. A detected change
+     skips repair. Changes during copying and removal remain open.
      **Four files remain unstaged in spyglass.** The directory retry and game
      path trials need separate work. Keep first creation and cleanup distinct.
      See the [December 21 handoff](docs/handoffs/2026-12-21-spyglass.md).
