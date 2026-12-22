@@ -1779,3 +1779,35 @@ test('a repair during a retry check cannot hide a missing established file', asy
   t.trays[0].pick('Quit');
   assert.deepEqual([status.settingsReadOnly, status.settingsPending, t.memory.text(file)], [true, false, repaired]);
 });
+
+for (const mode of ['viewer', 'settings']) {
+  for (const state of ['missing', 'denied', 'damaged', 'newer', 'valid']) {
+    test('an existing settings file is checked again as the first window opens, ' + mode + ' ' + state, async () => {
+      const t = setUp({ execPath: mode === 'viewer' ? EXE : SCR,
+        args: mode === 'viewer' ? ['--status'] : ['/c'], settings: { noFocus: true } });
+      const file = HOME + '\\settings.json';
+      const restored = '{"account":"SECOND"}';
+      const starting = t.start();
+      // The launch read has finished but Electron is not ready yet.
+      if (state === 'missing') t.memory.remove(file);
+      if (state === 'denied') t.memory.fail('readFileSync', 'EACCES');
+      if (state === 'damaged') t.memory.put(file, '{');
+      if (state === 'newer') t.memory.put(file, '{"v":99}');
+      if (state === 'valid') t.memory.put(file, restored);
+      await starting;
+      await t.load(t.panel());
+      const first = t.sentTo(t.panel(), 'aaq:status')[0];
+      t.memory.fail('readFileSync', null);
+      if (state !== 'valid') t.memory.put(file, restored);
+      await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+      await t.time.advance(60000);
+      const last = t.sentTo(t.panel(), 'aaq:status').at(-1);
+      if (mode === 'viewer') t.trays[0].pick('Quit'); else t.panel().close();
+      const valid = state === 'valid';
+      const disk = valid ? t.settingsNow() : t.memory.text(file);
+      assert.deepEqual([first.settingsReadOnly, first.options.noFocus, last.settingsReadOnly,
+        last.settingsPending, last.options.alwaysOnTop, t.app.hasQuit, disk],
+      [!valid, true, !valid, false, true, true, valid ? { ...DEFAULTS, account: 'SECOND', alwaysOnTop: true } : restored]);
+    });
+  }
+}

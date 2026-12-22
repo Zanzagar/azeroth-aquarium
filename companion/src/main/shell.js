@@ -69,9 +69,9 @@ async function startShell(electron, {
     storeChanges();
   }
 
-  // Even creating the lock can fail before the first read. A write
-  // failure is retryable only while the settings remain readable.
-  function canRetrySave() {
+  // At startup and after a failed write, keep edits in memory if a
+  // settings file we have already seen is no longer readable.
+  function canSaveSettings() {
     try {
       const text = store.read(SETTINGS, firstRun);
       if (text === null) return firstRun;
@@ -104,7 +104,7 @@ async function startShell(electron, {
       nextStore = null;
     } catch (err) {
       warn(`${SETTINGS} could not be stored: ${err.message}`);
-      settingsReadOnly = settingsReadOnly || !canRetrySave();
+      settingsReadOnly = settingsReadOnly || !canSaveSettings();
       // Another copy can finish the first save before the retry
       // check. Without an edit of our own there is nothing left to do.
       const needed = firstRun || unsaved.length > 0;
@@ -118,7 +118,11 @@ async function startShell(electron, {
   }
 
   // The panel sends a player whose WoW is elsewhere to this file, so it is there to edit from the first run.
+  // Electron may have waited since launch read the file. Check before
+  // opening a window. Keep this copy's options even if another copy
+  // has since saved a valid change.
   if (firstRun) storeChanges();
+  else if (!settingsReadOnly && !canSaveSettings()) settingsReadOnly = true;
 
   // --- The save and its snapshots.
   function lastGood() {
