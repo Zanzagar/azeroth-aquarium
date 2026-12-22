@@ -22,9 +22,14 @@ One page, current truth. Correct a line where it stands; history lives in git.
      framed and focusable in WSL tests. Windows verification remains open.
      `91357ef` ignores superseded account listings, including errors.
      Both editing guides through `0a9a589` explain the one-step save tradeoff.
-     **Resume with ten unstaged files in spyglass.** The settings fixes
-     need smaller reviews. See the [December 18 Spyglass handoff](docs/handoffs/2026-12-18-spyglass.md)
-     and [owner decisions](docs/design/owner-forks.md#decided-spyglass-controls-2026-12-18).
+     Through `12dc9d8`, the viewer and screensaver settings protect rejected
+     files across retries and Quit. Status and both guides explain the accepted versions.
+     `a6dd1ec` tightened folder lookups and `8fa3ff2` tests concurrent saves with real delays.
+     At `bfdb183`, a timed-out save leaves an occupied lock alone. Spyglass checks
+     for redirects and volume changes before reclaiming an empty lock.
+     **Four files remain unstaged in spyglass.** Review the separate trial for
+     an existing settings folder next. Keep first creation and writer cleanup
+     separate. See the [December 21 handoff](docs/handoffs/2026-12-21-spyglass.md).
      Finish automatic selection, lock cleanup, cache and screensaver checks.
      Repeat the full gate before merging.
      Run the manual workflow on main before a beta tag. Check the client smoke steps
