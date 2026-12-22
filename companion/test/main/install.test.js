@@ -225,17 +225,27 @@ test('an old .scr that runs cannot be replaced, not even by itself: it stays who
   }
 });
 
-test('what a crashed run left, or a link planted in its place, is replaced and never written through', async (t) => {
-  for (const broken of [{}, { linkSync: 'EPERM' }]) {
-    const u = setUp(t, { broken });
-    const other = path.join(u.root, 'someone else\'s');
-    fs.writeFileSync(other, 'theirs');
-    fs.symlinkSync(other, `${u.scr}.new`);
-    await u.installer.install();
-    assert.equal(fs.readFileSync(other, 'utf8'), 'theirs');
-    assert.deepEqual(u.names(), ['Azeroth Aquarium.scr', 'AzerothAquarium.exe']);
+for (const action of ['install', 'repair']) {
+  for (const kind of ['link', 'copy']) {
+    test(action + ' by ' + kind + ' preserves earlier staging files and links', async (t) => {
+      for (const entry of ['file', 'link']) {
+        const u = setUp(t, { broken: kind === 'copy' ? { linkSync: 'EPERM' } : {} });
+        if (action === 'repair') fs.writeFileSync(u.scr, 'old');
+        const other = path.join(u.root, 'other');
+        const pending = u.scr + '.new';
+        fs.writeFileSync(other, 'theirs');
+        if (entry === 'file') fs.writeFileSync(pending, 'unfinished');
+        else fs.symlinkSync(other, pending);
+        const before = fs.lstatSync(pending, { bigint: true });
+        await u.start()[action]();
+        const after = fs.lstatSync(pending, { bigint: true, throwIfNoEntry: false });
+        assert.deepEqual([after?.ino, after?.ctimeNs, after && fs.readFileSync(pending, 'utf8'),
+          fs.readFileSync(other, 'utf8'), fs.readFileSync(u.scr, 'utf8'), u.sameFile(), u.names().length],
+        [before.ino, before.ctimeNs, entry === 'file' ? 'unfinished' : 'theirs', 'theirs', 'build one', kind === 'link', 3]);
+      }
+    });
   }
-});
+}
 
 test('when Windows\' dialog cannot start, the player is told, and the .scr is there to install by hand', async (t) => {
   const u = setUp(t, { fails: { 'rundll32.exe': 'ENOENT' } });
@@ -546,4 +556,50 @@ for (const delta of [-1000000n, 1000000n]) {
     createInstaller({ ...files, repairFiles: captureRepairFiles(files), wowFolder: () => path.join(u.root, 'game') }).repair();
     assert.deepEqual([u.sameFile(), u.warnings], [true, []]);
   });
+}
+
+for (const action of ['install', 'update', 'repair']) {
+  for (const method of ['linkSync', 'copyFileSync']) {
+    test(action + ' leaves a collision at ' + method + ' alone and uses another name on retry', async (t) => {
+      const u = setUp(t);
+      const manual = action !== 'repair';
+      if (action !== 'install') fs.writeFileSync(u.scr, 'old');
+      const api = Object.create(fs);
+      const attempts = [];
+      const removed = [];
+      let copies = 0;
+      api.unlinkSync = (file) => { removed.push(file); fs.unlinkSync(file); };
+      api.linkSync = (from, to) => {
+        if (method === 'copyFileSync') throw failure('EPERM');
+        attempts.push(to);
+        if (attempts.length === 1) fs.writeFileSync(to, 'another writer');
+        fs.linkSync(from, to);
+      };
+      api.copyFileSync = (from, to, flags) => {
+        copies++;
+        if (method === 'copyFileSync') {
+          attempts.push(to);
+          if (attempts.length === 1) fs.writeFileSync(to, 'another writer');
+        }
+        fs.copyFileSync(from, to, flags);
+      };
+      const attempt = async () => {
+        const files = { execPath: u.exe, fs: api, path, warn: (text) => u.warnings.push(text) };
+        const installer = createInstaller({ ...files, repairFiles: captureRepairFiles(files),
+          wowFolder: () => path.join(u.root, 'game'), tell: (outcome) => u.told.push(outcome),
+          programs: { start: async (...args) => u.ran.push(args) } });
+        return manual ? installer.install() : installer.repair();
+      };
+      const result = await attempt().then(() => 'ok', (err) => err.code);
+      const first = attempts[0];
+      assert.deepEqual([result, removed, copies, u.ran, u.told, u.warnings.length,
+        fs.existsSync(first) && fs.readFileSync(first, 'utf8'), fs.existsSync(u.scr) && fs.readFileSync(u.scr, 'utf8')],
+      [manual ? 'EEXIST' : 'ok', [], method === 'copyFileSync' ? 1 : 0, [],
+        manual ? ['occupied'] : [], manual ? 0 : 1, 'another writer', action === 'install' ? false : 'old']);
+      await attempt();
+      assert.deepEqual([attempts.length, attempts[1] !== first, path.dirname(first), fs.readFileSync(first, 'utf8'),
+        fs.readFileSync(u.scr, 'utf8'), u.ran, u.names().length],
+      [2, true, u.folder, 'another writer', 'build one', manual ? [DIALOG(u.scr)] : [], 3]);
+    });
+  }
 }

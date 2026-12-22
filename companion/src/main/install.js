@@ -12,6 +12,7 @@ const { leadsInside } = require('./inside.js');
 
 const EXE = 'AzerothAquarium.exe';
 const SCR = 'Azeroth Aquarium.scr';
+let attempt = 0;
 // Where Windows keeps the current screensaver's path (screensaver-tech.md section 2.4).
 const DESKTOP = 'HKCU\\Control Panel\\Desktop';
 const VALUE = 'SCRNSAVE.EXE';
@@ -58,7 +59,8 @@ function unchanged(a, b) {
 //   wowFolder  () -> the WoW folder in use now;
 //   programs   programs.js's { run, start };
 //   tell       (outcome) what the player must hear of (renderer/status-text.js has the words): 'dialog', Windows' dialog is
-//              opening; 'noDialog', it could not start; 'folder', the .scr cannot be made there; 'removed' or 'unverified' (check Windows manually); 'registry',
+//              opening; 'noDialog', it could not start; 'folder', the .scr cannot be made there; 'occupied', retry a collision;
+//              'removed' or 'unverified' (check Windows manually); 'registry',
 //              Windows' setting could not be read or cleared; 'inUse', the .scr is a copy that runs, so it stays;
 //   warn       (text) for what the player need not hear.
 // install() and remove() reject when they could not do it. repair() runs at each start, and makes a .scr that is there
@@ -106,10 +108,18 @@ function createInstaller({
       have = marksOfScr();
     }
     if (have && sameBuild(have, want)) return;
-    const part = `${scr}.new`;
-    deleteName(part);
+    // Names vary across processes and retries. An earlier process can
+    // leave a file behind even after its process number has been reused.
+    // Create exclusively before entering the cleanup path.
+    const part = `${scr}.${process.pid}.${++attempt}.new`;
+    const linked = linkOrCopy(part);
     try {
-      linkOrCopy(part, want);
+      if (!linked) {
+        // BigInt stats truncate the Date to milliseconds. Round instead so that another
+        // fraction lost when storing the time cannot put the copy a millisecond out.
+        const modified = new Date(Math.round(Number(want.mtimeNs) / 1e6));
+        fs.utimesSync(part, want.atime, modified);
+      }
       fs.renameSync(part, scr);
     } catch (err) {
       deleteName(part);
@@ -117,15 +127,14 @@ function createInstaller({
     }
   }
 
-  function linkOrCopy(part, { atime, mtimeNs }) {
+  function linkOrCopy(part) {
     try {
       fs.linkSync(exe, part);
-    } catch {
+      return true;
+    } catch (err) {
+      if (err.code === 'EEXIST') throw err;
       fs.copyFileSync(exe, part, nodeFs.constants.COPYFILE_EXCL);
-      // BigInt stats truncate the Date to milliseconds. Round instead so that another
-      // fraction lost when storing the time cannot put the copy a millisecond out.
-      const modified = new Date(Math.round(Number(mtimeNs) / 1e6));
-      fs.utimesSync(part, atime, modified);
+      return false;
     }
   }
 
@@ -143,6 +152,10 @@ function createInstaller({
     try {
       place();
     } catch (err) {
+      if (err.code === 'EEXIST') {
+        tell('occupied');
+        throw err;
+      }
       if (!marksOfScr()) {
         tell('folder');
         throw err;

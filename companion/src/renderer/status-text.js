@@ -43,6 +43,8 @@ const WENT = {
   noDialog: (folder) => [`Windows' own screensaver dialog did not open. In ${folder}, right-click "Azeroth Aquarium.scr" and choose Install instead.`, 'error'],
   folder: (folder) => [`The screensaver cannot be kept in the app's own folder, ${folder}. Quit the app, move that folder to `
     + '%LOCALAPPDATA%\\Programs\\AzerothAquarium, start it there and try again.', 'error'],
+  occupied: () => ['Installation stopped because a file already exists. '
+    + 'Leave all files in place. Try "Use as screensaver" again when other installations have finished.', 'warn'],
   removed: () => ['Removed. This copy of Azeroth Aquarium no longer provides a screensaver.', 'info'],
   unverified: (folder) => ['The local screensaver file is gone. The Windows setting could not be verified and was left unchanged. '
     + `In Windows Screen Saver Settings, choose (None) and click OK only if the selected screensaver belongs to this copy in ${folder}. Otherwise leave the selection unchanged.`, 'warn'],
