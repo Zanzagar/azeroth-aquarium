@@ -1220,6 +1220,7 @@ test('Use as screensaver makes the .scr beside the .exe, opens Windows\' dialog,
   for (const [execPath, args] of [[EXE, ['--status']], [SCR, ['/c']]]) {
     const t = setUp({ execPath, args });
     t.memory.put(EXE, 'the app');
+    if (execPath === SCR) t.memory.fs.linkSync(EXE, SCR);
     await t.start();
     await t.load(t.panel());
     assert.equal(await t.ask(t.panel(), 'installScreensaver', 'C:\\evil.scr'), true);
@@ -2138,13 +2139,13 @@ for (const selected of [true, false]) {
   });
 }
 
-test('failed install dialog refers to the installation path even after a junction changes', async () => {
+test('a redirected installation folder stops the command before writing or starting Windows', async () => {
   const launch = win32.dirname(EXE);
   let physical = 'C:\\First';
   const time = createTime(1000000);
   const memory = createMemoryFs(time.clock, (name) => name.replace(launch, physical));
   const t = setUp({ args: ['--status'], time, memory });
-  t.programs.start = async () => { throw new Error('dialog unavailable'); };
+
   t.memory.put(EXE, 'one');
   await t.start();
   await t.load(t.panel());
@@ -2152,7 +2153,7 @@ test('failed install dialog refers to the installation path even after a junctio
   t.memory.put(EXE, 'two');
   await t.ask(t.panel(), 'installScreensaver');
   const status = saverOf(t);
-  assert.deepEqual([status.outcome, status.folder, t.memory.text(SCR)], ['noDialog', launch, 'two']);
+  assert.deepEqual([status.outcome, t.memory.text(SCR), t.ran], ['installation', null, []]);
 });
 
 for (const mode of ['viewer', 'settings']) {

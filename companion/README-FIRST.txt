@@ -51,9 +51,11 @@ between the final read and the rename, Spyglass can overwrite the change or recr
 
 The screensaver
 ---------------
-In Status, press "Use as screensaver". Windows' own dialog opens with Azeroth Aquarium chosen: set
-how long to wait, and press OK. A key, a click or the mouse ends the screensaver. The small preview
-in Windows' dialog stays blank in this version.
+In Status, press "Use as screensaver". Wait while Spyglass checks the files. If the check fails,
+leave the files and Windows selection alone. Quit all copies and check the app folder before
+trying again. Keep the folder unchanged while Windows opens its dialog.
+With Azeroth Aquarium chosen, set how long to wait and press OK. A key, a click or the mouse
+ends the screensaver. The small preview in the Windows dialog stays blank in this version.
 
 
 To update it

@@ -52,7 +52,11 @@ const unreadable = 'Spyglass could not read the Windows screensaver setting.' + 
 const WENT = {
   dialog: () => ['Windows\' own screensaver dialog is opening, with Azeroth Aquarium chosen. Set how long to wait there, then press OK. Its small '
     + 'preview stays blank.', 'info'],
-  noDialog: (folder) => [`Windows' own screensaver dialog did not open. In ${folder}, right-click "Azeroth Aquarium.scr" and choose Install instead.`, 'error'],
+  noDialog: () => ['Windows could not open screensaver settings. '
+    + 'Close screensaver settings and try "Use as screensaver" again in Status.', 'error'],
+  installation: () => ['Spyglass could not verify this installation. '
+    + 'Leave the files and Windows selection alone. Quit all copies. Startup can replace the screensaver. '
+    + 'Before restarting, check that it belongs to this app. If unsure, stop.', 'error'],
   folder: (folder) => [`Spyglass could not install the screensaver in ${folder}. `
     + 'Quit the app. Extract a fresh copy into an empty writable folder outside WoW. Start it there and try again.', 'error'],
   staging: () => ['Installation stopped. Spyglass could not verify the temporary screensaver file. '

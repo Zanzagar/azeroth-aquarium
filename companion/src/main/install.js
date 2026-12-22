@@ -17,6 +17,7 @@ const SCR = 'Azeroth Aquarium.scr';
 let attempt = 0;
 
 class StagingError extends Error {}
+class InstallationError extends Error {}
 
 // An uncertain new file must neither be published nor removed by name.
 // Never offer an existing screensaver to Windows after this check fails.
@@ -97,7 +98,6 @@ function createInstaller({
   observed = observeInstallation({ ...installation(execPath, path), fs, path }), repairFiles = null,
 }) {
   const { folder, exe, scr } = installation(execPath, path);
-  const marksOfScr = () => fs.statSync(scr, { bigint: true, throwIfNoEntry: false });
 
   // A late answer cannot restore advice after another action or a panel close.
   let request = 0;
@@ -140,8 +140,17 @@ function createInstaller({
       want = now.app;
       have = now.installed;
     } else {
-      want = fs.statSync(exe, { bigint: true });
-      have = marksOfScr();
+      // Keep the launch reference. A later click cannot authorize replacing
+      // a different app, a redirected folder or a newly arrived screensaver.
+      try {
+        if (!observed) throw new Error('No launch reference');
+        ({ app: want, file: have } = observed.snapshot());
+      } catch (cause) {
+        throw new InstallationError('Could not verify this installation', { cause });
+      }
+      if (!observed.installed && have && !sameBuild(have, want)) {
+        throw new InstallationError('A screensaver appeared after startup');
+      }
     }
     if (have && sameBuild(have, want)) return;
     // Names vary across processes and retries. An earlier process can
@@ -188,6 +197,7 @@ function createInstaller({
   // with windowsHide: libuv would then have rundll32 hide the dialog itself.
   async function install() {
     const tell = start();
+    const id = request;
     try {
       place();
     } catch (err) {
@@ -199,11 +209,22 @@ function createInstaller({
         tell('occupied');
         throw err;
       }
-      if (!marksOfScr()) {
-        tell('folder');
-        throw err;
-      }
-      warn(`the screensaver is still of another build: ${err.message}`);
+      if (err instanceof InstallationError) tell('installation');
+      else tell('folder');
+      throw err;
+    }
+
+    // A matching timestamp can skip a redundant write. It cannot prove
+    // the bytes Windows would run. Check even an existing installation.
+    try {
+      const before = observed.snapshot();
+      if (!await observed.verifyInstallation(before)) throw new Error('Screensaver does not match the app');
+      // snapshot requires both files and the folder to match the retained reference.
+      observed.snapshot();
+      if (id !== request) throw new Error('Screensaver request cancelled');
+    } catch (err) {
+      tell('installation');
+      throw err;
     }
     try {
       // The verb passes the path without quotes, so the argument must stay as it stands: Node would quote its space.

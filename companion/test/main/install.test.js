@@ -240,18 +240,20 @@ test('an app that lies inside the WoW folder writes nothing there, by any path, 
   assert.equal(fs.readFileSync(u.scr, 'utf8'), 'previous build', 'deleting or replacing a file is writing too');
 });
 
-test('an old .scr that runs cannot be replaced, not even by itself: it stays whole and is used, and a later start of the app tries again', async (t) => {
+test('an old running screensaver stays whole and is never offered after a failed update', async (t) => {
   for (const started of [(u) => u.start(u.scr), (u) => { const viewer = u.start(); u.running.add(u.scr); return viewer; }]) {
     const u = setUp(t);
     await u.installer.install();
     u.update('build two, longer');
+    u.broken.linkSync = 'EPERM'; // A staged copy leaves the app's change time alone.
     const installer = started(u);
     installer.repair();
-    await installer.install();
+    await assert.rejects(installer.install());
     assert.equal(fs.readFileSync(u.scr, 'utf8'), 'build one');
     assert.deepEqual(u.names(), ['Azeroth Aquarium.scr', 'AzerothAquarium.exe'], 'nothing half made is left');
-    assert.deepEqual([u.told, u.ran], [['dialog', 'dialog'], [DIALOG(u.scr), DIALOG(u.scr)]]);
-    assert.equal(u.warnings.length, 2);
+    assert.deepEqual([u.told, u.ran], [['dialog', 'folder'], [DIALOG(u.scr)]]);
+    assert.equal(u.warnings.length, 1);
+    delete u.broken.linkSync;
     u.start().repair();
     assert.ok(u.sameFile());
   }
@@ -279,7 +281,7 @@ for (const action of ['install', 'repair']) {
   }
 }
 
-test('when Windows\' dialog cannot start, the player is told, and the .scr is there to install by hand', async (t) => {
+test('when Windows\' dialog cannot start, the player is told, and the .scr stays in place', async (t) => {
   const u = setUp(t, { fails: { 'rundll32.exe': 'ENOENT' } });
   await assert.rejects(u.installer.install(), /ENOENT/);
   assert.deepEqual(u.told, ['noDialog']);
@@ -1367,11 +1369,10 @@ for (const action of ['install', 'repair']) {
         disk.unlinkSync = (file) => { calls.push('unlink'); fs.unlinkSync(file); };
         disk.renameSync = (from, to) => { calls.push('publish'); fs.renameSync(from, to); };
         const options = { execPath: u.exe, fs: disk, path, warn: (text) => warnings.push(text) };
-        if (action === 'repair') fs.writeFileSync(u.scr, 'older');
+        fs.writeFileSync(u.scr, 'older');
         const installer = createInstaller({ ...options, repairFiles: captureRepairFiles(options),
           wowFolder: () => path.join(u.root, 'game'), tell: (result) => calls.push(result),
           programs: { start: async () => calls.push('dialog') } });
-        if (action === 'install') fs.writeFileSync(u.scr, 'older');
         const accepted = await Promise.resolve().then(() => installer[action]()).then(() => true, () => false);
         const manual = action === 'install';
         assert.deepEqual([accepted, calls, warnings.length, fs.readFileSync(u.scr, 'utf8'),
@@ -1383,7 +1384,7 @@ for (const action of ['install', 'repair']) {
   }
 }
 
-test('a failed launch observation cannot bypass the staging check', async (t) => {
+test('a failed launch observation stops installation before staging', async (t) => {
   const u = setUp(t);
   const disk = Object.create(fs);
   disk.lstatSync = (file, options) => {
@@ -1394,5 +1395,77 @@ test('a failed launch observation cannot bypass the staging check', async (t) =>
     wowFolder: () => path.join(u.root, 'game'), tell: (result) => u.told.push(result),
     programs: { start: async (...args) => u.ran.push(args) } });
   const ok = await installer.install().then(() => true, () => false);
-  assert.deepEqual([ok, u.told, u.ran, fs.existsSync(u.scr)], [false, ['staging'], [], false]);
+  assert.deepEqual([ok, u.told, u.ran, u.names()], [false, ['installation'], [], ['AzerothAquarium.exe']]);
+});
+
+for (const problem of ['different bytes', 'unreadable', 'replaced', 'app changed', 'cancelled']) {
+  test('the dialog waits for a matching copy and a current request when ' + problem, async (t) => {
+    const u = setUp(t);
+    u.update('build one');
+    fs.writeFileSync(u.scr, problem === 'different bytes' ? 'build two' : 'build one');
+    fs.utimesSync(u.scr, 1800000000, 1800000000);
+    const disk = Object.create(fs);
+    let opened = false;
+    disk.createReadStream = (name, options) => {
+      const stream = fs.createReadStream(name, options);
+      if (name === u.scr) {
+        opened = true;
+        if (problem === 'unreadable') stream.once('open', () => stream.destroy(failure('EACCES')));
+        stream.once('end', () => {
+          if (problem === 'cancelled') installer.cancel();
+          if (problem === 'app changed') u.update('build one');
+          if (problem === 'replaced') {
+            fs.renameSync(u.scr, u.scr + '.held');
+            fs.writeFileSync(u.scr, 'build one');
+            fs.utimesSync(u.scr, 1800000000, 1800000000);
+          }
+        });
+      }
+      return stream;
+    };
+    const installer = createInstaller({ execPath: u.exe, fs: disk, path, wowFolder: () => path.join(u.root, 'game'),
+      tell: (outcome) => u.told.push(outcome), programs: { start: async (...args) => u.ran.push(args) } });
+    const accepted = await installer.install().then(() => true, () => false);
+    assert.deepEqual([accepted, opened, u.ran, u.told], [false, true, [], problem === 'cancelled' ? [] : ['installation']]);
+  });
+}
+
+test('a screensaver appearing after launch cannot be replaced by the Use button', async (t) => {
+  const u = setUp(t);
+  fs.writeFileSync(u.scr, 'first writer');
+  const first = fs.lstatSync(u.scr, { bigint: true });
+  await assert.rejects(u.installer.install());
+  await assert.rejects(u.installer.install());
+  const second = fs.lstatSync(u.scr, { bigint: true });
+  assert.deepEqual([second.ino, second.ctimeNs, fs.readFileSync(u.scr, 'utf8'), u.ran, u.told],
+    [first.ino, first.ctimeNs, 'first writer', [], ['installation', 'installation']]);
+});
+
+test('a failed copy does not offer an unrelated previous file to Windows', async (t) => {
+  const u = setUp(t, { broken: { linkSync: 'EPERM', copyFileSync: 'EIO' } });
+  fs.writeFileSync(u.scr, 'previous');
+  await assert.rejects(u.start().install(), /EIO/);
+  assert.deepEqual([fs.readFileSync(u.scr, 'utf8'), u.ran, u.told], ['previous', [], ['folder']]);
+});
+
+test('the dialog checks a freshly published copy even when its size and time match', async (t) => {
+  const u = setUp(t);
+  const disk = Object.create(fs);
+  disk.linkSync = () => { throw failure('EPERM'); };
+  disk.copyFileSync = (_from, to) => fs.writeFileSync(to, 'build two', { flag: 'wx' });
+  const installer = createInstaller({ execPath: u.exe, fs: disk, path, wowFolder: () => path.join(u.root, 'game'),
+    tell: (outcome) => u.told.push(outcome), programs: { start: async (...args) => u.ran.push(args) } });
+  await assert.rejects(installer.install(), /does not match/);
+  assert.deepEqual([u.ran, u.told], [[], ['installation']]);
+});
+
+test('an identical file arriving from a second installer is verified in place', async (t) => {
+  const u = setUp(t);
+  fs.copyFileSync(u.exe, u.scr);
+  const { atime, mtime } = fs.statSync(u.exe);
+  fs.utimesSync(u.scr, atime, mtime);
+  const before = fs.lstatSync(u.scr, { bigint: true });
+  await u.installer.install();
+  const after = fs.lstatSync(u.scr, { bigint: true });
+  assert.deepEqual([after.ino, after.ctimeNs, u.ran, u.told], [before.ino, before.ctimeNs, [DIALOG(u.scr)], ['dialog']]);
 });

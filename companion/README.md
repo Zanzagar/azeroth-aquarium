@@ -75,7 +75,10 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   Starting the viewer or screensaver settings can replace an existing `Azeroth Aquarium.scr` during automatic
   repair. Stop before launch if you cannot identify the file.
 - **Use as screensaver**, in the status panel, makes `Azeroth Aquarium.scr` beside `AzerothAquarium.exe` as a second name
-  for the same file, or a copy where the disk takes no such links. Then Windows' own dialog opens with it chosen.
+  for the same file, or a copy where the disk takes no such links. Spyglass checks the installation before
+  asking Windows to open its dialog. A separate copy takes longer because Spyglass reads both files.
+  If installation or verification fails, leave the selection alone. Check the folder before retrying.
+  Close other copies first. Another program can still change the file after Spyglass checks it.
 - **Remove screensaver** checks the local file and the Windows selection. [Follow the steps for your result](#removing-the-screensaver).
 - **While it runs**, the tank is at night on the display you picked (*Tank on*; else the primary one), and every other
   display shows night water. It reads your save once, as it starts; when the save does not read, the last good copy

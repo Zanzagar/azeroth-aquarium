@@ -99,8 +99,11 @@ test('how the screensaver went has its plain words, and what to do next; before 
   assert.equal(went(null), null);
   assert.deepEqual(went('dialog'), { tone: 'info', text: 'Windows\' own screensaver dialog is opening, with Azeroth Aquarium chosen. Set how long to wait there, '
     + 'then press OK. Its small preview stays blank.' });
-  assert.deepEqual(went('noDialog'), { tone: 'error', text: 'Windows\' own screensaver dialog did not open. In D:\\AzerothAquarium, right-click '
-    + '"Azeroth Aquarium.scr" and choose Install instead.' });
+  assert.deepEqual(went('noDialog'), { tone: 'error', text: 'Windows could not open screensaver settings. '
+    + 'Close screensaver settings and try "Use as screensaver" again in Status.' });
+  assert.deepEqual(went('installation'), { tone: 'error', text: 'Spyglass could not verify this installation. '
+    + 'Leave the files and Windows selection alone. Quit all copies. Startup can replace the screensaver. '
+    + 'Before restarting, check that it belongs to this app. If unsure, stop.' });
   assert.deepEqual(went('folder'), { tone: 'error', text: 'Spyglass could not install the screensaver in D:\\AzerothAquarium. '
     + 'Quit the app. Extract a fresh copy into an empty writable folder outside WoW. Start it there and try again.' });
   assert.deepEqual(went('occupied'), { tone: 'warn', text: 'Installation stopped because a file already exists. '
@@ -146,7 +149,7 @@ test('there are words for every outcome that the installer, removal check and sh
   const { panelText } = await load();
   const sources = ['install.js', 'removal.js', 'shell.js'].map((name) => fs.readFileSync(path.resolve(__dirname, '..', '..', 'src', 'main', name), 'utf8'));
   const outcomes = sources.flatMap((text) => [...text.matchAll(/\b(?:tell|screensaverWent)\('(\w+)'/g)].map((m) => m[1]));
-  assert.deepEqual([...new Set(outcomes)].toSorted(), ['absent', 'dialog', 'folder', 'gone', 'localFile', 'missing',
+  assert.deepEqual([...new Set(outcomes)].toSorted(), ['absent', 'dialog', 'folder', 'gone', 'installation', 'localFile', 'missing',
     'missingPolicy', 'missingRegistry', 'noDialog', 'occupied', 'policy', 'ready', 'registry', 'restart', 'selected', 'staging', 'unverified', 'windowsOnly']);
   for (const outcome of outcomes) assert.ok(panelText({ ...STATUS, screensaver: { ...STATUS.screensaver, outcome } }).screensaver.text, outcome);
 });
