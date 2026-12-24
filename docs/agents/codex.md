@@ -73,7 +73,12 @@ At most 2 heavy processes at once (`AGENTS.md`); the pinned reviews and Electron
 session: if it holds more than about 6 GB, ask him to restart it. The host check
 `~/.cache/azeroth-aquarium-scratch/session-1210/mem/host.sh` prints Windows' committed memory (it needs interop).
 
-## Reviews (the owner, 2026-12-13: Claude review off by default)
+## Reviews
+
+These checks apply to both developers. When [STATE.md](../../STATE.md) assigns development to
+Claude Code, use Codex only for read-only reviews. Leave research, implementation and separate
+verification to Claude Code. A review never transfers development. See the
+[switch decision](../design/brief.md#decided-agent-switch-2026-12-24).
 
 1. **Individual changes.** Use `tools/codex-review.sh <worktree> <outfile> "<focus>"` for a fresh, read-only
    `gpt-6.3-astra` session at ultra. Use a unique output path. Check the process exit code first, then the exact
@@ -82,7 +87,10 @@ session: if it holds more than about 6 GB, ask him to restart it. The host check
 
    **If the pinned CLI cannot start or authenticate** (owner, 2026-12-21), record the startup failure.
    An approved launch can still lack access to the saved login. Keep credentials private. For individual
-   changes only, use the following fallback while that condition persists.
+   changes only, a Codex session can use the following fallback while that condition persists.
+   Claude Code can hand the frozen inputs to a Codex review session for this step. The two
+   reviewers must run under Codex. A usage limit leaves the review pending. Never use this
+   fallback to replace an adverse verdict, exhausted quota or either pinned merge review.
 
    - Freeze the base commit, tracked diff, file list and contents including untracked source. Record file modes.
    - Start two independent Codex reviewers with `fork_turns="none"`, leaving the model unset. Give each the
@@ -109,6 +117,10 @@ session: if it holds more than about 6 GB, ask him to restart it. The host check
    assertion, the replay of real captures, the commit gate, and write-nothing verifiers on one claim each. On 2026-12-11
    verifiers found real defects in trees that Codex reviews had approved.
 5. **Claude, only when the owner asks:** `CLAUDE_REVIEW=1 tools/claude-review.sh <worktree> <outfile> "<focus>"`.
+
+Offline regression checks for the launcher and Claude's workflow use
+`tools/capped.sh python3 -I tests/test_codex_review.py` and
+`tools/capped.sh node --test tests/test_implement_slices.mjs`. Both simulate replies.
 
 An open question for the owner: `ultra` reaches the API as reasoning effort `xhigh` plus an instruction to delegate to
 subagents; `max` is the deepest single-reviewer reasoning. The reviews use `ultra` until he decides.
@@ -142,7 +154,7 @@ Claude runs these through its Workflow tool and `.claude/workflows/implement-sli
   The API takes only strict schemas: every property listed in `required`, `additionalProperties: false`, and optional
   fields typed with `null`.
 
-**Planned, and the first engineering task for Codex:** `tools/codex-slices.mjs`, a port of `implement-slices` onto
+**Planned for Codex-led multi-slice runs only:** `tools/codex-slices.mjs`, a port of `implement-slices` onto
 `codex exec`. Its design, from the 2026-12-13 research: reuse the validation block of `.claude/workflows/implement-slices.js`
 unchanged (refusals before any agent starts); do the decided-pointer preflight and the path self-check in code; run at most
 two tracks; per slice, one implementer thread (`codex exec --json --output-schema`, resumed by thread id after each review);
@@ -217,7 +229,6 @@ deliberately, as with any dependency.
 
 ## Claude and Codex on one project
 
-- One handoff brief per session in `docs/handoffs/`, naming the agent and its session id (Codex: the id `codex resume`
-  takes). `STATE.md` holds the current truth and the open tasks; `AGENTS.md` the rules.
-- Claude's memory and transcripts are invisible to Codex: anything Codex must obey goes into `AGENTS.md` or this page.
+- Use the [shared handoff procedure](../handoffs/README.md) on a switch, cutoff or session close.
+  Read the assignment and current brief from main's `STATE.md`. Keep shared rules in `AGENTS.md`.
 - Codex keeps its transcripts in `~/.codex/sessions/`; Claude in `~/.claude/projects/`. Neither is in the repo.

@@ -2,9 +2,8 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
-- **Agents (2026-12-13):** development continues in Codex (GPT-6.3 Astra) for now; Claude and Codex may both work here
-  (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first. Both agents
-  have the `wow-addon-dev` plugin and the `wow` MCP server (`codex.md`, WoW tools).
+- **Development** — Claude Code. Reserve Codex for review.
+  [Resume here](docs/handoffs/2026-12-24-claude-code.md) · [Switch agents](docs/handoffs/README.md)
 - **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. Forever loaded schema 4 and
   recorded two AFK timer runs. Export 19 still has no fish. The default is **Pause the tank**.
   Keep watch is display-only. The full-screen view still needs client verification.
@@ -70,7 +69,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
   4. The private U1–U12 page and Brookwater preview are ready under the scratch folder’s `pages/`.
      Keep the answers private.
      Apply choices only after the owner sends them back.
-  5. Codex's own build runner, `tools/codex-slices.mjs` (codex.md, Build runs), before the next multi-slice run.
+  5. Finish `tools/codex-slices.mjs` before a Codex-led multi-slice run. Claude Code uses its existing Workflow.
   6. The owner's fishing session (`/aquarium checklist`) gates R1 and the Catch slice.
      [Milestone checks](docs/design/milestone-readiness.md) has the R1 and R2 examples and DC2 prerequisites.
   7. Address Catch fix-a, probe filing and INCONCLUSIVE windows, then R1 at account schema 5.

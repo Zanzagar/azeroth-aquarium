@@ -199,6 +199,8 @@ How Claude applies it (tunable):
 <a id="decided-codex-takeover-2026-12-13"></a>
 ## Decided: development continues in Codex for now; Claude and Codex may both work here (2026-12-13)
 
+The [December 24 decision](#decided-agent-switch-2026-12-24) supersedes the choice of developer.
+
 The owner, verbatim: "Handoff to next agent. There, I want you to research and lay the rigorous framework to allow ChatGPT's
 Codex 6.3 Astra to take over this project. We will nominally allow both Claude and Codex to each work on this project, but due
 to usage concerns right now, we will continue development next over in Codex. Research any skills, connectors, github repos,
@@ -222,3 +224,13 @@ work use no Claude (`docs/agents/codex.md`, "Reviews").
 
 How it is applied (tunable): `docs/agents/codex.md`. Everything that binds a run stays in the repo and agent-neutral, with
 `AGENTS.md` as the one rule file both agents load.
+
+<a id="decided-agent-switch-2026-12-24"></a>
+## Switching development between Claude Code and Codex (2026-12-24)
+
+The owner moved development back to Claude Code to reserve Codex usage for review.
+Either agent may take over development on the owner's call. The **Development** line
+in [STATE.md](../../STATE.md) records the current assignment. A review request leaves it unchanged.
+
+Keep the pinned Codex reviews and the opt-in rule for Claude reviews from December 13.
+The [handoff procedure](../handoffs/README.md) applies in both directions.
