@@ -17,7 +17,7 @@ Leave a few free bag slots because full bags change the loot results.
 | # | Do | What it proves | Where it lands |
 |---|---|---|---|
 | 1 | Log in. The quick self-test runs on its own. | Whether the client's Lua computes the Rolls, Genetics, Wire and Codec known-answer vectors exactly as the headless Lua 5.1 does. Which modules loaded, and whether each `OnAddonLoaded` and `OnLogin` ran. | `capture.meta.selftest` (mode `quick`), `capture.meta.modules`, `capture.errors` |
-| 2 | Fish open water for about 15 min with **auto-loot ON**. | P1 and the open questions. Does a LOOT_READY ever list zero slots before a repeat? Does LOOT_CLOSED go missing? Does IsFishingLoot() read false at READY on a fishing window? Does GetNumLootItems() read 0 after a close? Which UNIT_SPELLCAST_SENT spellID does a Fishing cast carry? Does a receipt arrive after the next window's READY? It also gives a first P2 (catches per hour). | `capture.windows`, one record per loot window; the pipeline's verdict sits in each |
+| 2 | Fish open water for about 15 min with **auto-loot ON**. The fishing trace (`capture.meta.fishingTrace`) now keeps the evidence of casts, fishing windows and skill-ups through later play (its first 100 and last 200 rows, and a count of the ones between), so note whether you also fished on another PC or with addons off, which it can only show as a gap in the rank. It keeps the ranks by class and race, so two characters of the same class and race share one history. | P1 and the open questions. Does a LOOT_READY ever list zero slots before a repeat? Does LOOT_CLOSED go missing? Does IsFishingLoot() read false at READY on a fishing window? Does GetNumLootItems() read 0 after a close? Which UNIT_SPELLCAST_SENT spellID does a Fishing cast carry? Does a receipt arrive after the next window's READY? It also gives a first P2 (catches per hour). | `capture.windows`, one record per loot window; the pipeline's verdict sits in each |
 | 3 | Fish about 5 min more with **auto-loot OFF**, clicking each item. | The LOOT_OPENED path, the LOOT_SLOT_CLEARED slot indices, and what the client still reports at a manual close. | `capture.windows` |
 | 4 | Fish **one pool** until it is gone. | What GetLootSourceInfo names for fishing loot (the pool or the bobber), and whether the same GUID repeats across casts. Each slot keeps the GUID's last 6 characters as `srcTag`. | `capture.windows[i].ev[j].slots` |
 | 5 | Cast, then **loot a mob** before the bobber bites. | A creature's loot window right after a Fishing cast. The pipeline must not count it as a catch, so the mob window should carry no verdict. | `capture.windows` |
@@ -32,7 +32,8 @@ Leave a few free bag slots because full bags change the loot results.
 | 14 | Optional: **AFK logout.** Stay AFK in an inn until the client logs you out. | P34: whether Forever logs an AFK character out in an inn, and after how long. | `capture.afk`: a `camping` record if the logout countdown starts, and a `logout` record (away or not, the AFK spell's age, resting, zone and map) |
 | 15 | **Export line.** Log out once, unless step 14 already did. Logging out also writes the whole capture to disk. | P36: whether the AAQ 1 export line, the tank as the desktop companion reads it, reaches the PC intact. The self-test at login comes first: its `codec.aaq1` and `codec.aaq1.g3` checks show whether the client's Lua writes two golden lines byte for byte (a key sort that follows the client's collation, or a number cut to 32 bits, would show in the second). The logout then writes the tank's own line, and decoding that on the PC shows whether the client's file writer kept it whole. | `AzerothAquariumExport`, the last line of `WTF/Account/*/SavedVariables/AzerothAquarium.lua`; the two checks in `capture.meta.selftest` from step 9 (trigger `login`). A failed codec check keeps the previous line and count and records an export error |
 
-Do not run `/aquarium capture clear` during the session: it empties the windows, errors and AFK records too.
+Do not run `/aquarium capture clear` during the session: it empties the windows, errors, AFK records and
+fishing trace too.
 `/aquarium capture` (no argument) prints the counts so far.
 
 ## After the session (main session)
@@ -40,8 +41,8 @@ Do not run `/aquarium capture clear` during the session: it empties the windows,
 1. Keep the step 9 file for the login checks. Run `make captures` again. It copies the SavedVariables file into `fixtures/captures/`, dated.
 2. `lua tools/capture-report.lua fixtures/captures/<file>.lua` prints the self-test, modules, errors and
    bench results, including the screenshot times. It then prints every window's event sequence, with the
-   pipeline's verdicts scored against the raw events, a tally for each open question, and last the AFK
-   records (P33-P35).
+   pipeline's verdicts scored against the raw events, a tally for each open question, the fishing trace
+   with its one-line conclusion, and last the AFK records (P33-P35).
 3. `tools/capped.sh node companion/src/cli/read-export.js fixtures/captures/<file>.lua` decodes the export line and prints the tank it
    holds (P36). The reader ships with the companion (DC1). Compare the two files. The final
    `AzerothAquariumDB.export.seq` must advance from step 9 and match the decoded line's `seq`.

@@ -8,7 +8,9 @@
 -- general event ring so no amount of other activity can push a fishing trace out. A record holds every
 -- event from the window's first LOOT_READY or LOOT_OPENED until WINDOW_TAIL seconds after its last
 -- LOOT_CLOSED (or until the next window), the player's cast before it, and the player's own loot
--- receipts until RECEIPT_TAIL seconds after it. The buffer is capped by window count.
+-- receipts until RECEIPT_TAIL seconds after it. The buffer is capped by window count, and the newest windows with a row in
+-- the fishing trace (Capture/FishingTrace.lua) outlast the cap. Records stay in the order they began, so their ids
+-- ("<session>.<n>") may skip numbers where others went.
 local _, ns = ...
 local Env = ns.Env
 local Util = ns.Util
@@ -16,7 +18,7 @@ local Util = ns.Util
 local Probe = {}
 ns.Probe = Probe
 
-Probe.MAX_WINDOWS = 400        -- window records kept; the oldest goes first
+Probe.MAX_WINDOWS = 400        -- window records kept; the oldest the fishing trace does not pin goes first
 Probe.MAX_WINDOW_EVENTS = 200  -- events kept in one record (a safety cap; the rest are counted in `dropped`)
 Probe.MAX_RECEIPTS = 30        -- receipts kept in one record
 Probe.WINDOW_TAIL = 5          -- seconds a record keeps taking events after its last LOOT_CLOSED
@@ -26,6 +28,9 @@ Probe.WINDOW_TIMEOUT = 120     -- seconds an open window waits for a LOOT_CLOSED
 -- event (auto-loot's second LOOT_READY); Adapters/Catch.lua's SAME_WINDOW_SECONDS, for the same reason.
 Probe.SAME_WINDOW_SECONDS = 2
 Probe.RECENT_WINDOWS = 8       -- windows still matched against verdicts by inference
+-- A Fishing cast younger than this is not the one a loot window came from: the player pressed Fishing again just before
+-- the window opened. TUNABLE: no document gives the shortest bite; this is below the 2 s SAME_WINDOW_SECONDS counts on.
+Probe.BITE_SECONDS = 1.5
 
 -- The general ring (capture.events, 600 events) once filled with one hour of crafting. Pure noise is
 -- kept there only in a fishing context: within CONTEXT_SECONDS of a Fishing UNIT_SPELLCAST_SENT, or
@@ -105,6 +110,16 @@ function Probe.RecordError(where, err)
   pcall(recordError, where, err)
 end
 
+-- Calls the fishing trace (Capture/FishingTrace.lua). It must never cost the probe a record, so its errors are recorded
+-- and go no further.
+local function trace(method, ...)
+  local T = ns.FishingTrace
+  if not T then return nil end
+  local ok, result = pcall(T[method], T, ...)
+  if ok then return result end
+  Probe.RecordError("FishingTrace:" .. method, result)
+end
+
 -- Like OnEvent, record failures and let the client report them. A nil source means the bus
 -- already owns reporting and this callback only needs to protect nested calls.
 -- A guarded close can call the guarded Hide hook. Let the outer callback report a propagated failure once.
@@ -122,14 +137,16 @@ function Probe.Guard(where, fn)
   end
 end
 
--- /aquarium capture clear: the windows, errors and AFK records (capture.afk: Adapters/Away.lua) go too, and recording
--- starts afresh.
+-- /aquarium capture clear: the windows, errors, AFK records (capture.afk: Adapters/Away.lua) and fishing trace go too, and
+-- recording starts afresh.
 function Probe:ClearEvidence()
   local store = self.capture and self.capture.store
   if not store then return end
   store.windows, store.errors, store.afk = {}, {}, {}
   self.win, self.recent, self.loose, self.early = nil, {}, {}, {}
   self.readable = {}
+  self.loot = nil
+  trace("Clear")
 end
 
 -- A plain Fishing spellID. A secret is never compared or used as a table key.
@@ -196,8 +213,7 @@ local function unitEventsSupported(frame) return type(frame.RegisterUnitEvent) =
 function Probe:Init(capture)
   self.capture = capture
   self.pending = {}
-  self.lootWindowRecorded = false
-  self.lootWindowAt = -1
+  self.loot, self.castAt = nil, nil -- the fishing loot last read, and the last cast that may be Fishing (Catch records, below)
   self.inCombat = false
   self.win, self.recent, self.cast, self.windowCount, self.loose, self.early = nil, {}, nil, 0, {}, {}
   self.readable = {} -- every window whose record is still in capture.windows: RecordOfRead and Receipt look in all
@@ -266,7 +282,9 @@ function Probe:RecordMeta()
   c:SetMeta("projectID", WOW_PROJECT_ID)
   c:SetMeta("lastLogin", Env.call("time"))
   c:SetMeta("registeredEvents", self.registered)
-  c:SetMeta("fishingSkill", self:FishingSkill())
+  local skill = self:FishingSkill()
+  c:SetMeta("fishingSkill", skill)
+  trace("Login", c, skill)
   c:SetApiPresence(Env.presence(Probe.API_LIST))
   c:SetMeta("widgets", self:ProbeWidgets())
 end
@@ -374,6 +392,23 @@ function Probe:CastRecord()
   return out
 end
 
+-- Lets the oldest record the fishing trace does not pin go while there are more than MAX_WINDOWS (never the newest, just
+-- begun), and with it its live window: self.readable holds exactly this session's windows whose records are still kept.
+function Probe:CapWindows(list)
+  if #list <= Probe.MAX_WINDOWS then return end
+  local pinned = trace("Pinned") or {}
+  while #list > Probe.MAX_WINDOWS do
+    local oldest = 1
+    for i = 1, #list - 1 do
+      if type(list[i]) ~= "table" or not pinned[list[i].id] then oldest = i break end
+    end
+    local gone = table.remove(list, oldest)
+    for i, w in ipairs(self.readable) do
+      if w.rec == gone then table.remove(self.readable, i) break end
+    end
+  end
+end
+
 function Probe:BeginWindow(now)
   local store = self.capture.store
   if type(store.windows) ~= "table" then store.windows = {} end
@@ -384,12 +419,12 @@ function Probe:BeginWindow(now)
     map = self.capture:Sanitize(Env.call("C_Map.GetBestMapForUnit", "player")),
     cast = self:CastRecord(), ev = {}, receipts = {}, verdicts = {}, closes = 0,
   }
-  Util.pushCapped(store.windows, rec, Probe.MAX_WINDOWS)
+  store.windows[#store.windows + 1] = rec
   local w = { rec = rec, firstAt = now, lastLootAt = now, castRef = self.cast, sources = {},
     units = {}, unitAt = {}, listedItem = {}, taken = 0, clears = 0, readAt = {} }
   self.win = w
   Util.pushCapped(self.recent, w, Probe.RECENT_WINDOWS)
-  Util.pushCapped(self.readable, w, Probe.MAX_WINDOWS)
+  self.readable[#self.readable + 1] = w
   return w
 end
 
@@ -592,6 +627,7 @@ function Probe:Attach(w, v, how, unit)
   else
     w.rec.verdictsDropped = (w.rec.verdictsDropped or 0) + 1
   end
+  trace("Verdict", w)
 end
 
 -- A verdict no record can be told to hold goes into the general ring, as "none".
@@ -663,6 +699,7 @@ function Probe:SettleLoose(now)
         for i = #list, 1, -1 do
           if list[i] == l.v then table.remove(list, i) break end
         end
+        trace("Verdict", l.w)
         self:Attach(w, l.v, "fifo", unit)
       else
         keep[#keep + 1] = l
@@ -670,6 +707,137 @@ function Probe:SettleLoose(now)
     end
   end
   self.loose = keep
+end
+
+-- Catch records -------------------------------------------------------------------------------
+--
+-- One record for each slot of a fishing window's loot, however many reads list it. The client can list nothing at the
+-- first read and the loot at a later one (15 of the 400 windows in fixtures/captures/capture-20261210-190730-1.lua, mob
+-- loot), so only a slot that was listed and stored counts as recorded. self.loot is the loot last read that is fishing
+-- loot, or may turn out to be:
+--   fishing            a read showed that it is (Probe:FishingLoot)
+--   at, sources        the GetTime of its first read; the set of source GUIDs its slots named
+--   closedAt           the GetTime of the first LOOT_CLOSED since its last read
+--   castAt, otherCast  since its first read (or just before it: BITE_SECONDS): the GetTime of the first cast that may be
+--                      Fishing; whether a cast may be another spell's
+--   slots, held        what each recorded index held (false: the read could not say); of each thing, the quantities recorded
+--   renumbered         an index may no longer mean the slot it meant when it was recorded
+--   windows            the live windows (Probe:BeginWindow) that read it: another cast can split them
+
+-- Is `t` (nil: no) more than SAME_WINDOW_SECONDS before `now`?
+local function over(t, now) return t ~= nil and now - t > Probe.SAME_WINDOW_SECONDS end
+
+-- That loot is over SAME_WINDOW_SECONDS after its LOOT_CLOSED or the next cast: a new catch needs its own cast and bite. A
+-- window that stays open has no such end (the client read a slot again after 10 s: record 36.101 of the same capture).
+function Probe:LootOver(now)
+  return over(self.loot.closedAt, now) or over(self.loot.castAt, now)
+end
+
+-- Is a read at `now`, whose slots name `sources` (a set, or nil), of that loot? Not when it is over, or another source's.
+-- With no sources to compare, only what a read showed to be fishing loot goes on for more than SAME_WINDOW_SECONDS.
+function Probe:SameLoot(now, sources)
+  local loot = self.loot
+  if not loot or self:LootOver(now) then return false end
+  if sources and next(loot.sources) ~= nil then return overlaps(sources, loot.sources) end
+  return loot.fishing or not over(loot.at, now)
+end
+
+-- Is a cast Fishing: a listed ID, or a spell the client calls so? nil when nothing can tell.
+local function isFishingCast(spellID, name) return isFishingSpell(spellID) or trace("IsFishingName", name) end
+
+-- A cast of the player's, from its SENT or its channel's start; fishing: isFishingCast's answer. Fishing starts the next
+-- catch, and another spell may open other loot; one that nothing can tell may be either. The client hides a channel's
+-- spell ID: it says nothing new then, unless no SENT came since the loot last read.
+function Probe:LootCast(fishing, isChannel)
+  local loot, now = self.loot, Env.now()
+  if fishing or (fishing == nil and not isChannel) then self.castAt = now end
+  if not loot or (isChannel and not fishing and (loot.otherCast or loot.castAt)) then return end
+  if not fishing then loot.otherCast = true end
+  if fishing ~= false then loot.castAt = loot.castAt or now end
+end
+
+-- Is every source (a set of GUIDs, or nil) an object, as a bobber or a pool is, and is there one?
+local function allObjects(sources)
+  for guid in pairs(sources or {}) do
+    if Env.guidKind(guid) ~= "GameObject" then return false end
+  end
+  return sources ~= nil
+end
+
+-- The loot a read is of when that is fishing loot, or may turn out to be: new, or the last one. Then whether it is fishing
+-- loot, and whether that is inferred because IsFishingLoot() did not say so at this read. Two things stand in for that answer:
+--   * the read is of the last fishing loot: it lists the same source, or it lists objects in a window called fishing a
+--     moment ago while it named no source, still open and with no other spell cast since;
+--   * a game object's loot right after a Fishing cast: LOOT_READY can report "not fishing loot" before LOOT_OPENED
+--     corrects it (docs/research/fishing-log-addon.md), and with auto-loot LOOT_OPENED may never come. Not while a
+--     catch window opened a moment ago is still open: a cast has one catch.
+-- Once the last catch is over, a denied read of objects' loot may be the first of the next one's.
+function Probe:FishingLoot(now, isFishing, slots, sources)
+  local loot, same, fishing = self.loot, self:SameLoot(now, sources), isFishing
+  local last = loot and loot.fishing and loot -- the last catch
+  if not isFishing then
+    local new = last and not last.closedAt and now - last.at <= Probe.SAME_WINDOW_SECONDS
+    local again = same and last
+      and (overlaps(sources or {}, last.sources) or (new and not last.otherCast and allObjects(sources)))
+    local cast = not new and slots[1] and slots[1].srcKind == "GameObject" and self:RecentFishingCast(now)
+    fishing = (again or cast) and true or false
+  end
+  local maybe = allObjects(sources) and not (last and not self:LootOver(now))
+  if not (fishing or maybe) then return nil, false end
+  if not same then
+    loot = { at = now, sources = {}, slots = {}, held = {}, windows = {} }
+    if self.castAt and now - self.castAt < Probe.BITE_SECONDS then loot.castAt = self.castAt end -- the next catch's
+    self.loot = loot
+  end
+  loot.fishing, loot.closedAt = fishing, nil
+  for guid in pairs(sources or {}) do loot.sources[guid] = true end
+  return loot, fishing, not isFishing
+end
+
+-- What a slot holds: its item's ID, "money", or its currency (Enum.LootSlotType Money 2, Currency 3:
+-- docs/research/forever-api.md section a5); nil when it is empty or the client hid it. And how many, false when hidden.
+local function holds(slot)
+  local id, kind, currency = slot.itemID, plainNumber(slot.slotType), plainNumber(slot.currencyID)
+  if not id and kind == 2 then id = "money" elseif not id and kind == 3 and currency then id = "currency " .. currency end
+  return id, plainNumber(slot.qty) or false
+end
+
+-- The indices of the read slots that no record of this loot covers. The client keeps a slot's index while a window is
+-- open, emptied or not. One opened again after its LOOT_CLOSED numbers the slots left anew (records 36.100 and 36.101).
+-- Then each record covers one slot of the same thing, first one of the same quantity, and only a slot left over is sure to
+-- be new.
+function Probe:NewSlots(loot, slots)
+  local new = {}
+  for i, slot in ipairs(slots) do
+    local was, id = loot.slots[i], holds(slot)
+    if was and id and was ~= id then loot.renumbered = true end
+  end
+  for i in pairs(loot.slots) do
+    if i > #slots then loot.renumbered = true end
+  end
+  if not loot.renumbered then
+    for i, slot in ipairs(slots) do
+      local was = loot.slots[i] -- nil: no record at this index; false: only one that could not say what it held
+      if was == nil or (was == false and holds(slot)) then new[#new + 1] = i end
+    end
+    return new
+  end
+  local left = Util.deepCopy(loot.held)
+  local function covered(slot, exactly)
+    local id, qty = holds(slot)
+    for k, recorded in ipairs(left[id] or {}) do
+      if recorded == qty or not exactly then return table.remove(left[id], k) ~= nil end
+    end
+    return false
+  end
+  local rest = {}
+  for i, slot in ipairs(slots) do
+    if holds(slot) and not covered(slot, true) then rest[#rest + 1] = i end
+  end
+  for _, i in ipairs(rest) do
+    if not covered(slots[i]) then new[#new + 1] = i end
+  end
+  return new
 end
 
 function Probe:OnLoot(event, autoLoot, isFromItem)
@@ -688,28 +856,38 @@ function Probe:OnLoot(event, autoLoot, isFromItem)
       sources[guid] = true
     end
   end
-  local channel = self.lastChannel
-  if self.capture:Enabled() then self:List(self:WindowFor(now, sources), slots) end
+  local channel, last = self.lastChannel, self.loot
+  local loot, fishing, inferred = self:FishingLoot(now, isFishing, slots, sources)
+  local w
+  if self.capture:Enabled() then
+    -- The next cast's loot is another window, also when this one was read again after that cast.
+    if last and self.win and last.windows[self.win] and over(last.castAt, now) then self:EndWindow(self.win, "next", now) end
+    w = self:WindowFor(now, sources)
+    self:List(w, slots)
+    trace("Read", w, event, isFishingRead, nRead, slots, loot, self.cast)
+    self:CapWindows(self.capture.store.windows) -- after the trace pinned this window, and let an older pin go
+  else
+    trace("Unrecorded", self.cast, now, isFishingRead, nRead, slots, loot)
+  end
   self:Log(event, {
     autoLoot = autoLoot, isFromItem = isFromItem, isFishing = isFishingRead, n = nRead, slots = slots,
     channelSpell = channel and channel.spellID, channelAge = channel and (now - channel.t),
   })
   if #self.loose > 0 then self:SettleLoose(now) end
-  -- One set of catch records per loot window. LOOT_READY can fire twice and LOOT_OPENED
-  -- follows it; LOOT_CLOSED (or 2 s of silence) ends the window.
-  if self.lootWindowRecorded and (now - self.lootWindowAt) > 2 then self.lootWindowRecorded = false end
-  -- LOOT_READY can report "not fishing loot" before LOOT_OPENED corrects it
-  -- (docs/research/fishing-log-addon.md). With auto-loot, LOOT_OPENED may never come, so also
-  -- accept a window from a game object right after a Fishing cast, flagged as inferred.
-  local inferred = false
-  if not isFishing and n > 0 and slots[1].srcKind == "GameObject" and self:RecentFishingCast(now) then
-    inferred = true
+  if loot and w then loot.windows[w] = true end
+  if not fishing then return end
+  for _, i in ipairs(self:NewSlots(loot, slots)) do
+    if self:RecordCatch(slots[i], autoLoot, event, inferred) then -- nil while capture is off: a later read can store it
+      local id, qty = holds(slots[i])
+      loot.slots[i] = id or false
+      if id then
+        loot.held[id] = loot.held[id] or {}
+        table.insert(loot.held[id], qty)
+      end
+    end
   end
-  if (isFishing or inferred) and not self.lootWindowRecorded then
-    self.lootWindowRecorded = true
-    self.lootWindowAt = now
-    for i = 1, n do self:RecordCatch(slots[i], autoLoot, event, inferred) end
-  end
+  if next(loot.held) == nil or self.capture.damagedCatches then return end
+  for seen in pairs(loot.windows) do trace("Caught", seen) end
 end
 
 function Probe:RecentFishingCast(now)
@@ -737,6 +915,7 @@ function Probe:RecordCatch(slot, autoLoot, viaEvent, inferred)
   }
   rec.hour, rec.minute = Env.call("GetGameTime")
   rec.skill = self:FishingSkill()
+  trace("Rank", rec.skill, now, self.win and self.win.lastLootAt)
   local hasMH, mhExp, mhCharges, mhEnchantID = Env.call("GetWeaponEnchantInfo")
   rec.lure = { has = hasMH, exp = mhExp, charges = mhCharges, enchantID = mhEnchantID }
   if rec.itemID then
@@ -748,9 +927,11 @@ function Probe:RecordCatch(slot, autoLoot, viaEvent, inferred)
   local stored = self.capture:Catch(rec)
   if ns.bus then ns.bus:Emit("CATCH", stored or rec) end
   if stored and stored.itemInfoPending then
-    self.pending[rec.itemID] = stored
+    local waiting = self.pending[rec.itemID] or {}
+    self.pending[rec.itemID], waiting[#waiting + 1] = waiting, stored
     Env.call("C_Item.RequestLoadItemDataByID", rec.itemID)
   end
+  return stored
 end
 
 function Probe:FillItemInfo(rec)
@@ -779,14 +960,16 @@ function handlers:LOOT_SLOT_CLEARED(slot)
 end
 -- What the client still reports at the close: does GetNumLootItems() read 0, and IsFishingLoot()?
 function handlers:LOOT_CLOSED()
-  self:Log("LOOT_CLOSED", { n = Env.call("GetNumLootItems"), isFishing = Env.call("IsFishingLoot") })
-  local w = self.win
+  local n, isFishing, w = Env.call("GetNumLootItems"), Env.call("IsFishingLoot"), self.win
+  if w and not w.ended and self.capture:Enabled() then trace("Closed", w, isFishing) end
+  self:Log("LOOT_CLOSED", { n = n, isFishing = isFishing })
   if w and not w.ended then
     w.closedSinceRead = true
     w.lastCloseAt = Env.now()
     w.rec.closes = w.rec.closes + 1
   end
-  self.lootWindowRecorded = false
+  local loot = self.loot
+  if loot then loot.closedAt, loot.renumbered = loot.closedAt or Env.now(), next(loot.slots) ~= nil end
 end
 
 function handlers:CHAT_MSG_LOOT(text, ...)
@@ -804,8 +987,13 @@ end
 function handlers:ITEM_PUSH(bagSlot, iconFileID) self:Log("ITEM_PUSH", { bag = bagSlot, icon = iconFileID }) end
 function handlers:BAG_UPDATE_DELAYED() self:Log("BAG_UPDATE_DELAYED") end
 
-function handlers:SKILL_LINES_CHANGED() self:Log("SKILL_LINES_CHANGED", { fishing = self:FishingSkill() }) end
-function handlers:CHAT_MSG_SKILL(text) self:Log("CHAT_MSG_SKILL", { text = text, fishing = self:FishingSkill() }) end
+function Probe:OnSkill(event, text)
+  local skill = self:FishingSkill()
+  trace("Rank", skill, Env.now(), self.win and self.win.lastLootAt)
+  self:Log(event, { text = text, fishing = skill })
+end
+function handlers:SKILL_LINES_CHANGED() self:OnSkill("SKILL_LINES_CHANGED") end
+function handlers:CHAT_MSG_SKILL(text) self:OnSkill("CHAT_MSG_SKILL", text) end
 
 function handlers:ZONE_CHANGED_NEW_AREA() self:RecordZone("ZONE_CHANGED_NEW_AREA") end
 function handlers:ZONE_CHANGED() self:RecordZone("ZONE_CHANGED") end
@@ -822,11 +1010,13 @@ function handlers:PLAYER_EQUIPMENT_CHANGED(slot, hasCurrent)
 end
 
 function handlers:GET_ITEM_INFO_RECEIVED(itemID, success)
-  local rec = self.pending[itemID]
-  if not rec then return end
+  local waiting = self.pending[itemID]
+  if not waiting then return end
   self.pending[itemID] = nil
-  self:FillItemInfo(rec)
-  if rec.itemInfo then rec.itemInfo = self.capture:Sanitize(rec.itemInfo) end
+  for _, rec in ipairs(waiting) do
+    self:FillItemInfo(rec)
+    if rec.itemInfo then rec.itemInfo = self.capture:Sanitize(rec.itemInfo) end
+  end
   self:Log("GET_ITEM_INFO_RECEIVED", { itemID = itemID, success = success })
 end
 
@@ -881,6 +1071,7 @@ local function channelHandler(event)
     local name = spellName(spellID)
     if event == "UNIT_SPELLCAST_CHANNEL_START" then
       self.lastChannel = { spellID = spellID, name = name, t = Env.now() }
+      self:LootCast(isFishingCast(spellID, name), true)
     end
     if CAST_PART[event] then self:CastPart(CAST_PART[event], spellID, name, Env.now()) end
     self:Log(event, { spellID = spellID, name = name })
@@ -897,7 +1088,10 @@ function handlers:UNIT_SPELLCAST_SENT(unit, _, _, spellID)
   self.lastSent = { spellID = spellID, name = name, t = now }
   self.cast = { spell = self.capture:Sanitize(spellID), name = self.capture:Sanitize(name), t = ms(now) }
   if self.win then self.win.sentSinceRead = true end
-  if isFishingSpell(spellID) then self.lastFishingSentAt = now end
+  local known, fishing = isFishingSpell(spellID), isFishingCast(spellID, name)
+  self:LootCast(fishing)
+  if known then self.lastFishingSentAt = now end
+  if fishing then trace("Cast", spellID, known, now, self.cast) end
   self:Log("UNIT_SPELLCAST_SENT", { spellID = spellID, name = name })
 end
 

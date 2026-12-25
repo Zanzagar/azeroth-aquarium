@@ -4,7 +4,8 @@
 --
 -- It prints the self-test, modules, errors and bench results (with the screenshot times), every loot
 -- window's event sequence with the catch pipeline's verdicts scored against the raw events, a tally for
--- each open question, the catch records and the last events of the general ring, then the AFK records.
+-- each open question, the fishing trace with its one-line conclusion, the catch records and the last events of the general
+-- ring, then the AFK records.
 local Report = {}
 
 local function s(v) return tostring(v) end
@@ -663,6 +664,132 @@ local function questions(out, ws, all, spells)
   out[#out + 1] = "  SENT before fishing windows: " .. (#casts > 0 and table.concat(casts, ", ") or "none")
 end
 
+-- The fishing trace (capture.meta.fishingTrace: AzerothAquarium/Capture/FishingTrace.lua) -----------------------------
+
+-- What a window row's loot was: "fishing" when IsFishingLoot() said so, when the addon took it for that, or when it can
+-- only be the Fishing cast's (`own`: the trace judges it by Adapters/Catch.lua's rules); "unclear" when the client hid
+-- what would decide it, or the row is damaged; else "other".
+local function windowKind(r)
+  if r.catch ~= "yes" and r.catch ~= "no" then return "unclear" end
+  if r.ready == "yes" or r.opened == "yes" or r.closed == "yes" or r.catch == "yes" or r.confirmed == "yes" or r.confirmed == "no"
+    or r.own == "yes" then
+    return "fishing"
+  end
+  return r.own == "no" and "other" or "unclear"
+end
+
+-- The one line the section ends with, and in brackets what it leaves open.
+local function traceConclusion(t, dropped)
+  local text, open = "no fishing seen", {}
+  if #t.missed > 0 then
+    text = ("%d fishing windows were NOT recorded as catches: %s"):format(#t.missed, table.concat(t.missed, " "))
+  elseif t.gap > 0 then
+    text = ("rank rose by %s while the addon was not recording"):format(s(t.gap))
+    local shared = {}
+    for _, who in ipairs(t.shared) do if t.gapOf[who] then shared[#shared + 1] = who end end
+    if #shared > 0 then open[1] = "or two characters share class.race " .. table.concat(shared, " ") end
+  elseif t.unread > 0 then
+    text = ("rank rose by %s at times the addon could not read it"):format(s(t.unread))
+  elseif t.caught > 0 then
+    text = "every fishing window after a cast was recorded as a catch"
+    if #t.castless > 0 then
+      text, open[1] = "every fishing window was recorded as a catch", "no cast seen before: " .. table.concat(t.castless, " ")
+    end
+  elseif t.seen then
+    text = "fishing was seen, but no fishing window"
+  end
+  if #t.unclear > 0 then open[#open + 1] = "unclear: " .. table.concat(t.unclear, " ") end
+  if dropped > 0 then open[#open + 1] = "in the rows kept" end
+  return text .. (#open > 0 and (" (" .. table.concat(open, "; ") .. ")") or "")
+end
+
+local function fishingTrace(out, meta)
+  local indices, damaged = recordIndices(meta.fishingTrace)
+  local dropped = num(list(meta.fishingTraceState).dropped) or 0
+  local t = { missed = {}, castless = {}, unclear = {}, other = {}, shared = {}, gapOf = {}, caught = 0, gap = 0, unread = 0,
+    seen = false }
+  local rows, ranks, order, last, bySpell, spells, offAt = 0, {}, {}, {}, {}, {}, {}
+  local verdicts = { yes = 0, no = 0, none = 0 }
+
+  local function rankRow(r)
+    local who, gap = s(r.who), num(r.gap)
+    if not ranks[who] then ranks[who], order[#order + 1] = {}, who end
+    if num(r.rank) and (r.rank ~= last[who] or gap) then
+      local fell = last[who] and r.rank < last[who]
+      if fell and not t.shared[who] then t.shared[who], t.shared[#t.shared + 1] = true, who end
+      ranks[who][#ranks[who] + 1] = ("%s/%s (session %s%s%s)"):format(s(r.rank), s(r.max), s(r.session),
+        gap and (", gap +" .. s(gap) .. (r.unread == "yes" and ", not readable" or "")) or "", fell and ", fell: another character of this class and race?" or "")
+      last[who] = r.rank
+    end
+    if num(r.rank) and num(r.old) and r.rank > r.old then t.seen = true end
+    if gap and r.unread == "yes" then
+      t.unread = t.unread + gap
+    elseif gap then
+      t.gap, t.gapOf[who] = t.gap + gap, true
+    end
+    if r.capture == "off" then offAt[#offAt + 1] = s(r.session) end
+  end
+
+  local function windowRow(r)
+    local kind, id = windowKind(r), r.window
+    t.seen = true
+    if kind ~= "fishing" then
+      t[kind][#t[kind] + 1] = id
+      return
+    end
+    if not num(r.castAge) then t.castless[#t.castless + 1] = id end
+    if r.catch == "yes" then t.caught = t.caught + 1 else t.missed[#t.missed + 1] = id end
+    local v = verdicts[r.confirmed] and r.confirmed or "none"
+    verdicts[v] = verdicts[v] + 1
+  end
+
+  for _, i in ipairs(indices) do
+    local r = meta.fishingTrace[i]
+    if type(r) ~= "table" then
+      damaged = true
+    else
+      rows = rows + 1
+      damaged = damaged or r.damaged == "yes"
+      if r.e == "login" or r.e == "rank" then
+        rankRow(r)
+      elseif r.e == "cast" then
+        local key = s(r.spell)
+        if not bySpell[key] then bySpell[key], spells[#spells + 1] = { n = 0 }, key end
+        bySpell[key].n, bySpell[key].unknown = bySpell[key].n + 1, r.known == "no"
+        t.seen = true
+      elseif r.e == "window" then
+        damaged = damaged or type(r.window) ~= "string" or (r.catch ~= "yes" and r.catch ~= "no")
+          or (r.confirmed ~= nil and r.confirmed ~= "yes" and r.confirmed ~= "no")
+        if type(r.window) == "string" then windowRow(r) end
+      else
+        damaged = true
+      end
+    end
+  end
+  local note = damaged and " (damaged)" or ""
+  if rows == 0 then
+    out[#out + 1] = "fishing trace: none recorded" .. note
+    return
+  end
+  out[#out + 1] = ("fishing trace: %d rows%s%s"):format(rows,
+    dropped > 0 and (", %s more dropped after the first 100"):format(s(dropped)) or "", note)
+  for _, who in ipairs(order) do
+    out[#out + 1] = ("  rank%s: %s"):format(#order > 1 and (" (class.race %s)"):format(who) or "",
+      #ranks[who] > 0 and table.concat(ranks[who], " > ") or "never read")
+  end
+  if #offAt > 0 then out[#out + 1] = "  logins with capture off: session " .. table.concat(offAt, " ") end
+  for i, key in ipairs(spells) do
+    spells[i] = ("%s x%d%s"):format(key, bySpell[key].n, bySpell[key].unknown and " (NOT in Data/FishingSpells.lua)" or "")
+  end
+  out[#out + 1] = "  casts: " .. (#spells > 0 and table.concat(spells, ", ") or "none")
+  out[#out + 1] = ("  fishing windows: %d recorded as a catch, %d not; Catch confirmed %d, left %d unconfirmed, gave no verdict on %d")
+    :format(t.caught, #t.missed, verdicts.yes, verdicts.no, verdicts.none)
+  if #t.other > 0 then
+    out[#out + 1] = "  other windows after a cast (loot of something else, or empty): " .. table.concat(t.other, " ")
+  end
+  out[#out + 1] = "  conclusion: " .. (damaged and "none, the trace is damaged" or traceConclusion(t, dropped))
+end
+
 -- Catch records and the ring ------------------------------------------------------------------
 
 local function catches(out, cap, indices, damaged)
@@ -759,6 +886,7 @@ function Report.lines(db)
   local spells = fishingSpells()
   local ws, all = windows(out, cap, spells)
   questions(out, ws, all, spells)
+  fishingTrace(out, meta)
   catches(out, cap, indices.catches, damaged.catches)
   lastEvents(out, cap, indices.events, damaged.events)
   afk(out, cap)
