@@ -13,6 +13,7 @@
 --   newRates(), due(rates, kind, partner, now, rng) -> may send now, seconds to wait; not saved
 --   badge(field) -> "real" | "rolled" | "self-reported"
 --   key(name) -> "First-Last", or nil; before(a, b): one order of names on every machine. For Derby and Boards too
+--   statedWeight(item) -> the real weight of a trophy item, in hundredths of a pound, or nil. For Boards too
 -- The words returned are keys; the text on screen comes from Locales.
 local _, ns = ...
 
@@ -51,21 +52,29 @@ SocialModel.key = keyOf
 -- The two kinds of message kept for each player, as Core/Wire field specs, so that one validator checks everything
 -- received. Every number has a range, and a message with any bad field is refused whole.
 
+-- A trophy's real weight is the one its name states ("15 Pound Mud Snapper"; the catalogue's names are the enUS dump's),
+-- else 0. nil if our catalogue has no such item, or no name for it.
+local function statedWeight(itemID)
+  local item = ns.Catalog.byID[itemID]
+  if not item or not item.name then return nil end
+  return (tonumber(match(item.name, "^(%d+) Pound ")) or 0) * 100
+end
+SocialModel.statedWeight = statedWeight
+
 -- Whether a row of `top` can be true: nil, or the field that cannot. Our own dice make every grade, so a graded row is
 -- rolled and never passes for a real-item fact. A real row is a trophy item (gdd.md:578); a rolled one is a fish, or a
--- tournament fish, which may live in the tank too (gdd.md:274). A trophy's real weight is the one its name states
--- ("15 Pound Mud Snapper"; the catalogue's names are the enUS dump's), else 0. An item our catalogue does not know
--- passes: the sender's may be newer.
+-- tournament fish, which may live in the tank too (gdd.md:274). An item our catalogue does not know passes: the
+-- sender's may be newer.
 local function wrongField(row)
   local real = row.flag == "real"
   if not real and row.flag ~= "rolled" or real ~= (row.grade == 0) then return "flag" end
   local item = ns.Catalog.byID[row.item]
   if not item then return nil end
   if item.kind ~= "trophy" then return (real or item.kind ~= "fish") and "item" or nil end
-  if not item.name then return nil end
-  local pounds = tonumber(match(item.name, "^(%d+) Pound "))
-  if pounds and not real then return "flag" end
-  if real and row.w ~= (pounds or 0) * 100 then return "w" end
+  local stated = statedWeight(row.item)
+  if not stated then return nil end
+  if stated > 0 and not real then return "flag" end
+  if real and row.w ~= stated then return "w" end
 end
 
 -- Whether a board's totals can hold its rows, which are among the week's catches: nil, or the total that cannot. Only
