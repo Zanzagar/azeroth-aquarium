@@ -41,7 +41,7 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   take focus* for the next viewer with a tray icon.
 - **Its own files** are in `%LOCALAPPDATA%\AzerothAquarium\`: `settings.json`, `last-good.json` (the last good copy of
   your tank) and one folder of Chromium's data per mode. Elsewhere it makes the screensaver, beside the `.exe`. While it
-  replaces an older one, that file is kept there as `Azeroth Aquarium.scr.previous`. Making, replacing or
+  replaces an older one, that file is kept there as `AzerothAquarium.scr.previous`. Making, replacing or
   checking one also leaves a copy of a small helper in Windows' temporary folder, which Electron makes to load it.
 - **If a settings save is pending**, Status shows a warning. Spyglass retries within a minute,
   on your next edit and when you quit. Until the save succeeds, the separate screensaver uses
@@ -73,21 +73,29 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 ## The screensaver
 
 - **Before first launch or an update**, check the app folder. Use a fresh, empty folder for a new installation.
-  Starting `AzerothAquarium.exe` can replace an existing `Azeroth Aquarium.scr` during automatic repair.
+  Starting `AzerothAquarium.exe` can replace an existing `AzerothAquarium.scr` during automatic repair.
   Stop before launch if you cannot identify the file.
-- **Use as screensaver**, in the status panel, makes `Azeroth Aquarium.scr` beside `AzerothAquarium.exe` as a second name
+- **Use as screensaver**, in the status panel, makes `AzerothAquarium.scr` beside `AzerothAquarium.exe` as a second name
   for the same file. Spyglass does this only on an NTFS drive of this PC. Windows may refuse it in a folder that
   OneDrive or a similar service keeps in sync. `%LOCALAPPDATA%\Programs` works. Spyglass checks the installation before asking Windows to open its dialog.
+  With `AzerothAquarium` chosen, set how long to wait and press **OK**.
   If installation or verification fails, leave the selection alone. Check the folder before retrying.
   Close other copies first. Another program can still change the file after Spyglass checks it.
-- **To update the app**, quit all copies and rename the old `AzerothAquarium.exe` to a name that is not in use, such as
-  `AzerothAquarium-old.exe`, before you copy the new files into its folder. If Windows cannot rename it, stop. The
-  screensaver can be the same file under another name, and copying over it could damage both if the copy is
-  interrupted. Once the app and the screensaver work, delete only the file you renamed.
+- **Without file name extensions**, File Explorer shows both as `AzerothAquarium`. Show the extensions before you rename,
+  move or delete either file.
+- **A folder without spaces in its path** is best. Windows may not start the screensaver by itself if there is a space,
+  such as in a Windows user name of two words: it can put such a path in quotes, and then never uses it. If it does not
+  start, quit all copies, move the app to a folder without spaces in its path, such as `C:\Apps\AzerothAquarium`, and
+  press **Use as screensaver** there.
+- **To update the app**, quit all copies, show file name extensions in File Explorer and rename the old
+  `AzerothAquarium.exe` to a name that is not in use, such as `AzerothAquarium-old.exe`, before you copy the new files
+  into its folder. If Windows cannot rename it, stop. The screensaver can be the same file under another name, and
+  copying over it could damage both if the copy is interrupted. Once the app and the screensaver work, delete only the
+  file you renamed.
 - **Replacing an older screensaver** takes one step. The older file is kept beside it as
-  `Azeroth Aquarium.scr.previous` until the new one is checked. If two copies of the app try at once, the first one
+  `AzerothAquarium.scr.previous` until the new one is checked. If two copies of the app try at once, the first one
   stays and the other can try again. An interruption can leave the older file there, and Status says what to do.
-  If `Azeroth Aquarium.scr` is missing then, quit all copies, start `AzerothAquarium.exe` and press **Use as screensaver**.
+  If `AzerothAquarium.scr` is missing then, quit all copies, start `AzerothAquarium.exe` and press **Use as screensaver**.
 - **Remove screensaver** checks the local file and the Windows selection. [Follow the steps for your result](#removing-the-screensaver).
 - **While it runs**, the tank is at night on the display you picked (*Tank on*; else the primary one), and every other
   display shows night water. It reads your save once, as it starts; when the save does not read, the last good copy
@@ -106,7 +114,7 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 Quit all running copies using **Quit** in each tray menu. Without a tray icon, close every Status and tank window.
 Close screensaver settings. Before starting, verify the build and folder. Use this build with read-only removal.
 Older builds can change your selection and delete files. Starting Spyglass to open Status can replace an existing
-`Azeroth Aquarium.scr` during automatic repair, before you press any button.
+`AzerothAquarium.scr` during automatic repair, before you press any button.
 Check that the file belongs to this installation. If unsure, stop before launch.
 
 In File Explorer, open the intended app folder, type `cmd` in the address bar and press Enter.
@@ -130,8 +138,8 @@ If Windows policy applies or cannot be checked, ask your administrator.
   In File Explorer, show file name extensions. Confirm the folder and exact name.
   If anything changed or you are unsure, stop.
   If other Windows accounts use this folder, stop. One of them may have this screensaver selected.
-  Delete only `Azeroth Aquarium.scr` in the folder shown in Status. Leave the folder and all other files in place.
-- An interrupted update can leave `Azeroth Aquarium.scr.previous` there. Status names it, but this check does not
+  Delete only `AzerothAquarium.scr` in the folder shown in Status. Leave the folder and all other files in place.
+- An interrupted update can leave `AzerothAquarium.scr.previous` there. Status names it, but this check does not
   cover it. Leave it in place unless you know it is your earlier screensaver. That note alone is not a warning.
 
 ## The tank page

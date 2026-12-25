@@ -26,7 +26,7 @@ function setup(t, contents = 'build', available = true, api = fs, prepare) {
   const folder = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-remove-')));
   t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
   const exe = path.join(folder, 'AzerothAquarium.exe');
-  const scr = path.join(folder, 'Azeroth Aquarium.scr');
+  const scr = path.join(folder, 'AzerothAquarium.scr');
   fs.writeFileSync(exe, 'build');
   if (contents !== null) fs.writeFileSync(scr, contents);
   prepare?.(folder, exe, scr);
@@ -64,7 +64,7 @@ test('our own copy in the quotes that Windows adds on Apply is selected, and Sta
   const { panelText } = await import('../../src/renderer/status-text.js');
   const status = { copy: null, state: null, save: null, saves: [], wow: false, addon: null,
     screensaver: { displays: [], outcome: answers[0], folder, earlier: null } };
-  assert.match(panelText(status).screensaver.text, /^Windows had this copy of "Azeroth Aquarium\.scr" selected\./);
+  assert.match(panelText(status).screensaver.text, /^Windows had this copy of "AzerothAquarium\.scr" selected\./);
 });
 
 test('a quoted path is judged as the same path without quotes', async (t) => {
@@ -84,7 +84,7 @@ test('a quoted path is judged as the same path without quotes', async (t) => {
 
 test('Apply between the two readings changes the spelling and not the selection', async (t) => {
   for (const spellings of [[(name) => name, quoted], [quoted, (name) => name]]) {
-    for (const [name, answer] of [['Azeroth Aquarium.scr', 'selected'], ['Another Program.scr', 'ready']]) {
+    for (const [name, answer] of [['AzerothAquarium.scr', 'selected'], ['Another Program.scr', 'ready']]) {
       const { ask, folder, windows } = setup(t);
       const chosen = path.join(folder, name);
       if (answer === 'ready') fs.writeFileSync(chosen, 'other');
@@ -97,11 +97,11 @@ test('Apply between the two readings changes the spelling and not the selection'
 
 // Windows' own names, on a disk that takes any text with our file's name in it for our file. So only this app can refuse one.
 // The .scr is a second name of the program, as "Use as screensaver" makes it.
-const SHORT = 'C:\\Users\\Player\\AppData\\Local\\Programs\\AAQ-SP~1\\AZEROT~1\\Azeroth Aquarium.scr';
+const SHORT = 'C:\\Users\\Player\\AppData\\Local\\Programs\\AAQ-SP~1\\AZEROT~1\\AzerothAquarium.scr';
 async function askWindows(...selections) {
   const folder = 'C:\\Users\\Player\\AppData\\Local\\Programs\\AAQ-Spyglass\\Azeroth Aquarium';
   const exe = folder + '\\AzerothAquarium.exe';
-  const scr = folder + '\\Azeroth Aquarium.scr';
+  const scr = folder + '\\AzerothAquarium.scr';
   const lookedUp = new Set();
   const read = (name) => {
     if (![folder, exe, scr].includes(name)) lookedUp.add(name);
@@ -110,7 +110,7 @@ async function askWindows(...selections) {
   };
   const disk = { lstatSync: read, statSync: read, realpathSync: { native(name) {
     read(name);
-    return name.includes('Azeroth Aquarium.scr') ? scr : name;
+    return name.includes('AzerothAquarium.scr') ? scr : name;
   } } };
   const answers = [];
   const programs = registry({ selection: () => selections.shift(), policy: () => false }, []);
@@ -140,9 +140,9 @@ for (const [name, value] of [
   ['an empty pair', '""'],
   ['one quote alone', '"'],
   ['only white space in the quotes', '" "'],
-  ['a quoted share', quoted('\\\\server\\share\\Azeroth Aquarium.scr')],
-  ['a quoted name without a folder', quoted('Azeroth Aquarium.scr')],
-  ['a quoted name on the current drive', quoted('C:Azeroth Aquarium.scr')],
+  ['a quoted share', quoted('\\\\server\\share\\AzerothAquarium.scr')],
+  ['a quoted name without a folder', quoted('AzerothAquarium.scr')],
+  ['a quoted name on the current drive', quoted('C:AzerothAquarium.scr')],
 ]) {
   test('the selection stays uncertain, and nothing is looked up, with ' + name, async () => {
     assert.deepEqual(await askWindows(value, value), [['unverified'], []]);

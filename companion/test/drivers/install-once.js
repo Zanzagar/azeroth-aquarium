@@ -8,7 +8,7 @@ const { standIn, busyWhileHeld } = require('../helpers/placement-stand-in.js');
 
 const [execPath, lock] = process.argv.slice(2);
 const fs = busyWhileHeld(nodeFs, lock);
-const scr = path.join(path.dirname(execPath), 'Azeroth Aquarium.scr');
+const scr = path.join(path.dirname(execPath), 'AzerothAquarium.scr');
 const told = [];
 let verified = null;
 const files = { execPath, fs, path, warn: (text) => told.push(text) };

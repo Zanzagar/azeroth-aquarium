@@ -146,7 +146,7 @@ decision anchors (`docs/design/README.md:7-9`).
 ```
  addon ──PLAYER_LOGOUT──► WTF/.../SavedVariables/AzerothAquarium.lua  (last line: AzerothAquariumExport)
                                 │ polled every 2 s; read whole after 1.5 s of quiet; never executed
- AzerothAquarium.exe (Electron; "Azeroth Aquarium.scr" is a hard link to it): modes, windows, tray, poller
+ AzerothAquarium.exe (Electron; "AzerothAquarium.scr" is a hard link to it): modes, windows, tray, poller
    └─ sandboxed page: Canvas 2D renderer + PUC Lua 5.1.5 (wasmoon-lua5.1, WASM) running Core/Sim/Data unchanged
  watch log only (with R10): companion ──► Interface/AddOns/AzerothAquarium_Watch/WatchLog.lua (time only) ──► addon, next login
 ```
@@ -179,7 +179,9 @@ decision anchors (`docs/design/README.md:7-9`).
   `WS_EX_TOOLWINDOW` and a tray icon keep it out of Alt+Tab. Electron's `focusable: false` (WS_EX_NOACTIVATE) stops a
   click from dropping WoW to 30 fps [L]. Click-through is optional. Per-monitor-v2 DPI handles your 100/150 % mix.
   **V** docs / **I**
-- **Screensaver mode (`.scr`)**: the same binary, which picks its mode from its own extension (ST:64). **V** docs / **I**
+- **Screensaver mode (`.scr`)**: the same binary, which picks its mode from its own extension (ST:64). Its name,
+  `AzerothAquarium.scr`, has no space, because Windows 11 does not start a screensaver by itself once it has put the path in
+  quotes (asap-plan.md §3.1). **V** docs / **I**
   - No argument or `/c` opens settings. `/p` exits at once in DC1, so the preview is blank; DC2 may add a small native
     launcher that draws a static preview (asap-plan.md S6). `/s` runs it (ST:55-60,76-78).
   - It opens one window per monitor and puts the tank on the chosen one (ST:72).

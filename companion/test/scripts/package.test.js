@@ -94,13 +94,13 @@ test('README-FIRST says where to put it, how to get past SmartScreen, and whose 
 test('the download warns about screensaver repair before first launch and updates', async () => {
   const { texts } = await load();
   const guide = texts().get('README-FIRST.txt');
-  inOrder(section(guide, 'To install it'), ['Use an empty destination', 'Startup can replace an existing "Azeroth Aquarium.scr"',
+  inOrder(section(guide, 'To install it'), ['Use an empty destination', 'Startup can replace an existing "AzerothAquarium.scr"',
     'This happens when you start AzerothAquarium.exe.',
     'Move the AzerothAquarium folder', 'Open the folder you moved and start AzerothAquarium.exe']);
   inOrder(section(guide, 'To update it'), ['Quit all copies', 'If the folder is shared or you are unsure, stop.',
-    'Startup can replace an existing "Azeroth Aquarium.scr"', 'Rename the old AzerothAquarium.exe to a name that is not in use', 'If Windows cannot rename it, stop.',
+    'Startup can replace an existing "AzerothAquarium.scr"', 'show file name extensions', 'Rename the old AzerothAquarium.exe to a name that is not in use', 'If Windows cannot rename it, stop.',
     'copying over it could damage both', 'Copy the contents', 'start AzerothAquarium.exe', 'delete only the file you renamed']);
-  inOrder(read(COMPANION, 'README.md').replace(/[*`]/g, '').replace(/\s+/g, ' '), ['rename the old AzerothAquarium.exe to a name that is not in use', 'If Windows cannot rename it, stop.', 'copying over it could damage both', 'delete only the file you renamed']);
+  inOrder(read(COMPANION, 'README.md').replace(/[*`]/g, '').replace(/\s+/g, ' '), ['show file name extensions', 'rename the old AzerothAquarium.exe to a name that is not in use', 'If Windows cannot rename it, stop.', 'copying over it could damage both', 'delete only the file you renamed']);
 });
 
 test('both removal guides require verified results before a Windows change or deletion', async () => {
@@ -111,7 +111,7 @@ test('both removal guides require verified results before a Windows change or de
     const removal = guide.replace(/[*`"]/g, '').replace(/\s+/g, ' ');
     inOrder(removal, ['Quit all running copies', 'Without a tray icon, close every Status and tank window.',
       'Close screensaver settings.', 'verify the build and folder', 'Starting Spyglass to open Status can replace',
-      'an existing Azeroth Aquarium.scr during automatic repair, before you press any button.', 'Check that the file belongs to this installation.',
+      'an existing AzerothAquarium.scr during automatic repair, before you press any button.', 'Check that the file belongs to this installation.',
       'If unsure, stop before launch.', 'type cmd in the address bar', 'run .\\AzerothAquarium.exe --status',
       'Wait for startup to finish if the button is disabled.', 'press Remove screensaver', 'Wait for the result.', 'leaves files and the Windows selection unchanged']);
     inOrder(removal, ['Wait for the result.', 'Check the folder shown in Status.',
@@ -124,7 +124,7 @@ test('both removal guides require verified results before a Windows change or de
       'Only if Status verified this copy, found it unselected and gave File Explorer instructions',
       'note the folder and file name.', 'quit all copies and close screensaver settings.', 'In File Explorer, show file name extensions.',
       'Confirm the folder and exact name.', 'If anything changed or you are unsure, stop.',
-      'If other Windows accounts use this folder, stop.', 'Delete only Azeroth Aquarium.scr', 'Leave the folder and all other files in place.']);
+      'If other Windows accounts use this folder, stop.', 'Delete only AzerothAquarium.scr', 'Leave the folder and all other files in place.']);
     assert.doesNotMatch(removal, /\bmove\b/i, 'a shared folder can be anywhere, including under WoW');
   }
 });
@@ -136,11 +136,28 @@ test('both guides say where the screensaver works, what an interrupted update le
   const plain = (text) => text.replace(/[*`"]/g, '').replace(/\s+/g, ' ');
   for (const [guide, about, removal] of [[download, section(download, 'The screensaver'), section(download, 'To remove it')],
     [repo, repo.split('## The screensaver')[1].split('## ')[0], repo.split('## Removing the screensaver')[1].split('## ')[0]]]) {
-    inOrder(plain(about), ['on an NTFS drive of this PC', 'OneDrive', guide === repo ? '%LOCALAPPDATA%\\Programs works' : 'The default location works', 'Azeroth Aquarium.scr.previous', 'Status says', 'is missing then, quit all copies, start AzerothAquarium.exe and press Use as screensaver']);
-    assert.match(plain(removal), /Azeroth Aquarium\.scr\.previous there\. Status names it, but this check does not cover it\. Leave it in place unless you know it is your earlier screensaver\. That note alone is not a warning\./);
+    inOrder(plain(about), ['on an NTFS drive of this PC', 'OneDrive', guide === repo ? '%LOCALAPPDATA%\\Programs works' : 'The default location works', 'AzerothAquarium.scr.previous', 'Status says', 'is missing then, quit all copies, start AzerothAquarium.exe and press Use as screensaver']);
+    assert.match(plain(removal), /AzerothAquarium\.scr\.previous there\. Status names it, but this check does not cover it\. Leave it in place unless you know it is your earlier screensaver\. That note alone is not a warning\./);
     // The settings window runs from the .scr. Only the viewer replaces it.
     assert.doesNotMatch(plain(guide), /(?:viewer or|or the) screensaver settings (?:can|may) replace/i);
     assert.doesNotMatch(plain(guide), /or a copy where the disk/);
+  }
+});
+
+test('both guides say what the dialog calls the screensaver, how to tell its file from the app, and which folder to choose if Windows does not start it', async () => {
+  const { texts } = await load();
+  const plain = (text) => text.replace(/[*`"]/g, '').replace(/\s+/g, ' ');
+  const download = texts().get('README-FIRST.txt');
+  const install = plain(section(download, 'To install it'));
+  const about = plain(section(download, 'The screensaver'));
+  const repo = plain(read(COMPANION, 'README.md').split('## The screensaver')[1].split('## ')[0]);
+  for (const text of [about, repo]) {
+    assert.match(text, /With AzerothAquarium chosen, set how long to wait and press OK\./i);
+    assert.match(text, /Without file name extensions, File Explorer shows both as AzerothAquarium\./);
+  }
+  assert.match(about, /If it does not start by itself, see the end of To install it\./);
+  for (const text of [install, repo]) {
+    inOrder(text, ['Windows may not start the screensaver by itself', 'quit all copies, move the app to a folder without spaces in its path, such as C:\\Apps\\AzerothAquarium, and press Use as screensaver there.']);
   }
 });
 
@@ -148,7 +165,7 @@ test('removing a second installation starts the right copy and preserves shared 
   const { texts } = await load();
   const removal = section(texts().get('README-FIRST.txt'), 'To remove it');
   inOrder(removal, ['Quit all running copies', 'run .\\AzerothAquarium.exe --status', 'press "Remove screensaver"',
-    'Wait for the result.', 'Delete only "Azeroth Aquarium.scr"', 'Leave the folder and all other files in place.',
+    'Wait for the result.', 'Delete only "AzerothAquarium.scr"', 'Leave the folder and all other files in place.',
     'To remove the app as well', 'confirm in Status that the screensaver file is absent without a warning', 'Close Command Prompt',
     'Do not delete the shared data folder', 'Delete that folder',
     'In the shared data folder or any mixed folder, remove only', 'Only if this was your last copy']);

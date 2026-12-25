@@ -269,7 +269,8 @@ with `export` (§5).
   - Show tank and Open save folder;
   - "Use as screensaver" and "Remove screensaver";
   - the line "Not affiliated with or endorsed by Blizzard Entertainment."
-- **Screensaver** (`Azeroth Aquarium.scr`):
+- **Screensaver** (`AzerothAquarium.scr`, without a space: on Apply, Windows 11 puts a path that still has one after its
+  folders were shortened in quotes, and then never starts it by itself, 0 of 5 runs on 2026-12-25):
   - `/s` draws the tank at night on the chosen monitor and night water on the others, and quits on input;
   - `/c` or no argument opens the status panel;
   - `/p` exits at once, so the preview stays blank in DC1.
@@ -347,7 +348,7 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
   `rundll32.exe desk.cpl,InstallScreenSaver <path>` (this PC's Install verb: screensaver-tech.md §2.1 [V]). It is
   re-linked at each start when the exe changed, and falls back to a copy when a link fails.
   - The verb passes `%l` unquoted, so the companion passes the one argument string `desk.cpl,InstallScreenSaver <path>`
-    with `windowsVerbatimArguments`; otherwise Node would quote the path, which has a space [I].
+    with `windowsVerbatimArguments`; otherwise Node would quote a path with a space [I].
   - "Remove screensaver" clears `SCRNSAVE.EXE` only when it names our file after `fs.realpathSync.native` and case
     folding, because Windows may store an 8.3 short path there [I].
 - **Screensaver windows:** one frameless, full-screen, always-on-top window per display, including negative x
@@ -561,7 +562,7 @@ K1-K70 citations stay valid (`tests/test_constants.lua:70-84`). Run `make check`
    ```
     addon ──PLAYER_LOGOUT──► WTF/.../SavedVariables/AzerothAquarium.lua  (last line: AzerothAquariumExport)
                                    │ polled every 2 s; read whole after 1.5 s of quiet; never executed
-    AzerothAquarium.exe (Electron; "Azeroth Aquarium.scr" is a hard link to it): modes, windows, tray, poller
+    AzerothAquarium.exe (Electron; "AzerothAquarium.scr" is a hard link to it): modes, windows, tray, poller
       └─ sandboxed page: Canvas 2D renderer + PUC Lua 5.1.5 (wasmoon-lua5.1, WASM) running Core/Sim/Data unchanged
     watch log only (with R10): companion ──► Interface/AddOns/AzerothAquarium_Watch/WatchLog.lua (time only) ──► addon, next login
    ```

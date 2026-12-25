@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const [NOTHING, OLD, APP, THEIRS, EARLIER] = [-1, 1, 2, 3, 4];
 
 const place = require(process.argv[2]);
-const scr = 'C:\\Links\\Tank\\Azeroth Aquarium.scr';
+const scr = 'C:\\Links\\Tank\\AzerothAquarium.scr';
 const marks = (n) => [12n, 8589934593n + n, 1700000000000000000n + n * 100n, 100000n + n, 1700000000100000000n + n * 100n, 1700000000200000000n + n * 100n];
 const folder = marks(0n).slice(0, 3);
 const first = ['make', scr, ...folder, ...marks(2n)];
@@ -30,7 +30,7 @@ function call(state, args = good) {
 }
 const CASES = {
   update() {
-    for (const file of [scr, 'C:\\Azeroth Aquarium.scr']) {
+    for (const file of [scr, 'C:\\AzerothAquarium.scr']) {
       for (const [state, args] of [['', good], ['gone', first], ['no-tunnel', good], ['tunnel-links', good], ['tunnel-links gone', first]]) {
         const { calls, landed, ...rest } = call(state, args.with(1, file));
         assert.ok(calls > 6);
@@ -147,7 +147,7 @@ const CASES = {
       assert.deepEqual(rest, { word, saver: state === 'gone' ? NOTHING : OLD, previous: state === 'leftover' ? EARLIER : NOTHING, program: APP }, `look: ${state}`);
     }
     // Only a replacement needs room for the longer name.
-    const at = (length) => `C:\\${'x'.repeat(length - 4 - 'Azeroth Aquarium.scr'.length)}\\Azeroth Aquarium.scr`;
+    const at = (length) => `C:\\${'x'.repeat(length - 4 - 'AzerothAquarium.scr'.length)}\\AzerothAquarium.scr`;
     for (const [args, state, longest] of [[look, 'long', 259], [first, 'long gone', 259], [good, 'long', 250]]) {
       assert.equal(at(longest).length, longest);
       assert.equal(call(state, args.with(1, at(longest))).word, 'done', `${args[0]} ${longest}`);

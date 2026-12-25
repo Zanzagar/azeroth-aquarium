@@ -40,8 +40,8 @@ test('reg runs from System32 and preserves the original bytes of registry values
 
 test('rundll32 is only started, also from System32 and with the caller\'s options: apart from the app, so its dialog outlives the app, and with no time limit', async () => {
   const { started, start } = setUp();
-  await start('rundll32.exe', ['desk.cpl,InstallScreenSaver C:\\Apps\\Azeroth Aquarium.scr'], { windowsVerbatimArguments: true });
-  assert.deepEqual(started, [{ file: 'C:\\Windows\\System32\\rundll32.exe', args: ['desk.cpl,InstallScreenSaver C:\\Apps\\Azeroth Aquarium.scr'],
+  await start('rundll32.exe', ['desk.cpl,InstallScreenSaver C:\\Apps\\AzerothAquarium.scr'], { windowsVerbatimArguments: true });
+  assert.deepEqual(started, [{ file: 'C:\\Windows\\System32\\rundll32.exe', args: ['desk.cpl,InstallScreenSaver C:\\Apps\\AzerothAquarium.scr'],
     options: { windowsVerbatimArguments: true, detached: true, stdio: 'ignore' } }]);
 });
 

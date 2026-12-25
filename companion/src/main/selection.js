@@ -12,9 +12,11 @@ const setting = /^\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    SCRNSAVE\
 
 const uncertain = /[^ -~]|\?/;
 
-// Windows spells one and the same selection in two ways. Measured on Windows 11, build 26300, 2026-12-25:
-//   C:\...\AAQ-SP~1\AZEROT~1\Azeroth Aquarium.scr    after desk.cpl,InstallScreenSaver
-//   "C:\...\AAQ-SP~1\AZEROT~1\Azeroth Aquarium.scr"  after Apply in Windows' dialog with another wait, 3 of 3 times
+// Windows spells one and the same selection in two ways. Measured on Windows 11, build 26300, 2026-12-25, while our own file
+// name still had a space:
+//   C:\...\AAQ-SP~1\AZEROT~1\<name>.scr    after desk.cpl,InstallScreenSaver
+//   "C:\...\AAQ-SP~1\AZEROT~1\<name>.scr"  after Apply in Windows' dialog with another wait, 3 of 3 times
+// It has none now (install.js), but a folder in the path can have one.
 // Only this function knows about the quotes, so both spellings compare as one path everywhere else. A file name in
 // Windows cannot hold a quote: with any other one, such as an empty pair or a command line, the answer is null.
 function withoutQuotes(value) {

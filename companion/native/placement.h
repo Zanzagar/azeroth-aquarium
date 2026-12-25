@@ -1,4 +1,4 @@
-// Give the running AzerothAquarium.exe a second name, Azeroth Aquarium.scr (a hard link in its own folder), in one call. An older
+// Give the running AzerothAquarium.exe a second name, AzerothAquarium.scr (a hard link in its own folder), in one call. An older
 // .scr there is moved aside first, and deleted once the new one has been read.
 //
 // The files are opened and checked before the first change and stay open through it, so no step relies on a path or on what a
@@ -13,7 +13,7 @@
 #include <string.h>
 
 enum entry { SAVER, PREVIOUS, PROGRAM };
-static const wchar_t *const names[]={L"Azeroth Aquarium.scr",L"Azeroth Aquarium.scr.previous",L"AzerothAquarium.exe"};
+static const wchar_t *const names[]={L"AzerothAquarium.scr",L"AzerothAquarium.scr.previous",L"AzerothAquarium.exe"};
 
 // What this call did. Another copy of the app may act before the caller hears of it, so the caller looks again.
 // UNCHANGED, UNSUPPORTED, BUSY and DENIED: it touched nothing. UNSUPPORTED: not an NTFS disk, or not a plain local path short enough. BUSY: the older .scr runs, or one of the files is open elsewhere. DENIED: one
