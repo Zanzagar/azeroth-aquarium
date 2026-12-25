@@ -4,6 +4,7 @@
 // after each test, or a catch in the code under test would hide the call. Every change is logged with the path it
 // touched.
 const { win32 } = require('node:path');
+const { Readable } = require('node:stream');
 
 const fail = (code, p) => Object.assign(new Error(`${code}: ${p}`), { code });
 
@@ -12,13 +13,16 @@ const unknown = [];
 const unknownCalls = () => unknown.splice(0);
 
 function createMemoryFs(clock, resolve = (name) => name) {
-  const files = new Map(); // lower-cased path -> { path, bytes, mtimeMs, ino }
+  const files = new Map(); // lower-cased path -> { path, file }, file being { bytes, mtimeMs, ino, moved }, shared by hard links
+  let moves = 0n; // a change time of its own for every rename, link and deletion
   let nextInode = 0n;
   const folderIds = new Map();
   const folders = new Set(); // lower-cased paths
   const changes = [];
   const listings = []; // when a folder was listed
   const failing = new Map(); // call name -> error code
+  const descriptors = new Map(); // of the files streamed, by number
+  let descriptor = 100;
   const key = (p) => {
     const name = win32.normalize(resolve(p)).toLowerCase();
     return name.endsWith(win32.sep) && name !== win32.parse(name).root ? name.slice(0, -1) : name;
@@ -28,12 +32,12 @@ function createMemoryFs(clock, resolve = (name) => name) {
   };
   const put = (p, text) => {
     addFolders(p);
-    files.set(key(p), { path: win32.normalize(p), bytes: Buffer.from(text, 'utf8'), mtimeMs: clock(), ino: ++nextInode });
+    files.set(key(p), { path: win32.normalize(p), file: { bytes: Buffer.from(text, 'utf8'), mtimeMs: clock(), ino: ++nextInode, moved: 0n } });
   };
   const take = (p) => {
-    const file = files.get(key(p));
-    if (!file) throw fail('ENOENT', p);
-    return file;
+    const entry = files.get(key(p));
+    if (!entry) throw fail('ENOENT', p);
+    return entry.file;
   };
   const realpath = (p) => {
     if (!files.has(key(p)) && !folders.has(key(p))) throw fail('ENOENT', p);
@@ -74,11 +78,12 @@ function createMemoryFs(clock, resolve = (name) => name) {
       return { ...marks, isFile: () => false, isDirectory: () => true };
     }
     if (!throwIfNoEntry && !files.has(key(p))) return undefined;
-    const { bytes, mtimeMs, ino } = take(p);
+    const { bytes, mtimeMs, ino, moved } = take(p);
     const dates = { atime: new Date(mtimeMs), mtime: new Date(mtimeMs) };
     if (bigint) {
       const time = BigInt(Math.floor(mtimeMs * 1e6));
-      return { ...dates, isFile: () => true, dev: 1n, ino, size: BigInt(bytes.length), birthtimeNs: time, mtimeNs: time, ctimeNs: time };
+      return { ...dates, isFile: () => true, mode: 0o100666n, dev: 1n, ino, size: BigInt(bytes.length), birthtimeNs: time, mtimeNs: time, ctimeNs: time + moved,
+        nlink: BigInt([...files.values()].filter((entry) => entry.file.ino === ino).length) };
     }
     return { isFile: () => true, size: bytes.length, mtimeMs, ...dates };
   }
@@ -114,18 +119,36 @@ function createMemoryFs(clock, resolve = (name) => name) {
       const file = take(from);
       changes.push(['rename', to]);
       files.delete(key(from));
-      files.set(key(to), { ...file, path: win32.normalize(to) }); // its time stays
+      file.moved = ++moves;
+      files.set(key(to), { path: win32.normalize(to), file }); // its time stays
     },
     linkSync(from, to) {
       if (files.has(key(to)) || folders.has(key(to))) throw fail('EEXIST', to);
       const file = take(from);
       changes.push(['link', to]);
-      files.set(key(to), { ...file, path: win32.normalize(to) });
+      file.moved = ++moves;
+      files.set(key(to), { path: win32.normalize(to), file });
     },
     lstatSync: stat,
     statSync: stat,
     rmSync(p) { changes.push(['remove', p]); files.delete(key(p)); },
-    unlinkSync(p) { take(p); changes.push(['remove', p]); files.delete(key(p)); },
+    unlinkSync(p) { take(p).moved = ++moves; changes.push(['remove', p]); files.delete(key(p)); },
+    createReadStream(p) {
+      const { bytes } = take(p);
+      const stream = Readable.from([bytes], { objectMode: false });
+      descriptors.set(++descriptor, p);
+      const fd = descriptor;
+      process.nextTick(() => stream.emit('open', fd));
+      return stream;
+    },
+    openSync(p, flags) {
+      if (flags !== 0x10000000) throw new Error(`openSync with ${flags} is not in test/helpers/memory-fs.js`);
+      take(p);
+      descriptors.set(++descriptor, p);
+      return descriptor;
+    },
+    closeSync(fd) { descriptors.delete(fd); },
+    fstatSync: (fd, options) => stat(descriptors.get(fd), options),
     realpathSync: Object.assign(realpath, { native: realpath }),
   }, 'fs');
   return {

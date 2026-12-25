@@ -26,7 +26,7 @@ const SLOW_MS = 60000;
 // smoke watches (smoke.js), else null: then there is no tray, and the WoW folder is left alone. onRequest hears of every
 // address a page asks for.
 async function startShell(electron, {
-  screensaverLaunch, mode, showStatus, firstRun, settingsReadOnly, settings: firstSettings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn, smoke, onRequest,
+  screensaverLaunch, loadHelper, mode, showStatus, firstRun, settingsReadOnly, settings: firstSettings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn, smoke, onRequest,
 }) {
   const { app, Menu, powerMonitor, Tray, screen } = electron;
   const appPath = app.getAppPath();
@@ -39,6 +39,7 @@ async function startShell(electron, {
   let wow = null; // whether WoW runs; null when nobody can tell
   let addon = null; // the installed addon's version
   let battery = powerMonitor.isOnBatteryPower();
+  let asking = false; // whether one of the two is still at it. Then nothing on show may say what to do with the files
   let outcome = null; // how "Use as screensaver" or "Remove screensaver" went (install.js), until the panel is closed
   let panel = null;
   let tray = null;
@@ -227,8 +228,9 @@ async function startShell(electron, {
   }
 
   // --- The screensaver. Only the Windows app can be one: a run from the sources has no .exe of its own.
-  function screensaverWent(how) {
+  function screensaverWent(how, more = false) {
     outcome = how;
+    asking = more;
     tellPanel();
   }
 
@@ -240,11 +242,11 @@ async function startShell(electron, {
   // A click crosses IPC. If the initial search finishes before the click
   // arrives, synchronous repair could replace a file after the click.
   // Offer removal only after this instance can no longer start repair.
-  let repairPending = Boolean(screensaverLaunch?.repairFiles);
+  let repairPending = Boolean(screensaverLaunch?.repair);
   const screensaver = platform === 'win32' && app.isPackaged
-    ? createInstaller({ ...screensaverLaunch, execPath, wowFolder: () => folder, programs, tell: screensaverWent, warn, fs, path,
-      begin: () => screensaverWent(null) })
-    : { install: windowsOnly, remove: windowsOnly, repair: () => {} };
+    ? createInstaller({ ...screensaverLaunch, loadHelper, execPath, wowFolder: () => folder, programs, tell: screensaverWent, warn, fs, path,
+      begin: () => screensaverWent(null, true) })
+    : { install: windowsOnly, remove: windowsOnly, repair: () => {}, earlier: () => null, isOutdated: () => false };
 
   for (const change of ['display-added', 'display-removed']) screen.on(change, () => tellPanel());
 
@@ -268,9 +270,10 @@ async function startShell(electron, {
       screensaver: {
         repairPending,
         displays: displayChoices({ displays: screen.getAllDisplays(), primaryId: screen.getPrimaryDisplay().id, saved: settingsReadOnly ? null : settings.screensaverDisplay }),
-        folder: outcome === 'noDialog' || outcome === 'folder' ? path.dirname(execPath)
-          : screensaver.launchFolder ?? path.dirname(execPath),
-        outcome,
+        folder: screensaver.launchFolder ?? path.dirname(execPath),
+        earlier: asking ? null : screensaver.earlier(),
+        // Nobody may follow advice to delete a file that has since been replaced.
+        outcome: (outcome === 'ready' || outcome === 'absent') && screensaver.isOutdated() ? 'outdated' : outcome,
       },
     };
   }
@@ -302,6 +305,7 @@ async function startShell(electron, {
         panel = null;
         screensaver.cancel?.();
         outcome = null;
+        asking = false;
         timers.clearTimeout(nextCheck);
       });
       if (!smoke) check();
@@ -376,7 +380,9 @@ async function startShell(electron, {
     if (settings.account !== null) watchChosen();
     await search();
   }
-  screensaver.repair(); // last, for where links do not work it copies the whole app
+  if (!quitting) screensaver.repair(); // last, once the other accounts are found
+  // An update that was cut short can leave Windows without its screensaver, and nobody would look in Status for that.
+  if (!quitting && mode === 'viewer' && screensaver.earlier() === 'only') openStatus();
   if (repairPending) {
     repairPending = false;
     tellPanel();

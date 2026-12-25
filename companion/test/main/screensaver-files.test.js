@@ -161,10 +161,62 @@ test('a hard link installed after launch needs no second read', async (t) => {
   const files = setup(t);
   const launch = observeInstallation(files);
   fs.linkSync(files.exe, files.scr);
-  launch.placed(launch.app, fs.lstatSync(files.scr, { bigint: true }));
+  launch.adoptLink();
   files.fs.createReadStream = () => { throw new Error('Unexpected copy comparison'); };
   assert.equal(await launch.verifyInstallation(launch.snapshot()), true);
 });
+
+// A change that puts the file's time back.
+function keepTime(name, change) {
+  fs.utimesSync(name, 1e9, 1e9);
+  change();
+  fs.utimesSync(name, 1e9, 1e9);
+}
+
+for (const [name, change, ok] of [
+  ['one link more, the .scr', (f) => fs.linkSync(f.exe, f.scr), true],
+  ['one link more, in place of an older .scr', (f) => { fs.unlinkSync(f.scr); fs.linkSync(f.exe, f.scr); }, true],
+  ['a new creation time with it, as NTFS can give', (f) => { fs.linkSync(f.exe, f.scr); f.born = 1000n; }, true],
+  ['a link elsewhere', (f) => fs.linkSync(f.exe, f.scr + '.other'), false],
+  ['a link elsewhere beside a copy', (f) => { fs.linkSync(f.exe, f.scr + '.other'); fs.copyFileSync(f.exe, f.scr); }, false],
+  ['two links more', (f) => { fs.linkSync(f.exe, f.scr); fs.linkSync(f.exe, f.scr + '.other'); }, false],
+  ['other bytes with it', (f) => { keepTime(f.exe, () => fs.writeFileSync(f.exe, 'longer than before')); fs.linkSync(f.exe, f.scr); }, false],
+  ['another time with it', (f) => { fs.utimesSync(f.exe, 1e9, 1e9); fs.linkSync(f.exe, f.scr); }, false],
+  ['another program with it', (f) => {
+    keepTime(f.exe, () => { fs.writeFileSync(f.exe + '.new', fs.readFileSync(f.exe)); fs.renameSync(f.exe + '.new', f.exe); });
+    fs.linkSync(f.exe, f.scr);
+  }, false],
+]) {
+  test('the app may change by becoming the screensaver and by nothing else: ' + name, (t) => {
+    const files = setup(t);
+    const lstat = fs.lstatSync;
+    files.born = 0n;
+    const { ino } = lstat(files.exe, { bigint: true });
+    files.fs.lstatSync = (file, options) => {
+      const entry = lstat(file, options);
+      if (entry && options?.bigint && entry.ino === ino) entry.birthtimeNs += files.born;
+      return entry;
+    };
+    if (name.includes('older')) fs.writeFileSync(files.scr, 'older');
+    if (name.includes('with it')) fs.utimesSync(files.exe, 1e9, name.includes('time') ? 2e9 : 1e9);
+    const launch = observeInstallation(files);
+    launch.snapshot();
+    change(files);
+    // Nothing is adopted without an installation asking for it.
+    assert.throws(() => launch.snapshot(), { code: 'restart' });
+    launch.adoptLink();
+    if (!ok) assert.throws(() => launch.snapshot(), { code: 'restart' });
+    else {
+      const { app, file } = launch.snapshot();
+      assert.deepEqual([file.ino, file.ctimeNs], [app.ino, app.ctimeNs]);
+      launch.snapshot();
+      // Once it is the screensaver, one more name anywhere is not explained by that.
+      fs.linkSync(files.exe, files.scr + '.later');
+      launch.adoptLink();
+      assert.throws(() => launch.snapshot(), { code: 'restart' });
+    }
+  });
+}
 
 test('copy comparison follows every byte across unequal read boundaries', async (t) => {
   const files = setup(t);

@@ -17,9 +17,10 @@
 //     (slice 4, added). Such a file may not use exec, execSync, fork or shell: true, and may not read files itself.
 //   WRITERS: the modules that write the companion's own files, each with the exact names it may use: the store
 //     (settings.json, last-good.json and the folders for Chromium's data), which refuses any place inside the WoW folder,
-//     and the app's start, which tells Electron the folder the store made (slice 3, added); and the installer, which makes
-//     and deletes the .scr beside the .exe, never inside the WoW folder either (slice 4, added). rmSync is not among its
-//     names: in Electron it cannot delete the .scr while the app runs (src/main/install.js).
+//     and the app's start, which tells Electron the folder the store made (slice 3, added). The installer writes nothing
+//     itself. The Windows helper makes the .scr beside the .exe, never inside the WoW folder either (slice 4, added). It is
+//     the one native module, and only the installer may load it. The installer may ask whether the older file it keeps can
+//     be opened, never writing to it.
 //     The store uses linkSync to publish a complete first settings file without replacing a competing editor's file.
 //   PAGE_SCRIPT_FILES: the one module that asks a page of ours a question by script: the headless smoke's part of the
 //     app, which a packaged app never runs (slice 3, added).
@@ -46,7 +47,9 @@ const ALLOWED_BUILTINS = new Set(['fs', 'path', 'url']);
 const ALLOWED_PACKAGES = new Map([['wasmoon-lua5.1', new Set(['renderer/tank.js'])], ['electron', new Set(['main/main.js', 'main/preload.js'])]]);
 const CHILD_PROCESS_FILES = new Set(['main/programs.js']);
 const WRITERS = new Map([['main/store.js', new Set(['mkdirSync', 'writeFileSync', 'renameSync', 'rmSync', 'rmdirSync', 'linkSync'])], ['main/launch.js', new Set(['setPath'])],
-  ['main/install.js', new Set(['linkSync', 'copyFileSync', 'utimesSync', 'renameSync', 'unlinkSync'])]]);
+  ['main/install.js', new Set(['openSync'])]]);
+// The one native module: the Windows helper that replaces an older screensaver (native/placement.h). package.mjs builds it.
+const NATIVE_HELPER = { rel: 'main/install.js', call: "require('./placement.node')" };
 const PAGE_SCRIPT_FILES = new Set(['main/smoke.js']);
 const WINDOW_FILES = new Set(['main/windows.js']);
 // renderer/sim.js runs its own driver text and the six files its caller hands it (renderer/tank.js: the bundled copies).
@@ -155,7 +158,9 @@ function violations(rel, text) {
   for (const pattern of OTHER_LOADERS) scan('require', pattern);
   if (!CHILD_PROCESS_FILES.has(rel)) scan('child_process', CHILD_PROCESS_NAME);
   let usesChildProcess = false;
+  if (rel !== NATIVE_HELPER.rel) scan('require', /\bplacement\.node\b/i);
   for (const { spec, index } of found) {
+    if (rel === NATIVE_HELPER.rel && text.startsWith(NATIVE_HELPER.call, index)) continue;
     if (BUNDLED_LUA.has(rel) && BUNDLED_LUA.get(rel).has(spec)) {
       // One of the six copied Lua files, imported as text into the bundle.
     } else if (spec.startsWith('./') || spec.startsWith('../')) {
@@ -336,16 +341,36 @@ test('only the page\'s entry may import wasmoon-lua5.1, and nothing else from no
 });
 
 // Slice 3's allowances, the same.
-test('only the store and the installer write files, and only launch.js tells Electron a folder, each by its own few names', () => {
+test('only the store writes files, the installer opens one to ask who holds it, and only launch.js tells Electron a folder, each by its own few names', () => {
   assert.deepEqual(rulesOf("fs.mkdirSync(dir); fs.writeFileSync(temp, text); fs.renameSync(temp, file); fs.linkSync(temp, file); fs.rmSync(temp); fs.rmdirSync(lock);", 'main/store.js'), []);
   assert.deepEqual(rulesOf("app.setPath('userData', store.makeFolder(mode));", 'main/launch.js'), []);
-  assert.deepEqual(rulesOf('fs.linkSync(exe, part); fs.copyFileSync(exe, part); fs.utimesSync(part, a, m); fs.renameSync(part, scr); fs.unlinkSync(scr);', 'main/install.js'), []);
+  // The installer opens one file, to learn whether another copy holds it. It closes it at once.
+  const { text } = FILES.find((f) => f.rel === 'main/install.js');
+  assert.deepEqual(text.match(/.*\bopenSync\b.*/g).map((line) => line.trim()), ["fs.closeSync(fs.openSync(kept, ALONE));"]);
+  // Reading, and sharing with nobody. The number is libuv's own.
+  const uv = fs.readFileSync(path.resolve(path.dirname(process.execPath), '../include/node/uv/win.h'), 'utf8');
+  assert.equal(Number(/^const ALONE = (\w+);$/m.exec(text)[1]), Number(/#define UV_FS_O_EXLOCK\s+(\w+)/.exec(uv)[1]));
   for (const [text, rel] of [['fs.appendFileSync(f, t)', 'main/store.js'], ["fs.openSync(f, 'w')", 'main/store.js'], ['fs.promises.writeFile(f, t)', 'main/store.js'],
     ["app.setPath('userData', x)", 'main/store.js'], ['fs.writeFileSync(f, t)', 'main/launch.js'], ['app.setAppLogsPath(x)', 'main/launch.js'],
-    ['fs.writeFileSync(f, t)', 'main/poller.js'], ["app.setPath('userData', x)", 'main/dirs.js'], ['fs.rmSync(scr, { force: true })', 'main/install.js'],
+    ['fs.writeFileSync(f, t)', 'main/poller.js'], ["app.setPath('userData', x)", 'main/dirs.js'], ['fs.rmSync(scr, { force: true })', 'main/install.js'], ['fs.linkSync(exe, scr)', 'main/install.js'],
+    ['fs.renameSync(part, scr)', 'main/install.js'], ['fs.unlinkSync(scr)', 'main/install.js'], ['fs.copyFileSync(exe, scr)', 'main/install.js'],
     ['fs.writeFileSync(f, t)', 'main/install.js'], ['fs.mkdirSync(dir)', 'main/install.js'], ['fs.linkSync(a, b)', 'main/shell.js'], ['fs.symlinkSync(a, b)', 'main/store.js'], ['fs.unlinkSync(f)', 'main/screensaver.js']]) {
     assert.ok(rulesOf(text, rel).includes('write'), `missed in ${rel}: ${text}`);
   }
+});
+
+test('only the installer may load the Windows helper, once, by its exact name, and no other native module', () => {
+  const { rel, call } = NATIVE_HELPER;
+  assert.deepEqual(rulesOf(`const load = () => ${call};`, rel), []);
+  for (const other of ['main/shell.js', 'main/launch.js', 'main/screensaver-files.js', 'renderer/tank.js', 'main/planted.js']) {
+    assert.ok(rulesOf(`const load = () => ${call};`, other).includes('require'), `missed in ${other}`);
+  }
+  for (const text of ["require('./native.node')", "require('./sub/placement.node')", "require('../main/placement.node')", "require('./placement.node' + x)",
+    "import('./placement.node')", "process.dlopen(m, './placement.node')"]) {
+    assert.ok(rulesOf(text, rel).length > 0, `missed: ${text}`);
+  }
+  const uses = FILES.flatMap((f) => [...f.text.matchAll(/placement\.node/gi)].map(() => f.rel));
+  assert.deepEqual(uses, [rel]);
 });
 
 test('only the entry and the preload may load Electron, and only programs.js may start a program', () => {

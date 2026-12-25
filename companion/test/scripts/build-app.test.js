@@ -89,19 +89,22 @@ test('every module the app can reach from its entry is in the folder, and the on
   await (await load()).buildApp({ outDir });
   const { main } = JSON.parse(fs.readFileSync(path.join(outDir, 'package.json'), 'utf8'));
   const outside = new Set();
+  const native = new Set();
   const seen = new Set();
   const visit = (file) => {
     if (seen.has(file)) return;
     seen.add(file);
     const text = fs.readFileSync(path.join(outDir, file), 'utf8');
     for (const [, , spec] of text.matchAll(/\b(?:require|import)\(\s*(['"])([^'"]+)\1\s*\)/g)) {
-      if (spec.startsWith('.')) visit(path.posix.join(path.posix.dirname(file), spec));
+      if (spec === './placement.node') native.add(file); // compiled for the Windows download only (package.mjs)
+      else if (spec.startsWith('.')) visit(path.posix.join(path.posix.dirname(file), spec));
       else if (!spec.startsWith('node:')) outside.add(spec);
     }
   };
   visit(main);
   visit('src/main/preload.js');
   assert.deepEqual([...outside], ['electron']);
+  assert.deepEqual([...native], ['src/main/install.js']);
   assert.deepEqual(MAIN.filter((file) => !seen.has(file)), [], 'a module the app never uses');
   assert.ok(seen.has('src/renderer/palette.js') && seen.has('src/shared/aaq1.js'));
 });

@@ -9,6 +9,7 @@ const { win32 } = require('node:path');
 const { launch } = require('../../src/main/launch.js');
 const { createElectron } = require('../helpers/fake-electron.js');
 const { createMemoryFs, unknownCalls } = require('../helpers/memory-fs.js');
+const { standIn } = require('../helpers/placement-stand-in.js');
 const { createTime } = require('../helpers/fake-time.js');
 const { frame, clientFile } = require('../helpers/frame.js');
 const { G2 } = require('../helpers/golden.js');
@@ -29,7 +30,7 @@ const payloadOf = (seq, savedAt = 1795000000 + seq) => ({ ...G2.payload, seq, sa
 
 // time and memory are another copy's, for two copies of the app on one PC.
 function setUp({ execPath = EXE, args = [], settings, saves = {}, lastGood, toc, tasklist = '"Wow.exe","1"\r\n', time = createTime(1000000),
-  memory = createMemoryFs(time.clock), platform = 'win32', selected = () => '', ...electronOptions } = {}) {
+  memory = createMemoryFs(time.clock), helper = {}, noDialog = false, platform = 'win32', selected = () => '', ...electronOptions } = {}) {
   for (const [account, payload] of Object.entries(saves)) memory.put(saveOf(account), fileOf(payload));
   if (settings !== undefined) memory.put(`${HOME}\\settings.json`, typeof settings === 'string' ? settings : JSON.stringify(settings));
   if (lastGood !== undefined) memory.put(`${HOME}\\last-good.json`, typeof lastGood === 'string' ? lastGood : JSON.stringify(lastGood));
@@ -51,12 +52,12 @@ function setUp({ execPath = EXE, args = [], settings, saves = {}, lastGood, toc,
       if (stdout === null) throw new Error('no tasklist');
       return { stdout };
     },
-    start: async (...how) => { ran.push(how); },
+    start: async (...how) => { ran.push(how); if (noDialog) throw new Error('no dialog'); },
   };
   const warnings = [];
   const start = async () => {
     launch(e.electron, { env: { LOCALAPPDATA: LOCAL }, platform, execPath, argv: [execPath, ...args], fs: memory.fs, path: win32,
-      clock: time.clock, timers: time.timers, programs, warn: (text) => warnings.push(text) });
+      clock: time.clock, timers: time.timers, programs, warn: (text) => warnings.push(text), loadHelper: () => standIn({ fs: memory.fs, path: win32, ...helper }) });
     await time.advance(0);
     assert.deepEqual([e.windows.length, e.log.some(([what]) => what === 'filter')], [0, false], 'nothing opens before Electron is ready');
     e.ready();
@@ -1069,7 +1070,7 @@ test('the status panel is told all it shows when it loads', async () => {
     options: { alwaysOnTop: false, borderless: false, noFocus: true },
     noTray: false,
     screensaver: { repairPending: false, displays: [{ id: '1', name: 'DELL S2721DGF, 2560 x 1440', chosen: false }, { id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }],
-      folder: 'C:\\Apps\\AzerothAquarium', outcome: null },
+      folder: 'C:\\Apps\\AzerothAquarium', earlier: null, outcome: null },
   });
   assert.deepEqual(t.sentTo(t.panel(), 'aaq:snapshot'), [], 'the fish are the tank page\'s');
 });
@@ -1269,8 +1270,8 @@ test('an app inside the WoW folder that settings.json names makes no .scr there,
   assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome, t.ran], [null, 'folder', []]);
 });
 
-test('each start, of the viewer or the .scr\'s settings, makes a .scr that is there follow a new .exe; the screensaver itself touches nothing', async () => {
-  for (const [execPath, args, follows] of [[EXE, [], true], [SCR, ['/c'], true], [SCR, ['/s'], false]]) {
+test('each start of the viewer makes a .scr that is there follow a new .exe; the older .scr itself, or its settings, touches nothing', async () => {
+  for (const [execPath, args, follows] of [[EXE, [], true], [SCR, ['/c'], false], [SCR, ['/s'], false]]) {
     const t = setUp({ execPath, args });
     t.memory.put(SCR, 'the old app');
     t.memory.put(EXE, 'the app, updated');
@@ -1292,6 +1293,132 @@ test('a repair that fails does not stop the start', async () => {
   assert.ok(t.warnings.some((w) => /screensaver/.test(w)), t.warnings.join('; '));
 });
 
+test('Status opens by itself when an update that was cut short left no screensaver, and offers the way out', async () => {
+  const t = setUp();
+  t.memory.put(EXE, 'the app');
+  t.memory.put(SCR + '.previous', 'the old app');
+  await t.start();
+  await t.load(t.panel());
+  assert.deepEqual([saverOf(t).earlier, saverOf(t).outcome, t.memory.text(SCR)], ['only', null, null]);
+  assert.equal(await t.ask(t.panel(), 'installScreensaver'), true);
+  assert.deepEqual([saverOf(t).earlier, saverOf(t).outcome, t.memory.text(SCR), t.memory.text(SCR + '.previous')], ['checked', 'dialog', 'the app', 'the old app']);
+  // Otherwise a start opens the tank only, also when an older file is still there.
+  for (const files of [{ [EXE]: 'the app' }, { [EXE]: 'the app', [SCR]: 'the app', [SCR + '.previous']: 'the old app' }]) {
+    const quiet = setUp();
+    for (const [name, text] of Object.entries(files)) quiet.memory.put(name, text);
+    await quiet.start();
+    assert.equal(quiet.panel(), undefined);
+  }
+});
+
+test('a repair that has to stop is in Status when it opens, and a kept file again after Status was closed', async () => {
+  const t = setUp({ helper: { unreadable: true, stuck: true } });
+  t.memory.put(EXE, 'the app, updated');
+  t.memory.put(SCR, 'the old app');
+  await t.start();
+  t.trays[0].pick('Status');
+  await t.load(t.panel());
+  assert.deepEqual([saverOf(t).outcome, saverOf(t).earlier], ['backup', 'spare']);
+  t.panel().close();
+  t.trays[0].pick('Status');
+  await t.load(t.panel());
+  assert.deepEqual([saverOf(t).outcome, saverOf(t).earlier], [null, 'spare']);
+});
+
+test('the advice for a missing screensaver works when it is followed, also after a repair that lost it', async () => {
+  const t = setUp({ helper: { unlinkable: true, lost: true } });
+  t.memory.put(EXE, 'the app, updated');
+  t.memory.put(SCR, 'the old app');
+  await t.start();
+  t.panel().close();
+  t.trays[0].pick('Status');
+  await t.load(t.panel());
+  assert.deepEqual([saverOf(t).outcome, saverOf(t).earlier], [null, 'only']);
+  // Quit all copies, start the app again, press the button.
+  t.trays[0].pick('Quit');
+  const next = setUp({ memory: t.memory, time: t.time });
+  await next.start();
+  await next.load(next.panel());
+  assert.equal(await next.ask(next.panel(), 'installScreensaver'), true);
+  assert.deepEqual([saverOf(next).outcome, next.memory.text(SCR)], ['dialog', 'the app, updated']);
+});
+
+test('every result names the physical folder of the launch, wherever its path leads by now', async () => {
+  for (const outcome of ['noDialog', 'folder']) {
+    let physical = 'C:\\First';
+    const time = createTime(1000000);
+    const memory = createMemoryFs(time.clock, (name) => name.replace(/^C:\\Apps\\AzerothAquarium/i, physical));
+    const t = setUp({ args: ['--status'], time, memory, ...(outcome === 'folder' ? { settings: { wowFolder: 'C:\\First' } } : { noDialog: true }) });
+    t.memory.put(EXE, 'the app');
+    await t.start();
+    await t.load(t.panel());
+    await t.ask(t.panel(), 'installScreensaver');
+    physical = 'C:\\Second';
+    await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+    assert.deepEqual([saverOf(t).outcome, saverOf(t).folder], [outcome, 'C:\\First']);
+  }
+});
+
+test('Status takes advice to delete back when the file has been replaced', async () => {
+  const t = setUp({ args: ['--status'] });
+  t.memory.put(EXE, 'the app');
+  t.memory.put(SCR, 'the app');
+  await t.start();
+  await t.load(t.panel());
+  await t.ask(t.panel(), 'removeScreensaver');
+  assert.equal(saverOf(t).outcome, 'ready');
+  t.memory.put(SCR, 'another');
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  assert.equal(saverOf(t).outcome, 'outdated');
+});
+
+test('while Remove or Use is still at it, Status gives no advice about the older file', async () => {
+  let answer;
+  const t = setUp({ args: ['--status'], selected: () => new Promise((resolve) => { answer = resolve; }) });
+  t.memory.put(EXE, 'the app');
+  t.memory.put(SCR, 'the app');
+  t.memory.put(SCR + '.previous', 'the old app');
+  await t.start();
+  await t.load(t.panel());
+  assert.equal(saverOf(t).earlier, 'spare');
+  const removed = t.ask(t.panel(), 'removeScreensaver');
+  await t.time.settle();
+  assert.deepEqual([saverOf(t).outcome, saverOf(t).earlier], [null, null]);
+  // Closing the panel gives the answer up, and the next panel starts afresh.
+  t.panel().close();
+  t.trays[0].pick('Status');
+  await t.load(t.panel());
+  assert.deepEqual([saverOf(t).outcome, saverOf(t).earlier], [null, 'spare']);
+  answer('');
+  await t.time.settle();
+  answer('');
+  await removed;
+  assert.deepEqual([saverOf(t).outcome, saverOf(t).earlier], [null, 'spare']);
+});
+
+test('Quit while the accounts are still looked for starts no repair and opens nothing', async () => {
+  for (const files of [{ [EXE]: 'the app', [SCR + '.previous']: 'the old app' }, { [EXE]: 'the app, updated', [SCR]: 'the old app' }]) {
+    const t = setUp();
+    for (const [name, text] of Object.entries(files)) t.memory.put(name, text);
+    let release;
+    t.memory.fs.promises.readdir = () => new Promise((resolve) => { release = resolve; });
+    await t.start();
+    t.trays[0].pick('Quit');
+    release([]);
+    await t.time.settle();
+    assert.deepEqual([t.panel(), t.memory.text(SCR)], [undefined, files[SCR] ?? null]);
+  }
+});
+
+test('Status opens at once when a repair itself leaves no screensaver', async () => {
+  const t = setUp({ helper: { unlinkable: true, lost: true } });
+  t.memory.put(EXE, 'the app, updated');
+  t.memory.put(SCR, 'the old app');
+  await t.start();
+  await t.load(t.panel());
+  assert.deepEqual([saverOf(t).outcome, saverOf(t).earlier, t.memory.text(SCR), t.memory.text(SCR + '.previous')], ['backup', 'only', null, 'the old app']);
+});
+
 test('run from its sources, or on another system, it makes no .scr, starts nothing, and says that only the Windows app can', async () => {
   for (const options of [{ isPackaged: false }, { platform: 'linux' }]) {
     const t = setUp({ args: options.platform ? ['--status'] : ['app.asar', '--status'], ...options });
@@ -1301,7 +1428,7 @@ test('run from its sources, or on another system, it makes no .scr, starts nothi
     await t.load(t.panel());
     for (const call of ['installScreensaver', 'removeScreensaver']) {
       assert.equal(await t.ask(t.panel(), call), false);
-      assert.equal(saverOf(t).outcome, 'windowsOnly');
+      assert.deepEqual([saverOf(t).outcome, saverOf(t).earlier], ['windowsOnly', null]);
     }
     assert.deepEqual([t.memory.text(SCR), t.ran], ['another app', []]);
   }
@@ -1838,7 +1965,8 @@ for (const mode of ['viewer', 'settings']) {
       const before = t.memory.text(SCR);
       await starting;
       const writes = t.memory.changes.filter(([, file]) => file.startsWith(SCR));
-      const repair = change === 'stable';
+      // The settings window runs from the .scr, so it cannot be the one to replace it.
+      const repair = change === 'stable' && mode === 'viewer';
       assert.deepEqual([t.memory.text(SCR), writes.length > 0, t.ran, t.errors, Boolean(t.panel())],
         [repair ? 'updated app' : before, repair, [], [], true]);
     });
@@ -2192,6 +2320,7 @@ for (const mode of ['viewer', 'settings']) {
 for (const mode of ['viewer', 'settings']) {
   test('Status waits for possible startup repair before offering Remove in ' + mode, async () => {
     const t = setUp(mode === 'viewer' ? { args: ['--status'] } : { execPath: SCR, args: ['/c'] });
+    const waits = mode === 'viewer'; // only the viewer repairs
     t.memory.put(EXE, 'updated app');
     t.memory.put(SCR, 'old');
     let finish;
@@ -2211,8 +2340,9 @@ for (const mode of ['viewer', 'settings']) {
     finish([]);
     await t.time.settle();
     const enabled = messages.filter(([pending]) => !pending);
+    if (waits) assert.ok(messages.some(([pending]) => pending));
     assert.deepEqual([before, enabled[0], saverOf(t).repairPending],
-      [[true, 'old'], [false, 'updated app'], false]);
+      [[waits, 'old'], [false, waits ? 'updated app' : 'old'], false]);
   });
 }
 

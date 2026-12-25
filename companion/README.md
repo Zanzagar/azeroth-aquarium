@@ -40,8 +40,9 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   to a tank opened from the screensaver settings. You can still save *Borderless* and *Do not
   take focus* for the next viewer with a tray icon.
 - **Its own files** are in `%LOCALAPPDATA%\AzerothAquarium\`: `settings.json`, `last-good.json` (the last good copy of
-  your tank) and one folder of Chromium's data per mode. The one file it makes elsewhere is the screensaver, beside
-  the `.exe`.
+  your tank) and one folder of Chromium's data per mode. Elsewhere it makes the screensaver, beside the `.exe`. While it
+  replaces an older one, that file is kept there as `Azeroth Aquarium.scr.previous`. Making, replacing or
+  checking one also leaves a copy of a small helper in Windows' temporary folder, which Electron makes to load it.
 - **If a settings save is pending**, Status shows a warning. Spyglass retries within a minute,
   on your next edit and when you quit. Until the save succeeds, the separate screensaver uses
   the last saved display or the primary display.
@@ -72,13 +73,21 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 ## The screensaver
 
 - **Before first launch or an update**, check the app folder. Use a fresh, empty folder for a new installation.
-  Starting the viewer or screensaver settings can replace an existing `Azeroth Aquarium.scr` during automatic
-  repair. Stop before launch if you cannot identify the file.
+  Starting `AzerothAquarium.exe` can replace an existing `Azeroth Aquarium.scr` during automatic repair.
+  Stop before launch if you cannot identify the file.
 - **Use as screensaver**, in the status panel, makes `Azeroth Aquarium.scr` beside `AzerothAquarium.exe` as a second name
-  for the same file, or a copy where the disk takes no such links. Spyglass checks the installation before
-  asking Windows to open its dialog. A separate copy takes longer because Spyglass reads both files.
+  for the same file. Spyglass does this only on an NTFS drive of this PC. Windows may refuse it in a folder that
+  OneDrive or a similar service keeps in sync. `%LOCALAPPDATA%\Programs` works. Spyglass checks the installation before asking Windows to open its dialog.
   If installation or verification fails, leave the selection alone. Check the folder before retrying.
   Close other copies first. Another program can still change the file after Spyglass checks it.
+- **To update the app**, quit all copies and rename the old `AzerothAquarium.exe` to a name that is not in use, such as
+  `AzerothAquarium-old.exe`, before you copy the new files into its folder. If Windows cannot rename it, stop. The
+  screensaver can be the same file under another name, and copying over it could damage both if the copy is
+  interrupted. Once the app and the screensaver work, delete only the file you renamed.
+- **Replacing an older screensaver** takes one step. The older file is kept beside it as
+  `Azeroth Aquarium.scr.previous` until the new one is checked. If two copies of the app try at once, the first one
+  stays and the other can try again. An interruption can leave the older file there, and Status says what to do.
+  If `Azeroth Aquarium.scr` is missing then, quit all copies, start `AzerothAquarium.exe` and press **Use as screensaver**.
 - **Remove screensaver** checks the local file and the Windows selection. [Follow the steps for your result](#removing-the-screensaver).
 - **While it runs**, the tank is at night on the display you picked (*Tank on*; else the primary one), and every other
   display shows night water. It reads your save once, as it starts; when the save does not read, the last good copy
@@ -120,7 +129,10 @@ If Windows policy applies or cannot be checked, ask your administrator.
   note the folder and file name. Then quit all copies and close screensaver settings.
   In File Explorer, show file name extensions. Confirm the folder and exact name.
   If anything changed or you are unsure, stop.
+  If other Windows accounts use this folder, stop. One of them may have this screensaver selected.
   Delete only `Azeroth Aquarium.scr` in the folder shown in Status. Leave the folder and all other files in place.
+- An interrupted update can leave `Azeroth Aquarium.scr.previous` there. Status names it, but this check does not
+  cover it. Leave it in place unless you know it is your earlier screensaver. That note alone is not a warning.
 
 ## The tank page
 
@@ -138,8 +150,9 @@ holds no image, sound or font file.
     Electron is ready. `shell.js` then runs the viewer or the `.scr`'s settings, and `screensaver.js` the running
     screensaver, which `exitpolicy.js` ends. `windows.js` is the only module that makes a window, and hardens every
     page; `tank-window.js` holds the tank window and its three options.
-  - `poller.js` watches the save. Only `store.js` and `install.js` write to the disk: the companion's own files, and the
-    `.scr`. `programs.js` is the only module that starts a program.
+  - `poller.js` watches the save. Only `store.js` writes the companion's own files. `install.js` has the Windows helper
+    make the `.scr`, or look at the one that is there. It alone loads that helper, when you press *Use as screensaver*
+    or when a start has an older `.scr` to replace. `programs.js` is the only module that starts a program.
   - `preload.js` gives the pages their ten calls, and `bridge.js` answers them and checks every argument.
     `app-protocol.js` and `request-filter.js` decide what a page may load.
   - The rest are small: `settings.js`, `last-good.js`, `placement.js`, `displays.js`, `paths.js`, `dirs.js`,
@@ -153,7 +166,8 @@ holds no image, sound or font file.
 - `scripts/`: build steps. `copy-lua.mjs` copies the addon's six Lua files into `lua/`; `bundle.mjs` bundles the
   pages; `make-icon.mjs` draws the icon; `build-app.mjs` puts the portable app into `out/app/`. For the
   Windows download, `package.mjs` also compiles `native/placement.c` into `src/main/placement.node`
-  inside the app archive. The installer does not call this helper yet. `smoke.mjs` is the headless smoke. Everything they make is gitignored.
+  inside the app archive. In one call that helper gives the app its second name. An older `.scr` is moved aside first,
+  then deleted once the new one was read, or put back (`native/placement.h`). `smoke.mjs` is the headless smoke. Everything they make is gitignored.
 - `README-FIRST.txt` and `licenses/`: the texts that go into the download. What it holds of others is in
   `THIRD-PARTY-NOTICES.md`.
 - `test/`: `node --test` suites. Every test file is named `*.test.js`.
@@ -162,7 +176,7 @@ holds no image, sound or font file.
 
 You need Node 22.12.0 or later for the Electron build tools on Linux. Testing also needs GCC and
 Node headers under `../include/node` relative to the Node executable's directory. One test
-loads a Linux build of the placement helper with simulated Windows file handles. Only a
+loads a Linux build of the placement helper on a simulated NTFS (`test/native/windows.h`). Only a
 Windows run can check loading in Electron and actual NTFS operations.
 
 Run this from the repository root.

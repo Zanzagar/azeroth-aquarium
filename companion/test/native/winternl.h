@@ -1,66 +1,70 @@
-// Linux double for the native calls. A named entry is resolved against
-// the directory object supplied by the caller, including during rename.
-typedef uint16_t USHORT;
+// The native calls of the simulated disk in windows.h. A name is looked up in the folder whose handle the caller gives.
 typedef struct { USHORT Length,MaximumLength; wchar_t *Buffer; } UNICODE_STRING;
 typedef struct { HANDLE RootDirectory; UNICODE_STRING *ObjectName; DWORD Attributes; } OBJECT_ATTRIBUTES;
 typedef struct { int Status; } IO_STATUS_BLOCK;
-typedef struct { int ReplaceIfExists; HANDLE RootDirectory; DWORD FileNameLength; wchar_t FileName[1]; } FILE_RENAME_INFORMATION;
-enum { FileRenameInformation=10, FILE_DIRECTORY_FILE=1, FILE_NON_DIRECTORY_FILE=64,
-       FILE_OPEN_REPARSE_POINT=0x200000, FILE_SYNCHRONOUS_IO_NONALERT=32, STATUS_PENDING=0x103 };
+typedef struct { unsigned char ReplaceIfExists; HANDLE RootDirectory; DWORD FileNameLength; wchar_t FileName[1]; } FILE_RENAME_INFORMATION;
+typedef FILE_RENAME_INFORMATION FILE_LINK_INFORMATION;
+enum { FileRenameInformation=10, FileLinkInformation=11, FILE_NON_DIRECTORY_FILE=0x40,
+       FILE_OPEN_REPARSE_POINT=0x200000, FILE_SYNCHRONOUS_IO_NONALERT=0x20 };
+enum { DOUBLE_DENIED=(int)0xC0000022, DOUBLE_MISSING=(int)0xC0000034, DOUBLE_TAKEN=(int)0xC0000035, DOUBLE_SHARING=(int)0xC0000043,
+       DOUBLE_FOLDER=(int)0xC00000BA };
 static void InitializeObjectAttributes(OBJECT_ATTRIBUTES *attr,UNICODE_STRING *name,DWORD flags,HANDLE root,void *sd) {
   NEED(!sd);
   *attr=(OBJECT_ATTRIBUTES){root,name,flags};
 }
-static int lookup(HANDLE root,const wchar_t *leaf,DWORD bytes) {
-  const wchar_t *names[]={NULL,L"Azeroth Aquarium.scr.placing",L"Azeroth Aquarium.scr",
-    L"previous.copy",L"new.copy",L"failed.copy"};
-  NEED(bytes==wcslen(leaf)*sizeof(wchar_t));
-  for(int i=1;i<6;i++) {
-    if(wcscmp(leaf,names[i])) continue;
-    int parent=i<=2 ? 0 : 1;
-    NEED(index_of(root)==parent && observed[parent]);
-    return i;
-  }
+static int entry_of(const wchar_t *leaf,DWORD bytes) {
+  for(int i=0;i<NAMES;i++) if(bytes==wcslen(entries[i])*sizeof(wchar_t) && !memcmp(leaf,entries[i],bytes)) return i;
   NEED(FALSE);
   return -1;
 }
 static int NtOpenFile(HANDLE *out,DWORD access,OBJECT_ATTRIBUTES *attr,IO_STATUS_BLOCK *io,DWORD share,DWORD options) {
-  NEED(io && attr->Attributes==0);
-  UNICODE_STRING *name=attr->ObjectName;
-  NEED(name->MaximumLength>=name->Length);
-  int h=lookup(attr->RootDirectory,name->Buffer,name->Length);
-  NEED(!held[h] && (h==1 || observed[1]));
-  NEED(options==(FILE_OPEN_REPARSE_POINT|FILE_SYNCHRONOUS_IO_NONALERT|
-    (h==1 ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE)));
-  NEED(share==(h==1 ? FILE_SHARE_READ|FILE_SHARE_WRITE : FILE_SHARE_READ));
-  DWORD expected=FILE_READ_ATTRIBUTES|SYNCHRONIZE;
-  if(h==1) expected|=FILE_TRAVERSE;
-  if(access&DELETE) expected|=DELETE;
-  else if(h!=1) expected|=FILE_READ_DATA;
-  NEED(access==expected);
-  // The out parameter on failure is not a handle owned by this operation.
-  *out=NULL;
-  if((h==4 && fault("missing")) || (h==1 && fault("no-stage"))) return -1;
-  if(h==4 && fault("pending-open")) return STATUS_PENDING;
-  held[h]=access;
-  *out=&held[h];
+  NEED(io && !attr->Attributes && at(attr->RootDirectory)->file==FOLDER);
+  NEED(options==(FILE_OPEN_REPARSE_POINT|FILE_SYNCHRONOUS_IO_NONALERT|FILE_NON_DIRECTORY_FILE) && (access&SYNCHRONIZE) && share==FILE_SHARE_READ);
+  int name=entry_of(attr->ObjectName->Buffer,attr->ObjectName->Length);
+  *out=(HANDLE)16; // after a refusal this is not a handle, so any use of it stops the test
+  if(refused()) return DOUBLE_DENIED;
+  int file=disk[name];
+  if(file==NOTHING) return DOUBLE_MISSING;
+  if(files[file].attributes&FILE_ATTRIBUTE_DIRECTORY) return DOUBLE_FOLDER;
+  if(name==AT_EXE && word("foreign-app")) return DOUBLE_DENIED;
+  if(name==AT_EXE && word("held-app")) return DOUBLE_SHARING;
+  if((access&FILE_WRITE_DATA) && (files[file].attributes&FILE_ATTRIBUTE_READONLY)) return DOUBLE_DENIED;
+  if((access&FILE_WRITE_DATA) && files[file].running) return DOUBLE_SHARING;
+  if(name==AT_SCR && file==APP && (access&FILE_READ_DATA) && (word("unreadable") || (word("unstartable") && (access&FILE_EXECUTE)) || scan-->0)) return word("scanner") ? DOUBLE_SHARING : DOUBLE_DENIED;
+  if(file==OLD && (word("old-refused") || (word("old-unstartable") && (access&FILE_EXECUTE)))) return DOUBLE_DENIED;
+  if(file==OLD && word("old-shared")) return DOUBLE_SHARING;
+  HANDLE h=open_record(file,name,access,share);
+  if(!h) return DOUBLE_SHARING;
+  *out=h;
   return 0;
 }
 static int NtSetInformationFile(HANDLE handle,IO_STATUS_BLOCK *io,void *data,DWORD bytes,int kind) {
-  int h=index_of(handle);
-  NEED(io && kind==FileRenameInformation && (held[h]&DELETE) && held[0] && held[1]);
-  if(h==2 && fault("published")) NEED(held[3] && !(held[3]&DELETE));
+  struct open_file *h=at(handle);
   FILE_RENAME_INFORMATION *r=data;
-  NEED(!r->ReplaceIfExists && bytes>=sizeof(*r)+r->FileNameLength);
-  int target;
-  // Links has been redirected after all handles opened. Absolute names
-  // now land in the foreign Tank. The held directories are unchanged.
-  if(fault("retarget") && !r->RootDirectory && wcschr(r->FileName,L'\\'))
-    target=h==2 ? 9 : 8;
-  else target=lookup(r->RootDirectory,r->FileName,r->FileNameLength);
-  fprintf(stderr,"move %d %d\n",h,target);
-  if(fault("occupied")) return -1;
-  if(fault("pending-move")) return STATUS_PENDING;
-  moved=handle;
+  // Never replacing, and with no folder named the new name lies in the file's own.
+  NEED(io && !r->ReplaceIfExists && !r->RootDirectory && bytes>=sizeof(*r)+r->FileNameLength);
+  int to=entry_of(r->FileName,r->FileNameLength);
+  if(kind==FileRenameInformation) NEED((h->access&DELETE) && h->name>=0);
+  else {
+    NEED(kind==FileLinkInformation);
+    // No rule in Microsoft's reference, which asks for no right here. The helper promises itself this one, as CreateHardLinkW
+    // opens the file and as Microsoft's own advice of June 2025 on link creation has it.
+    NEED(h->access&FILE_WRITE_ATTRIBUTES);
+  }
+  if(refused()) return DOUBLE_DENIED;
+  if(disk[to]!=NOTHING) return DOUBLE_TAKEN;
+  if(kind==FileLinkInformation && word("unlinkable")) return DOUBLE_DENIED;
+  if(h->file==OLD && to==AT_SCR && away-->0) return DOUBLE_SHARING;
+  if(kind==FileRenameInformation) {
+    NEED(disk[h->name]==h->file);
+    vacate(h->name);
+    arrive(h->file,to,FALSE);
+    h->name=to;
+    h->settles=17000000002000000ull+ ++now16;
+  } else {
+    arrive(h->file,to,TRUE);
+    files[h->file].links++;
+    files[h->file].changed=17000000002000000ull+ ++now16;
+  }
   return 0;
 }

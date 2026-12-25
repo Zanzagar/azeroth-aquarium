@@ -18,7 +18,7 @@ const { SETTINGS, createStore } = require('./store.js');
 function launch(electron, {
   env = process.env, platform = process.platform, execPath = process.execPath, argv = process.argv, fs = nodeFs, path = nodePath,
   clock = () => performance.now(), timers = { setTimeout, clearTimeout }, programs = createPrograms(), warn = (text) => console.warn(text),
-  out = process.stdout,
+  out = process.stdout, loadHelper,
 } = {}) {
   const { app, dialog, protocol } = electron;
   const { mode, showStatus } = modeOf(execPath, argv.slice(app.isPackaged ? 1 : 2));
@@ -73,7 +73,7 @@ function launch(electron, {
       await startScreensaver(electron, { settings, folder, store, fs, path, clock, timers, warn });
       return;
     }
-    const shell = await startShell(electron, { screensaverLaunch, mode, showStatus, firstRun, settingsReadOnly, settings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn,
+    const shell = await startShell(electron, { screensaverLaunch, loadHelper, mode, showStatus, firstRun, settingsReadOnly, settings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn,
       smoke, onRequest: smoke ? (url) => requests.push(url) : () => {} });
     if (smoke) await runSmoke({ app, shell, requests, clock, timers, out });
   }

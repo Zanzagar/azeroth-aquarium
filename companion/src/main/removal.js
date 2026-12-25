@@ -8,7 +8,9 @@ function sameEntry(a, b) {
   return a && b ? unchanged(a, b) : a === b;
 }
 
-async function checkRemoval({ observed, programs, tell }) {
+// atWork() -> whether another copy of the app may be replacing the .scr, and may yet put an older file back.
+// confirm(file) hears which .scr, or undefined for none, the advice that follows is about.
+async function checkRemoval({ observed, programs, tell, atWork = () => false, confirm = () => {} }) {
   const restart = () => {
     tell('restart');
     throw new Error('Could not verify the original application and folder');
@@ -78,10 +80,18 @@ async function checkRemoval({ observed, programs, tell }) {
   const last = await readSelection();
   if (last.type !== first.type || last.value !== first.value || last.ours !== first.ours ||
       last.selected !== first.selected || !sameEntry(first.other, last.other)) return uncertain();
+  // Whatever the selection, advice about this file must wait until no other copy can still change it.
+  if (atWork()) {
+    tell('atWork');
+    throw new Error('Another copy may be replacing the screensaver');
+  }
+  // It may have ended just now, with another file at that name.
+  recheck();
   if (last.ours) {
     tell('selected');
     throw new Error('This copy is still selected in Windows');
   }
+  confirm(last.file);
   if (last.file) tell('ready');
   else tell('absent');
 }

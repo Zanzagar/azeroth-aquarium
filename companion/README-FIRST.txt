@@ -10,7 +10,7 @@ To install it
 -------------
 Use an empty destination for the app. Never merge a new installation with an existing folder.
 Startup can replace an existing "Azeroth Aquarium.scr" beside the app, even on the first run.
-This can happen when you open the viewer or screensaver settings.
+This happens when you start AzerothAquarium.exe.
 
 1. Unzip everything into a fresh folder. Right-click the zip and choose "Extract All".
 2. Press Windows+R, type %LOCALAPPDATA% and press Enter.
@@ -22,7 +22,8 @@ This can happen when you open the viewer or screensaver settings.
 5. Open the folder you moved and start AzerothAquarium.exe.
 
 It needs no administrator rights. It does need a folder it may write to, for the screensaver,
-so do not put it in Program Files or in the WoW folder.
+so do not put it in Program Files or in the WoW folder. A desktop or a folder that OneDrive or a
+similar service keeps in sync may not work either.
 
 
 The first time, Windows warns you
@@ -57,6 +58,16 @@ trying again. Keep the folder unchanged while Windows opens its dialog.
 With Azeroth Aquarium chosen, set how long to wait and press OK. A key, a click or the mouse
 ends the screensaver. The small preview in the Windows dialog stays blank in this version.
 
+Spyglass makes "Azeroth Aquarium.scr" as a second name for AzerothAquarium.exe in the same
+folder. That takes no extra space. Spyglass does this only on an NTFS drive of this PC. Windows may
+refuse it in a folder that OneDrive or a similar service keeps in sync. The default location works.
+
+While Spyglass replaces an older screensaver, it keeps the old file beside it as
+"Azeroth Aquarium.scr.previous" until the new one is checked. An interruption can leave that
+file there. Status says so and what to do. If "Azeroth Aquarium.scr" is missing then, quit all
+copies, start AzerothAquarium.exe and press "Use as screensaver" to make a new one.
+Spyglass never deletes the older file later.
+
 
 To update it
 ------------
@@ -64,8 +75,12 @@ Quit all copies and close screensaver settings. Check the old app folder and its
 If the folder is shared or you are unsure, stop.
 Startup can replace an existing "Azeroth Aquarium.scr" during automatic repair.
 Check that any existing screensaver belongs to this copy before continuing.
+Rename the old AzerothAquarium.exe to a name that is not in use, such as AzerothAquarium-old.exe.
+If Windows cannot rename it, stop. The screensaver can be the same file under another name, and
+copying over it could damage both if the copy is interrupted.
 Copy the contents of the new AzerothAquarium folder into the old app folder.
 Let Windows replace the app files, then start AzerothAquarium.exe once.
+When the app and the screensaver work, quit all copies and delete only the file you renamed.
 
 
 To remove it
@@ -98,8 +113,12 @@ If Windows policy applies or cannot be checked, ask your administrator.
   note the folder and file name. Then quit all copies and close screensaver settings.
   In File Explorer, show file name extensions. Confirm the folder and exact name.
   If anything changed or you are unsure, stop.
+  If other Windows accounts use this folder, stop. One of them may have this screensaver selected.
   Delete only "Azeroth Aquarium.scr" in the folder shown in Status.
   Leave the folder and all other files in place.
+- An interrupted update can leave "Azeroth Aquarium.scr.previous" there. Status names it, but
+  this check does not cover it. Leave it in place unless you know it is your earlier screensaver.
+  That note alone is not a warning.
 
 To remove the app as well, first confirm in Status that the screensaver file is absent
 without a warning. If necessary, repeat the check above. Quit all copies and close

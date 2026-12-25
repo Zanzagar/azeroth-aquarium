@@ -12,6 +12,11 @@ function sameIdentity(a, b) {
   return a.dev === b.dev && a.ino === b.ino && a.birthtimeNs === b.birthtimeNs;
 }
 
+// The same file with the same size and time of writing, whatever its creation and change times say.
+function sameData(a, b) {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs;
+}
+
 function sameBuild(a, b) {
   return sameIdentity(a, b) && a.size === b.size && a.mtimeNs === b.mtimeNs;
 }
@@ -20,21 +25,48 @@ function unchanged(a, b) {
   return sameBuild(a, b) && a.ctimeNs === b.ctimeNs;
 }
 
-function observeInstallation({ folder, exe, scr, launcher, fs, path }) {
-  function application() {
-    const location = fs.realpathSync.native(folder);
-    const directory = fs.lstatSync(location, marks);
-    const app = fs.lstatSync(exe, marks);
-    const executable = fs.realpathSync.native(exe);
-    if (!directory.isDirectory() || !identified(directory) || !app.isFile() || !identified(app) ||
-        path.dirname(executable) !== location) throw new Error('Could not identify the application');
-    // A replacement during realpath can leave the spelling unchanged.
-    // Compare the physical file even when the launch name was already long.
-    const physical = fs.lstatSync(executable, marks);
-    if (!physical.isFile() || !unchanged(app, physical)) throw new Error('Ambiguous application path');
-    if (executable !== exe && !unchanged(app, fs.lstatSync(exe, marks))) throw new Error('Launch path changed');
-    return { location, executable, directory, app };
+// The app and its folder as they are now, by their physical names. It throws when they cannot be told for certain.
+function findApplication({ folder, exe, fs, path }) {
+  const location = fs.realpathSync.native(folder);
+  const directory = fs.lstatSync(location, marks);
+  const app = fs.lstatSync(exe, marks);
+  const executable = fs.realpathSync.native(exe);
+  if (!directory.isDirectory() || !identified(directory) || !app.isFile() || !identified(app) ||
+      path.dirname(executable) !== location) throw new Error('Could not identify the application');
+  // A replacement during realpath can leave the spelling unchanged.
+  // Compare the physical file even when the launch name was already long.
+  const physical = fs.lstatSync(executable, marks);
+  if (!physical.isFile() || !unchanged(app, physical)) throw new Error('Ambiguous application path');
+  if (executable !== exe && !unchanged(app, fs.lstatSync(exe, marks))) throw new Error('Launch path changed');
+  return { location, executable, directory, app };
+}
+
+// Where the app was started, from one such reading.
+function homeOf({ location, executable, directory }, { scr, fs, path }) {
+  return {
+    location, executable, directory, target: path.join(location, path.basename(scr)),
+    // Whether that folder is still at its physical place.
+    isHere() {
+      try {
+        return sameIdentity(directory, fs.lstatSync(location, marks));
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+// For a start at which the .scr could not be told. null when the app and its folder could not be told either.
+function observeHome(names) {
+  try {
+    return homeOf(findApplication(names), names);
+  } catch {
+    return null;
   }
+}
+
+function observeInstallation({ folder, exe, scr, launcher, fs, path }) {
+  const application = () => findApplication({ folder, exe, fs, path });
 
   let launch;
   try {
@@ -43,6 +75,21 @@ function observeInstallation({ folder, exe, scr, launcher, fs, path }) {
     return null;
   }
   const { location, app } = launch;
+
+  // For an installation only: the .scr may since have become a second name of this very program, made here or by another copy
+  // of the app that was first. That moves the program's change time. It can also give it the creation time of a file that had
+  // the .scr name seconds ago (NTFS tunneling, Microsoft KB 172190). Nothing else may differ, and one new name must explain
+  // it. A removal keeps its first reading instead, so that a changed file always stops it.
+  function adoptLink() {
+    try {
+      const now = application().app;
+      if (!sameData(expectedApp, now) || now.nlink !== expectedApp.nlink + 1n || (expectedFile && sameData(expectedFile, now))) return;
+      const file = screensaver();
+      if (!file || !unchanged(now, file)) return;
+      expectedApp = now;
+      expectedFile = file;
+    } catch { /* The next look will stop. */ }
+  }
 
   let expectedApp = app;
   function currentApp() {
@@ -103,7 +150,6 @@ function observeInstallation({ folder, exe, scr, launcher, fs, path }) {
   }
 
   let expectedFile = installed;
-  let uncertainPlacement = false;
   function currentFile() {
     const file = screensaver();
     if (expectedFile && !file) {
@@ -115,36 +161,13 @@ function observeInstallation({ folder, exe, scr, launcher, fs, path }) {
       } catch { /* The launching screensaver is no longer identifiable. */ }
       throw Object.assign(new Error('Restart to verify the launcher'), { code: 'restart' });
     }
-    if (uncertainPlacement || (expectedFile && !unchanged(expectedFile, file))) {
+    if (expectedFile && !unchanged(expectedFile, file)) {
       throw Object.assign(new Error('The installed screensaver changed'), { code: 'localFile' });
     }
     // A second instance may install a copy after this viewer launched.
     // Keep the first reading across the player's switch in Windows and retry.
     expectedFile ??= file;
     return file;
-  }
-
-  // Only an install or repair by this instance can replace the reference.
-  // A new hard link also changes the app's change time. Require the original
-  // app up to the operation and the prepared file under its final name.
-  function placed(previous, prepared) {
-    if (launcher || uncertainPlacement) return;
-    uncertainPlacement = true;
-    try {
-      if (!unchanged(previous, expectedApp)) return;
-      const now = application();
-      const file = screensaver();
-      if (now.location !== location || now.executable !== launch.executable ||
-          !sameIdentity(launch.directory, now.directory) || !sameBuild(expectedApp, now.app) ||
-          !file || !sameBuild(prepared, file)) return;
-      if (!unchanged(expectedApp, now.app)) {
-        if (!unchanged(now.app, file) || typeof previous.nlink !== 'bigint' ||
-            now.app.nlink !== previous.nlink + 1n) return;
-        expectedApp = now.app;
-      }
-      expectedFile = file;
-      uncertainPlacement = false;
-    } catch { /* The next removal check will stop. */ }
   }
 
   // Do not start a lookup of a UNC share or use a drive-relative name.
@@ -227,7 +250,7 @@ function observeInstallation({ folder, exe, scr, launcher, fs, path }) {
     }
   }
 
-  return { location, app, installed, placed, snapshot, verifyInstallation };
+  return { home: homeOf(launch, { scr, fs, path }), location, app, installed, snapshot, verifyInstallation, adoptLink };
 }
 
 // Copies may be hundreds of MB. Compare in bounded, equal-sized
@@ -257,4 +280,4 @@ async function* blocks(fs, name, expected) {
   if (tail) yield tail;
 }
 
-module.exports = { observeInstallation, unchanged };
+module.exports = { observeHome, observeInstallation, unchanged };

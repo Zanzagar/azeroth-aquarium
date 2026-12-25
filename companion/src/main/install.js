@@ -1,44 +1,34 @@
 'use strict';
 // "Use as screensaver" and "Remove screensaver" (asap-plan.md section 3.5). Windows takes the .scr extension for a
 // screensaver and shows its file name, so the .scr is the app's own .exe under a second name in the same folder: an NTFS
-// hard link, which needs no admin and no second 250 MB [I], or a copy where the disk takes no links. Windows is told
-// through its own dialog, as the Install verb of a .scr does it (screensaver-tech.md section 2.1).
+// hard link, which needs no admin and no second 250 MB. Windows is told through its own dialog, as the Install verb of a
+// .scr does it (screensaver-tech.md section 2.1).
 //
-// Beside store.js this is the only module that writes to the disk: that .scr, and the name it is made under. It never
-// writes inside the WoW folder, so installation inside WoW is refused.
+// This module writes nothing itself. The Windows helper (native/placement.h) makes that one name, in one call on open files. It
+// never takes a name that is in use, so one of two installers wins, and it keeps an older build's .scr until the new one has
+// been read. The call ends before anything else here runs, so a second click, Quit and a removal request come before or
+// after it. Nothing is ever written inside the WoW folder, so installation inside WoW is refused.
 const nodeFs = require('node:fs');
 const nodePath = require('node:path');
 const { checkRemoval } = require('./removal.js');
-const { observeInstallation, unchanged } = require('./screensaver-files.js');
+const { observeHome, observeInstallation, unchanged } = require('./screensaver-files.js');
 const { leadsInside } = require('./inside.js');
 
 const EXE = 'AzerothAquarium.exe';
 const SCR = 'Azeroth Aquarium.scr';
-let attempt = 0;
+// Where the helper keeps the older screensaver while it replaces it, and after a replacement it could not finish.
+const EARLIER = `${SCR}.previous`;
 
-class StagingError extends Error {}
-class InstallationError extends Error {}
-
-// An uncertain new file must neither be published nor removed by name.
-// Never offer an existing screensaver to Windows after this check fails.
-function preparedFile(fs, part, want, linked) {
-  try {
-    const file = fs.lstatSync(part, { bigint: true });
-    if (!file.isFile() || !file.ino || !sameBuild(file, want) ||
-        (linked && (file.dev !== want.dev || file.ino !== want.ino))) {
-      throw new Error('The temporary file changed');
-    }
-    return file;
-  } catch (cause) {
-    throw new StagingError('Could not verify the temporary screensaver file', { cause });
-  }
-}
+// stop(outcome, why, cause) -> an error that carries what the status panel tells the player (renderer/status-text.js).
+const stop = (outcome, why, cause) => Object.assign(new Error(why, { cause }), { outcome });
 
 // One build has one size and time, whether linked or copied. Times are stored in units finer than a millisecond.
 function sameBuild(a, b) {
   const difference = a.mtimeNs - b.mtimeNs;
   return a.size === b.size && difference > -1000000n && difference < 1000000n;
 }
+
+const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
 
 function installation(execPath, path) {
   const folder = path.dirname(execPath);
@@ -55,20 +45,19 @@ function captureLaunch(options) {
   // Read the screensaver first. A file arriving or changing while we
   // inspect the app must never become the starting point for repair.
   const first = readRepairPair(options);
-  const stopped = { observed: null, repairFiles: null };
+  const names = installation(execPath, path);
+  const observed = first && observeInstallation({ ...names, fs, path });
+  // One reading gives both references. A second one could find another folder behind the same launch path.
+  const home = observed ? observed.home : observeHome({ ...names, fs, path });
+  const stopped = { home, observed: null, repair: false };
   if (!first) return stopped;
-  const observed = observeInstallation({ ...installation(execPath, path), fs, path });
   if (!observed || Boolean(first.installed) !== Boolean(observed.installed) ||
       (first.installed && (!unchanged(first.installed, observed.installed) || !unchanged(first.app, observed.app)))) {
     if (first.installed || observed?.installed) options.warn('skipping screensaver repair: launch files could not be confirmed');
     return stopped;
   }
-  return { observed, repairFiles: first.installed ? first : null };
-}
-
-function captureRepairFiles(options) {
-  const pair = readRepairPair(options);
-  return pair?.installed ? pair : null;
+  // A window running from the .scr cannot replace its own program.
+  return { home, observed, repair: Boolean(first.installed) && !names.launcher };
 }
 
 // A confirmed absence still permits a later, read-only check. A failed
@@ -89,15 +78,27 @@ function readRepairPair({ execPath, fs, path, warn }) {
   }
 }
 
-// In the packaged app, launch.js supplies the initial observation and repair files.
+// To open a file for reading and share it with nobody: libuv's UV_FS_O_EXLOCK (uv/win.h). Other systems ignore it.
+const ALONE = 0x10000000;
+
+// What the helper compares, as Windows counts it. Node gives a file number of 2^63 or more as a negative one.
+const folderMarks = ({ dev, ino, birthtimeNs }) => [dev, BigInt.asUintN(64, ino), birthtimeNs];
+const fileMarks = (file) => [...folderMarks(file), file.size, file.mtimeNs, file.ctimeNs];
+
+// In the packaged app, launch.js supplies the initial observation and whether to repair.
 // A standalone installer observes its installation at creation. An explicit null
 // always means verification failed. Do not take a fresh reference on a later click.
 // Only install() and repair() write. Removal reports its result in Status.
 function createInstaller({
   execPath, wowFolder, programs, tell: report, begin, warn, fs = nodeFs, path = nodePath,
-  observed = observeInstallation({ ...installation(execPath, path), fs, path }), repairFiles = null,
+  observed = observeInstallation({ ...installation(execPath, path), fs, path }),
+  home = observed ? observed.home : observeHome({ ...installation(execPath, path), fs, path }), repair: mayRepair = false,
+  loadHelper = () => require('./placement.node'),
 }) {
-  const { folder, exe, scr } = installation(execPath, path);
+  const { folder, scr, launcher } = installation(execPath, path);
+
+  let found = null; // the .scr as it was when this session last found it good
+  let advised = null; // { file } while Remove's advice is about that .scr, or about none
 
   // A late answer cannot restore advice after another action or a panel close.
   let request = 0;
@@ -108,88 +109,138 @@ function createInstaller({
     return (outcome) => { if (id === request) report(outcome); };
   }
 
-  function checkFolder() {
-    if (leadsInside(wowFolder(), folder, { fs, path })) throw new Error(`${folder} is inside the WoW folder, where the companion never writes`);
-  }
-
-  // Deletes one name of a file, if it is there. It must be unlinkSync: the app runs meanwhile, and the .scr is a second name
-  // of its own program. unlinkSync asks Windows to delete in the newer way, which is refused for the last name only, from
-  // Windows 10 1709 on [L] (libuv 1.52.1, src/win/fs.c; OSR's test of both ways, github.com/OSRDrivers/deleteex). Node's
-  // other call asks in the older way in Electron (libc++'s remove), which is refused for every name of a program that runs.
-  function deleteName(file) {
+  // What stands at the name the helper keeps the older screensaver under, for the note in Status. null: nothing, or the folder
+  // is no longer the one of this launch. checked: the .scr beside it is untouched since this session found it good. spare: it
+  // looks like this app. waiting: it is something else. only: there is no .scr. unknown: not a plain file.
+  // unread: Windows did not say. unseen: there is a file, but Windows did not say what the .scr is.
+  function earlier() {
+    if (!home?.isHere()) return null;
+    const read = (name) => fs.lstatSync(name, { bigint: true, throwIfNoEntry: false });
+    let kept;
     try {
-      fs.unlinkSync(file);
-    } catch (err) {
-      if (err.code !== 'ENOENT') throw err;
+      kept = read(path.join(home.location, EARLIER));
+    } catch {
+      return 'unread';
+    }
+    if (!kept) return null;
+    if (!kept.isFile()) return 'unknown';
+    try {
+      const file = read(home.target);
+      if (!file) return 'only';
+      if (found && unchanged(found, file)) return 'checked';
+      const app = fs.lstatSync(home.executable, { bigint: true });
+      return sameFile(file, app) || sameBuild(file, app) ? 'spare' : 'waiting';
+    } catch {
+      return 'unseen';
     }
   }
 
-  // Makes the .scr, unless it is there and of this build. The old one stays until the new one is whole.
-  function place(expected) {
+  // Both files as they were at launch, or with a .scr that has become this very program since.
+  function installed() {
+    try {
+      if (!observed) throw new Error('No launch reference');
+      observed.adoptLink();
+      return observed.snapshot();
+    } catch (cause) {
+      throw stop('installation', 'Could not verify this installation', cause);
+    }
+  }
+
+  // The helper's answer, in one word (native/placement.h). Only an answer it knows how to give says what became of the disk.
+  function ask(verb, ...files) {
+    let helper;
+    try {
+      helper = loadHelper();
+      if (typeof helper !== 'function') throw new Error('It is not a function');
+    } catch (cause) {
+      throw stop('helper', `The screensaver helper did not load: ${cause.message}`, cause);
+    }
+    try {
+      return helper(verb, home.target, ...folderMarks(home.directory), ...files.flatMap(fileMarks));
+    } catch (cause) {
+      throw stop('backup', `The screensaver helper failed: ${cause.message}`, cause);
+    }
+  }
+
+  // Makes the .scr, unless it is there and of this build. An older one stays until the new one has been read. -> whether it
+  // was made here. Then the helper has read it to its end, and the older one is gone.
+  function place() {
+    const { app, file } = installed();
+    if (file && sameBuild(file, app)) return false;
     checkFolder();
-    let want, have;
-    if (expected) {
-      // Use these same readings for the build comparison and any copy timestamps.
-      // A separate lookup could see a temporary replacement during startup.
-      const now = captureRepairFiles({ execPath, fs, path, warn });
-      if (!now) return;
-      if (!unchanged(expected.app, now.app) || !unchanged(expected.installed, now.installed)) {
-        warn('skipping screensaver repair because the files changed during startup');
-        return;
-      }
-      want = now.app;
-      have = now.installed;
-    } else {
-      // Keep the launch reference. A later click cannot authorize replacing
-      // a different app, a redirected folder or a newly arrived screensaver.
-      try {
-        if (!observed) throw new Error('No launch reference');
-        ({ app: want, file: have } = observed.snapshot());
-      } catch (cause) {
-        throw new InstallationError('Could not verify this installation', { cause });
-      }
-      if (!observed.installed && have && !sameBuild(have, want)) {
-        throw new InstallationError('A screensaver appeared after startup');
-      }
+    if (file) {
+      // Keep the launch reference. A later click cannot authorize replacing a newly arrived screensaver.
+      if (!observed.installed) throw stop('installation', 'A screensaver appeared after startup');
+      if (launcher) throw stop('inUse', 'This window runs from the older screensaver');
+      if (earlier()) throw stop('blocked', `${EARLIER} is in the way`);
     }
-    if (have && sameBuild(have, want)) return;
-    // Names vary across processes and retries. An earlier process can
-    // leave a file behind even after its process number has been reused.
-    // Create exclusively before entering the cleanup path.
-    const part = `${scr}.${process.pid}.${++attempt}.new`;
-    const linked = linkOrCopy(part);
-    try {
-      if (!linked) {
-        // BigInt stats truncate the Date to milliseconds. Round instead so that another
-        // fraction lost when storing the time cannot put the copy a millisecond out.
-        const modified = new Date(Math.round(Number(want.mtimeNs) / 1e6));
-        fs.utimesSync(part, want.atime, modified);
-      }
-      const prepared = preparedFile(fs, part, want, linked);
-      fs.renameSync(part, scr);
-      observed?.placed(want, prepared);
-    } catch (err) {
-      if (!(err instanceof StagingError)) deleteName(part);
-      throw err;
-    }
-  }
-
-  function linkOrCopy(part) {
-    try {
-      fs.linkSync(exe, part);
+    const word = file ? ask('replace', app, file) : ask('make', app);
+    // kept: the new screensaver is right, and the panel shows that the older one is still there.
+    if (word === 'done' || word === 'kept') {
+      observed.adoptLink();
       return true;
-    } catch (err) {
-      if (err.code === 'EEXIST') throw err;
-      fs.copyFileSync(exe, part, nodeFs.constants.COPYFILE_EXCL);
-      return false;
+    }
+    if (word === 'restored') throw stop('restored', 'The new screensaver could not be put in place');
+    if (word === 'unsupported') throw stop('folder', 'This disk or path is not supported');
+    // Any other answer than these three may have come after a change.
+    if (word !== 'busy' && word !== 'denied' && word !== 'unchanged') throw stop('backup', `The placement did not finish: ${word}`);
+    // Another copy of the app may have been first, between our look and the call. Then the screensaver is what we wanted, and
+    // is checked like any other that was there.
+    const taken = earlier(); // asked first, so that the look at both files is the last one and the answer fits it
+    const now = installed();
+    if (now.file && sameFile(now.file, now.app)) return false;
+    if (!file && now.file) throw stop('occupied', 'Another file got the name first');
+    if (file && taken) throw stop('blocked', `${EARLIER} came in the way`);
+    if (word === 'busy') throw stop('inUse', 'Windows did not let go of a file');
+    if (word === 'denied') throw stop('denied', 'Windows did not let us write to these files');
+    throw stop('folder', 'The helper refused this folder');
+  }
+
+  // A screensaver that was there already. A matching time can skip a write, but it cannot prove the bytes Windows would run,
+  // nor that Windows can start them.
+  async function check() {
+    const now = installed();
+    if (!await observed.verifyInstallation(now)) throw stop('installation', 'Screensaver does not match the app');
+    const word = ask('check', now.file);
+    if (word === 'unsupported') throw stop('folder', 'This disk or path is not supported');
+    if (word !== 'done') throw stop('installation', `Windows cannot open the screensaver: ${word}`);
+  }
+
+  // The helper writes in the physical folder of the launch. The path it was started by may lead elsewhere by now.
+  function checkFolder() {
+    try {
+      for (const place of [home.location, folder]) {
+        if (leadsInside(wowFolder(), place, { fs, path })) throw new Error(`${place} is inside the WoW folder, where the companion never writes`);
+      }
+    } catch (cause) {
+      throw stop('folder', cause.message, cause);
     }
   }
 
-  function repair() {
+  // Another copy of the app may be at it right now, and may still take the new .scr back. While it is, it holds the older file
+  // it keeps, open to change it, so nobody can open that file without sharing it for the same. Any other answer than yes or a
+  // missing file leaves the question open.
+  function mayBeReplaced() {
+    const kept = path.join(home.location, EARLIER);
     try {
-      if (repairFiles) place(repairFiles);
+      const file = fs.lstatSync(kept, { throwIfNoEntry: false });
+      if (!file || !file.isFile()) return false; // the helper keeps a plain file only
+      fs.closeSync(fs.openSync(kept, ALONE));
+      return false;
+    } catch (err) {
+      return err.code !== 'ENOENT';
+    }
+  }
+
+  // At a start, before Status offers Remove. It opens nothing, and speaks only when it could not do what it set out to.
+  function repair() {
+    if (!mayRepair) return;
+    try {
+      place();
     } catch (err) {
       warn(`the screensaver is still of another build: ${err.message}`);
+      const outcome = err.outcome ?? 'installation';
+      if (outcome !== 'installation') report(outcome);
     }
   }
 
@@ -198,32 +249,18 @@ function createInstaller({
   async function install() {
     const tell = start();
     const id = request;
+    // This does all that a repair still waiting for the account search would do, and Status reports on this one.
+    mayRepair = false;
+    found = null;
     try {
-      place();
-    } catch (err) {
-      if (err instanceof StagingError) {
-        tell('staging');
-        throw err;
-      }
-      if (err.code === 'EEXIST') {
-        tell('occupied');
-        throw err;
-      }
-      if (err instanceof InstallationError) tell('installation');
-      else tell('folder');
-      throw err;
-    }
-
-    // A matching timestamp can skip a redundant write. It cannot prove
-    // the bytes Windows would run. Check even an existing installation.
-    try {
-      const before = observed.snapshot();
-      if (!await observed.verifyInstallation(before)) throw new Error('Screensaver does not match the app');
+      if (!place()) await check();
+      if (mayBeReplaced()) throw stop('held', 'Another copy may be replacing the screensaver');
       // snapshot requires both files and the folder to match the retained reference.
-      observed.snapshot();
+      const { file } = observed.snapshot();
       if (id !== request) throw new Error('Screensaver request cancelled');
+      found = file;
     } catch (err) {
-      tell('installation');
+      tell(err.outcome ?? 'installation');
       throw err;
     }
     try {
@@ -238,11 +275,25 @@ function createInstaller({
 
   async function remove() {
     // A first account search can still be waiting to start automatic repair.
-    repairFiles = null;
-    return checkRemoval({ observed, programs, tell: start() });
+    mayRepair = false;
+    advised = null;
+    return checkRemoval({ observed, programs, tell: start(), atWork: mayBeReplaced, confirm: (file) => { advised = { file }; } });
   }
 
-  return { install, remove, repair, cancel, launchFolder: observed?.location };
+  // Whether Remove's advice is about a .scr that is no longer there, or not the same. Once it is, it stays so until the next
+  // request: a file that reads as before says nothing about what Windows has selected since.
+  function isOutdated() {
+    if (!advised || advised.outdated) return Boolean(advised);
+    try {
+      const file = fs.lstatSync(home.target, { bigint: true, throwIfNoEntry: false });
+      advised.outdated = !home.isHere() || (file && advised.file ? !unchanged(advised.file, file) : file !== advised.file);
+    } catch {
+      advised.outdated = true;
+    }
+    return advised.outdated;
+  }
+
+  return { install, remove, repair, cancel, earlier, isOutdated, launchFolder: home?.location };
 }
 
-module.exports = { captureLaunch, captureRepairFiles, createInstaller };
+module.exports = { captureLaunch, createInstaller };
