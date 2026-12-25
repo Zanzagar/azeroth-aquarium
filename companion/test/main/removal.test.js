@@ -8,6 +8,20 @@ const os = require('node:os');
 const { observeInstallation } = require('../../src/main/screensaver-files.js');
 const { checkRemoval } = require('../../src/main/removal.js');
 
+// reg.exe with what windows holds at the time of each query.
+function registry(windows, queries) {
+  return {
+    async run(tool, [verb, key]) {
+      const policy = key.startsWith('HKCU\\Software');
+      queries.push(tool === 'reg.exe' && verb === 'query' ? (policy ? 'policy' : 'desktop') : 'write');
+      const header = key.replace('HKCU', 'HKEY_CURRENT_USER');
+      const row = policy && !windows.policy() ? 'ScreenSaveActive    REG_SZ    1'
+        : 'SCRNSAVE.EXE    REG_SZ    ' + windows.selection();
+      return { stdout: '\r\n' + header + '\r\n    ' + row + '\r\n\r\n' };
+    },
+  };
+}
+
 function setup(t, contents = 'build', available = true, api = fs, prepare) {
   const folder = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-remove-')));
   t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
@@ -19,16 +33,7 @@ function setup(t, contents = 'build', available = true, api = fs, prepare) {
   const queries = [];
   const answers = [];
   const windows = { selection: () => scr, policy: () => false };
-  const programs = {
-    async run(tool, [verb, key]) {
-      const policy = key.startsWith('HKCU\\Software');
-      queries.push(tool === 'reg.exe' && verb === 'query' ? (policy ? 'policy' : 'desktop') : 'write');
-      const header = key.replace('HKCU', 'HKEY_CURRENT_USER');
-      const row = policy && !windows.policy() ? 'ScreenSaveActive    REG_SZ    1'
-        : 'SCRNSAVE.EXE    REG_SZ    ' + windows.selection();
-      return { stdout: '\r\n' + header + '\r\n    ' + row + '\r\n\r\n' };
-    },
-  };
+  const programs = registry(windows, queries);
   const tell = (answer) => answers.push(answer);
   const observed = available ? observeInstallation({ folder, exe, scr, fs: api, path }) : null;
   const request = () => checkRemoval({ observed, programs, tell });
@@ -47,6 +52,104 @@ test('selected copy stays put through both reads and a later retry', async (t) =
   windows.selection = () => '';
   assert.deepEqual(await ask(), [true, ['selected', 'ready'], [...twice, ...twice], 'build']);
 });
+
+// Windows' dialog puts the same path in one pair of double quotes when the player presses Apply (src/main/selection.js).
+const quoted = (name) => '"' + name + '"';
+
+test('our own copy in the quotes that Windows adds on Apply is selected, and Status says so', async (t) => {
+  const { ask, folder, scr, windows } = setup(t);
+  windows.selection = () => quoted(scr);
+  const [completed, answers, queries, contents] = await ask();
+  assert.deepEqual([completed, answers, queries, contents], [false, ['selected'], twice, 'build']);
+  const { panelText } = await import('../../src/renderer/status-text.js');
+  const status = { copy: null, state: null, save: null, saves: [], wow: false, addon: null,
+    screensaver: { displays: [], outcome: answers[0], folder, earlier: null } };
+  assert.match(panelText(status).screensaver.text, /^Windows had this copy of "Azeroth Aquarium\.scr" selected\./);
+});
+
+test('a quoted path is judged as the same path without quotes', async (t) => {
+  for (const spell of [(name) => name, quoted]) {
+    const { ask, folder, windows } = setup(t);
+    const other = path.join(folder, 'Another Program.scr');
+    fs.writeFileSync(other, 'other');
+    windows.selection = () => spell(other);
+    assert.deepEqual(await ask(), [true, ['ready'], twice, 'build'], spell(other));
+    fs.unlinkSync(other);
+    assert.deepEqual(await ask(), [false, ['ready', 'unverified'], [...twice, ...twice.slice(0, 2)], 'build'], spell(other));
+    const gone = setup(t, null);
+    gone.windows.selection = () => spell(gone.scr);
+    assert.deepEqual(await gone.ask(), [false, ['missing'], twice.slice(0, 2), false], spell(gone.scr));
+  }
+});
+
+test('Apply between the two readings changes the spelling and not the selection', async (t) => {
+  for (const spellings of [[(name) => name, quoted], [quoted, (name) => name]]) {
+    for (const [name, answer] of [['Azeroth Aquarium.scr', 'selected'], ['Another Program.scr', 'ready']]) {
+      const { ask, folder, windows } = setup(t);
+      const chosen = path.join(folder, name);
+      if (answer === 'ready') fs.writeFileSync(chosen, 'other');
+      let count = 0;
+      windows.selection = () => spellings[count++](chosen);
+      assert.deepEqual(await ask(), [answer === 'ready', [answer], twice, 'build'], spellings[0](chosen));
+    }
+  }
+});
+
+// Windows' own names, on a disk that takes any text with our file's name in it for our file. So only this app can refuse one.
+// The .scr is a second name of the program, as "Use as screensaver" makes it.
+const SHORT = 'C:\\Users\\Player\\AppData\\Local\\Programs\\AAQ-SP~1\\AZEROT~1\\Azeroth Aquarium.scr';
+async function askWindows(...selections) {
+  const folder = 'C:\\Users\\Player\\AppData\\Local\\Programs\\AAQ-Spyglass\\Azeroth Aquarium';
+  const exe = folder + '\\AzerothAquarium.exe';
+  const scr = folder + '\\Azeroth Aquarium.scr';
+  const lookedUp = new Set();
+  const read = (name) => {
+    if (![folder, exe, scr].includes(name)) lookedUp.add(name);
+    return { dev: 1n, ino: name === folder ? 1n : 2n, mtimeNs: 1n, birthtimeNs: 1n, ctimeNs: 1n, size: 1n,
+      isDirectory: () => name === folder, isFile: () => name !== folder };
+  };
+  const disk = { lstatSync: read, statSync: read, realpathSync: { native(name) {
+    read(name);
+    return name.includes('Azeroth Aquarium.scr') ? scr : name;
+  } } };
+  const answers = [];
+  const programs = registry({ selection: () => selections.shift(), policy: () => false }, []);
+  const observed = observeInstallation({ folder, exe, scr, fs: disk, path: path.win32 });
+  await checkRemoval({ observed, programs, tell: (answer) => answers.push(answer) }).catch(() => {});
+  return [answers, [...lookedUp]];
+}
+
+test('short folder names select our copy in both spellings', async () => {
+  for (const [first, last] of [[SHORT, SHORT], [quoted(SHORT), quoted(SHORT)], [SHORT, quoted(SHORT)], [quoted(SHORT), SHORT]]) {
+    assert.deepEqual(await askWindows(first, last), [['selected'], [SHORT]], first + ' then ' + last);
+  }
+});
+
+for (const [name, value] of [
+  ['a quote at the start only', '"' + SHORT],
+  ['a quote at the end only', SHORT + '"'],
+  ['a quote inside', SHORT.replace('AAQ', 'A"Q')],
+  ['a quote inside the quotes', quoted(SHORT.replace('AAQ', 'A"Q'))],
+  ['two pairs', quoted(quoted(SHORT))],
+  ['two quoted paths', quoted(SHORT) + ' ' + quoted(SHORT)],
+  ['white space before the quotes', ' ' + quoted(SHORT)],
+  ['white space after the quotes', quoted(SHORT) + ' '],
+  ['white space at the start inside', quoted(' ' + SHORT)],
+  ['white space at the end inside', quoted(SHORT + ' ')],
+  ['an argument after the quotes', quoted(SHORT) + ' /s'],
+  ['an empty pair', '""'],
+  ['one quote alone', '"'],
+  ['only white space in the quotes', '" "'],
+  ['a quoted share', quoted('\\\\server\\share\\Azeroth Aquarium.scr')],
+  ['a quoted name without a folder', quoted('Azeroth Aquarium.scr')],
+  ['a quoted name on the current drive', quoted('C:Azeroth Aquarium.scr')],
+]) {
+  test('the selection stays uncertain, and nothing is looked up, with ' + name, async () => {
+    assert.deepEqual(await askWindows(value, value), [['unverified'], []]);
+    // Nor is it the same selection as the path itself.
+    assert.deepEqual(await askWindows(SHORT, value), [['unverified'], [SHORT]]);
+  });
+}
 
 test('selection changes between two valid answers stop the check', async (t) => {
   const { ask, windows, scr } = setup(t);

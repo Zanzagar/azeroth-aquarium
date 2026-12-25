@@ -28,6 +28,24 @@ test('the ordinary setting retains the path exactly as printed', async () => {
   assert.deepEqual(calls, [['reg.exe', ['query', DESKTOP, '/v', 'SCRNSAVE.EXE'], { windowsHide: true }]]);
 });
 
+// Both spellings as measured on Windows 11 on 2026-12-25 (src/main/selection.js), with another account name.
+test('the path is the same with and without the quotes that Windows adds on Apply', async () => {
+  const path = 'C:\\Users\\Player\\AppData\\Local\\Programs\\AAQ-SP~1\\AZEROT~1\\Azeroth Aquarium.scr';
+  const { current } = setUp(Buffer.from(setting(path)), Buffer.from(setting(`"${path}"`)), Buffer.from(setting(`" ${path} "`)));
+  assert.deepEqual([await current(), await current(), await current()],
+    [{ type: 'REG_SZ', value: path }, { type: 'REG_SZ', value: path }, { type: 'REG_SZ', value: ` ${path} ` }]);
+});
+
+test('any quote but one pair around the whole value leaves the selection uncertain', async () => {
+  for (const value of ['"C:\\Fish.scr', 'C:\\Fish.scr"', 'C:\\Fi"sh.scr', '"C:\\Fi"sh.scr"', '""C:\\Fish.scr""', '"C:\\Fish.scr" "C:\\Fish.scr"',
+    ' "C:\\Fish.scr"', '"C:\\Fish.scr" ', '"C:\\Fish.scr" /s', '""', '"']) {
+    assert.equal(await setUp(setting(value)).current(), null, value);
+  }
+  for (const value of ['"%WinDir%\\Mystify.scr"', '"C:\\Fish.scr"', '""']) {
+    assert.equal(await setUp(setting(value, 'REG_EXPAND_SZ')).current(), null, value);
+  }
+});
+
 test('an expandable selection is uncertain unless it is empty', async () => {
   const { current } = setUp(setting('%WinDir%\\Mystify.scr', 'REG_EXPAND_SZ'), setting('', 'REG_EXPAND_SZ'), setting(''));
   assert.deepEqual([await current(), await current(), await current()], [
