@@ -233,6 +233,121 @@ T.describe("Wire schemas", function()
   end)
 end)
 
+-- The guild messages of R3 (docs/design/gdd.md:586-593, K67). One byte, two or four, or any whole number a Lua number
+-- holds exactly; tests/test_messages.lua has what the letters mean and which values make sense.
+T.describe("Wire guild messages", function()
+  local Wire = wire()
+  local r = Wire.newRegistry(Wire.SCHEMAS)
+  local BYTE, WORD, LONG, WHOLE = 2 ^ 8 - 1, 2 ^ 16 - 1, 2 ^ 32 - 1, 2 ^ 53 - 1
+
+  -- Each field: least, most; then for a column how few and how many rows it may have. opt: may be left out.
+  local TYPES = {
+    profile = { priority = "data", fields = { l = { 1, BYTE }, t = { 0, BYTE, 5, 5 }, c = { 0, WORD }, o = { 0, 15 },
+      f = { 0, WORD, opt = true }, w = { 0, BYTE, opt = true }, k = { 0, BYTE, opt = true } } },
+    board = { priority = "data", even = "w", fields = { n = { 0, LONG }, s = { 0, LONG }, f = { 0, LONG }, t = { 0, LONG },
+      c = { 0, LONG }, i = { 1, LONG, 0, 5 }, w = { 0, LONG, 0, 5 }, g = { 0, 7, 0, 5 } } },
+    ["derby-open"] = { priority = "control", fields = { s = { 0, WHOLE }, t = { 0, WHOLE }, m = { 1, BYTE },
+      d = { 0, LONG } } },
+    ["derby-entry"] = { priority = "data", even = "n", fields = { n = { 1, WORD, 1, 5 }, i = { 1, LONG, 1, 5 },
+      t = { 0, WHOLE, 1, 5 }, w = { 1, LONG, 1, 5 } } },
+    ["derby-end"] = { priority = "control", fields = { h = { 0, LONG } } },
+    feed = { priority = "data", fields = { i = { 1, LONG }, w = { 1, LONG }, g = { 1, 7 }, q = { 3, 5 } } },
+  }
+
+  local function rows(value, n)
+    local list = {}
+    for i = 1, n do list[i] = value end
+    return list
+  end
+
+  -- A payload with every field at its least value (end 1) or its most (end 2), and with n rows, else the most it may have.
+  local function payloadAt(fields, which, n)
+    local p = {}
+    for name, f in pairs(fields) do p[name] = f[3] and rows(f[which], n or f[4]) or f[which] end
+    return p
+  end
+
+  local function eachField(check)
+    for kind, spec in pairs(TYPES) do
+      for name, f in pairs(spec.fields) do check(kind, spec, name, f, kind .. "." .. name) end
+    end
+  end
+
+  local function refused(kind, spec, name, value, reason, where)
+    local p = payloadAt(spec.fields, 2)
+    p[name] = value
+    local ok, why = r:Validate(kind, p)
+    T.eq(ok, false, where)
+    T.eq(why, reason, where)
+  end
+
+  T.it("speaks these types and no other, all in protocol 1", function()
+    local known = { hello = true, ["tank-card"] = true }
+    for kind, spec in pairs(TYPES) do
+      known[kind] = true
+      T.eq(r:Get(kind).priority, spec.priority, kind)
+    end
+    for kind in pairs(Wire.SCHEMAS) do T.truthy(known[kind], kind) end
+    T.eq(Wire.PROTOCOL, 1)
+    T.eq(Wire.MIN_PROTOCOL, 1)
+  end)
+
+  T.it("takes every field at both its ends, with the most rows and the fewest", function()
+    for kind, spec in pairs(TYPES) do
+      local fewest
+      for _, f in pairs(spec.fields) do fewest = fewest or f[3] end
+      for which = 1, 2 do
+        for _, p in ipairs({ payloadAt(spec.fields, which), payloadAt(spec.fields, which, fewest) }) do
+          local ok, why = r:Validate(kind, p)
+          T.eq(why, nil, kind .. which)
+          T.eq(ok, true, kind .. which)
+        end
+      end
+    end
+  end)
+
+  T.it("refuses every field just past either end, of a wrong type, or missing", function()
+    eachField(function(kind, spec, name, f, where)
+      local function put(v)
+        if not f[3] then return v end
+        local list = rows(f[2], f[4])
+        list[3] = v
+        return list
+      end
+      local at = f[3] and name .. ".3" or name
+      refused(kind, spec, name, put(f[1] - 1), "range:" .. at, where)
+      refused(kind, spec, name, put(f[2] + 1), "range:" .. at, where)
+      refused(kind, spec, name, put(1.5), "type:" .. at, where)
+      refused(kind, spec, name, put("1"), "type:" .. at, where)
+      refused(kind, spec, name, put(true), "type:" .. at, where)
+      refused(kind, spec, name, f[3] and 1 or { 1 }, "type:" .. name, where)
+      if f.opt then
+        local p = payloadAt(spec.fields, 2)
+        p[name] = nil
+        T.eq(r:Validate(kind, p), true, where)
+      else
+        refused(kind, spec, name, nil, "missing:" .. name, where)
+      end
+    end)
+  end)
+
+  T.it("refuses a field it does not know", function()
+    for kind, spec in pairs(TYPES) do refused(kind, spec, "z", 1, "unknown:z", kind) end
+  end)
+
+  T.it("refuses too many rows, too few, a hole, and columns of different lengths", function()
+    eachField(function(kind, spec, name, f, where)
+      if not f[3] then return end
+      refused(kind, spec, name, rows(f[2], f[4] + 1), "items:" .. name, where)
+      if f[3] > 0 then refused(kind, spec, name, rows(f[2], f[3] - 1), "items:" .. name, where) end
+      refused(kind, spec, name, { [2] = f[2] }, "type:" .. name, where)
+      if f[3] < f[4] then
+        refused(kind, spec, name, rows(f[2], 4), "items:" .. (name == "i" and spec.even or name), where)
+      end
+    end)
+  end)
+end)
+
 T.describe("Wire framing and reassembly", function()
   local Wire = wire()
   local function registry()

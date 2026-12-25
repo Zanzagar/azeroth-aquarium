@@ -385,6 +385,27 @@ function Registry:Validate(name, payload)
   return ok == true, why
 end
 
+-- The guild messages of R3 (docs/design/gdd.md:586-593, K67). Core/Messages.lua writes and reads them and says what the
+-- one-letter fields are. Rows travel as columns, one list a field, so that each field has its own range and no name is
+-- sent twice. A range is what the field can hold: what a value may be is for Messages and the Sim modules to judge.
+local BYTE, WORD, LONG, WHOLE = 255, 65535, 4294967295, MAX_INT - 1
+
+local function int(min, max, optional) return { type = "int", min = min, max = max, required = not optional } end
+
+local function column(min, max, minItems, maxItems)
+  return { type = "list", items = int(min, max), minItems = minItems, maxItems = maxItems, required = true }
+end
+
+-- A row has every field, so the columns are of one length.
+local function even(names)
+  return function(p)
+    for i = 2, #names do
+      if #p[names[i]] ~= #p[names[1]] then return false, "items:" .. names[i] end
+    end
+    return true
+  end
+end
+
 -- The message types this build speaks (protocol Wire.PROTOCOL).
 Wire.SCHEMAS = {
   -- Version handshake. Frozen: a later protocol adds new types rather than changing this one, so
@@ -406,6 +427,24 @@ Wire.SCHEMAS = {
   -- Placeholder: a tank shared with a guild or party member. The design defines its fields later
   -- (docs/design/owner-forks.md#decided-social-2026-12-01); until then it carries none.
   ["tank-card"] = { priority = "data", fields = {} },
+  profile = { priority = "data", fields = {
+    l = int(1, BYTE), t = column(0, BYTE, 5, 5), c = int(0, WORD), o = int(0, 15),
+    f = int(0, WORD, true), w = int(0, BYTE, true), k = int(0, BYTE, true),
+  } },
+  board = { priority = "data", fields = {
+    n = int(0, LONG), s = int(0, LONG), f = int(0, LONG), t = int(0, LONG), c = int(0, LONG),
+    i = column(1, LONG, 0, 5), w = column(0, LONG, 0, 5), g = column(0, 7, 0, 5),
+  }, check = even({ "i", "w", "g" }) },
+  ["derby-open"] = { priority = "control", fields = {
+    s = int(0, WHOLE), t = int(0, WHOLE), m = int(1, BYTE), d = int(0, LONG),
+  } },
+  ["derby-entry"] = { priority = "data", fields = {
+    n = column(1, WORD, 1, 5), i = column(1, LONG, 1, 5), t = column(0, WHOLE, 1, 5), w = column(1, LONG, 1, 5),
+  }, check = even({ "i", "n", "t", "w" }) },
+  ["derby-end"] = { priority = "control", fields = { h = int(0, LONG) } },
+  feed = { priority = "data", fields = {
+    i = int(1, LONG), w = int(1, LONG), g = int(1, 7), q = int(3, 5),
+  } },
 }
 
 -- Framing -------------------------------------------------------------------------------------
