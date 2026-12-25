@@ -12,6 +12,7 @@
 --   newMode(), note(mode, { route, code, expected }), noReceive(mode) -> "full" | "watch" | "local"; not saved
 --   newRates(), due(rates, kind, partner, now, rng) -> may send now, seconds to wait; not saved
 --   badge(field) -> "real" | "rolled" | "self-reported"
+--   key(name) -> "First-Last", or nil; before(a, b): one order of names on every machine. For Derby and Boards too
 -- The words returned are keys; the text on screen comes from Locales.
 local _, ns = ...
 
@@ -44,6 +45,7 @@ local function keyOf(name)
   local key = gsub(name, " ", "-", 1)
   return find(key, "^[^%z\1-\32\127|%-]+%-[^%z\1-\32\127|%-]+$") and key or nil
 end
+SocialModel.key = keyOf
 
 ------------------------------------------------------------------------------------------------
 -- The two kinds of message kept for each player, as Core/Wire field specs, so that one validator checks everything
@@ -162,6 +164,7 @@ local function byteLess(a, b)
   end
   return #a < #b
 end
+SocialModel.before = byteLess
 
 -- Forget the longest unheard until the cache is within its cap, but never `keep`, who was heard just now. The name
 -- settles a tie, so that the same messages always leave the same players.
