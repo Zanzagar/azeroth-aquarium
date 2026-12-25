@@ -39,20 +39,19 @@ end
 
 -- sec seconds of production. list = { { r = resident, id, units, own }, ... }, ascending: the fish on display, with own and
 -- units from Production.rates. Returns the motes shed, { { from = id, value }, ... }; fly() gives them their ids.
--- A mote that the floor has no room for stays with its fish, which makes no more until there is room.
+-- A mote that the floor has no room for stays with its fish, which makes no more until there is room. Nothing is lost (K9):
+-- what the fish made above that mote, in the second that finished it, stays with it too.
 function Motes.shed(chamber, list, sec, cap)
   local motes = {}
   for _ = 1, sec do
     for _, one in ipairs(list) do
       local value = Motes.value(one.own)
       local acc, price = one.r.acc + one.units, value * GLIMMER
-      if acc < price then
-        one.r.acc = acc
-      elseif one.units > 0 and chamber.floor + value <= cap then
+      if one.units > 0 and acc >= price and chamber.floor + value <= cap then
         one.r.acc, chamber.floor = acc - price, chamber.floor + value
         motes[#motes + 1] = { from = one.id, value = value }
-      else
-        one.r.acc = math.max(one.r.acc, price) -- a save can hold more than one mote's worth
+      elseif one.r.acc < price then
+        one.r.acc = acc
       end
     end
   end

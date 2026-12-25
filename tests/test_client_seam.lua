@@ -243,30 +243,39 @@ T.describe("Env.serverTime", function()
     T.eq(Env.serverTime(), 1795000123, "the save holds no fractions (gdd.md:732)")
   end)
 
-  -- time() is the client's own clock (undocumented: ForeverAPI d7ba56e docs/globals-undocumented.md:1562).
-  T.it("is the client's clock without the server's, and 0 without either", function()
+  -- time() is the PC's clock (undocumented: ForeverAPI d7ba56e docs/globals-undocumented.md:1562), which can be days out.
+  T.it("is 0, the unknown time, without the server's, and never the PC's", function()
     local Env, ctl, env = client()
     env.time = function() return 1795000999 end
-    local function fallsBack(why)
-      T.eq(Env.serverTime(), 1795000999, why)
-    end
+    local function isUnknown(why) T.eq(Env.serverTime(), 0, why) end
     ctl.serverTime = nil
-    fallsBack("no answer")
+    isUnknown("no answer")
     ctl.serverTime = 0
-    fallsBack("a clock not set yet")
+    isUnknown("a clock not set yet")
     ctl.serverTime = 1795000123
     hide(env, 1795000123)
-    fallsBack("a secret")
+    isUnknown("a secret")
     ctl.api("GetServerTime", boom)
-    fallsBack("an error")
+    isUnknown("an error")
     env.GetServerTime = nil
-    fallsBack("no API")
-    hide(env, 1795000999)
-    T.eq(Env.serverTime(), 0, "two secrets")
-    env.time = boom
-    T.eq(Env.serverTime(), 0, "two errors")
-    env.time = nil
-    T.eq(Env.serverTime(), 0, "neither API")
+    isUnknown("no API")
+  end)
+
+  -- K60's 24 hours (docs/design/gdd.md:239) end for good, so one wrong reading must not end them.
+  T.it("lets no released fish go while the server says nothing, though the PC is 25 hours ahead", function()
+    local env, ctl = W.new()
+    local ns = W.loadAddon(env)
+    local Aquarium, Env, aq = ns.Aquarium, ns.Env, ns.Aquarium.new()
+    env.time = function() return 1795000000 + 25 * 3600 end
+    ctl.serverTime = 1795000000
+    local roll = { item = UNLISTED, grade = 7, w = 900, q = 4, traits = "synthetic" }
+    local id = Aquarium.add(aq, ns.Resident.new(roll, "brook", { map = 37, ts = 1795000000, n = 1, who = 0 }), "brook")
+    T.eq(Aquarium.release(aq, id, Env.serverTime()), true)
+    ctl.serverTime = nil
+    T.eq(#Aquarium.expire(aq, Env.serverTime()), 0, "fish let go")
+    ctl.serverTime = 1795000060
+    T.eq(Aquarium.undo(aq, id, Env.serverTime()), true, "a minute after the release")
+    T.eq(aq.residents[id].w, 900)
   end)
 end)
 

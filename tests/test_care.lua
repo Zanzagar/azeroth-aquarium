@@ -41,6 +41,14 @@ T.describe("A new arrival", function()
     Care.arrive(r, 60100)
     T.eq(mood(r, 60100), "content 1200")
   end)
+
+  -- K5's hours of care decide growth from R5 on, so a stay in the Reserve must not cost them.
+  T.it("keeps the hours of care it had", function()
+    local r = caught()
+    Care.step(r, "content", 61200)
+    Care.arrive(r, 70000)
+    T.eq(r.careSec, 61200)
+  end)
 end)
 
 T.describe("A meal", function()
@@ -85,6 +93,23 @@ T.describe("A meal", function()
       T.eq(Care.feed(r, now, false), true, "at " .. now)
       T.eq(mood(r, now), "content 5400", "at " .. now)
     end
+  end)
+end)
+
+-- Only a save that was damaged, or that lost its played clock, holds such times. The longest meal is a Hardy fish's 150 minutes
+-- (gdd.md:180), and making up takes 15 of them (gdd.md:182).
+T.describe("A damaged pair of times", function()
+  T.it("never shows more seconds than a meal can give", function()
+    local function shows(fedUntil, makeUntil, want)
+      local r = caught()
+      r.fedUntil, r.makeUntil = fedUntil, makeUntil
+      T.eq(mood(r, 1000), want, fedUntil .. " and " .. makeUntil)
+    end
+    shows(1200, 9999, "making 200") -- it is hungry again before it has made up
+    shows(500000, 0, "content 9000")
+    shows(500000, 1001, "making 1")
+    shows(500000, 400000, "making 900")
+    shows(2 ^ 53 - 1, 2 ^ 53 - 1, "making 900")
   end)
 end)
 

@@ -113,11 +113,20 @@ T.describe("A full floor", function()
     for _, one in ipairs(list) do T.eq(one.r.acc, 30000) end
   end)
 
+  -- Four starter fish at 63 an hour (five catches, rested) finish a mote in their 58th second, with 54,000 units to spare.
+  T.it("keeps what a fish made above its mote in the second that finished it", function()
+    local chamber, list = brook(480), { fish(1, 30, 63, 57 * 63000) }
+    T.deepEq(pass(chamber, list, 60, 480), {})
+    T.eq(list[1].r.acc, 3654000, "and nothing more while it waits")
+    T.eq(#Motes.shed(chamber, list, 1, 481), 1)
+    T.eq(list[1].r.acc, 117000, "what was over, and this second's 63,000")
+  end)
+
   T.it("still takes a small mote where a large one no longer fits", function()
     local chamber, list = brook(476), { fish(1, 150, 150, 17999000), fish(2, 30, 30, 3599000) }
     T.deepEq(Motes.shed(chamber, list, 1, 480), { { from = 2, value = 1 } })
     T.eq(chamber.floor, 477)
-    T.eq(list[1].r.acc, 18000000, "the one of 5 waits, whole")
+    T.eq(list[1].r.acc, 18149000, "the one of 5 waits, whole, with what is over")
     T.deepEq(Motes.shed(chamber, list, 1, 482), { { from = 1, value = 5 } }, "with room for just that")
     T.eq(chamber.floor, 482)
   end)
@@ -295,12 +304,13 @@ T.describe("No Glimmer is made or lost", function()
     local shed, clicked, paid = 0, 0, 0
     local seen = { held = 0, flying = 0, late = 0, sweep = 0, reload = 0 }
 
-    -- Some seconds pass, a hundred times as rich as real ones so that the floor fills. A sulking fish makes nothing.
+    -- Some seconds pass, forty times as rich as real ones so that the floor fills. A sulking fish makes nothing. One that holds
+    -- a mote may stop, but a second's work is kept whole or not done at all.
     local function step()
       local list, owns, before, floor, sec = {}, {}, {}, tank.chamber.floor, pick(5)
       for i = 1, shown do
         local one = tank.fish[i]
-        one.units = math.floor(one.own * 1000 * 100 * ({ 0, 0.5, 1, 4 })[pick(4)])
+        one.units = math.floor(one.own * 1000 * 40 * ({ 0, 0.5, 1, 4 })[pick(4)])
         list[i], owns[i], before[one.id] = one, one.own, one.r.acc
       end
       local cap = Motes.cap(owns)
@@ -313,7 +323,9 @@ T.describe("No Glimmer is made or lost", function()
       for _, one in ipairs(list) do
         local kept, full = one.r.acc - before[one.id], one.r.acc >= Motes.value(one.own) * 3600000
         if full then seen.held = seen.held + 1 end
-        T.truthy(kept == one.units * sec or full and kept >= 0 and kept < one.units * sec, "what fish " .. one.id .. " made")
+        local seconds = one.units > 0 and kept / one.units or 0
+        T.truthy(kept == one.units * seconds and seconds == math.floor(seconds), "whole seconds of fish " .. one.id)
+        T.truthy(one.units == 0 or seconds == sec or full and seconds >= 0 and seconds < sec, "what fish " .. one.id .. " made")
       end
       T.truthy(tank.chamber.floor <= math.max(floor, cap), "the floor's limit")
     end

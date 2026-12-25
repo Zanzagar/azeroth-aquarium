@@ -138,10 +138,10 @@ function Env.inInstance()
   return inside
 end
 
--- The server's time in whole seconds (SystemTime.md:33-35), else the client's own clock. Always a number, because
--- Rolls.seedFrom and the save take nothing else: 0, the contract's unknown time, when neither answers.
+-- The server's time in whole seconds (SystemTime.md:33-35), or 0, the contract's unknown time, when the client does not say.
+-- Never the PC's own clock: one wrong reading would end a released fish's 24 hours for good (ns.Aquarium.expire).
 function Env.serverTime()
-  return whole(Env.call("GetServerTime"), 1) or whole(Env.call("time"), 1) or 0
+  return whole(Env.call("GetServerTime"), 1) or 0
 end
 
 -- Whole seconds until the daily reset (DateAndTime.md:71-73), or nil when the client does not say.

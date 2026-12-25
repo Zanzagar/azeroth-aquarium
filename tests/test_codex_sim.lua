@@ -234,6 +234,24 @@ T.describe("The record of a species (living-barrel.md section 1)", function()
   end)
 end)
 
+-- The roll gives every live fish a grade. A caller that forgets it must not use up the species' one reward.
+T.describe("A live fish without a grade", function()
+  T.it("is refused before anything is written, and the species is still paid at its next catch", function()
+    for _, case in ipairs({ { ELWYNN, { 75, 80 } }, { NO_PAGE, { 50, 40 } }, { false, { 50, 40 } } }) do
+      local map, pay = case[1], case[2]
+      local codex, unit, why = Codex.new(), fish(), "map " .. tostring(map)
+      unit.grade = nil
+      local function refused(before)
+        T.raises(function() Codex.record(codex, unit, at(map), true) end, "a live fish needs its grade", why)
+        T.deepEq(codex, before, why)
+      end
+      refused(Codex.new())
+      T.deepEq(catch(codex, fish(), map), pay, why)
+      refused(ns.Util.deepCopy(codex))
+    end
+  end)
+end)
+
 -- K70 (gdd.md:249): history fills counts and firsts. It pays nothing and touches no page.
 T.describe("A fish seeded from the old captures", function()
   local function seed(codex, unit, where) return Codex.record(codex, unit, where or at(ELWYNN), false) end

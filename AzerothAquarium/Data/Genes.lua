@@ -2,10 +2,11 @@
 -- frequencies by water. Implements docs/design/owner-forks.md#decided-breeding-2026-12-01; the traits are
 -- docs/design/gdd.md:413-421. Pure data, no WoW API.
 --
--- FINAL FROM THE FIRST SAVED FISH: the loci's order and names, and each `alleles` list. Every saved traits string
--- carries a fingerprint of them, and Genetics.deserialize refuses a string with another one. So a change there needs a
--- SavedVariables migration that rewrites every fish (tests/test_genes.lua pins it). Frequencies, labels, dominance,
--- blends, effects, mutation and the measured traits are not in it and may change.
+-- FINAL FROM THE FIRST SAVED FISH: the loci's order and names, each `alleles` list, and that there is no `sexed`, no
+-- `linkage` and no `impossible` pair. Every saved traits string carries a fingerprint of all but the last, and
+-- Genetics.deserialize refuses a string with another one, and each string with an `impossible` pair. So a change there needs a
+-- SavedVariables migration that rewrites every fish; tests/test_genes.lua pins the string of every pair. Frequencies, labels,
+-- dominance, blends, effects, mutation and the measured traits do not touch the strings and may change.
 --
 -- RESERVED, so that later rungs need no such migration: the marks m2 to m15 (docs/design/depths-and-shores.md:242-259
 -- names six of them) and the water w4 (Tidal, :353). They have frequency 0 and no mutation leads to them. A later rung

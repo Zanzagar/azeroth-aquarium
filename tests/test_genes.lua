@@ -50,12 +50,55 @@ end
 -- with its own test. The literal was worked out apart from the addon, from the lists above and the codec's description.
 local GOLDEN = "Bn9GADBCDDACBBABAEBCBPACBCBDtW"
 
+-- The same fish with every pair of copies it can have at each trait, the values kept for later rungs included: 224 strings, in
+-- which each of the codec's 64 characters occurs. Four characters stand for each: the pair's own two, and the string's last two.
+-- They were worked out apart from the addon as well. One that fails alone, after an `impossible` pair for example, is a
+-- bloodline that no save can bring back.
+local PAIRS = {
+  growth1 = "AAse ABCI ACXv ADtW BBq_ BCAp BDWQ CCpg CD_H DDoB",
+  growth2 = "AAoI ABIs ACpN ADJx BBM1 BCtW BDN6 CCxf CDSD DDWM",
+  growth3 = "AAei AB48 ACTZ ADtz BBje BC94 BDYV CCoa CDC3 DDtW",
+  bounty1 = "AAk0 ABpF ACtW BBHH BCLY CCpX",
+  bounty2 = "AAk3 AB4v ACMq BBtW BCBR CC11",
+  hardiness = "AA63 ABtW BBjJ",
+  temperament = "AATp ABKF ACAh AD26 AEtW BBI7 BC_U BD1w BEsM CC-K CD0m CErC DDzc DEp4 EEou",
+  sheen = "AAGU ABpL ACMF BBKf BCtW CCOq",
+  mark = "AA51 AB8B AC-N ADAc AECo AFE0 AGHA AHJM AILY AJNk AKPw ALR8 AMUI ANWU AOYg APas BBOu BCQ6 BDTG BEVS BFXe BGZq " ..
+    "BHb2 BIeC BJgO BKia BLkm BMmy BNo- BOrK BPtW CCjk CDlw CEn8 CFqI CGsU CHug CIws CJy4 CK1E CL3Q CM5c CN7o CO90 CPAD " ..
+    "DD4a DE6m DF8y DG-- DHBN DIDZ DJFl DKHx DLJ9 DMMJ DNOV DOQh DPSt EENT EFPf EGRr EHT3 EIWD EJYP EKab ELcn EMez ENg_ " ..
+    "EOjL EPlX FFiJ FGkV FHmh FIot FJq5 FKtF FLvR FMxd FNzp FO11 FP4B GG2_ GH5L GI7X GJ9j GK_v GLB- GMEK GNGW GOIi GPKu " ..
+    "HHL4 HIOE HJQQ HKSc HLUo HMW0 HNZA HObM HPdY IIgu IJi6 IKlG ILnS IMpe INrq IOt2 IPwC JJ1k JK3w JL58 JM8I JN-U JOAj " ..
+    "JPCv KKKd KLMp KMO1 KNRB KOTN KPVZ LLfT LMhf LNjr LOl3 LPoD MM0J MN2V MO4h MP6t NNJC NOLO NPNa OOd4 OPgE PPyu",
+  fertility = "AAFS ABZU ACtW BBYZ BCsb CCrg",
+  tempo = "AACI ABIU ACOg BBnK BCtW CCMP",
+  water = "AAsQ ABsR ACsS ADsT BBtU BCtV BDtW CCuY CDuZ DDvc",
+}
+
 T.describe("Genes.defs in a save", function()
   T.it("writes and reads one fixed fish as a fixed string of 30 characters", function()
     T.eq(G.serialize(Genes.defs, goldenFish()), GOLDEN)
     T.eq(#GOLDEN, 30)
     local fish, why = G.deserialize(Genes.defs, GOLDEN)
     T.deepEq(fish, goldenFish(), tostring(why))
+  end)
+
+  T.it("writes and reads every pair of every trait as its own fixed string", function()
+    for t, want in ipairs(ALLELES) do
+      local name, copies, at, nextPin = want[1], {}, 4 + 2 * t, PAIRS[want[1]]:gmatch("(%S%S)(%S%S)")
+      for a in want[2]:gmatch("%S+") do copies[#copies + 1] = a end
+      for i, a in ipairs(copies) do
+        for j = i, #copies do
+          local own, last = nextPin()
+          local fish, what = goldenFish(), name .. " " .. a .. "/" .. copies[j]
+          fish[name] = { a, copies[j] }
+          local pin = GOLDEN:sub(1, at - 2) .. own .. GOLDEN:sub(at + 1, 28) .. last
+          T.eq(G.serialize(Genes.defs, fish), pin, what)
+          local read, why = G.deserialize(Genes.defs, pin)
+          T.deepEq(read, fish, what .. ", " .. tostring(why))
+        end
+      end
+      T.eq(nextPin(), nil, name .. ": pairs without a fish")
+    end
   end)
 end)
 

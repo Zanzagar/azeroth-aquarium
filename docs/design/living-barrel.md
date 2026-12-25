@@ -116,6 +116,10 @@ These bind R1's slices: a later rung cannot add them to what R1 has already save
   ns.Rolls.seedFrom("account", Env.serverTime(), Env.now() in whole milliseconds), or 1 if that gives 0 (T; the slice
   ground:client-seam adds Env.serverTime). Nothing changes it afterwards. Only a damaged one becomes 0 again, with a note, and
   is written anew. A read-only session writes none.
+- **Server time** is Env.serverTime(): the server's whole seconds, or 0 when the client does not give them, and never the PC's own
+  clock. 0 means unknown. It ends no fish's 24 hours, it sets no day (Living.SetDay is not called, so the last one stays), and it is
+  written as it is into a catch's ts and into the seed facts, the account seed's included: there the milliseconds are enough. A jump
+  forward of the server's own clock cannot be told from an absence, so it can end a released fish's 24 hours early.
 - **`codex.counts[itemID]`** goes up by one for each unit that is no fish (action "log"), through
   ns.Codex.count(codex, itemID, where, live), where and live as in ns.Codex.record. It has no cap: logs.catchLog keeps only the
   newest 1,000 rows (K44, gdd.md:223). A unit without an item ID, such as money, is not counted. Migration 4 to 5 counts the old

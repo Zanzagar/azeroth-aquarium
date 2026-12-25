@@ -10,10 +10,12 @@ local Care = {}
 ns.Care = Care
 
 -- "content", "making" (up, after a sulk), "peckish" or "sulking", and the seconds left of it. A sulk has no end but a meal.
+-- Out of a damaged save the two times can lie anywhere: the seconds are never more than the longest meal can give.
 function Care.mood(r, now)
   if now < r.fedUntil then
-    if now < r.makeUntil then return "making", r.makeUntil - now end
-    return "content", r.fedUntil - now
+    local K1, fed = ns.K.K1, r.fedUntil - now
+    if now < r.makeUntil then return "making", math.min(r.makeUntil - now, fed, ns.K.K3.makingUpMin * 60) end
+    return "content", math.min(fed, (K1.mealMin + K1.hardyDeltaMin) * 60)
   end
   local sulksAt = r.fedUntil + ns.K.K2.peckishMin * 60
   if now < sulksAt then return "peckish", sulksAt - now end
