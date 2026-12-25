@@ -2,11 +2,11 @@
 // .scr there is moved aside first, and deleted once the new one has been read.
 //
 // The files are opened and checked before the first change and stay open through it, so no step relies on a path or on what a
-// file says after a move. NTFS settles a rename's ChangeTime only when the renaming handle closes, and a file arriving at a
-// name used seconds ago takes that name's old creation time. Receipts carried from one move to the next would fail for both
-// reasons.
+// file says after a move. A file renamed to a name used seconds ago takes that name's old creation time (Microsoft KB 172190,
+// "tunneling"; measured on Windows 11 build 26300 on 2026-12-25), and a rename's ChangeTime is promised only once the renaming
+// handle has closed. Receipts carried from one move to the next would fail.
 // https://learn.microsoft.com/openspecs/windows_protocols/ms-fsa/4e3695bd-7574-4f24-a223-b4679c065b63 (note 187)
-// https://learn.microsoft.com/windows/win32/sysinfo/file-times and Microsoft KB 172190 ("tunneling")
+// https://learn.microsoft.com/windows/win32/sysinfo/file-times
 //
 // Nothing here replaces a file, takes a name from the caller, or deletes by path.
 #include <stdlib.h>
@@ -86,7 +86,8 @@ static NTSTATUS open_entry(HANDLE *h,HANDLE folder,enum entry name,DWORD access)
   InitializeObjectAttributes(&attributes,&leaf,0,folder,NULL);
   IO_STATUS_BLOCK io={0};
   HANDLE opened;
-  // Others may only read. That holds for the file under each of its names.
+  // Others may only read the file, whatever name they use. Nobody can move or delete the name it is opened by. Its other names
+  // are not protected: Windows shares that by name (measured on Windows 11 on 2026-12-25; IoCheckLinkShareAccess).
   NTSTATUS status=NtOpenFile(&opened,access|FILE_READ_ATTRIBUTES|SYNCHRONIZE,&attributes,&io,FILE_SHARE_READ,
     FILE_OPEN_REPARSE_POINT|FILE_SYNCHRONOUS_IO_NONALERT|FILE_NON_DIRECTORY_FILE);
   // After any other answer than plain success there is no handle, not even one to close.
@@ -136,7 +137,8 @@ static int whole(HANDLE h,uint64_t bytes) {
 // Whether the .scr is the marked file, and can be opened by that name with all that Windows needs to start it and read to its
 // end. Opening alone proves little: https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-readfile
 // A scanner may refuse a new name for a moment. After that: BUSY or DENIED, and UNCHANGED when it is another file or none.
-static enum outcome look(HANDLE folder,const uint64_t *file,int (*fits)(HANDLE,const uint64_t *)) {
+// After DONE *shown stays open for the caller to close. Until then the .scr keeps its name.
+static enum outcome look(HANDLE folder,const uint64_t *file,int (*fits)(HANDLE,const uint64_t *),HANDLE *shown) {
   for(int tries=0;;tries++) {
     HANDLE h;
     enum outcome result=DENIED;
@@ -146,7 +148,7 @@ static enum outcome look(HANDLE folder,const uint64_t *file,int (*fits)(HANDLE,c
       if(!fits(h,file)) result=UNCHANGED;
       else if(whole(h,file[BYTES])) result=DONE;
       else tries+=9; // reading 250 MB again takes longer than asking for a name
-      close(h);
+      if(result==DONE) *shown=h; else close(h);
     }
     if(result==DONE || result==UNCHANGED || tries>=20) return result;
     Sleep(50);
@@ -182,7 +184,7 @@ static enum outcome place(enum task task,const wchar_t *scr,const uint64_t *mark
   if(!folder_path(path,scr,task==REPLACE)) return UNSUPPORTED;
   enum outcome result=UNCHANGED;
   NTSTATUS status;
-  HANDLE program=INVALID_HANDLE_VALUE, older=INVALID_HANDLE_VALUE;
+  HANDLE program=INVALID_HANDLE_VALUE, older=INVALID_HANDLE_VALUE, shown=INVALID_HANDLE_VALUE;
   HANDLE folder=CreateFileW(path,FILE_TRAVERSE|FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,
     NULL,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,NULL);
   if(folder==INVALID_HANDLE_VALUE) return UNCHANGED;
@@ -191,9 +193,9 @@ static enum outcome place(enum task task,const wchar_t *scr,const uint64_t *mark
   if(GetFileType(folder)!=FILE_TYPE_DISK || !GetVolumeInformationByHandleW(folder,NULL,0,NULL,NULL,NULL,kind,32)) goto finish;
   if(wcscmp(kind,L"NTFS")) { result=UNSUPPORTED; goto finish; }
   if(!is_folder(folder,marks)) goto finish;
-  if(task==CHECK) { result=look(folder,app,untouched); goto finish; }
-  // A link is made by a handle that may write attributes. While this one is open nobody can write to the program, move it or
-  // delete any of its names, so once the .scr is one of them it stays.
+  if(task==CHECK) { result=look(folder,app,untouched,&shown); goto finish; }
+  // A link is made by a handle that may write attributes. While this one is open nobody can write to the program, or move or
+  // delete its own name.
   status=open_entry(&program,folder,PROGRAM,FILE_READ_DATA|FILE_WRITE_ATTRIBUTES);
   if(status!=0) { result=reason(status); goto finish; }
   if(!untouched(program,app)) goto finish;
@@ -210,8 +212,8 @@ static enum outcome place(enum task task,const wchar_t *scr,const uint64_t *mark
   }
   // When replacing, there is no .scr from here until the next line returns.
   status=name_it(program,SAVER,FileLinkInformation);
-  if(look(folder,app,is_file)==DONE) {
-    // It does not matter who made the link. The caller has nothing left to check that could want the older file back.
+  if(look(folder,app,is_file,&shown)==DONE) {
+    // It does not matter who made the link. While it is shown nobody can take it away, so the older file may go. The caller has nothing left to check that could want the older file back.
     result=DONE;
     if(task==REPLACE) {
       // The older file is gone once its handle has closed.
@@ -220,8 +222,6 @@ static enum outcome place(enum task task,const wchar_t *scr,const uint64_t *mark
       if(!dropped || !closed) result=KEPT;
     }
   } else if(task==REPLACE) {
-    close(program);
-    program=INVALID_HANDLE_VALUE;
     // The older file goes back only when no link was made, or when that link was still ours and is gone again, and then only
     // to an empty name.
     result=(status!=0 || withdraw(folder,app)) && put_back(older) ? RESTORED : BACKUP;
@@ -231,6 +231,7 @@ static enum outcome place(enum task task,const wchar_t *scr,const uint64_t *mark
   }
 finish:
   close(older);
+  close(shown);
   close(program);
   close(folder);
   return result;

@@ -83,6 +83,11 @@ const CASES = {
       if (landed) removed.add(`${word} ${saver} ${previous}`);
     }
     assert.deepEqual([...removed], [`backup ${NOTHING} ${OLD}`]);
+    // Whoever takes the new .scr away, at any moment of the call, never leaves the player without both files.
+    for (const who of ['intruder', 'remover']) for (let at = 1; at <= calls + 4; at++) {
+      const { word, saver, previous } = call(`${who}=${at}`);
+      assert.ok(previous === OLD || saver === OLD || (word === 'done' && saver === APP) || word === 'unchanged', `${who}=${at}: ${word} ${saver} ${previous}`);
+    }
     // Another copy of the app may link the same program in the gap. That is the screensaver we wanted.
     let others = 0;
     for (let rival = 1; rival <= calls; rival++) {
@@ -95,15 +100,14 @@ const CASES = {
       assert.deepEqual([word, saver, previous], linked ? ['backup', APP, OLD] : ['restored', OLD, NOTHING], `unreadable rival=${rival}`);
     }
     assert.equal(others, 1, 'the name is free for one call only');
-    // Nobody can take the program's own name away before the new one is checked. Afterwards the .scr may be its last name,
-    // and then it stays, whatever becomes of the screensaver.
+    // Nobody can take the program's own name away before the call ends, so our link is never its last one.
     for (const running of ['', ' stopped']) {
       const ends = new Set();
       for (let deleter = 1; deleter <= 80; deleter++) {
         const { saver, previous, program, word } = call(`unreadable${running} deleter=${deleter}`);
         ends.add(`${word} ${saver} ${previous} ${program}`);
       }
-      assert.deepEqual([...ends].sort(), [`backup ${APP} ${OLD} ${NOTHING}`, `restored ${OLD} ${NOTHING} ${APP}`], running);
+      assert.deepEqual([...ends], [`restored ${OLD} ${NOTHING} ${APP}`], running);
     }
   },
   // With no older file there is nothing to keep. A name that is taken is left alone.

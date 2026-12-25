@@ -115,8 +115,8 @@ test('how the screensaver went has its plain words, and what to do next; before 
     + 'Quit all copies and close screensaver settings. Then start AzerothAquarium.exe in D:\\AzerothAquarium and try "Use as screensaver" there.' });
   assert.deepEqual(went('helper'), { tone: 'error', text: 'Nothing changed. Windows did not load the part of Spyglass that installs the screensaver. '
     + 'Security software or a full temporary folder can cause this. Quit all copies, start AzerothAquarium.exe and try again.' });
-  assert.deepEqual(went('restored'), { tone: 'error', text: 'Spyglass could not put the new screensaver in place and left everything as it was before. Quit all copies, start AzerothAquarium.exe and try again. '
-    + 'If this repeats, move the app out of any folder that OneDrive or a similar service keeps in sync, or check your security software.' });
+  assert.deepEqual(went('restored'), { tone: 'error', text: 'Spyglass could not put the new screensaver in place, so the older one was put back. Quit all copies, start AzerothAquarium.exe and try again. '
+    + 'If this repeats, Windows or your security software may refuse it in this folder. Extract a fresh copy into an empty folder under %LOCALAPPDATA%\\Programs and start it there.' });
   assert.deepEqual(went('denied'), { tone: 'error', text: 'Nothing changed. Windows did not let Spyglass write to the screensaver or the app. One of them may be read-only, or another Windows account may own them. '
     + 'If another account installed the app, it can give this one access to the folder. Then try again here. Otherwise quit all copies and look at "Azeroth Aquarium.scr" in File Explorer, if it is there. '
     + 'If it may not be from this app, move it to another folder. Clear "Read-only" in the properties of "AzerothAquarium.exe" and of a screensaver that is from this app. '
@@ -142,7 +142,8 @@ test('a kept older screensaver is named, with advice that fits what is beside it
     checked: `The screensaver in place was checked. Another file is beside it in D:\\AzerothAquarium as ${file}. It may be your earlier screensaver. Spyglass cannot update the screensaver while it is there. `
       + 'If you know that file, quit all copies and delete only that one in File Explorer. If you are unsure, move it to another folder.',
     spare: `Another file is beside the screensaver in D:\\AzerothAquarium as ${file}. It may be your earlier screensaver. Spyglass cannot update the screensaver while it is there. `
-      + 'Press "Use as screensaver" to check the one in place. If that succeeds and you know the other file, quit all copies and delete only that one in File Explorer. If you are unsure, move it to another folder.',
+      + 'If you want this screensaver, press "Use as screensaver", which checks it as well. Once that succeeds and you know the other file, quit all copies and delete only that one in File Explorer. '
+      + 'If you are unsure, move it to another folder.',
     waiting: `${file} in D:\\AzerothAquarium keeps Spyglass from updating the screensaver. It may be your earlier screensaver. ${makeRoom}`,
     only: `There is no "Azeroth Aquarium.scr" in D:\\AzerothAquarium. An update may not have finished, or someone removed it. Another file is there as ${file}. It may be your earlier screensaver. `
       + 'To have the screensaver again, quit all copies, start AzerothAquarium.exe and press "Use as screensaver". If you removed it on purpose, you can delete the other file too, but only if you know it.',
@@ -164,7 +165,9 @@ test('a kept older screensaver is named, with advice that fits what is beside it
     assert.deepEqual(went('installation', earlier), joined('installation', earlier === 'unread' ? note : `Leave ${file} in D:\\AzerothAquarium alone as well.`));
     assert.deepEqual(went('held', earlier), joined('held', ['unknown', 'unread', 'unseen'].includes(earlier) ? note
       : `If that does not help, quit all copies, move ${file} to another folder and start AzerothAquarium.exe again. If Windows does not let you, the account that installed the app can give this one access to the folder. Then try again here.`));
-    for (const outcome of ['backup', 'restored', 'folder']) {
+    assert.deepEqual(went('folder', earlier), joined('folder', earlier === 'unread' ? `Spyglass could not find out whether ${file} is also in D:\\AzerothAquarium.`
+      : `${file} in D:\\AzerothAquarium may be your earlier screensaver. Leave it there until the screensaver works in the new folder.`));
+    for (const outcome of ['backup', 'restored']) {
       assert.deepEqual(went(outcome, earlier), joined(outcome, keep), outcome);
     }
     // Remove never looked at that file, so its results come with no advice about it.

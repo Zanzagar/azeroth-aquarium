@@ -253,6 +253,9 @@ function createInstaller({
     mayRepair = false;
     found = null;
     try {
+      // Also when the screensaver is there already: nothing inside the WoW folder is offered to Windows.
+      installed();
+      checkFolder();
       if (!place()) await check();
       if (mayBeReplaced()) throw stop('held', 'Another copy may be replacing the screensaver');
       // snapshot requires both files and the folder to match the retained reference.

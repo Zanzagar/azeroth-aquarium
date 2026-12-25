@@ -71,8 +71,8 @@ const WENT = {
     + `Quit all copies and close screensaver settings. Then start AzerothAquarium.exe in ${folder} and try "Use as screensaver" there.`, 'warn'],
   helper: () => ['Nothing changed. Windows did not load the part of Spyglass that installs the screensaver. '
     + 'Security software or a full temporary folder can cause this. Quit all copies, start AzerothAquarium.exe and try again.', 'error'],
-  restored: () => ['Spyglass could not put the new screensaver in place and left everything as it was before. Quit all copies, start AzerothAquarium.exe and try again. '
-    + 'If this repeats, move the app out of any folder that OneDrive or a similar service keeps in sync, or check your security software.', 'error'],
+  restored: () => ['Spyglass could not put the new screensaver in place, so the older one was put back. Quit all copies, start AzerothAquarium.exe and try again. '
+    + 'If this repeats, Windows or your security software may refuse it in this folder. Extract a fresh copy into an empty folder under %LOCALAPPDATA%\\Programs and start it there.', 'error'],
   denied: () => ['Nothing changed. Windows did not let Spyglass write to the screensaver or the app. One of them may be read-only, or another Windows account may own them. '
     + 'If another account installed the app, it can give this one access to the folder. Then try again here. Otherwise quit all copies and look at "Azeroth Aquarium.scr" in File Explorer, if it is there. '
     + 'If it may not be from this app, move it to another folder. Clear "Read-only" in the properties of "AzerothAquarium.exe" and of a screensaver that is from this app. '
@@ -115,7 +115,8 @@ const KEPT = {
   checked: (folder) => `The screensaver in place was checked. Another file is beside it in ${folder} as ${EARLIER}. It may be your earlier screensaver. Spyglass cannot update the screensaver while it is there. `
     + 'If you know that file, quit all copies and delete only that one in File Explorer. If you are unsure, move it to another folder.',
   spare: (folder) => `Another file is beside the screensaver in ${folder} as ${EARLIER}. It may be your earlier screensaver. Spyglass cannot update the screensaver while it is there. `
-    + 'Press "Use as screensaver" to check the one in place. If that succeeds and you know the other file, quit all copies and delete only that one in File Explorer. If you are unsure, move it to another folder.',
+    + 'If you want this screensaver, press "Use as screensaver", which checks it as well. Once that succeeds and you know the other file, quit all copies and delete only that one in File Explorer. '
+    + 'If you are unsure, move it to another folder.',
   waiting: (folder) => `${EARLIER} in ${folder} keeps Spyglass from updating the screensaver. It may be your earlier screensaver. ${makeRoom}`,
   only: (folder) => `There is no "Azeroth Aquarium.scr" in ${folder}. An update may not have finished, or someone removed it. Another file is there as ${EARLIER}. It may be your earlier screensaver. `
     + 'To have the screensaver again, quit all copies, start AzerothAquarium.exe and press "Use as screensaver". If you removed it on purpose, you can delete the other file too, but only if you know it.',
@@ -130,13 +131,17 @@ const moveIt = (folder) => `${EARLIER} in ${folder} may be your earlier screensa
 // Remove never looked at that file, so it has no advice about it.
 const notChecked = (folder, earlier) => (earlier === 'unread' ? `Spyglass could not find out whether ${EARLIER} is also in ${folder}.`
   : `${EARLIER} is also in ${folder}. Spyglass did not check it. Leave it in place.`);
+// This folder will not do, so nothing here is worth another try.
+const elsewhere = (folder, earlier) => (earlier === 'unread' ? notChecked(folder, earlier)
+  : `${EARLIER} in ${folder} may be your earlier screensaver. Leave it there until the screensaver works in the new folder.`);
 // When it stays in the way of the last check before the dialog.
 const freeIt = `If that does not help, quit all copies, move ${EARLIER} to another folder and start AzerothAquarium.exe again. If Windows does not let you, the account that installed the app can give this one access to the folder. Then try again here.`;
 const afterFailure = { checked: keepIt, spare: keepIt, only: keepIt, waiting: moveIt, unknown: KEPT.unknown, unread: KEPT.unread, unseen: KEPT.unseen };
 const NOTE_AFTER = {
   installation: (folder, earlier) => (earlier === 'unread' ? KEPT.unread : leaveIt)(folder), // its own words are to leave the files alone
   held: (folder, earlier) => (['unread', 'unseen', 'unknown'].includes(earlier) ? KEPT[earlier](folder) : freeIt),
-  ...Object.fromEntries(['backup', 'restored', 'folder'].map((outcome) => [outcome, (folder, earlier) => afterFailure[earlier](folder)])),
+  folder: elsewhere,
+  ...Object.fromEntries(['backup', 'restored'].map((outcome) => [outcome, (folder, earlier) => afterFailure[earlier](folder)])),
   ...Object.fromEntries(['ready', 'absent', 'selected', 'gone', 'missing', 'missingRegistry', 'missingPolicy', 'policy', 'restart', 'localFile', 'unverified', 'registry', 'atWork', 'outdated']
     .map((outcome) => [outcome, notChecked])),
 };

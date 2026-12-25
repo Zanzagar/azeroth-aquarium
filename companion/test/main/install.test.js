@@ -512,12 +512,16 @@ test('after the older screensaver was put back, a new start decides about it, no
   assert.deepEqual([u.told.at(-1), u.sameFile()], ['dialog', true]);
 });
 
-test('a start inside the WoW folder has nothing to report when the screensaver is current', (t) => {
+test('inside the WoW folder a current screensaver is not offered to Windows, and a start has nothing to report', async (t) => {
   const u = setUp(t);
   fs.linkSync(u.exe, u.scr);
   const files = { execPath: u.exe, fs, path, warn: (text) => u.warnings.push(text) };
   createInstaller({ ...files, ...captureLaunch(files), wowFolder: () => u.folder, tell: (o) => u.told.push(o), programs: {} }).repair();
   assert.deepEqual([u.told, u.warnings], [[], []]);
+  const installer = createInstaller({ ...files, ...captureLaunch(files), wowFolder: () => u.folder, tell: (o) => u.told.push(o), programs: { start: async (...args) => u.ran.push(args) },
+    loadHelper: () => () => 'done' });
+  await assert.rejects(installer.install(), /inside the WoW folder/);
+  assert.deepEqual([u.told, u.ran], [['folder'], []]);
 });
 
 test('a click takes over from a repair that has not started, so its result stays on show', async (t) => {

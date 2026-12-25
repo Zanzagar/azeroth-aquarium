@@ -7,7 +7,8 @@
 // - a rename settles ChangeTime only as its handle closes: MS-FSA 2.1.5.15, note 187;
 // - a file renamed to a name used seconds ago takes that name's old creation time ("tunneling"): KB 172190. Microsoft's
 //   algorithm for links has no such step, but nobody has measured it. no-tunnel and tunnel-links model the other cases;
-// - a share mode covers the file under all its names: MS-FSA 2.1.5.1.2.2;
+// - a share mode covers reading and writing of the file under all its names (MS-FSA 2.1.5.1.2.2), but deleting and moving only
+//   for the name it was opened by. Measured on Windows 11 build 26300 on 2026-12-25; see IoCheckLinkShareAccess;
 // - a deleted name goes when the handle that deleted it closes: FILE_DISPOSITION_INFORMATION_EX;
 // - the last name of a running program cannot be deleted, another of its names can: experiments only (OSR's deleteex, Cygwin).
 //
@@ -106,24 +107,24 @@ static void arrive(int file,int name,int linked) {
   if(vacated[name] && !word("no-tunnel") && (!linked || word("tunnel-links"))) files[file].born=vacated[name];
   disk[name]=file;
 }
-// Whether Windows would let someone else delete or replace this file: only if every open handle on it shares that.
-static int loose(int file) {
-  for(int i=0;i<8;i++) if(opened[i].used && opened[i].file==file && !(opened[i].share&FILE_SHARE_DELETE) &&
+// Whether Windows would let someone else delete or replace this name: only if every handle opened by it shares that.
+static int loose(int name) {
+  for(int i=0;i<8;i++) if(opened[i].used && opened[i].file==disk[name] && opened[i].name==name && !(opened[i].share&FILE_SHARE_DELETE) &&
     (opened[i].access&(FILE_READ_DATA|FILE_EXECUTE|FILE_WRITE_DATA|DELETE))) return FALSE;
   return TRUE;
 }
 static void remove_name(int name) { files[disk[name]].links--; vacate(name); }
 static void intrude(void) {
   int file=disk[AT_SCR];
-  if(calls==number("deleter=") && loose(APP) && files[APP].links>1) remove_name(AT_EXE);
-  if(calls==number("remover=") && file!=NOTHING && loose(file)) { remove_name(AT_SCR); landed=3; return; }
+  if(calls==number("deleter=") && loose(AT_EXE) && files[APP].links>1) remove_name(AT_EXE);
+  if(calls==number("remover=") && file!=NOTHING && loose(AT_SCR)) { remove_name(AT_SCR); landed=3; return; }
   if(calls==number("rival=") && file==NOTHING) {
     arrive(APP,AT_SCR,TRUE);
     files[APP].links++;
     files[APP].changed=17000000002000000ull+ ++now16;
     landed=2;
   }
-  if(calls!=number("intruder=") || (file!=NOTHING && !loose(file))) return;
+  if(calls!=number("intruder=") || (file!=NOTHING && !loose(AT_SCR))) return;
   if(file!=NOTHING) remove_name(AT_SCR);
   disk[AT_SCR]=THEIRS;
   landed=TRUE;
@@ -158,6 +159,7 @@ static HANDLE open_record(int file,int name,DWORD access,DWORD share) {
   // Only reading, writing and deleting are shared or refused. Attributes are not.
   static const DWORD kinds[][2]={{FILE_READ_DATA|FILE_EXECUTE,FILE_SHARE_READ},{FILE_WRITE_DATA,FILE_SHARE_WRITE},{DELETE,FILE_SHARE_DELETE}};
   for(int i=0;i<8;i++) if(opened[i].used && opened[i].file==file) for(int k=0;k<3;k++) {
+    if(kinds[k][0]==DELETE && opened[i].name!=name) continue;
     if((access&kinds[k][0]) && !(opened[i].share&kinds[k][1]) && (opened[i].access&(FILE_READ_DATA|FILE_EXECUTE|FILE_WRITE_DATA|DELETE))) return NULL;
     if((opened[i].access&kinds[k][0]) && !(share&kinds[k][1]) && (access&(FILE_READ_DATA|FILE_EXECUTE|FILE_WRITE_DATA|DELETE))) return NULL;
   }
