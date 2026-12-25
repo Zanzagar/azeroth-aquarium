@@ -2,7 +2,8 @@
 
 A small Windows app for the Azeroth Aquarium addon. It shows your tank as it was at your last save, in a window and as
 a screensaver (`docs/design/asap-plan.md` section 3, "DC1 Spyglass"). `README-FIRST.txt` says how to install it; it is
-in the Windows download. It has been tested headless on Linux only: nothing below has run on Windows yet.
+in the Windows download. It ran on Windows 11 on December 25, 2026, as a window and as a screensaver. What is still
+open there stands in `docs/handoffs/`.
 
 Not affiliated with or endorsed by Blizzard Entertainment.
 
@@ -59,7 +60,8 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   Select **Quit** in the viewer’s tray menu. Close every screensaver settings and tank window.
   If there is no tray icon, close every Status and tank window.
   For a newer settings file, update Spyglass instead of changing its version.
-  Otherwise, repair the JSON or restore access, then restart.
+  Otherwise, repair the JSON or restore access. Then show file name extensions in File Explorer and
+  restart with `AzerothAquarium.exe`.
   In a new file, omit "v" or use the number 1, without quotes.
   If the drive lacks hard links and there is no settings file, create it with `{}` first.
   Use a UTF-8 JSON object with at most one leading byte-order mark. If the file is a link, check
@@ -67,12 +69,14 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 - **On battery** the tank draws 10 frames a second instead of 30. A change shows within a minute, in the screensaver
   within half a second.
 - **WoW Forever somewhere else?** It looks in `C:\Program Files (x86)\World of Warcraft\_forever_`. For another
-  folder, quit the companion, change `"wowFolder": null` in `settings.json` to
-  `"wowFolder": "D:/World of Warcraft/_forever_"` (your own path, with forward slashes), and start it again.
+  folder, quit the companion and change `"wowFolder": null` in `settings.json` to
+  `"wowFolder": "D:/World of Warcraft/_forever_"` (your own path, with forward slashes). Then show file name extensions
+  in File Explorer and start `AzerothAquarium.exe` again.
 
 ## The screensaver
 
-- **Before first launch or an update**, check the app folder. Use a fresh, empty folder for a new installation.
+- **Before first launch or an update**, show file name extensions in File Explorer and check the app folder. Use a
+  fresh, empty folder for a new installation.
   Starting `AzerothAquarium.exe` can replace an existing `AzerothAquarium.scr` during automatic repair.
   Stop before launch if you cannot identify the file.
 - **Use as screensaver**, in the status panel, makes `AzerothAquarium.scr` beside `AzerothAquarium.exe` as a second name
@@ -81,8 +85,8 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   With `AzerothAquarium` chosen, set how long to wait and press **OK**.
   If installation or verification fails, leave the selection alone. Check the folder before retrying.
   Close other copies first. Another program can still change the file after Spyglass checks it.
-- **Without file name extensions**, File Explorer shows both as `AzerothAquarium`. Show the extensions before you rename,
-  move or delete either file.
+- **Without file name extensions**, File Explorer shows both as `AzerothAquarium`. Show the extensions before you start,
+  rename, move or delete either file.
 - **A folder without spaces in its path** is best. Windows may not start the screensaver by itself if there is a space,
   such as in a Windows user name of two words: it can put such a path in quotes, and then never uses it. If it does not
   start, quit all copies, move the app to a folder without spaces in its path, such as `C:\Apps\AzerothAquarium`, and
@@ -112,7 +116,8 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 ## Removing the screensaver
 
 Quit all running copies using **Quit** in each tray menu. Without a tray icon, close every Status and tank window.
-Close screensaver settings. Before starting, verify the build and folder. Use this build with read-only removal.
+Close screensaver settings. Show file name extensions in File Explorer.
+Before starting, verify the build and folder. Use this build with read-only removal.
 Older builds can change your selection and delete files. Starting Spyglass to open Status can replace an existing
 `AzerothAquarium.scr` during automatic repair, before you press any button.
 Check that the file belongs to this installation. If unsure, stop before launch.

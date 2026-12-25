@@ -50,7 +50,8 @@ const uncertain = 'The Windows selection changed or could not be verified.' + re
 const unreadable = 'Spyglass could not read the Windows screensaver setting.' + retry;
 
 // A start replaces whatever is at the .scr name, which another program may have taken.
-// Windows hides the extensions it knows unless told otherwise. Then this file and the app are both "AzerothAquarium".
+// Windows hides the extensions it knows unless told otherwise. Then this file and the app are both "AzerothAquarium", so a text
+// that sends the player to either one first says to show them, unless only one can be there.
 const lookFirst = 'Quit all copies. In File Explorer, show file name extensions, because the app and the screensaver differ only in those. First look at "AzerothAquarium.scr" in that folder. '
   + 'If it may not be from this app, move it to another folder, because starting AzerothAquarium.exe replaces it. ';
 
@@ -67,19 +68,19 @@ const WENT = {
     + 'Close screensaver settings and try "Use as screensaver" again in Status.', 'error'],
   installation: () => ['Spyglass could not verify this installation. '
     + 'Leave the files and Windows selection alone. Quit all copies. Startup can replace the screensaver. '
-    + 'Before restarting, check that it belongs to this app. If unsure, stop.', 'error'],
+    + 'Show file name extensions in File Explorer. Before restarting, check that the screensaver belongs to this app. If unsure, stop.', 'error'],
   folder: (folder) => [`Spyglass could not install the screensaver in ${folder}. `
     + 'Quit the app. Extract a fresh copy into an empty writable folder outside WoW, on an NTFS drive of this PC, with a short path. '
     + 'A folder that OneDrive or a similar service keeps in sync may not work. %LOCALAPPDATA%\\Programs does. Start it there and try again.', 'error'],
   occupied: (folder) => [`Another file got the name "AzerothAquarium.scr" in ${folder} first. This copy left it alone. `
-    + 'If it is not from another copy of this app, show file name extensions in File Explorer and move only "AzerothAquarium.scr" to another folder. Then quit all copies, start AzerothAquarium.exe and try again.', 'warn'],
+    + 'Show file name extensions in File Explorer. If that file is not from another copy of this app, move only "AzerothAquarium.scr" to another folder. Then quit all copies, start AzerothAquarium.exe and try again.', 'warn'],
   held: () => ['Windows was not asked to use the screensaver yet. Another copy of the app may still be working on it, because '
     + '"AzerothAquarium.scr.previous" is in use or cannot be opened. Try "Use as screensaver" again in a moment.', 'warn'],
   inUse: (folder) => ['Nothing changed. The app\'s files are in use. The older screensaver or its settings may be open, or another program may be reading them. '
-    + `Quit all copies and close screensaver settings. Then start AzerothAquarium.exe in ${folder} and try "Use as screensaver" there.`, 'warn'],
+    + `Quit all copies and close screensaver settings. Then show file name extensions in File Explorer, start AzerothAquarium.exe in ${folder} and try "Use as screensaver" there.`, 'warn'],
   helper: () => ['Nothing changed. Windows did not load the part of Spyglass that installs the screensaver. '
-    + 'Security software or a full temporary folder can cause this. Quit all copies, start AzerothAquarium.exe and try again.', 'error'],
-  restored: () => ['Spyglass could not put the new screensaver in place, so the older one was put back. Quit all copies, start AzerothAquarium.exe and try again. '
+    + 'Security software or a full temporary folder can cause this. Quit all copies, show file name extensions in File Explorer, start AzerothAquarium.exe and try again.', 'error'],
+  restored: () => ['Spyglass could not put the new screensaver in place, so the older one was put back. Quit all copies, show file name extensions in File Explorer, start AzerothAquarium.exe and try again. '
     + 'If this repeats, Windows or your security software may refuse it in this folder. Extract a fresh copy into an empty folder under %LOCALAPPDATA%\\Programs and start it there.', 'error'],
   denied: () => ['Nothing changed. Windows did not let Spyglass write to the screensaver or the app. One of them may be read-only, or another Windows account may own them. '
     + 'If another account installed the app, it can give this one access to the folder. Then try again here. Otherwise quit all copies, show file name extensions in File Explorer and look at "AzerothAquarium.scr", if it is there. '
@@ -105,12 +106,12 @@ const WENT = {
   missingPolicy: (folder) => [stopped + noFile(folder) + ' ' + policyWarning, 'error'],
   policy: () => [stopped + policyWarning, 'error'],
   restart: () => [stopped + 'Spyglass could not verify the original app and folder.' + keep
-    + ' Startup can replace an existing screensaver. Quit all copies. Verify the app, folder and any existing screensaver before restarting.', 'error'],
+    + ' Startup can replace an existing screensaver. Quit all copies. Show file name extensions in File Explorer. Verify the app, folder and any existing screensaver before restarting.', 'error'],
   localFile: (folder) => [stopped + `Spyglass could not verify that "AzerothAquarium.scr" in ${folder} belongs to this app.` + retry, 'error'],
   unverified: () => [stopped + uncertain, 'warn'],
   registry: () => [stopped + unreadable, 'error'],
   atWork: () => [stopped + 'Another copy of the app may be working on the screensaver, because "AzerothAquarium.scr.previous" is in use or cannot be opened.' + keep
-    + ' Check again in Status in a moment. If that does not help, quit all copies and check once more. If it stays, this Windows account may not open that file. The account that installed the app can give it access. Then check again here.', 'warn'],
+    + ' Check again in Status in a moment. If that does not help, quit all copies, show file name extensions in File Explorer, start AzerothAquarium.exe and check once more. If it stays, this Windows account may not open that file. The account that installed the app can give it access. Then check again here.', 'warn'],
   outdated: (folder) => [`"AzerothAquarium.scr" in ${folder} changed after the check. Do not delete anything on the advice given before.` + keep + ' Press "Remove screensaver" to check again.', 'warn'],
   windowsOnly: () => ['Only the Windows app can be a screensaver.', 'error'],
 };
@@ -129,7 +130,7 @@ const KEPT = {
   only: (folder) => `There is no "AzerothAquarium.scr" in ${folder}. An update may not have finished, or someone removed it. Another file is there as ${EARLIER}. It may be your earlier screensaver. `
     + 'To have the screensaver again, quit all copies, start AzerothAquarium.exe and press "Use as screensaver". If you removed it on purpose, you can delete the other file too, but only if you know it.',
   unknown: (folder) => `Something at ${EARLIER} in ${folder} keeps Spyglass from updating the screensaver, and Spyglass cannot tell what it is. If you are unsure, change nothing. ${makeRoom}`,
-  unseen: (folder) => `A file ${EARLIER} is in ${folder}, but Spyglass could not look at "AzerothAquarium.scr" beside it. Leave both alone. Make sure that this Windows account can open them.`,
+  unseen: (folder) => `A file ${EARLIER} is in ${folder}, but Spyglass could not look at "AzerothAquarium.scr" beside it. Leave both alone. Show file name extensions in File Explorer and make sure that this Windows account can open both files.`,
   unread: (folder) => `Spyglass could not find out whether there is a file ${EARLIER} in ${folder}. Make sure that this Windows account can open that folder. Until then Spyglass cannot update the screensaver.`,
 };
 const leaveIt = (folder) => `Leave ${EARLIER} in ${folder} alone as well.`;
@@ -144,7 +145,7 @@ const elsewhere = (folder, earlier) => (earlier === 'unread' ? notChecked(folder
   : earlier === 'unknown' ? `Spyglass cannot tell what ${EARLIER} in ${folder} is. Leave it alone.`
   : `${EARLIER} in ${folder} may be your earlier screensaver. Leave it there until the screensaver works in the new folder.`);
 // When it stays in the way of the last check before the dialog.
-const freeIt = `If that does not help, quit all copies, move ${EARLIER} to another folder and start AzerothAquarium.exe again. If Windows does not let you, the account that installed the app can give this one access to the folder. Then try again here.`;
+const freeIt = `If that does not help, quit all copies, move ${EARLIER} to another folder, show file name extensions in File Explorer and start AzerothAquarium.exe again. If Windows does not let you, the account that installed the app can give this one access to the folder. Then try again here.`;
 const afterFailure = { checked: keepIt, spare: keepIt, only: keepIt, waiting: moveIt, unknown: KEPT.unknown, unread: KEPT.unread, unseen: KEPT.unseen };
 const NOTE_AFTER = {
   installation: (folder, earlier) => (earlier === 'unread' ? KEPT.unread : leaveIt)(folder), // its own words are to leave the files alone
@@ -169,8 +170,8 @@ function saveText({ save, wowFolder, settingsFile, settingsReadOnly }) {
   const missing = `None found in ${wowFolder}.`;
   if (settingsReadOnly) return missing;
   // A backslash in a JSON string would start an escape.
-  return `${missing} If WoW Forever is somewhere else, quit the companion, set `
-    + `"wowFolder" in ${settingsFile}, with forward slashes, such as "wowFolder": "D:/World of Warcraft/_forever_", and start it again.`;
+  return `${missing} If WoW Forever is somewhere else, quit the companion and set `
+    + `"wowFolder" in ${settingsFile}, with forward slashes, such as "wowFolder": "D:/World of Warcraft/_forever_". Then show file name extensions in File Explorer and start AzerothAquarium.exe again.`;
 }
 
 // panelText(status) -> { save, accounts, asOf, export, tone, wow, addon, displays, screensaver }. displays is empty when
@@ -179,7 +180,7 @@ export function panelText(status) {
   const [words, tone] = exportText(status);
   return {
     settingsWarning: status.settingsReadOnly
-      ? `Settings unavailable at ${status.settingsFile}. Settings changes apply only to this session. Choose Quit in the viewer tray menu. Close all screensaver settings and tank windows. With no tray, close every Status and tank window. For a newer settings file, update Spyglass instead of changing its version. For a link, check the target. Repair the file or restore access, then restart. Use a UTF-8 JSON object with at most one leading byte-order mark. In a new file, omit "v" or use the number 1, without quotes. If the drive lacks hard links and the file is missing, create it with {}.`
+      ? `Settings unavailable at ${status.settingsFile}. Settings changes apply only to this session. Choose Quit in the viewer tray menu. Close all screensaver settings and tank windows. With no tray, close every Status and tank window. For a newer settings file, update Spyglass instead of changing its version. For a link, check the target. Repair the file or restore access. Then show file name extensions in File Explorer and restart with AzerothAquarium.exe. Use a UTF-8 JSON object with at most one leading byte-order mark. In a new file, omit "v" or use the number 1, without quotes. If the drive lacks hard links and the file is missing, create it with {}.`
       : status.settingsPending
         ? 'Settings are not saved yet. Spyglass will retry within a minute. The screensaver uses the last saved display or the primary display.'
         : '',

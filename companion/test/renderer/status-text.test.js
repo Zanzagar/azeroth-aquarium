@@ -64,9 +64,9 @@ test('each status is calm, a warning or an error, so colour never speaks alone',
 test('the save file is named in full, or where it was looked for and how to look elsewhere', async () => {
   const { panelText } = await load();
   assert.equal(panelText(STATUS).save, FILE);
-  assert.equal(panelText({ ...STATUS, save: null, saves: [] }).save, 'None found in C:\\WoW. If WoW Forever is somewhere else, quit the companion, set '
+  assert.equal(panelText({ ...STATUS, save: null, saves: [] }).save, 'None found in C:\\WoW. If WoW Forever is somewhere else, quit the companion and set '
     + '"wowFolder" in C:\\Users\\Keeper\\AppData\\Local\\AzerothAquarium\\settings.json, with forward slashes, such as '
-    + '"wowFolder": "D:/World of Warcraft/_forever_", and start it again.');
+    + '"wowFolder": "D:/World of Warcraft/_forever_". Then show file name extensions in File Explorer and start AzerothAquarium.exe again.');
 });
 
 test('the account picker shows when there is a choice: several saves, or one that is not the save shown', async () => {
@@ -105,19 +105,19 @@ test('how the screensaver went has its plain words, and what to do next; before 
     + 'Close screensaver settings and try "Use as screensaver" again in Status.' });
   assert.deepEqual(went('installation'), { tone: 'error', text: 'Spyglass could not verify this installation. '
     + 'Leave the files and Windows selection alone. Quit all copies. Startup can replace the screensaver. '
-    + 'Before restarting, check that it belongs to this app. If unsure, stop.' });
+    + 'Show file name extensions in File Explorer. Before restarting, check that the screensaver belongs to this app. If unsure, stop.' });
   assert.deepEqual(went('folder'), { tone: 'error', text: 'Spyglass could not install the screensaver in D:\\AzerothAquarium. '
     + 'Quit the app. Extract a fresh copy into an empty writable folder outside WoW, on an NTFS drive of this PC, with a short path. '
     + 'A folder that OneDrive or a similar service keeps in sync may not work. %LOCALAPPDATA%\\Programs does. Start it there and try again.' });
   assert.deepEqual(went('occupied'), { tone: 'warn', text: 'Another file got the name "AzerothAquarium.scr" in D:\\AzerothAquarium first. This copy left it alone. '
-    + 'If it is not from another copy of this app, show file name extensions in File Explorer and move only "AzerothAquarium.scr" to another folder. Then quit all copies, start AzerothAquarium.exe and try again.' });
+    + 'Show file name extensions in File Explorer. If that file is not from another copy of this app, move only "AzerothAquarium.scr" to another folder. Then quit all copies, start AzerothAquarium.exe and try again.' });
   assert.deepEqual(went('held'), { tone: 'warn', text: 'Windows was not asked to use the screensaver yet. Another copy of the app may still be working on it, because '
     + '"AzerothAquarium.scr.previous" is in use or cannot be opened. Try "Use as screensaver" again in a moment.' });
   assert.deepEqual(went('inUse'), { tone: 'warn', text: 'Nothing changed. The app\'s files are in use. The older screensaver or its settings may be open, or another program may be reading them. '
-    + 'Quit all copies and close screensaver settings. Then start AzerothAquarium.exe in D:\\AzerothAquarium and try "Use as screensaver" there.' });
+    + 'Quit all copies and close screensaver settings. Then show file name extensions in File Explorer, start AzerothAquarium.exe in D:\\AzerothAquarium and try "Use as screensaver" there.' });
   assert.deepEqual(went('helper'), { tone: 'error', text: 'Nothing changed. Windows did not load the part of Spyglass that installs the screensaver. '
-    + 'Security software or a full temporary folder can cause this. Quit all copies, start AzerothAquarium.exe and try again.' });
-  assert.deepEqual(went('restored'), { tone: 'error', text: 'Spyglass could not put the new screensaver in place, so the older one was put back. Quit all copies, start AzerothAquarium.exe and try again. '
+    + 'Security software or a full temporary folder can cause this. Quit all copies, show file name extensions in File Explorer, start AzerothAquarium.exe and try again.' });
+  assert.deepEqual(went('restored'), { tone: 'error', text: 'Spyglass could not put the new screensaver in place, so the older one was put back. Quit all copies, show file name extensions in File Explorer, start AzerothAquarium.exe and try again. '
     + 'If this repeats, Windows or your security software may refuse it in this folder. Extract a fresh copy into an empty folder under %LOCALAPPDATA%\\Programs and start it there.' });
   assert.deepEqual(went('denied'), { tone: 'error', text: 'Nothing changed. Windows did not let Spyglass write to the screensaver or the app. One of them may be read-only, or another Windows account may own them. '
     + 'If another account installed the app, it can give this one access to the folder. Then try again here. Otherwise quit all copies, show file name extensions in File Explorer and look at "AzerothAquarium.scr", if it is there. '
@@ -150,7 +150,7 @@ test('a kept older screensaver is named, with advice that fits what is beside it
     only: `There is no "AzerothAquarium.scr" in D:\\AzerothAquarium. An update may not have finished, or someone removed it. Another file is there as ${file}. It may be your earlier screensaver. `
       + 'To have the screensaver again, quit all copies, start AzerothAquarium.exe and press "Use as screensaver". If you removed it on purpose, you can delete the other file too, but only if you know it.',
     unknown: `Something at ${file} in D:\\AzerothAquarium keeps Spyglass from updating the screensaver, and Spyglass cannot tell what it is. If you are unsure, change nothing. ${makeRoom}`,
-    unseen: `A file ${file} is in D:\\AzerothAquarium, but Spyglass could not look at "AzerothAquarium.scr" beside it. Leave both alone. Make sure that this Windows account can open them.`,
+    unseen: `A file ${file} is in D:\\AzerothAquarium, but Spyglass could not look at "AzerothAquarium.scr" beside it. Leave both alone. Show file name extensions in File Explorer and make sure that this Windows account can open both files.`,
     unread: `Spyglass could not find out whether there is a file ${file} in D:\\AzerothAquarium. Make sure that this Windows account can open that folder. Until then Spyglass cannot update the screensaver.`,
   };
   const joined = (outcome, note) => {
@@ -166,7 +166,7 @@ test('a kept older screensaver is named, with advice that fits what is beside it
       : `Keep ${file} in D:\\AzerothAquarium until "Use as screensaver" succeeds. It may be your earlier screensaver.`;
     assert.deepEqual(went('installation', earlier), joined('installation', earlier === 'unread' ? note : `Leave ${file} in D:\\AzerothAquarium alone as well.`));
     assert.deepEqual(went('held', earlier), joined('held', ['unknown', 'unread', 'unseen'].includes(earlier) ? note
-      : `If that does not help, quit all copies, move ${file} to another folder and start AzerothAquarium.exe again. If Windows does not let you, the account that installed the app can give this one access to the folder. Then try again here.`));
+      : `If that does not help, quit all copies, move ${file} to another folder, show file name extensions in File Explorer and start AzerothAquarium.exe again. If Windows does not let you, the account that installed the app can give this one access to the folder. Then try again here.`));
     assert.deepEqual(went('folder', earlier), joined('folder', earlier === 'unread' ? `Spyglass could not find out whether ${file} is also in D:\\AzerothAquarium.`
       : earlier === 'unknown' ? `Spyglass cannot tell what ${file} in D:\\AzerothAquarium is. Leave it alone.`
       : `${file} in D:\\AzerothAquarium may be your earlier screensaver. Leave it there until the screensaver works in the new folder.`));
@@ -207,19 +207,45 @@ test('what is not a plain file, or could not be looked at, is never called an ea
   }
 });
 
-// Windows hides the extensions it knows unless told otherwise. Then the app and the screensaver are both "AzerothAquarium".
-// .previous is not one of those.
-test('whoever is to look at, move or delete the screensaver file is first told to show file name extensions', async () => {
+// Windows hides the extensions it knows unless told otherwise. Then the app and the screensaver are both "AzerothAquarium", and
+// the player can start, move or delete the wrong one. .previous is not one of those.
+const EITHER_FILE = /AzerothAquarium\.exe|"AzerothAquarium\.scr"|\bstart it\b|\brestart|\bcheck once more\b|\bpress "Use as screensaver" there|\bcan open (?:them|both)\b|\b(?:check|verify)\b[^.]* screensaver\b/i;
+// The sentences about either file that need no hint: what they say, and how the rest of the line shows it.
+const NO_HINT = [
+  // They tell what is so, and nothing to do.
+  [/^Another file got the name "AzerothAquarium\.scr"/, /./],
+  [/^"AzerothAquarium\.scr" (?:may be missing there|in D:\\AzerothAquarium changed after the check)/, /./],
+  [/^(?:Spyglass verified|Windows had) this copy of "AzerothAquarium\.scr"/, /./],
+  [/^(?:No "AzerothAquarium\.scr" was found|There is no "AzerothAquarium\.scr") in D:\\AzerothAquarium\.$/, /./],
+  [/^Spyglass could not verify that "AzerothAquarium\.scr"/, /./],
+  [/could not look at "AzerothAquarium\.scr" beside it\.$/, /Leave both alone\./],
+  // Only the app can be there.
+  [/^To have the screensaver again, quit all copies, start AzerothAquarium\.exe/, /There is no "AzerothAquarium\.scr" in/],
+  [/\bstart it there\b/i, /Extract a fresh copy into an empty /],
+  // Both can be there, so this one still lacks the hint. main/shell.test.js quotes it too, and the two have to change together.
+  [/^If the screensaver does not start by itself, quit all copies, move the app to a folder without spaces/, /./],
+];
+test('whoever is to start, look at, move or delete the app or the screensaver file is first told to show file name extensions, unless only one can be there', async () => {
   const { panelText } = await load();
-  const told = new Set();
+  // Each line has to do without what another one says: a note comes after any of the results.
+  const texts = [['no save', panelText({ ...STATUS, save: null, saves: [] }).save], ['settings', panelText({ ...STATUS, settingsReadOnly: true }).settingsWarning]];
   for (const outcome of [null, ...OUTCOMES]) for (const earlier of [null, 'checked', 'spare', 'waiting', 'only', 'unknown', 'unread', 'unseen']) {
-    const { text } = panelText({ ...STATUS, screensaver: { ...STATUS.screensaver, outcome, earlier } }).screensaver ?? { text: '' };
-    const at = text.search(/(?:look at|move only|delete only) "AzerothAquarium\.scr"(?! beside)|Clear "Read-only"/i);
-    if (at < 0) continue;
-    told.add(outcome);
-    assert.match(text.slice(0, at), /show file name extensions/i, `${outcome} ${earlier}: ${text}`);
+    if (outcome ?? earlier) texts.push([`${outcome} ${earlier}`, panelText({ ...STATUS, screensaver: { ...STATUS.screensaver, outcome, earlier } }).screensaver.text]);
   }
-  for (const outcome of ['backup', 'denied', 'occupied', 'ready']) assert.ok(told.has(outcome), outcome);
+  const [without, needed] = [new Set(), new Set()];
+  for (const [name, line] of texts.flatMap(([name, text]) => text.split('\n').map((line) => [name, line]))) {
+    let told = false;
+    for (const sentence of line.split(/(?<=\.)\s+/)) {
+      const [hint, file] = [/show file name extensions/i, EITHER_FILE].map((words) => sentence.search(words));
+      const known = NO_HINT.find(([says, shown]) => says.test(sentence) && shown.test(line));
+      if (known) needed.add(known);
+      else if (file >= 0 && !told && !(hint >= 0 && hint < file)) without.add(`${name}: ${sentence}`);
+      // After "If" it is only for those who are to do what that sentence says.
+      if (hint >= 0 && !sentence.startsWith('If ')) told = true;
+    }
+  }
+  assert.deepEqual([...without], []);
+  assert.deepEqual(NO_HINT.filter((known) => !needed.has(known)), [], 'no exception is left over');
 });
 
 test('only a verified unselected copy gets instructions to delete the exact file', async () => {
@@ -247,12 +273,12 @@ test('only a verified unselected copy gets instructions to delete the exact file
   assert.deepEqual(went('missingPolicy'), { tone: 'error', text: missing + policy });
   assert.deepEqual(went('policy'), { tone: 'error', text: 'Removal stopped. ' + policy });
   assert.deepEqual(went('restart'), { tone: 'error', text: 'Removal stopped. Spyglass could not verify the original app and folder.' + stop
-    + ' Startup can replace an existing screensaver. Quit all copies. Verify the app, folder and any existing screensaver before restarting.' });
+    + ' Startup can replace an existing screensaver. Quit all copies. Show file name extensions in File Explorer. Verify the app, folder and any existing screensaver before restarting.' });
   assert.deepEqual(went('localFile'), { tone: 'error', text: 'Removal stopped. Spyglass could not verify that "AzerothAquarium.scr" '
     + 'in D:\\AzerothAquarium belongs to this app.' + retry });
   assert.deepEqual(went('unverified'), { tone: 'warn', text: 'Removal stopped. The Windows selection changed or could not be verified.' + retry });
   assert.deepEqual(went('atWork'), { tone: 'warn', text: 'Removal stopped. Another copy of the app may be working on the screensaver, because "AzerothAquarium.scr.previous" is in use or cannot be opened.' + stop
-    + ' Check again in Status in a moment. If that does not help, quit all copies and check once more. If it stays, this Windows account may not open that file. The account that installed the app can give it access. Then check again here.' });
+    + ' Check again in Status in a moment. If that does not help, quit all copies, show file name extensions in File Explorer, start AzerothAquarium.exe and check once more. If it stays, this Windows account may not open that file. The account that installed the app can give it access. Then check again here.' });
   assert.deepEqual(went('outdated'), { tone: 'warn', text: '"AzerothAquarium.scr" in D:\\AzerothAquarium changed after the check. Do not delete anything on the advice given before.' + stop
     + ' Press "Remove screensaver" to check again.' });
   assert.deepEqual(went('registry'), { tone: 'error', text: 'Removal stopped. Spyglass could not read the Windows screensaver setting.' + retry });

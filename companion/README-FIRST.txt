@@ -26,9 +26,9 @@ so do not put it in Program Files or in the WoW folder. A desktop or a folder th
 similar service keeps in sync may not work either.
 
 A folder without spaces in its path is best. Windows may not start the screensaver by itself if
-there is a space, such as in a Windows user name of two words. If it does not, quit all copies,
-move the app to a folder without spaces in its path, such as C:\Apps\AzerothAquarium, and press
-"Use as screensaver" there.
+there is a space, such as in a Windows user name of two words. If it does not, show file name
+extensions in File Explorer, quit all copies, move the app to a folder without spaces in its path,
+such as C:\Apps\AzerothAquarium, and press "Use as screensaver" there.
 
 
 The first time, Windows warns you
@@ -58,8 +58,9 @@ between the final read and the rename, Spyglass can overwrite the change or recr
 The screensaver
 ---------------
 In Status, press "Use as screensaver". Wait while Spyglass checks the files. If the check fails,
-leave the files and Windows selection alone. Quit all copies and check the app folder before
-trying again. Keep the folder unchanged while Windows opens its dialog.
+leave the files and Windows selection alone. Quit all copies, show file name extensions in File
+Explorer and check the app folder before trying again. Keep the folder unchanged while Windows
+opens its dialog.
 With AzerothAquarium chosen, set how long to wait and press OK. A key, a click or the mouse
 ends the screensaver. The small preview in the Windows dialog stays blank in this version.
 If it does not start by itself, see the end of "To install it".
@@ -68,7 +69,7 @@ Spyglass makes "AzerothAquarium.scr" as a second name for AzerothAquarium.exe in
 folder. That takes no extra space. Spyglass does this only on an NTFS drive of this PC. Windows may
 refuse it in a folder that OneDrive or a similar service keeps in sync. The default location works.
 Without file name extensions, File Explorer shows both as "AzerothAquarium". Show the extensions
-before you rename, move or delete either file.
+before you start, rename, move or delete either file.
 
 While Spyglass replaces an older screensaver, it keeps the old file beside it as
 "AzerothAquarium.scr.previous" until the new one is checked. An interruption can leave that
@@ -79,11 +80,11 @@ Spyglass never deletes the older file later.
 
 To update it
 ------------
-Quit all copies and close screensaver settings. Check the old app folder and its files.
+Quit all copies and close screensaver settings. Find the old app folder.
 If the folder is shared or you are unsure, stop.
 Startup can replace an existing "AzerothAquarium.scr" during automatic repair.
-Check that any existing screensaver belongs to this copy before continuing.
 In File Explorer, show file name extensions. Only those tell the app and the screensaver apart.
+Check the files in that folder. Any existing screensaver must belong to this copy. If unsure, stop.
 Rename the old AzerothAquarium.exe to a name that is not in use, such as AzerothAquarium-old.exe.
 If Windows cannot rename it, stop. The screensaver can be the same file under another name, and
 copying over it could damage both if the copy is interrupted.
@@ -96,6 +97,7 @@ To remove it
 ------------
 Quit all running copies using Quit in each tray menu.
 Without a tray icon, close every Status and tank window. Close screensaver settings.
+Show file name extensions in File Explorer.
 Before starting, verify the build and folder. Use this build with read-only removal.
 Older builds can change your selection and delete files. Starting Spyglass to open Status
 can replace an existing "AzerothAquarium.scr" during automatic repair, before you press any

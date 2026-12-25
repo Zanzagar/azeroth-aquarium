@@ -1832,7 +1832,7 @@ for (const alias of ['directory', 'name']) {
     const u = setUp(t);
     fs.linkSync(u.exe, u.scr);
     const folder = alias === 'directory' ? path.join(path.dirname(u.folder), 'azerothaquarium') : u.folder;
-    const other = path.join(folder, alias === 'name' ? 'azeroth aquarium.scr' : path.basename(u.scr));
+    const other = path.join(folder, alias === 'name' ? path.basename(u.scr).toLowerCase() : path.basename(u.scr));
     // Simulate a case-sensitive volume even on a case-insensitive test host.
     const link = path.join(u.root, 'alias.scr');
     fs.linkSync(u.scr, link);
