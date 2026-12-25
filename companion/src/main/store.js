@@ -20,8 +20,6 @@ const FILES = new Set([SETTINGS, LAST_GOOD]);
 const FOLDERS = new Set(['viewer', 'settings', 'screensaver']);
 // How long one copy of the app waits for another's change, which takes a few milliseconds: half a second, twice at most.
 const LOCK_TRIES = 50;
-// The lock file must already exist. A retry may need fewer bytes.
-const REWRITE = nodeFs.constants.O_WRONLY | nodeFs.constants.O_TRUNC;
 const LOCK_WAIT_MS = 10;
 
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
@@ -93,10 +91,18 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     }
   }
 
-  // Writes the text to the temporary file, and puts that in the old file's place.
-  function put(text, temp, file, flag) {
-    fs.writeFileSync(temp, text, { encoding: 'utf8', flag, flush: true });
-    fs.renameSync(temp, file);
+  // Puts the text, and nothing else, in the file and on the disk. wx makes the file, and r+ needs it to be there. It is
+  // emptied once open: Windows refuses O_TRUNC without O_CREAT with EINVAL (measured with Node v24.22.1 on 2026-12-25).
+  // The flush is a call of its own: writeFileSync ignores its flush option for a UTF-8 string (Node v24.22.1, lib/fs.js).
+  function fill(file, text, flag) {
+    const fd = fs.openSync(file, flag);
+    try {
+      fs.ftruncateSync(fd, 0);
+      fs.writeFileSync(fd, text);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
   }
 
   function write(name, text) {
@@ -107,7 +113,8 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     // land wherever the link leads.
     fs.rmSync(temp, { force: true });
     try {
-      put(text, temp, file, 'wx');
+      fill(temp, text, 'wx');
+      fs.renameSync(temp, file);
     } catch (err) {
       fs.rmSync(temp, { force: true });
       throw err;
@@ -122,9 +129,8 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     const file = fileOf(name);
     const established = name === SETTINGS && starting === false;
     makeOutsideWow(dir);
-    const lock = inOwnFolder(`${name}.lock`, { lock: true });
     const mine = `${pid}.tmp`;
-    if (!take(lock, mine)) throw new Error(`another copy of the app is changing ${name}`);
+    const lock = hold(name, mine);
     try {
       const temp = path.join(lock, mine);
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -145,8 +151,8 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
         const next = edit(current);
         if (next === null) return true;
         try {
-          // Without O_CREAT a takeover leaves the old writer no file.
-          fs.writeFileSync(temp, next, { encoding: 'utf8', flag: REWRITE, flush: true });
+          // r+ makes no file, so a takeover leaves the old writer none.
+          fill(temp, next, 'r+');
           if (current !== null) {
             // Editors do not use our lock. Check again after flushing,
             // while there is still time to abandon the replacement.
@@ -174,7 +180,9 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
             fs.linkSync(temp, file);
             return true;
           } catch (err) {
-            if (starting && ['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EPERM', 'EACCES'].includes(err.code)) {
+            // EISDIR is FAT32 and exFAT on Windows: CreateHardLinkW fails there with ERROR_INVALID_FUNCTION, which libuv
+            // reports so (v1.52.1, src/win/error.c).
+            if (starting && ['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EPERM', 'EACCES', 'EISDIR'].includes(err.code)) {
               warn(`${name} could not be created: ${err.message}`);
               return false;
             }
@@ -216,6 +224,24 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     }
   }
 
+  // Takes the lock for this file and gives its path. Another copy may be removing it at that moment. Windows keeps a deleted
+  // folder's name until the last handle on it closes, and until then refuses to make, open or resolve it with
+  // ERROR_ACCESS_DENIED, which libuv reports as EPERM (v1.52.1, src/win/error.c). So that is worth a wait and a fresh look.
+  // A lock that is really forbidden gives it every time. When the path refused is the companion's own folder, or one above
+  // it, no lock is going, and there is nothing to wait for.
+  function hold(name, mine) {
+    waits = 2 * LOCK_TRIES;
+    for (let refused = 0; ; refused += 1) {
+      try {
+        const lock = inOwnFolder(`${name}.lock`, { lock: true });
+        if (!take(lock, mine)) throw new Error(`another copy of the app is changing ${name}`);
+        return lock;
+      } catch (err) {
+        if (err.code !== 'EPERM' || (err.path && isInside(err.path, dir, path)) || refused === LOCK_TRIES || !wait()) throw err;
+      }
+    }
+  }
+
   // A timeout says nothing about ownership. Only an empty directory
   // may be reclaimed. Removing it fails if another writer has arrived.
   function take(lock, mine) {
@@ -238,9 +264,17 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
   function waitFor(lock, mine) {
     for (let tries = 0; tries < LOCK_TRIES; tries += 1) {
       if (enter(lock, mine)) return true;
-      sleep(LOCK_WAIT_MS);
+      if (!wait()) return false;
     }
     return false;
+  }
+
+  let waits = 0; // still allowed for the lock that is being taken
+  function wait() {
+    if (waits === 0) return false;
+    waits -= 1;
+    sleep(LOCK_WAIT_MS);
+    return true;
   }
 
   // Makes the lock and puts this copy's file in it. Making a folder either works or fails when it is there. Another copy

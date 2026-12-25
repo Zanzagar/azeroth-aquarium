@@ -3,8 +3,10 @@
 // and nothing more. Any other call throws, and is listed by unknownCalls(): a test file that uses this asks for the list
 // after each test, or a catch in the code under test would hide the call. Every change is logged with the path it
 // touched.
+const assert = require('node:assert/strict');
 const { win32 } = require('node:path');
 const { Readable } = require('node:stream');
+const { refuseFlags } = require('./windows-open.js');
 
 const fail = (code, p) => Object.assign(new Error(`${code}: ${p}`), { code });
 
@@ -21,7 +23,7 @@ function createMemoryFs(clock, resolve = (name) => name) {
   const changes = [];
   const listings = []; // when a folder was listed
   const failing = new Map(); // call name -> error code
-  const descriptors = new Map(); // of the files streamed, by number
+  const descriptors = new Map(); // of the files opened: number -> { path, file }
   let descriptor = 100;
   const key = (p) => {
     const name = win32.normalize(resolve(p)).toLowerCase();
@@ -33,6 +35,12 @@ function createMemoryFs(clock, resolve = (name) => name) {
   const put = (p, text) => {
     addFolders(p);
     files.set(key(p), { path: win32.normalize(p), file: { bytes: Buffer.from(text, 'utf8'), mtimeMs: clock(), ino: ++nextInode, moved: 0n } });
+  };
+  // As wx does: a new file, or none.
+  const make = (p, text) => {
+    if (!folders.has(key(win32.dirname(p)))) throw fail('ENOENT', p);
+    if (files.has(key(p)) || folders.has(key(p))) throw fail('EEXIST', p);
+    put(p, text);
   };
   const take = (p) => {
     const entry = files.get(key(p));
@@ -78,7 +86,9 @@ function createMemoryFs(clock, resolve = (name) => name) {
       return { ...marks, isFile: () => false, isDirectory: () => true };
     }
     if (!throwIfNoEntry && !files.has(key(p))) return undefined;
-    const { bytes, mtimeMs, ino, moved } = take(p);
+    return statOf(take(p), { bigint });
+  }
+  function statOf({ bytes, mtimeMs, ino, moved }, { bigint = false } = {}) {
     const dates = { atime: new Date(mtimeMs), mtime: new Date(mtimeMs) };
     if (bigint) {
       const time = BigInt(Math.floor(mtimeMs * 1e6));
@@ -107,13 +117,25 @@ function createMemoryFs(clock, resolve = (name) => name) {
       folders.delete(key(p));
       folderIds.delete(key(p));
     },
-    writeFileSync(p, text, { flag }) {
-      if (!folders.has(key(win32.dirname(p)))) throw fail('ENOENT', p);
-      if (flag === 'wx' && files.has(key(p))) throw fail('EEXIST', p);
-      if (typeof flag === 'number' || flag === 'r+') take(p);
+    writeFileSync(p, text, { flag } = {}) {
+      if (typeof p === 'number') { // each is written once, from its start: what was longer keeps its end
+        const { path, file } = descriptors.get(p);
+        const bytes = Buffer.from(text, 'utf8');
+        Object.assign(file, { bytes: Buffer.concat([bytes, file.bytes.subarray(bytes.length)]), mtimeMs: clock() });
+        changes.push(['write', path]);
+        return;
+      }
+      refuseFlags(flag, p);
+      if (flag !== 'wx') throw new Error(`writeFileSync with ${flag} is not in test/helpers/memory-fs.js`);
+      make(p, text);
       changes.push(['write', p]);
-      put(p, text);
     },
+    ftruncateSync(fd, size) {
+      const { path, file } = descriptors.get(fd);
+      file.bytes = file.bytes.subarray(0, size);
+      changes.push(['truncate', path]);
+    },
+    fsyncSync(fd) { assert.ok(descriptors.has(fd)); },
     renameSync(from, to) {
       if (folders.has(key(to))) throw fail('EISDIR', to);
       const file = take(from);
@@ -121,6 +143,7 @@ function createMemoryFs(clock, resolve = (name) => name) {
       files.delete(key(from));
       file.moved = ++moves;
       files.set(key(to), { path: win32.normalize(to), file }); // its time stays
+      for (const open of descriptors.values()) if (open.file === file) open.path = to;
     },
     linkSync(from, to) {
       if (files.has(key(to)) || folders.has(key(to))) throw fail('EEXIST', to);
@@ -136,19 +159,23 @@ function createMemoryFs(clock, resolve = (name) => name) {
     createReadStream(p) {
       const { bytes } = take(p);
       const stream = Readable.from([bytes], { objectMode: false });
-      descriptors.set(++descriptor, p);
+      descriptors.set(++descriptor, { path: p, file: take(p) });
       const fd = descriptor;
       process.nextTick(() => stream.emit('open', fd));
       return stream;
     },
     openSync(p, flags) {
-      if (flags !== 0x10000000) throw new Error(`openSync with ${flags} is not in test/helpers/memory-fs.js`);
-      take(p);
-      descriptors.set(++descriptor, p);
+      refuseFlags(flags, p);
+      if (![0x10000000, 'r+', 'wx'].includes(flags)) throw new Error(`openSync with ${flags} is not in test/helpers/memory-fs.js`);
+      if (flags === 'wx') {
+        make(p, '');
+        changes.push(['create', p]);
+      }
+      descriptors.set(++descriptor, { path: p, file: take(p) });
       return descriptor;
     },
     closeSync(fd) { descriptors.delete(fd); },
-    fstatSync: (fd, options) => stat(descriptors.get(fd), options),
+    fstatSync: (fd, options) => statOf(descriptors.get(fd).file, options), // the file opened, whatever has its name now
     realpathSync: Object.assign(realpath, { native: realpath }),
   }, 'fs');
   return {

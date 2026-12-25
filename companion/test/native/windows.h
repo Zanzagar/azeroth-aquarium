@@ -2,15 +2,18 @@
 // No call reaches the host's files. The disk is made anew each time the app folder is opened and described on stderr when
 // that folder's handle closes, which must be the last one.
 //
-// The rules come from documents, not from a Windows run of ours. Microsoft's, unless another source is named:
-// - share modes, and no write access to a running or read-only file: CreateFileW, "File Security and Access Rights";
-// - a rename settles ChangeTime only as its handle closes: MS-FSA 2.1.5.15, note 187;
-// - a file renamed to a name used seconds ago takes that name's old creation time ("tunneling"): KB 172190. Microsoft's
-//   algorithm for links has no such step, but nobody has measured it. no-tunnel and tunnel-links model the other cases;
+// The rules come from Microsoft's documents, unless another source is named. Measured: on Windows 11 build 26300, on NTFS, on
+// 2026-12-25, by the helper's own code on files made for it.
+// - share modes, and no write access to a running or read-only file: CreateFileW, "File Security and Access Rights". Measured
+//   for a running one;
+// - a rename settles ChangeTime only as its handle closes: MS-FSA 2.1.5.15, note 187. Measured, the new time showed at once.
+//   This disk keeps the documented rule, and the helper must need neither;
+// - a file renamed to a name used seconds ago takes that name's old creation time ("tunneling"), and a link does not: measured,
+//   and for the rename KB 172190. no-tunnel and tunnel-links model the other cases;
 // - a share mode covers reading and writing of the file under all its names (MS-FSA 2.1.5.1.2.2), but deleting and moving only
-//   for the name it was opened by. Measured on Windows 11 build 26300 on 2026-12-25; see IoCheckLinkShareAccess;
+//   for the name it was opened by: measured; see IoCheckLinkShareAccess;
 // - a deleted name goes when the handle that deleted it closes: FILE_DISPOSITION_INFORMATION_EX;
-// - the last name of a running program cannot be deleted, another of its names can: experiments only (OSR's deleteex, Cygwin).
+// - the last name of a running program cannot be deleted, another of its names can: measured, as in OSR's deleteex and Cygwin.
 //
 // PLACEMENT holds words. The disk: running, readonly, readonly-app, foreign-app, held-app, refs, fat32, exfat, pipe, junction, link, dir, gone, leftover. A stamp that no longer
 // fits: other-folder, other-old, other-app. fail=N, fail2=N: that call fails and does nothing. intruder=N, rival=N, deleter=N, remover=N:
@@ -238,6 +241,8 @@ static BOOL ReadFile(HANDLE handle,void *data,DWORD bytes,DWORD *got,void *overl
 static void Sleep(DWORD ms) { NEED(ms && ms<=100); }
 static BOOL CloseHandle(HANDLE handle) {
   struct open_file *h=at(handle);
+  // A deleted name goes only now, so the others get a moment here too. It counts as a call, but fail=N does nothing to it.
+  if(h->dropped) { calls++; intrude(); }
   if(h->settles) files[h->file].changed=h->settles;
   if(h->dropped && h->file==OLD && word("unclosed")) { h->used=FALSE; return FALSE; }
   if(h->dropped) { NEED(disk[h->name]==h->file); remove_name(h->name); files[h->file].changed=17000000002000000ull+ ++now16; }
