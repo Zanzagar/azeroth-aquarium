@@ -8,6 +8,7 @@
 --       look = { grade, hardy, sheen = nil, "Opaline", "Gleam" or "Ghost", pair = true for a matched mythic pair, bloated }
 --   Resident.sum(q, score, parts) -> "Rare 8 = Hefty 3 + Hardy 1 + Gleam 4"
 --   Resident.style(temperament)   -> a key of ns.Motion.STYLES
+--   Resident.traits(genome)       -> { hardy, temperament, sheen, mark, pair, carrier, yield }, as in facts(); plain traits for nil
 --   Resident.new(roll, at, origin) -> a record for the save, from ns.CatchRoll's result
 --   Resident.has(r, flag), Resident.set(r, flag)      flag = "bloated", "seeded" or "forced"
 --   Resident.check(r)             -> true, or nil and why: "not a table" or "bad <field>"
@@ -124,8 +125,8 @@ function Resident.check(r)
   return true
 end
 
--- What a genome shows, and the yield. No other hidden trait leaves here. Without a genome: plain traits.
-local function traitsOf(genome)
+-- No hidden trait but the yield leaves here.
+function Resident.traits(genome)
   if not genome then
     local plain = Resident.TUNABLE.plain
     return { hardy = false, temperament = plain.temperament, pair = false, carrier = false, yield = plain.yield }
@@ -141,7 +142,7 @@ end
 function Resident.facts(r)
   local species = ns.Species.of(r.item)
   local genome = ns.Genetics.deserialize(ns.Genes.defs, r.traits)
-  local f = traitsOf(genome)
+  local f = Resident.traits(genome)
   f.item, f.tier, f.seasonal = r.item, species.tier, species.seasonal == true
   f.grade, f.w, f.lunker = r.grade, r.w, r.grade == #Resident.GRADES
   f.bloated, f.seeded, f.forced = Resident.has(r, "bloated"), Resident.has(r, "seeded"), Resident.has(r, "forced")
