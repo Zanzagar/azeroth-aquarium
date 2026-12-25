@@ -1,0 +1,814 @@
+-- Sim/Codex.lua: what the account has caught, the starter pages' stars and what each pays once.
+-- Implements docs/design/brief.md#decided-gdd-plan-2026-12-01 (stub-verified: pure Lua, no WoW API).
+-- Expected values are written out from docs/design/gdd.md (K12 :191, K70 :249, :464, :470, :480),
+-- docs/design/milestone-readiness.md:39-48 and docs/design/living-barrel.md (sections 1 and 7), never worked out from the
+-- module or the K-table under test. Fish: 6291 Raw Brilliant Smallfish, 6303 Raw Slitherskin Mackerel, 13755 Raw Winter
+-- Squid, 13756 Raw Summer Bass. Maps: 1429 Elwynn Forest, 1426 Dun Morogh, 1411 Durotar, 1448 Felwood.
+local T = ...
+local W = dofile("tests/stubs/wow_env.lua")
+local ns = W.loadAddon((W.new()))
+local Codex = ns.Codex
+
+local RUNT, SLIGHT, SOUND, HEFTY, PRIZE, COLOSSAL, LUNKER = 1, 2, 3, 4, 5, 6, 7
+local COMMON, UNCOMMON, RARE, EPIC, LEGENDARY = 1, 2, 3, 4, 5
+local SMALLFISH, MACKEREL, SQUID, BASS = 6291, 6303, 13755, 13756
+local ELWYNN, DUN_MOROGH, DUROTAR = 1429, 1426, 1411
+local NO_PAGE = 1448 -- Felwood (tests/test_species.lua)
+local NOTHING = { w = 0, grade = 0, q = 0 }
+
+local function fish(over)
+  local unit = { item = SMALLFISH, grade = SOUND, w = 88, q = COMMON }
+  for k, v in pairs(over or {}) do unit[k] = v end
+  return unit
+end
+
+-- map = false: the client gave none.
+local function at(map, ts) return { map = map or nil, ts = ts or 1766600000, who = 1001 } end
+
+-- One live catch, on Elwynn's page unless told otherwise: what it paid, and the star it reached.
+local function catch(codex, unit, map)
+  if map == nil then map = ELWYNN end
+  local firsts, paid, page = Codex.record(codex, unit, at(map), true)
+  local glimmer, xp = Codex.reward(paid, page, unit.item)
+  return { glimmer, xp }, page, firsts
+end
+
+T.describe("The worked example (milestone-readiness.md:39-48)", function()
+  T.it("pays 75 Glimmer and 80 XP for a Sound first catch, then 50 and 80 for a Hefty one, then nothing", function()
+    local codex = Codex.new()
+    local pay, page = catch(codex, fish())
+    T.deepEq(pay, { 75, 80 }, "Sound, new species, Charted")
+    T.deepEq(page, { id = "elwynn", from = 0, to = 1 })
+    pay, page = catch(codex, fish({ grade = HEFTY, w = 124 }))
+    T.deepEq(pay, { 50, 80 }, "Hefty, Surveyed")
+    T.deepEq(page, { id = "elwynn", from = 1, to = 2 })
+    pay, page = catch(codex, fish({ grade = PRIZE, w = 180 }))
+    T.deepEq(pay, { 0, 0 }, "a third catch")
+    T.eq(page, nil)
+  end)
+end)
+
+T.describe("A page's stars (gdd.md:464)", function()
+  T.it("gives both at once for a Hefty first catch, and pays both", function()
+    local pay, page = catch(Codex.new(), fish({ grade = HEFTY }))
+    T.deepEq(pay, { 125, 160 }, "50 + 25 + 50 Glimmer, 40 + 40 + 80 XP")
+    T.deepEq(page, { id = "elwynn", from = 0, to = 2 })
+  end)
+
+  T.it("counts each grade from Hefty up for the second star, a Lunker's too, and none below", function()
+    local want = { 1, 1, 1, 2, 2, 2, 2 }
+    for grade = RUNT, LUNKER do
+      local _, page = catch(Codex.new(), fish({ grade = grade }))
+      T.eq(page.to, want[grade], "stars for grade " .. grade)
+    end
+  end)
+
+  T.it("never takes a star back for a smaller fish", function()
+    local codex = Codex.new()
+    catch(codex, fish({ grade = COLOSSAL }))
+    local pay, page = catch(codex, fish({ grade = RUNT }))
+    T.deepEq(pay, { 0, 0 })
+    T.eq(page, nil)
+    T.eq(Codex.pageView(codex, "elwynn").stars, 2)
+  end)
+
+  -- No starter page asks for two fish, so this one runs on a page changed for it, in an addon of its own.
+  T.it("waits for every species the page asks for, and for each of them at Hefty", function()
+    local own = W.loadAddon((W.new()))
+    own.Pages.byID.durotar.required = { MACKEREL, SMALLFISH }
+    own.Pages.byID.durotar.also = {}
+    local runs = {
+      { { MACKEREL, HEFTY, nil }, { MACKEREL, LUNKER, nil }, { SMALLFISH, SOUND, 1 }, { MACKEREL, HEFTY, nil }, { SMALLFISH, SLIGHT, nil },
+        { SMALLFISH, HEFTY, 2 } },
+      { { SMALLFISH, PRIZE, nil }, { MACKEREL, SOUND, 1 }, { MACKEREL, HEFTY, 2 } },
+    }
+    for run, steps in ipairs(runs) do
+      local codex = own.Codex.new()
+      for i, step in ipairs(steps) do
+        local _, _, page = own.Codex.record(codex, fish({ item = step[1], grade = step[2] }), at(DUROTAR), true)
+        T.eq(page and page.to, step[3], "run " .. run .. ", after catch " .. i)
+      end
+    end
+  end)
+
+  T.it("looks only at what was caught on that page", function()
+    local codex = Codex.new()
+    catch(codex, fish({ grade = HEFTY }), DUN_MOROGH)
+    T.eq(Codex.pageView(codex, "elwynn").stars, 0)
+    local pay, page = catch(codex, fish({ grade = SOUND }), ELWYNN)
+    T.deepEq(pay, { 25, 40 }, "the species was paid on the other page")
+    T.deepEq(page, { id = "elwynn", from = 0, to = 1 })
+  end)
+
+  T.it("does not ask for the other fish of a page, nor for one it does not list", function()
+    local codex = Codex.new()
+    local pay, page = catch(codex, fish({ grade = HEFTY }), DUROTAR)
+    T.deepEq(pay, { 50, 40 })
+    T.eq(page, nil)
+    pay, page = catch(codex, fish({ item = 8365, grade = HEFTY }), DUROTAR)
+    T.deepEq(pay, { 50, 40 })
+    T.eq(page, nil)
+  end)
+
+  -- A later version can ask a page for fewer fish. `stars` says what was paid, so the star it now has is still to pay.
+  T.it("gives and pays, at the next catch, the star that a shorter list brings", function()
+    local own = W.loadAddon((W.new()))
+    local page, codex = own.Pages.byID.elwynn, own.Codex.new()
+    page.required = { SMALLFISH, MACKEREL }
+    own.Codex.record(codex, fish(), at(ELWYNN), true)
+    page.required = { SMALLFISH }
+    T.deepEq(own.Codex.repair(codex), {})
+    T.eq(codex.pages.elwynn.stars, 0)
+    local _, _, star = own.Codex.record(codex, fish(), at(ELWYNN), true)
+    T.deepEq(star, { id = "elwynn", from = 0, to = 1 })
+    _, _, star = own.Codex.record(codex, fish(), at(ELWYNN), true)
+    T.eq(star, nil)
+  end)
+
+  T.it("keeps one page for Zephras Isle's two maps", function()
+    local codex = Codex.new()
+    local _, page = catch(codex, fish(), 2521)
+    T.deepEq(page, { id = "zephras", from = 0, to = 1 })
+    _, page = catch(codex, fish({ grade = HEFTY }), 2665)
+    T.deepEq(page, { id = "zephras", from = 1, to = 2 })
+  end)
+
+  T.it("records a catch on a map without a page, or without a map, and pays its species alone", function()
+    for _, map in ipairs({ NO_PAGE, false }) do
+      local codex = Codex.new()
+      local pay, page = catch(codex, fish({ grade = HEFTY }), map)
+      T.deepEq(pay, { 50, 40 })
+      T.eq(page, nil)
+      T.deepEq(codex.pages, {})
+      T.eq(codex.species[SMALLFISH].n, 1)
+    end
+  end)
+end)
+
+T.describe("The record of a species (living-barrel.md section 1)", function()
+  T.it("starts in the contract's shape, and new() with every table of it", function()
+    T.deepEq(Codex.new(), { species = {}, pages = {}, counts = {}, live = {}, maps = {} })
+    local codex = Codex.new()
+    Codex.record(codex, fish({ grade = PRIZE, sheen = "Ghost", w = 180, q = EPIC }), at(ELWYNN), true)
+    T.deepEq(codex.species, { [SMALLFISH] = { n = 1, live = 1, best = { w = 180, grade = PRIZE, q = EPIC }, grades = 16, sheens = 4,
+      first = { map = ELWYNN, ts = 1766600000, who = 1001 }, paid = true } })
+    T.deepEq(codex.pages, { elwynn = { stars = 2, seen = { [SMALLFISH] = PRIZE }, best = { [SMALLFISH] = 180 } } })
+  end)
+
+  T.it("keeps the best weight, grade and tier apart, and the first catch's place and time", function()
+    local codex = Codex.new()
+    catch(codex, fish({ grade = HEFTY, w = 124, q = COMMON }), NO_PAGE)
+    catch(codex, fish({ grade = SOUND, w = 90, q = RARE }), ELWYNN)
+    Codex.record(codex, fish({ grade = RUNT, w = 300, q = UNCOMMON }), { map = DUN_MOROGH, ts = 1766600500, who = 2002 }, true)
+    local record = codex.species[SMALLFISH]
+    T.deepEq(record.best, { w = 300, grade = HEFTY, q = RARE })
+    T.deepEq(record.first, { map = NO_PAGE, ts = 1766600000, who = 1001 })
+    T.eq(record.n, 3)
+    T.eq(record.live, 3)
+  end)
+
+  T.it("writes the place and time into a record that counted nothing yet", function()
+    local codex = Codex.new()
+    codex.species[SMALLFISH] = { n = 0, live = 0, best = { w = 0, grade = 0, q = 0 }, grades = 0, sheens = 0, first = { map = 0, ts = 0, who = 0 }, paid = false }
+    Codex.record(codex, { item = SMALLFISH }, at(DUN_MOROGH, 1766600500), false)
+    T.deepEq(codex.species[SMALLFISH].first, { map = DUN_MOROGH, ts = 1766600500, who = 0 })
+  end)
+
+  T.it("keeps each page's own best grade and weight, for a fish the page does not list too", function()
+    local codex = Codex.new()
+    catch(codex, fish({ grade = HEFTY, w = 124 }))
+    catch(codex, fish({ grade = SLIGHT, w = 150 }))
+    catch(codex, fish({ grade = RUNT, w = 20 }))
+    catch(codex, fish({ grade = SOUND, w = 90 }), DUN_MOROGH)
+    catch(codex, fish({ item = 8365, grade = PRIZE, w = 1200 }), DUN_MOROGH)
+    T.deepEq(codex.pages.elwynn, { stars = 2, seen = { [SMALLFISH] = HEFTY }, best = { [SMALLFISH] = 150 } })
+    T.deepEq(codex.pages.dunmorogh, { stars = 1, seen = { [SMALLFISH] = SOUND, [8365] = PRIZE }, best = { [SMALLFISH] = 90, [8365] = 1200 } })
+  end)
+
+  -- Grade g is 2^(g-1); Opaline 1, Gleam 2, Ghost 4.
+  T.it("marks each grade and each sheen once", function()
+    local grades = { 1, 2, 4, 8, 16, 32, 64 }
+    for grade, bit in ipairs(grades) do
+      local codex = Codex.new()
+      catch(codex, fish({ grade = grade }))
+      catch(codex, fish({ grade = grade }))
+      T.eq(codex.species[SMALLFISH].grades, bit, "grade " .. grade)
+      T.eq(codex.species[SMALLFISH].sheens, 0, "no sheen")
+    end
+    for sheen, bit in pairs({ Opaline = 1, Gleam = 2, Ghost = 4 }) do
+      local codex = Codex.new()
+      catch(codex, fish({ sheen = sheen }))
+      catch(codex, fish({ sheen = sheen }))
+      T.eq(codex.species[SMALLFISH].sheens, bit, sheen)
+    end
+    local codex = Codex.new()
+    for _, grade in ipairs({ LUNKER, RUNT, SOUND, LUNKER, RUNT }) do catch(codex, fish({ grade = grade, sheen = "Gleam" })) end
+    catch(codex, fish({ sheen = "Opaline" }))
+    T.eq(codex.species[SMALLFISH].grades, 69, "1 + 4 + 64")
+    T.eq(codex.species[SMALLFISH].sheens, 3, "2 + 1")
+  end)
+
+  T.it("tells the account's first of a species, of its grade and of its sheen", function()
+    local codex = Codex.new()
+    local steps = {
+      { fish(), { species = true, grade = true, sheen = false } },
+      { fish(), { species = false, grade = false, sheen = false } },
+      { fish({ sheen = "Gleam" }), { species = false, grade = false, sheen = true } },
+      { fish({ grade = HEFTY, sheen = "Gleam" }), { species = false, grade = true, sheen = false } },
+      { fish({ item = MACKEREL, grade = HEFTY, sheen = "Gleam" }), { species = true, grade = true, sheen = true } },
+    }
+    for i, step in ipairs(steps) do
+      local _, _, firsts = catch(codex, step[1])
+      T.deepEq(firsts, step[2], "catch " .. i)
+    end
+  end)
+
+  T.it("counts a Bloated fish as its parent (gdd.md:271)", function()
+    local codex = Codex.new()
+    catch(codex, fish())
+    local pay, _, firsts = catch(codex, fish({ item = 6643 }))
+    T.deepEq(pay, { 0, 0 })
+    T.eq(firsts.species, false)
+    T.eq(codex.species[SMALLFISH].n, 2)
+    T.eq(codex.species[6643], nil)
+  end)
+end)
+
+-- K70 (gdd.md:249): history fills counts and firsts. It pays nothing and touches no page.
+T.describe("A fish seeded from the old captures", function()
+  local function seed(codex, unit, where) return Codex.record(codex, unit, where or at(ELWYNN), false) end
+
+  T.it("counts, and pays nothing; then its first live catch pays the species and the star", function()
+    local codex = Codex.new()
+    for i = 1, 3 do
+      local _, paid, page = seed(codex, fish({ grade = HEFTY }), at(ELWYNN, 1766000000 + i))
+      T.eq(paid, false, "seed " .. i)
+      T.eq(page, nil, "seed " .. i)
+    end
+    T.eq(codex.species[SMALLFISH].n, 3)
+    T.eq(codex.species[SMALLFISH].live, 0)
+    T.deepEq(codex.pages, {})
+    local pay, page, firsts = catch(codex, fish())
+    T.deepEq(pay, { 75, 80 }, "50 + 25 Glimmer, 40 + 40 XP")
+    T.deepEq(page, { id = "elwynn", from = 0, to = 1 }, "the seeded Hefty gives no second star")
+    T.eq(firsts.species, false, "the account's first ever was the seeded one")
+    T.eq(codex.species[SMALLFISH].n, 4)
+    T.eq(codex.species[SMALLFISH].live, 1)
+    T.eq(codex.species[SMALLFISH].first.ts, 1766000001)
+    T.deepEq((catch(codex, fish())), { 0, 0 }, "a second live catch")
+  end)
+
+  T.it("fills n and first alone when it was not rolled", function()
+    local codex = Codex.new()
+    local firsts = seed(codex, { item = SMALLFISH }, { map = ELWYNN, ts = 1766000000 })
+    T.deepEq(firsts, { species = true, grade = false, sheen = false })
+    T.deepEq(codex.species, { [SMALLFISH] = { n = 1, live = 0, best = { w = 0, grade = 0, q = 0 }, grades = 0, sheens = 0,
+      first = { map = ELWYNN, ts = 1766000000, who = 0 }, paid = false } })
+  end)
+
+  -- `old` keeps apart what history marked, so that R2's feats can pay no XP for it (feats.md K203).
+  T.it("fills best and the marks when it was rolled, and remembers which marks were history's", function()
+    local codex = Codex.new()
+    seed(codex, fish({ grade = PRIZE, w = 180, q = EPIC, sheen = "Ghost" }))
+    seed(codex, fish({ grade = SOUND, w = 88 }))
+    seed(codex, fish({ grade = SOUND, w = 90 }))
+    local record = codex.species[SMALLFISH]
+    T.eq(record.first.who, 0, "nobody knows whose fish it was (living-barrel.md section 7)")
+    T.deepEq(record.best, { w = 180, grade = PRIZE, q = EPIC })
+    T.eq(record.grades, 20, "4 + 16")
+    T.eq(record.sheens, 4)
+    T.deepEq(record.old, { grades = 20, sheens = 4 })
+    local _, _, firsts = catch(codex, fish({ grade = PRIZE, sheen = "Gleam" }))
+    T.deepEq(firsts, { species = false, grade = false, sheen = true })
+    catch(codex, fish({ grade = RUNT }))
+    T.eq(record.grades, 21)
+    T.eq(record.sheens, 6)
+    T.deepEq(record.old, { grades = 20, sheens = 4 }, "a live catch adds nothing to it")
+  end)
+
+  T.it("claims no mark that a live fish made first", function()
+    local codex = Codex.new()
+    catch(codex, fish({ sheen = "Gleam" }))
+    seed(codex, fish({ sheen = "Gleam" }))
+    T.eq(codex.species[SMALLFISH].old, nil)
+    seed(codex, fish({ grade = HEFTY, sheen = "Gleam" }))
+    T.deepEq(codex.species[SMALLFISH].old, { grades = 8, sheens = 0 })
+  end)
+
+  T.it("saves 0 where the old capture gives no sound place or time", function()
+    for _, odd in ipairs({ "<secret>", -1, 1.5, 0 / 0, 1 / 0, 2 ^ 53, {}, true }) do
+      local codex = Codex.new()
+      seed(codex, { item = SMALLFISH }, { map = odd, ts = odd, who = odd })
+      T.deepEq(codex.species[SMALLFISH].first, { map = 0, ts = 0, who = 0 }, tostring(odd))
+      T.deepEq(codex.maps, {}, tostring(odd))
+    end
+  end)
+end)
+
+-- own#decided-ground-rules-2026-12-01: seasonal fish carry no power. gdd.md:480: they stay outside every completion total.
+T.describe("A seasonal fish", function()
+  T.it("is recorded like any other, and pays nothing", function()
+    for _, item in ipairs({ SQUID, BASS }) do
+      local codex = Codex.new()
+      for i = 1, 2 do
+        local _, paid, page = Codex.record(codex, fish({ item = item, grade = HEFTY, w = 700 }), at(ELWYNN), true)
+        T.eq(paid, false, item .. ", catch " .. i)
+        T.eq(page, nil)
+      end
+      T.deepEq(codex.species[item], { n = 2, live = 2, best = { w = 700, grade = HEFTY, q = COMMON }, grades = 8, sheens = 0,
+        first = { map = ELWYNN, ts = 1766600000, who = 1001 }, paid = false })
+      T.deepEq({ Codex.reward(true, nil, item) }, { 0, 0 }, "whatever the caller says")
+    end
+  end)
+end)
+
+T.describe("A fish the addon does not know yet", function()
+  T.it("is recorded and paid as a new species (K12 leaves out only the seasonal ones)", function()
+    local codex = Codex.new()
+    T.deepEq((catch(codex, fish({ item = 990001 }))), { 50, 40 })
+    T.deepEq((catch(codex, fish({ item = 990001 }))), { 0, 0 })
+    T.eq(codex.species[990001].n, 2)
+  end)
+end)
+
+-- living-barrel.md section 7. 6301 Old Teamster's Skull and 3820 Stranglekelp are rows of Data/Catalog.lua.
+local SKULL, KELP = 6301, 3820
+
+T.describe("Codex.count", function()
+  T.it("counts each unit that is no fish, its live ones apart, and leaves the fish alone", function()
+    local codex = Codex.new()
+    Codex.count(codex, SKULL, at(ELWYNN), false)
+    Codex.count(codex, SKULL, at(ELWYNN), false)
+    for _ = 1, 2 do Codex.count(codex, SKULL, at(NO_PAGE), true) end
+    Codex.count(codex, KELP, at(ELWYNN), false)
+    T.deepEq(codex.counts, { [SKULL] = 4, [KELP] = 1 })
+    T.deepEq(codex.live, { [SKULL] = 2 })
+    T.deepEq(codex.species, {})
+    T.deepEq(codex.pages, {})
+  end)
+
+  T.it("does not count a unit without an item ID, such as money", function()
+    for _, none in ipairs({ false, 0, "<secret>" }) do
+      local codex = Codex.new()
+      Codex.count(codex, none or nil, at(ELWYNN), true)
+      T.deepEq(codex, Codex.new(), tostring(none))
+    end
+  end)
+end)
+
+T.describe("The counts of each map", function()
+  T.it("hold every kind of unit, live ones and Lunkers apart, with and without the seasonal fish", function()
+    local codex = Codex.new()
+    Codex.record(codex, { item = SMALLFISH }, at(ELWYNN), false)
+    Codex.record(codex, fish({ grade = LUNKER }), at(ELWYNN), false)
+    Codex.count(codex, SKULL, at(ELWYNN), false)
+    Codex.count(codex, SKULL, at(ELWYNN), true)
+    Codex.record(codex, fish(), at(ELWYNN), true)
+    Codex.record(codex, fish({ grade = LUNKER }), at(ELWYNN), true)
+    Codex.record(codex, fish({ item = SQUID }), at(ELWYNN), true)
+    Codex.record(codex, fish({ item = BASS, grade = LUNKER }), at(ELWYNN), true)
+    Codex.record(codex, fish({ item = SQUID }), at(ELWYNN), false)
+    Codex.record(codex, fish({ item = BASS }), at(NO_PAGE), true)
+    T.deepEq(codex.maps, {
+      [ELWYNN] = { n = 9, live = 5, lunkers = 3, plain = { n = 6, live = 3, lunkers = 2 } },
+      [NO_PAGE] = { n = 1, live = 1, lunkers = 0, plain = { n = 0, live = 0, lunkers = 0 } },
+    })
+  end)
+
+  T.it("leave out a unit without a map", function()
+    for _, map in ipairs({ false, 0 }) do
+      local codex = Codex.new()
+      Codex.record(codex, fish(), at(map), true)
+      Codex.count(codex, SKULL, at(map), true)
+      T.deepEq(codex.maps, {}, tostring(map))
+      T.eq(codex.species[SMALLFISH].n, 1)
+      T.eq(codex.counts[SKULL], 1)
+    end
+  end)
+end)
+
+T.describe("Codex.pageView", function()
+  T.it("shows an untouched page: no star, each fish still to catch, the required ones first", function()
+    local codex = Codex.new()
+    T.deepEq(Codex.pageView(codex, "durotar"), { id = "durotar", name = "Durotar", stars = 0, missing = MACKEREL, rows = {
+      { item = MACKEREL, caught = 0, live = 0, best = NOTHING, grades = 0, sheens = 0, required = true },
+      { item = SMALLFISH, caught = 0, live = 0, best = NOTHING, grades = 0, sheens = 0, required = false },
+    } })
+    T.deepEq(codex, Codex.new(), "a look writes nothing")
+  end)
+
+  T.it("shows what the account has caught, wherever that was, and the page's own stars", function()
+    local codex = Codex.new()
+    Codex.record(codex, { item = MACKEREL }, at(DUROTAR), false)
+    catch(codex, fish({ item = MACKEREL, grade = SOUND, w = 90, sheen = "Gleam" }), DUROTAR)
+    catch(codex, fish({ item = MACKEREL, grade = PRIZE, w = 250, q = UNCOMMON }), NO_PAGE)
+    local view = Codex.pageView(codex, "durotar")
+    T.eq(view.stars, 1)
+    T.eq(view.missing, nil)
+    T.deepEq(view.rows[1], { item = MACKEREL, caught = 3, live = 2, best = { w = 250, grade = PRIZE, q = UNCOMMON }, grades = 20, sheens = 2,
+      first = { map = DUROTAR, ts = 1766600000, who = 0 }, required = true })
+  end)
+
+  -- gdd.md:249: a seeded fish is in the Codex, but only a live catch on the page brings its star.
+  T.it("still names a fish as missing that was only seeded, or only caught elsewhere", function()
+    local codex = Codex.new()
+    Codex.record(codex, fish(), at(ELWYNN), false)
+    catch(codex, fish(), DUN_MOROGH)
+    local view = Codex.pageView(codex, "elwynn")
+    T.eq(view.rows[1].caught, 2)
+    T.eq(view.stars, 0)
+    T.eq(view.missing, SMALLFISH)
+    T.eq(Codex.pageView(codex, "dunmorogh").missing, nil)
+  end)
+
+  T.it("names the first of the required fish still missing, in the page's order", function()
+    local own = W.loadAddon((W.new()))
+    own.Pages.byID.durotar.required = { MACKEREL, SMALLFISH, 6361 }
+    own.Pages.byID.durotar.also = {}
+    local codex = own.Codex.new()
+    for _, step in ipairs({ { SMALLFISH, MACKEREL }, { MACKEREL, 6361 }, { 6361, nil } }) do
+      own.Codex.record(codex, fish({ item = step[1] }), at(DUROTAR), true)
+      T.eq(own.Codex.pageView(codex, "durotar").missing, step[2], "after " .. step[1])
+    end
+  end)
+
+  T.it("has no view of a page that there is not", function()
+    T.eq(Codex.pageView(Codex.new(), "westfall"), nil)
+  end)
+end)
+
+-- The catalogue's 29 raw fish (docs/research/forever-fishing.md:180-204, :225) without the two seasonal ones.
+local ALL = { 4603, 6289, 6291, 6303, 6308, 6317, 6358, 6359, 6361, 6362, 6458, 6522, 8365, 8959, 13422, 13754, 13757, 13758,
+  13759, 13760, 13888, 13889, 13890, 13893, 21071, 21153, 251524 }
+
+local function items(rows)
+  local out = {}
+  for i, row in ipairs(rows) do out[i] = row.item end
+  return out
+end
+
+T.describe("Codex.speciesView and Codex.summary", function()
+  T.it("list the 27 fish in ascending order and the two seasonal ones apart, none of them caught", function()
+    local codex = Codex.new()
+    local view = Codex.speciesView(codex)
+    T.deepEq(items(view.rows), ALL)
+    T.deepEq(items(view.seasons), { SQUID, BASS })
+    for _, rows in pairs(view) do
+      for _, row in ipairs(rows) do
+        T.deepEq(row, { item = row.item, caught = 0, live = 0, best = NOTHING, grades = 0, sheens = 0, required = false })
+      end
+    end
+    T.deepEq(Codex.summary(codex), { caught = 0, total = 27 })
+    T.deepEq(codex, Codex.new(), "a look writes nothing")
+  end)
+
+  T.it("count a seeded species, and neither a seasonal fish nor an unknown one", function()
+    local codex = Codex.new()
+    Codex.record(codex, { item = SMALLFISH }, at(ELWYNN), false)
+    catch(codex, fish({ item = 251524, grade = HEFTY, w = 100 }))
+    catch(codex, fish({ item = 251524 }))
+    catch(codex, fish({ item = SQUID, w = 400 }))
+    catch(codex, fish({ item = 990001 }))
+    T.deepEq(Codex.summary(codex), { caught = 2, total = 27 })
+    local view = Codex.speciesView(codex)
+    T.deepEq(items(view.rows), ALL)
+    T.eq(view.rows[3].caught, 1)
+    T.eq(view.rows[3].live, 0)
+    T.deepEq(view.rows[27], { item = 251524, caught = 2, live = 2, best = { w = 100, grade = HEFTY, q = COMMON }, grades = 12, sheens = 0,
+      first = { map = ELWYNN, ts = 1766600000, who = 1001 }, required = false })
+    T.eq(view.seasons[1].caught, 1)
+    T.eq(view.seasons[1].best.w, 400)
+    T.eq(view.seasons[2].caught, 0)
+  end)
+
+  T.it("hand out copies, so nothing a window does reaches the save", function()
+    local codex = Codex.new()
+    catch(codex, fish())
+    codex.species[SMALLFISH].best.later = { 1 }
+    local before = ns.Util.deepCopy(codex)
+    for _, row in ipairs({ Codex.speciesView(codex).rows[3], Codex.pageView(codex, "elwynn").rows[1] }) do
+      T.eq(row.item, SMALLFISH)
+      row.best.w, row.first.map, row.best.later[1] = 9999, 9999, 9999
+    end
+    T.deepEq(codex, before)
+  end)
+end)
+
+-- A codex with something in every field: history, live catches, a seasonal fish, two pages, non-fish and maps.
+local function lived()
+  local codex = Codex.new()
+  Codex.record(codex, fish({ grade = PRIZE, w = 180, sheen = "Ghost", q = EPIC }), at(NO_PAGE, 1766000000), false)
+  Codex.record(codex, { item = MACKEREL }, at(DUROTAR, 1766000000), false)
+  catch(codex, fish({ grade = HEFTY, w = 124 }))
+  catch(codex, fish({ grade = SOUND }), DUN_MOROGH)
+  catch(codex, fish({ item = SQUID, w = 400 }))
+  Codex.count(codex, SKULL, at(ELWYNN), false)
+  Codex.count(codex, SKULL, at(ELWYNN), true)
+  return codex
+end
+
+T.describe("Codex.repair", function()
+  T.it("leaves a sound codex as it is, a third star and what a later version added included", function()
+    for _, codex in ipairs({ Codex.new(), lived() }) do
+      local before = ns.Util.deepCopy(codex)
+      T.deepEq(Codex.repair(codex), {})
+      T.deepEq(codex, before)
+    end
+    local codex = lived()
+    catch(codex, fish({ grade = LUNKER, q = LEGENDARY, w = 260 }))
+    codex.pages.elwynn.stars, codex.pages.elwynn.legend, codex.pages.i48 = 3, 12, { stars = 1, seen = {}, best = {}, opt = { [6303] = true } }
+    codex.species[SMALLFISH].tag, codex.finds, codex.species.later, codex.pages[5] = "observed", { [SKULL] = 1 }, 5, 7
+    local before = ns.Util.deepCopy(codex)
+    T.deepEq(Codex.repair(codex), {})
+    T.deepEq(codex, before)
+    T.deepEq((catch(codex, fish({ grade = PRIZE }))), { 0, 0 }, "a page with its Legend pays no lower star")
+    T.eq(codex.pages.elwynn.stars, 3)
+    T.deepEq((catch(codex, fish({ item = MACKEREL }), NO_PAGE)), { 50, 40 })
+  end)
+
+  -- living-barrel.md section 7: a lost table comes back empty.
+  T.it("puts an empty table where one is lost, and leaves the others alone", function()
+    for _, name in ipairs({ "species", "pages", "counts", "live", "maps" }) do
+      for _, odd in ipairs({ false, 7, "x" }) do
+        local codex, want = lived(), lived()
+        codex[name], want[name] = odd or nil, {}
+        T.deepEq(Codex.repair(codex), { "codex." .. name .. " was damaged: now a new one" })
+        T.deepEq(codex, want)
+      end
+    end
+  end)
+
+  -- The entry proves one catch. Whether it was paid is lost, and no repair may let a species pay twice.
+  T.it("puts a record in place of a species that is no table: caught once, and never paid again", function()
+    local codex = lived()
+    catch(codex, fish({ item = 8365 }), NO_PAGE)
+    codex.species[8365] = 5
+    T.deepEq(Codex.repair(codex), { "codex.species.8365 was damaged: now a new one" })
+    T.deepEq(codex.species[8365], { n = 1, live = 0, best = NOTHING, grades = 0, sheens = 0, first = { map = 0, ts = 0, who = 0 }, paid = true })
+    T.deepEq(Codex.summary(codex), { caught = 3, total = 27 }, "still in the Codex")
+    T.deepEq((catch(codex, fish({ item = 8365 }), NO_PAGE)), { 0, 0 })
+    T.eq(Codex.TUNABLE.provisional, true, "a rule of ours")
+  end)
+
+  T.it("notes the damage in ascending order", function()
+    local codex, want = Codex.new(), {}
+    for i, id in ipairs(ALL) do
+      codex.live[id], want[i] = -1, "codex.live." .. id .. " was damaged: now 0"
+    end
+    T.deepEq(Codex.repair(codex), want)
+  end)
+
+  -- { the damaged fields, what they become }: the least that the rest of the record proves.
+  T.it("mends the numbers of a species, so that nothing pays twice", function()
+    local SOUND_ONLY = { grades = 4, sheens = 0 } -- no live catch: the mark counts as history's
+    local rows = {
+      { { n = -3 }, { n = 2 } },
+      { { n = 1 }, { n = 2 } },
+      { { n = -1, live = 0, paid = false }, { n = 1, live = 0, paid = false, old = SOUND_ONLY } },
+      { { live = -1 }, { live = 1 } },
+      { { live = "2", paid = 1 }, { live = 0, paid = true, old = SOUND_ONLY } },
+      { { n = 0.5, live = 0 / 0 }, { n = 1, live = 1 } },
+      { { paid = "yes" }, { paid = true } },
+      { { live = 0, paid = "yes" }, { live = 0, paid = false, old = SOUND_ONLY } },
+      { { grades = -8 }, { grades = 4 } }, -- the best grade is Sound
+      { { sheens = {} }, { sheens = 0 } },
+      { { grades = -1, sheens = -1, old = { grades = "x", sheens = "x" } }, { grades = 4, sheens = 0, old = SOUND_ONLY } },
+      { { best = 5 }, { best = { w = 0, grade = SOUND, q = 0 } } }, -- the mark is Sound's
+      { { first = "x" }, { first = { map = 0, ts = 0, who = 0 } } },
+      { { best = { w = 1.5, grade = 8, q = 6 } }, { best = { w = 0, grade = SOUND, q = 0 } } },
+      { { best = 5, grades = {} }, { best = NOTHING, grades = 0 } },
+      { { best = { w = 90, grade = LUNKER, q = LEGENDARY } }, { best = { w = 90, grade = LUNKER, q = LEGENDARY } } },
+      { { first = { map = -1, ts = 1766600000 } }, { first = { map = 0, ts = 1766600000, who = 0 } } },
+    }
+    for i, row in ipairs(rows) do
+      local codex = Codex.new()
+      for _ = 1, 2 do catch(codex, fish(), NO_PAGE) end
+      local want = ns.Util.deepCopy(codex)
+      for field, value in pairs(row[1]) do codex.species[SMALLFISH][field] = value end
+      for field, value in pairs(row[2]) do want.species[SMALLFISH][field] = value end
+      Codex.repair(codex)
+      T.deepEq(codex, want, "row " .. i)
+    end
+  end)
+
+  T.it("pays no species again whose record is gone, while a page remembers its live catch", function()
+    for _, name in ipairs({ "one record", "every record" }) do
+      local codex = lived()
+      if name == "one record" then codex.species[SMALLFISH] = nil else codex.species = nil end
+      Codex.repair(codex)
+      T.deepEq(Codex.pageView(codex, "elwynn").rows[1], { item = SMALLFISH, caught = 1, live = 1, best = { w = 124, grade = HEFTY, q = 0 },
+        grades = 12, sheens = 0, first = { map = 0, ts = 0, who = 0 }, required = true }, name .. ": the view")
+      local pay, _, firsts = catch(codex, fish(), NO_PAGE)
+      T.deepEq(pay, { 0, 0 }, name)
+      T.deepEq(firsts, { species = false, grade = false, sheen = false }, name)
+      T.deepEq(codex.species[SMALLFISH], { n = 2, live = 2, best = { w = 124, grade = HEFTY, q = COMMON }, grades = 12, sheens = 0,
+        first = { map = 0, ts = 0, who = 0 }, paid = true }, name .. ": what Elwynn and Dun Morogh remember, and this catch")
+      T.deepEq((catch(codex, fish({ item = MACKEREL }), NO_PAGE)), { 50, 40 }, name .. ": a species no page has seen")
+    end
+  end)
+
+  T.it("takes a fish that a page has a weight or a grade of for one that was caught there", function()
+    local codex = lived()
+    codex.species, codex.pages.elwynn.seen, codex.pages.dunmorogh = nil, nil, nil
+    Codex.repair(codex)
+    T.deepEq(codex.pages.elwynn, { stars = 2, seen = { [SMALLFISH] = 1, [SQUID] = 1 }, best = { [SMALLFISH] = 124, [SQUID] = 400 } })
+    T.deepEq((catch(codex, fish(), NO_PAGE)), { 0, 0 })
+    codex = lived()
+    codex.pages.elwynn.best = nil
+    Codex.repair(codex)
+    T.deepEq(codex.pages.elwynn, { stars = 2, seen = { [SMALLFISH] = HEFTY, [SQUID] = SOUND }, best = { [SMALLFISH] = 0, [SQUID] = 0 } })
+  end)
+
+  -- lived(): a Prize from history, a Hefty of 124 on Elwynn and a Sound on Dun Morogh.
+  T.it("takes lost marks and bests back from history's list, from each other and from the pages", function()
+    local codex = lived()
+    codex.species[SMALLFISH].grades, codex.species[SMALLFISH].sheens = nil, -1
+    Codex.repair(codex)
+    T.eq(codex.species[SMALLFISH].grades, 28, "4 + 8 + 16")
+    T.eq(codex.species[SMALLFISH].sheens, 4)
+    codex.species[SMALLFISH].best = nil
+    Codex.repair(codex)
+    T.deepEq(codex.species[SMALLFISH].best, { w = 124, grade = PRIZE, q = 0 })
+    codex.species[SMALLFISH].best = { w = -1, grade = 9, q = EPIC }
+    codex.species[SQUID].live = -1
+    Codex.repair(codex)
+    T.deepEq(codex.species[SMALLFISH].best, { w = 124, grade = PRIZE, q = EPIC })
+    T.eq(codex.species[SQUID].live, 1, "Elwynn remembers a live one")
+    local seeded = Codex.new()
+    for _, grade in ipairs({ RUNT, PRIZE }) do Codex.record(seeded, fish({ grade = grade }), at(ELWYNN), false) end
+    seeded.species[SMALLFISH].grades = nil
+    Codex.repair(seeded)
+    T.eq(seeded.species[SMALLFISH].grades, 17, "history's list has the Runt too")
+    local lunker = Codex.new()
+    catch(lunker, fish({ grade = LUNKER }), NO_PAGE)
+    lunker.species[SMALLFISH].grades = "x"
+    Codex.repair(lunker)
+    T.eq(lunker.species[SMALLFISH].grades, 64, "only the best grade tells of it")
+    local _, _, firsts = catch(codex, fish({ grade = PRIZE, sheen = "Ghost" }))
+    T.deepEq(firsts, { species = false, grade = false, sheen = false })
+  end)
+
+  T.it("still pays a species that was only seeded when `paid` is lost", function()
+    local codex = lived()
+    codex.species[MACKEREL].paid = nil
+    T.deepEq(Codex.repair(codex), { "codex.species.6303.paid was damaged: now false" })
+    T.deepEq((catch(codex, fish({ item = MACKEREL }), DUROTAR)), { 75, 80 })
+  end)
+
+  T.it("pays no species that a live catch was counted for, whatever `paid` says", function()
+    local codex = Codex.new()
+    catch(codex, fish(), NO_PAGE)
+    codex.species[SMALLFISH].paid = false
+    Codex.repair(codex)
+    T.deepEq((catch(codex, fish(), NO_PAGE)), { 0, 0 })
+  end)
+
+  -- feats.md K203: history pays no XP. With the list lost, every mark so far counts as history.
+  T.it("takes every mark for history when the list of history's marks is damaged", function()
+    for _, odd in ipairs({ 5, { grades = -1, sheens = "x" }, {} }) do
+      local codex = lived()
+      codex.species[SMALLFISH].old = odd
+      Codex.repair(codex)
+      T.deepEq(codex.species[SMALLFISH].old, { grades = 28, sheens = 4 }, "4 + 8 + 16")
+    end
+  end)
+
+  T.it("takes every mark for history when no live catch was counted and the list is gone", function()
+    local codex = Codex.new()
+    Codex.record(codex, fish({ grade = PRIZE, sheen = "Ghost" }), at(ELWYNN), false)
+    codex.species[SMALLFISH].old = nil
+    T.deepEq(Codex.repair(codex), { "codex.species.6291.old was damaged: now a new one" })
+    T.deepEq(codex.species[SMALLFISH].old, { grades = 16, sheens = 4 })
+  end)
+
+  T.it("gives a page with an impossible star count the stars its fish prove", function()
+    for _, odd in ipairs({ 9, -1, 1.5, "2", 0 / 0, false }) do
+      local codex = lived()
+      codex.pages.elwynn.stars, codex.pages.dunmorogh.stars = odd, odd
+      codex.pages.later = { stars = odd, seen = {}, best = {} }
+      T.eq(#Codex.repair(codex), 3, tostring(odd))
+      T.eq(codex.pages.elwynn.stars, 2, "Hefty: " .. tostring(odd))
+      T.eq(codex.pages.dunmorogh.stars, 1, "Sound: " .. tostring(odd))
+      T.eq(codex.pages.later.stars, 0, "a page nobody knows: " .. tostring(odd))
+      T.deepEq((catch(codex, fish())), { 0, 0 }, "nothing is paid again")
+    end
+  end)
+
+  T.it("mends a page's fish, and keeps its stars", function()
+    local codex = lived()
+    local page = codex.pages.elwynn
+    page.seen[SMALLFISH], page.seen[SQUID], page.best[SMALLFISH] = 8, 0, -1
+    T.deepEq(Codex.repair(codex), { "codex.pages.elwynn.seen.6291 was damaged: now 1", "codex.pages.elwynn.best.6291 was damaged: now 0",
+      "codex.pages.elwynn.seen.13755 was damaged: now 1" })
+    T.deepEq(page, { stars = 2, seen = { [SMALLFISH] = 1, [SQUID] = 1 }, best = { [SMALLFISH] = 0, [SQUID] = 400 } })
+    page.seen, page.best = nil, 5
+    Codex.repair(codex)
+    T.deepEq(page, { stars = 2, seen = {}, best = {} })
+    T.deepEq((catch(codex, fish())), { 0, 0 }, "a star it has is not paid again")
+  end)
+
+  T.it("goes on from the live count when a total is gone", function()
+    local codex = lived()
+    codex.live[SKULL], codex.counts = 3, nil
+    Codex.repair(codex)
+    Codex.count(codex, SKULL, at(ELWYNN), true)
+    T.eq(codex.counts[SKULL], 4)
+    T.eq(codex.live[SKULL], 4)
+  end)
+
+  T.it("starts a page again that is no table", function()
+    local codex = lived()
+    codex.pages.elwynn = 5
+    T.deepEq(Codex.repair(codex), { "codex.pages.elwynn was damaged: now a new one" })
+    T.deepEq(codex.pages.elwynn, { stars = 0, seen = {}, best = {} })
+  end)
+
+  T.it("mends the counts, and never turns history into live units", function()
+    local codex = lived()
+    codex.counts[SKULL], codex.live[SKULL], codex.counts[KELP], codex.counts[4603], codex.live[4603] = -1, 1.5, "x", 1, 3
+    codex.maps[ELWYNN], codex.maps[NO_PAGE].plain = 5, nil
+    codex.maps[DUN_MOROGH] = { n = 1, live = 3, lunkers = -1, plain = { n = "x", live = -1, lunkers = 2 } }
+    codex.maps[1420] = { n = -1, live = -1, lunkers = 0, plain = { n = 5, live = 2, lunkers = 1 } }
+    codex.maps[1412] = { n = -1, live = 3, lunkers = 1, plain = { n = 5, live = 1, lunkers = 1 } } -- 2 live seasonal ones
+    codex.maps[1438] = { n = -1, live = 1, lunkers = 3, plain = { n = 5, live = 1, lunkers = 0 } } -- 3 seasonal Lunkers
+    Codex.repair(codex)
+    T.deepEq(codex.counts, { [SKULL] = 1, [KELP] = 1, [4603] = 3 })
+    T.deepEq(codex.live, { [SKULL] = 0, [4603] = 3 })
+    local none = { n = 0, live = 0, lunkers = 0 }
+    T.deepEq(codex.maps, { [ELWYNN] = { n = 0, live = 0, lunkers = 0, plain = none }, [NO_PAGE] = { n = 1, live = 0, lunkers = 0, plain = none },
+      [DUN_MOROGH] = { n = 5, live = 3, lunkers = 2, plain = { n = 2, live = 0, lunkers = 2 } },
+      [1420] = { n = 5, live = 2, lunkers = 1, plain = { n = 5, live = 2, lunkers = 1 } },
+      [1412] = { n = 7, live = 3, lunkers = 1, plain = { n = 5, live = 1, lunkers = 1 } },
+      [1438] = { n = 8, live = 1, lunkers = 3, plain = { n = 5, live = 1, lunkers = 0 } },
+      [DUROTAR] = { n = 1, live = 0, lunkers = 0, plain = { n = 1, live = 0, lunkers = 0 } } })
+  end)
+
+  -- Every value of the whole codex, one at a time, lost or replaced by what no save may hold.
+  T.it("mends any one damaged value in one go, pays nothing again, and the next catch and every view work", function()
+    local odd, tried = { "x", -1, 0.5, {} }, 0
+    local function each(t, path, visit)
+      for k, v in pairs(t) do
+        path[#path + 1] = k
+        visit(path)
+        if type(v) == "table" then each(v, path, visit) end
+        path[#path] = nil
+      end
+    end
+    each(lived(), {}, function(path)
+      for i = 1, #odd do
+        local codex = lived()
+        local t, name = codex, table.concat(path, ".") .. " = " .. tostring(odd[i])
+        for j = 1, #path - 1 do t = t[path[j]] end
+        if not (type(odd[i]) == "table" and type(t[path[#path]]) == "table") then
+          t[path[#path]] = odd[i]
+          T.truthy(#Codex.repair(codex) > 0, name .. " is noted")
+          T.deepEq(Codex.repair(codex), {}, name .. " again")
+          if path[1] ~= "species" or #path > 1 then
+            local _, paid = Codex.record(codex, fish(), at(NO_PAGE), true)
+            T.eq(paid, false, name .. " pays")
+          end
+          for id in pairs(ns.Pages.byID) do Codex.pageView(codex, id) end
+          Codex.speciesView(codex)
+          Codex.count(codex, SKULL, at(ELWYNN), true)
+          tried = tried + 1
+        end
+      end
+    end)
+    T.truthy(tried > 200, tried .. " tried")
+  end)
+end)
+
+T.describe("A roll of ns.CatchRoll", function()
+  T.it("goes in as it is", function()
+    local codex, pity = Codex.new(), ns.Pity.new()
+    local heaviest, grade, sheens = 0, 0, {}
+    for n = 1, 40 do -- a Bloated Smallfish; the 40 hold a guaranteed Prize and a guaranteed sheen (K15)
+      local roll = ns.CatchRoll.roll({ character = "First-Last", item = 6643, time = 1766600000, n = n, map = ELWYNN }, pity)
+      Codex.record(codex, roll, at(ELWYNN), true)
+      heaviest, grade = math.max(heaviest, roll.w), math.max(grade, roll.grade)
+      if roll.sheen then sheens[roll.sheen] = true end
+    end
+    local record = codex.species[SMALLFISH]
+    T.eq(record.live, 40)
+    T.eq(record.best.w, heaviest)
+    T.eq(record.best.grade, grade)
+    T.truthy(grade >= PRIZE, "a Prize or better among them")
+    T.eq(record.sheens, (sheens.Opaline and 1 or 0) + (sheens.Gleam and 2 or 0) + (sheens.Ghost and 4 or 0))
+    T.truthy(record.sheens > 0, "a sheen among them")
+    T.eq(codex.pages.elwynn.stars, 2)
+    T.deepEq(Codex.repair(codex), {}, "all of it is sound")
+  end)
+end)
+
+T.describe("A save and a load", function()
+  T.it("bring back the same views, and the next catch goes on from there", function()
+    local codex = lived()
+    local loaded = ns.Util.deepCopy(codex)
+    T.deepEq(Codex.repair(loaded), {})
+    T.deepEq(Codex.speciesView(loaded), Codex.speciesView(codex))
+    T.deepEq(Codex.pageView(loaded, "elwynn"), Codex.pageView(codex, "elwynn"))
+    T.deepEq(Codex.summary(loaded), Codex.summary(codex))
+    T.deepEq({ catch(loaded, fish({ item = MACKEREL }), DUROTAR) }, { catch(codex, fish({ item = MACKEREL }), DUROTAR) })
+    T.deepEq(loaded, codex)
+  end)
+end)
