@@ -31,6 +31,14 @@ local function names(entry, anchor)
   return false
 end
 
+local texts = {}
+local function anchorExists(anchor)
+  local path, id = anchor:match("^(docs/design/[%w%-]+%.md)#(decided%-[%w%-]+)$")
+  if not path then return false end
+  texts[path] = texts[path] or read(path)
+  return texts[path]:find('<a id="' .. id .. '"></a>', 1, true) ~= nil
+end
+
 local function companion(name)
   for _, c in ipairs(K.K59.companions) do
     if c.name == name then return c end
@@ -110,25 +118,93 @@ T.describe("the K-table", function()
   -- An owner decision that a GDD row cites governs that entry, so `decided` (a list) names it. An entry may name
   -- more, as ns.Decided does below.
   T.it("names in decided every owner anchor its GDD row cites, and each anchor exists", function()
-    local rows, texts = gddRows(), {}
-    local function exists(anchor)
-      local path, id = anchor:match("^(docs/design/[%w%-]+%.md)#(decided%-[%w%-]+)$")
-      if not path then return false end
-      texts[path] = texts[path] or read(path)
-      return texts[path]:find('<a id="' .. id .. '"></a>', 1, true) ~= nil
-    end
-    local cited = 0
+    local rows, cited = gddRows(), 0
     for i = 1, 70 do
       local code = "K" .. i
       local entry = K[code]
       T.truthy(entry.decided == nil or type(entry.decided) == "table", code .. ".decided is a list")
-      for _, anchor in ipairs(entry.decided or {}) do T.truthy(exists(anchor), code .. " names " .. anchor) end
+      for _, anchor in ipairs(entry.decided or {}) do T.truthy(anchorExists(anchor), code .. " names " .. anchor) end
       for file, id in (rows[code] or ""):gmatch("([%w%-]+%.md)#(decided%-[%w%-]+)") do
         cited = cited + 1
         T.truthy(names(entry, "docs/design/" .. file .. "#" .. id), code .. "'s GDD row cites " .. id)
       end
     end
     T.truthy(cited >= 25, "the scan finds the GDD's anchors")
+  end)
+end)
+
+-- The keepers-path block (docs/design/brief.md#decided-level-progression-2026-12-01): the same form, but each row is
+-- in keepers-path.md section 6. ns.KP.need, the cost of a level, is tested in tests/test_keeperpath.lua.
+T.describe("the keepers-path block, ns.KP", function()
+  local path = {}
+  for line in io.lines("docs/design/keepers-path.md") do path[#path + 1] = line end
+
+  local function codes()
+    local list = {}
+    for code, entry in pairs(ns.KP) do if type(entry) == "table" then list[#list + 1] = code end end
+    table.sort(list)
+    return list
+  end
+
+  -- The keepers-path.md line each entry cites on its first line, and that row.
+  local function citedRows()
+    local rows = {}
+    for line in io.lines("AzerothAquarium/Data/Constants.lua") do
+      local code, at = line:match("^%s*(K%d+)%s*=%s*{.-%-%-%s*docs/design/keepers%-path%.md:(%d+)")
+      if code then rows[code] = path[tonumber(at)] or "" end
+    end
+    return rows
+  end
+
+  T.it("holds what R1 uses, K101, K102, K106, K111 and K112, each marked provisional", function()
+    T.eq(table.concat(codes(), " "), "K101 K102 K106 K111 K112")
+    for _, code in ipairs(codes()) do T.eq(ns.KP[code].provisional, true, code .. ".provisional") end
+  end)
+
+  T.it("cites, on each entry's first line, the keepers-path.md row that defines it", function()
+    local rows = citedRows()
+    for _, code in ipairs(codes()) do
+      T.truthy(rows[code], code .. " has no docs/design/keepers-path.md:N citation on its first line")
+      T.eq(rows[code]:sub(1, #code + 4), "| " .. code .. " |", code .. "'s cited line")
+    end
+  end)
+
+  T.it("says what the rows say", function()
+    local rows, KP = citedRows(), ns.KP
+    local function says(code, pattern, expected, what)
+      T.eq(tonumber((rows[code] or ""):match(pattern)), expected, code .. "'s row, " .. what)
+    end
+    says("K101", "`(%d+) %+", KP.K101.base, "base")
+    says("K101", "%+ (%d+)·L", KP.K101.coeff, "coeff")
+    says("K101", "L^([%d.]+)`", KP.K101.power, "power")
+    says("K101", "cap (%d+)", KP.K101.cap, "cap")
+    says("K102", "Lunker (%d+)", KP.K102.lunkerXP, "lunkerXP")
+    says("K102", "best (%d+)", KP.K102.skillPointXP, "skillPointXP")
+    says("K106", "Glimmer (%d+) × L", KP.K106.glimmerPerLevel, "glimmerPerLevel")
+    says("K106", "talent point from level (%d+)", KP.K106.talentPointFrom, "talentPointFrom")
+    says("K111", "in over ([%d.]+) s", KP.K111.fadeIn, "fadeIn")
+    says("K111", "holds about ([%d.]+) s", KP.K111.hold, "hold")
+    says("K111", "out over ([%d.]+) s", KP.K111.fadeOut, "fadeOut")
+    says("K111", "kit (%d+)", KP.K111.soundKit, "soundKit")
+    says("K112", "Every (%d+) catches", KP.K112.everyCatches, "everyCatches")
+  end)
+
+  T.it("names in decided every owner anchor its row cites, and each anchor exists", function()
+    local cited = 0
+    for code, line in pairs(citedRows()) do
+      for _, anchor in ipairs(ns.KP[code].decided or {}) do T.truthy(anchorExists(anchor), code .. " names " .. anchor) end
+      for file, id in line:gmatch("([%w%-]+%.md)#(decided%-[%w%-]+)") do
+        cited = cited + 1
+        T.truthy(names(ns.KP[code], "docs/design/" .. file .. "#" .. id), code .. "'s row cites " .. id)
+      end
+    end
+    T.eq(cited, 1, "K106's row cites the owner's power-from-levels decision")
+  end)
+
+  T.it("agrees with the K-table where both hold a number", function()
+    T.eq(ns.KP.K101.cap, K.K57.levelCap, "the level cap")
+    T.eq(ns.KP.K106.talentPointFrom, K.K55.fromKeeper, "talent points from")
+    T.eq(ns.KP.K112.everyCatches, K.K48.everyCatches, "the trip summary's rhythm")
   end)
 end)
 

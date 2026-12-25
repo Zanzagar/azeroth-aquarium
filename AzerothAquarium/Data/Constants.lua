@@ -10,7 +10,7 @@
 --   cites. ns.Decided (end of file) records the tuning decisions of rounds 2 and 3 and the entries they govern.
 -- * Readings: where a row leaves a value open, it takes the reading the section 6.4 tables imply, and a comment
 --   beside it says so.
--- * IDs: only the GDD's own, each with its research citation beside it.
+-- * IDs: only the GDD's own (in ns.KP, the K101 block below, keepers-path.md's), each with its citation beside it.
 local _, ns = ...
 
 local OWNER = "docs/design/owner-forks.md#"
@@ -322,6 +322,31 @@ ns.K = {
     paysGlimmer = false, paysXP = false, earnsCodexOneOffs = false, countsTowardFirstTen = false,
     countsTowardNewAccountSheen = false, fillsCodexCounts = true, residents = 4, provisional = true },
 }
+
+-- The keepers-path block, K101 up (docs/design/keepers-path.md section 6): the codes built so far, in the form of ns.K.
+-- Implements docs/design/brief.md#decided-level-progression-2026-12-01.
+ns.KP = {
+  K101 = { -- docs/design/keepers-path.md:314 Keeper XP to the next level (supersedes K27)
+    base = 50, coeff = 15, power = 1.5, cap = 50, provisional = true },
+  K102 = { -- docs/design/keepers-path.md:315 Direct XP added to K28
+    lunkerXP = 100,
+    skillPointXP = 5, -- a Fishing skill point above the account's best
+    provisional = true },
+  K106 = { -- docs/design/keepers-path.md:319 Every level: a Glimmer purse of 10 x the new level, and a talent point
+    glimmerPerLevel = 10, talentPointFrom = 5, decided = { POWER }, provisional = true },
+  K111 = { -- docs/design/keepers-path.md:324 Level-up banner, in seconds
+    fadeIn = 0.5, hold = 4, fadeOut = 1.0,
+    soundKit = 888, -- LevelUp.ogg: docs/research/blizzlike-ui.md:231. Forever has no SOUNDKIT name for it
+    provisional = true },
+  K112 = { -- docs/design/keepers-path.md:325 Trip summary XP line (extends K48)
+    everyCatches = 10, provisional = true },
+}
+
+-- K101's cost in XP of going from `level` to the next one, rounded. It knows no cap: the caller stops at its own.
+function ns.KP.need(level)
+  local c = ns.KP.K101
+  return math.floor(c.base + c.coeff * level ^ c.power + 0.5)
+end
 
 -- The owner's tuning decisions (docs/design/owner-forks.md, rounds 2 and 3), each with the values it fixes and the
 -- K entries it governs. tests/test_constants.lua checks that the K-table still agrees with every one.
