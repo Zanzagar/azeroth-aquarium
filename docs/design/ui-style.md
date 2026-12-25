@@ -299,7 +299,7 @@ INFERRED.
 - **Slots:** 2 × 5 slots at 153×44, rebuilt (Rule 1) on `Interface\MerchantFrame\UI-Merchant-LabelSlots` (MAN 136423).
   - Name in `GameFontNormalSmall`; price in a Glimmer coin box.
   - Cannot afford: the price in `RED_FONT_COLOR`, the button disabled, and a tooltip reason.
-- **Bottom:** `UI-Merchant-BotFrame` (332×61) and a pager (row 11). The stall's list is fixed, so it shows no rotation date (consolidation.md D23, V12).
+- **Bottom:** `UI-Merchant-BotFrame` (332×61), a pager (row 11) and the stall’s rotation date in `GameFontHighlightSmall`. Stock rotates by server date. See V12 in [the owner’s audit](owner-forks.md#decided-defaults-audit-2026-12-08).
 - **Sounds:** 852 on click, 120 on a purchase.
 - **Never sells fish** (gdd.md:705).
 

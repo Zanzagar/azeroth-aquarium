@@ -15,9 +15,10 @@ DC1 merges). The git and review rules come from the owner's private harness (`~/
 
 ## Start here
 
-1. Newest file in `docs/handoffs/` (one dated brief per session), read in this main checkout: a worktree holds its
-   branch's older AGENTS.md, STATE.md and handoffs.
-2. `STATE.md`: current state and the open tasks in order. Correct a wrong line where it stands; history lives in git.
+1. In the main checkout, read the **Development** line of `STATE.md` and its linked handoff. Worktree copies can be stale.
+   Only the named agent leads development. Reviews stay read-only. On an owner call to switch agents, resume after
+   a cutoff or close a session, follow `docs/handoffs/README.md`.
+2. Read the rest of `STATE.md` for open tasks in order. Correct a wrong line where it stands.
 3. `docs/agents/map.md`: the codebase map, each check and what green looks like, where evidence lives, the glossary.
 4. `docs/design/`: decisions (`<a id="decided-...">` anchors), and `docs/research/`: cited findings.
 
@@ -65,8 +66,8 @@ DC1 merges). The git and review rules come from the owner's private harness (`~/
 - A verifier is a read-only agent given one claim to break: it writes nothing. One verifier per question, on its
   top-ranked claim. Treat every premise in a brief as a hypothesis.
 - No spawned agent runs a cheaper model than its session's own unless the owner asks: leave the model unset.
-- Reviews: the other agent's family reviews a diff that matters when it can; Claude reviews only when the owner asks
-  (`docs/agents/codex.md`, Reviews). Findings are claims: reproduce each as a failing test before fixing it.
+- Use pinned Codex reviews for either developer (`docs/agents/codex.md`, Reviews). Claude reviews only on request.
+  Reproduce findings as failing tests before fixing them. A usage limit leaves review pending.
 
 ## Git
 

@@ -50,8 +50,8 @@ export const meta = {
 // }
 //
 // Returns { status: 'complete' | 'INCOMPLETE', started, briefs, deadAgents,
-// notStarted, results }. INCOMPLETE means an agent died or a slice never
-// started: a track with a dead verifier is UNVERIFIED, not done.
+// notStarted, results }. INCOMPLETE includes a dead agent or unfinished slice.
+// The coordinator still checks the actual review files and verifier findings.
 //
 // THE GATE (claude-harness docs/git-hygiene.md rule 14; the owner's decision,
 // recorded in the SS2 repo's docs/design/battle-ui.md#decided-hud-2026-09-24,
@@ -183,6 +183,7 @@ const pad = (i) => String(i + 1).padStart(2, '0')
 const scratchOf = (t, s) => `${A.night}/${t.key}/${s.key}`
 const reportOf = (t, s, i) => `${A.night}/${t.key}/${pad(i)}-${s.key}.report.md`
 const diffOf = (t, s, i) => `${A.night}/${t.key}/${pad(i)}-${s.key}.cumulative.diff`
+const verifierLabel = (t, j) => `${t.key}:verify:${j + 1}`
 const verifierScratchOf = (t, j) => `${A.night}/verify/${t.key}-${j + 1}`
 // Everything an implementer writes outside its worktree; its prompt's path self-check names the same list.
 const slicePaths = (t, s, i) => [scratchOf(t, s), reportOf(t, s, i), diffOf(t, s, i)]
@@ -193,7 +194,7 @@ for (const t of A.tracks) {
     if (!s || !s.key) return
     for (const path of slicePaths(t, s, i)) privatePaths.push({ path, owner: `${t.key}:${s.key}` })
   })
-  if (Array.isArray(t.verifiers)) t.verifiers.forEach((_, j) => privatePaths.push({ path: verifierScratchOf(t, j), owner: `${t.key}:verify${j + 1}` }))
+  if (Array.isArray(t.verifiers)) t.verifiers.forEach((_, j) => privatePaths.push({ path: verifierScratchOf(t, j), owner: verifierLabel(t, j) }))
 }
 const root = normal(A.night)
 const within = (p, dir) => p.startsWith(dir === '/' ? '/' : `${dir}/`) && p !== dir
@@ -262,8 +263,9 @@ const IMPL = {
     status: { type: 'string', enum: ['done', 'partial', 'blocked'] },
     summary: { type: 'string', description: 'what was built, <=150 words' },
     wrongPremises: { type: 'string', description: 'premises in the brief that were wrong; "none" if none' },
-    codexPasses: { type: 'array', items: { type: 'string' }, description: 'verdict of each Codex pass in order, e.g. needs-attention, approve' },
-    codexFinalFile: { type: 'string' },
+    codexPasses: { type: 'array', items: { type: 'string' }, description: 'One entry per call in order. Use approve, needs-attention or unavailable.' },
+    codexExit: { type: 'integer', description: 'Exit status of the final review command. Omit if unknown.' },
+    codexFinalFile: { type: 'string', description: 'Absolute output path for the final review command.' },
     suite: { type: 'string', description: 'tests / pass / fail / skipped, exact' },
     checks: { type: 'string', description: 'the result of each extra check, or "none"' },
     diffstat: { type: 'string' },
@@ -355,7 +357,9 @@ ${s.brief}
 METHOD
 1. Test-first: invoke the \`tdd\` skill and follow its red-green-refactor loop, testing through public interfaces. For every assertion you add or change, name the one-line mutation that should break it and confirm it does.
 2. Focused tests while working; at the end the full suite from the worktree: \`${A.suite}\` (${A.suiteExpect}; report exact counts and explain any other skip).
-${checks.length ? `3. Then:\n${lines(checks)}` : '3. (No extra checks for this track.)\n'}4. When the slice is green, run the pinned Codex review: \`${A.codex} ${t.worktree} ${scratch}/codex-<pass>.txt "<focus: what THIS slice changed and the concrete ways it could be wrong>"\` with a Bash timeout of 600000. Its findings are CLAIMS: reproduce each as a failing test before fixing; reject with evidence any that do not reproduce. Re-run the review after fixes. Stop at "Verdict: approve" or after ${maxPasses} passes (then status is partial unless every open finding was rejected with evidence).
+${checks.length ? `3. Then:\n${lines(checks)}` : '3. (No extra checks for this track.)\n'}4. When green, run \`${A.codex} ${t.worktree} ${scratch}/codex-<pass>.txt "<focus on THIS slice>"\` with a Bash timeout of 600000. Number passes from 1. Use a fresh file each time.
+Record the command's exit status in codexExit and its output path in codexFinalFile. Only exit 0 with the exact final line "Verdict: approve" counts as approve. A failed or unavailable review (including a usage limit) ends review attempts now. Record unavailable, snapshot the work and return partial.
+For needs-attention, reproduce findings as failing tests before fixing or reject them with evidence. Review again after changes. After ${maxPasses} passes without approval return partial, even if all findings were disputed.
 5. Snapshot the CUMULATIVE worktree diff: \`{ git diff --full-index; git ls-files --others --exclude-standard | while read -r f; do git diff --no-index --full-index /dev/null "$f"; done; } > ${diffOf(t, s, i)}\`
 6. Write your full report (the evidence behind every number) to ${reportOf(t, s, i)}, ENDING with the commit trailer this slice is committed under, on its own line:
    ${trailerFor(s)}
@@ -433,6 +437,16 @@ async function limitedParallel(thunks, limit) {
   return out
 }
 log(`tracks run at most ${MAX_TRACKS} at a time`)
+// Workflow has no filesystem. Reject inconsistent reports here, then have the
+// main session check the saved answer against the frozen change before commit.
+function reportsApproval(r, scratch) {
+  const passes = r.codexPasses
+  if (r.codexExit !== 0 || !Array.isArray(passes) || passes.length > maxPasses) return false
+  if (passes[passes.length - 1] !== 'approve') return false
+  if (passes.slice(0, -1).some(v => v !== 'needs-attention')) return false
+  const expected = `${scratch}/codex-${passes.length}.txt`
+  return r.codexFinalFile === expected || r.codexFinalFile === normal(expected)
+}
 const trackThunks = A.tracks.map((t) => async () => {
   const slices = []
   let notStarted = []
@@ -440,9 +454,13 @@ const trackThunks = A.tracks.map((t) => async () => {
     const s = t.slices[i]
     const expectedTrailer = trailerFor(s)
     started++
-    const r = await agent(implPrompt(t, s, i), { label: `${t.key}:${s.key}`, phase: 'Build', schema: IMPL })
+    let r = await agent(implPrompt(t, s, i), { label: `${t.key}:${s.key}`, phase: 'Build', schema: IMPL })
+    if (r?.status === 'done' && !reportsApproval(r, scratchOf(t, s))) {
+      r = { ...r, status: 'partial' }
+    }
     slices.push({ slice: s.key, expectedTrailer, ...(r ?? { status: 'dead' }) })
-    log(`${t.key}:${s.key} -> ${r ? r.status : 'DEAD'}; codex ${r?.codexPasses?.join('>') ?? '-'}`)
+    const passes = Array.isArray(r?.codexPasses) ? r.codexPasses.join('>') : '-'
+    log(`${t.key}:${s.key} -> ${r ? r.status : 'DEAD'}; codex ${passes}`)
     if (r) {
       const t0 = String(r.trailer || '').trim()
       const ok = s.decided ? t0 === expectedTrailer : t0.startsWith(`${titled(s.class)}: `) && t0.length > titled(s.class).length + 2
@@ -454,25 +472,29 @@ const trackThunks = A.tracks.map((t) => async () => {
       break
     }
   }
-  const verdicts = await parallel((t.verifiers || []).map((claim, j) => () => {
+  // Verifiers check the entire track. Keep their briefs pending until every
+  // slice has approval, including a blocked last slice with no successors.
+  const claims = t.verifiers || []
+  const ready = slices.every(s => s.status === 'done')
+  if (!ready) notStarted.push(...claims.map((_, j) => verifierLabel(t, j)))
+  const verdicts = ready ? await parallel(claims.map((claim, j) => () => {
     started++
-    return agent(verifyPrompt(t, claim, j), { label: `${t.key}:verify${j + 1}`, phase: 'Verify', schema: VERDICT })
-  }))
+    return agent(verifyPrompt(t, claim, j), { label: verifierLabel(t, j), phase: 'Verify', schema: VERDICT })
+  })) : []
   const dead = verdicts.filter((v) => !v).length
   if (dead) log(`${t.key}: ${dead} verifier(s) DEAD — this track is UNVERIFIED`)
   return {
     track: t.key, worktree: t.worktree, slices, verdicts, deadVerifiers: dead, notStarted,
     dead: [...slices.filter((x) => x.status === 'dead').map((x) => `${t.key}:${x.slice}`),
-      ...verdicts.flatMap((v, j) => (v ? [] : [`${t.key}:verify${j + 1}`]))],
+      ...verdicts.flatMap((v, j) => (v ? [] : [verifierLabel(t, j)]))],
   }
 })
 const results = await limitedParallel(trackThunks, MAX_TRACKS)
 
-// A run is complete only if every brief started and every agent returned; a
-// dead verifier leaves its track UNVERIFIED. The results are returned either
-// way, so nothing finished is lost, but the top-level status says which it was.
+// An unfinished last slice has no skipped successor to signal the interruption.
 const deadAgents = results.flatMap((r, i) => (r ? r.dead : [`${A.tracks[i].key}:(track failed)`]))
 const notStarted = results.flatMap((r, i) => (r ? r.notStarted : A.tracks[i].slices.map((x) => `${A.tracks[i].key}:${x.key}`)))
-const status = started === briefs && deadAgents.length === 0 && notStarted.length === 0 ? 'complete' : 'INCOMPLETE'
+const done = results.every(r => r && r.slices.every(s => s.status === 'done'))
+const status = done && started === briefs && deadAgents.length === 0 && notStarted.length === 0 ? 'complete' : 'INCOMPLETE'
 log(`started ${started} of ${briefs} briefs; ${status}${deadAgents.length ? `; dead: ${deadAgents.join(', ')}` : ''}${notStarted.length ? `; not started: ${notStarted.join(', ')}` : ''}`)
 return { status, started, briefs, deadAgents, notStarted, results }
