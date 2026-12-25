@@ -60,20 +60,31 @@ Builds of `42e8e19`, driven by a script that touches only Spyglass and Windows' 
 - With "Do not take focus" on, or after a recent mouse click elsewhere, Status can open behind other
   windows. Opening it from the gold fish menu always brought it forward.
 
+## The full run with the new file name
+
+Two builds of `4174403`, the same script, everything in one go. **All checks passed**: three saves, the
+choice after a restart, the two fish of the sample save, Remove while selected after Apply, the start by
+itself, the automatic replacement after an update, and the restored settings.
+
+- After Apply the path stood without quotes, and the screensaver started 59 seconds into the
+  60-second wait.
+- With the viewer open too, the screensaver on two 2560 x 1440 displays brought both together to 2.6 %
+  of the processor, 10 % of the graphics card and 675 MB (27 seconds, 2D tank). The viewer alone used
+  0.9 %, 2.3 % and 320 MB (41 seconds).
+
 ## Not tested
 
-Remove with a quoted selection, the new file name in the packaged app, a real key ending the
-self-started screensaver, its CPU, GPU and memory use, the download warning and a synced folder. The
-rest of the [desktop checklist](../design/asap-plan.md) §3.8 is open too.
+A real key ending the self-started screensaver (it was ended from outside), ten-minute measurements,
+the behaviour beside a running WoW, the download warning, a synced folder, and a folder with a space
+on a drive without short names. The rest of the [desktop checklist](../design/asap-plan.md) §3.8 is
+open too.
 
 ## Next step
 
-1. Give the screensaver file a name without a space on `side/dc1-spyglass`. Done there already: the
-   settings save with the four minor points (`42e8e19`), the lock and drive cases (`35524f2`) and the
-   quoted selection (`20a61db`).
-2. Repeat the test on Windows once that is approved. The owner
-   [allowed it](../design/owner-forks.md#decided-overnight-build-2026-12-25), with one start of the
-   screensaver by itself. After it, desktop testing is on hold again.
+1. Done on `side/dc1-spyglass`: the settings save with the four minor points (`42e8e19`), the lock and
+   drive cases (`35524f2`), the quoted selection (`20a61db`) and the file name without a space (`4174403`).
+2. The [allowed repeat](../design/owner-forks.md#decided-overnight-build-2026-12-25) on Windows is done.
+   **Desktop testing is on hold again** until the owner allows the next run.
 3. [Moonbell HD](../design/owner-forks.md#decided-spyglass-moonbell-hd-2026-12-25) for the desktop
    tank, as the first part of DC2. DC1 finishes in 2D.
 4. Automatic selection, lock cleanup and the last-good cache, as the earlier brief lists them.
