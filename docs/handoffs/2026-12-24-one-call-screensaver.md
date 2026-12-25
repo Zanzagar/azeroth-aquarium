@@ -5,7 +5,8 @@ It continues [the December 24 brief](2026-12-24-claude-code.md).
 
 ## What changed
 
-On `side/dc1-spyglass`, `10cab5d` puts the packaged Windows helper to work.
+On `side/dc1-spyglass`, `10cab5d` puts the packaged Windows helper to work. `1cd28b2` corrects it
+after a first [measurement on Windows](#measured-on-windows-on-december-25).
 It follows [the installation decision](../design/owner-forks.md#decided-spyglass-installation-2026-12-18).
 
 - **The race was real.** On `75a66ce` a second installer displaced a first, verified one at every
@@ -31,49 +32,67 @@ It follows [the installation decision](../design/owner-forks.md#decided-spyglass
 - **Both guides** now say to rename the old `.exe` before copying an update over it. The
   screensaver can be the same file, so an interrupted copy could damage both.
 
+## Measured on Windows on December 25
+
+The owner allowed a small test with throwaway files on their PC. It ran the helper's own code in a
+separate test program, in a new temporary folder that was deleted afterwards. It did not install or
+start Spyglass and did not touch the screensaver setting. Windows 11 build 26300, NTFS.
+
+- **One assumption was wrong.** An open handle keeps others from deleting or moving only the name it
+  was opened by, not the file's other names. For an instant of an update another program could take
+  the new `.scr` away just before the older file was deleted. `1cd28b2` holds the new `.scr` by its own
+  name until then. The simulated NTFS now follows the measured rule.
+- **Confirmed.** A file renamed to a name just left takes that name's old creation time. A link does
+  not. A running program cannot be opened for writing. Its second name can be deleted, its last
+  cannot. Reading by name, as Node does, gives the same marks as an open handle.
+- **Not as documented.** A rename's change time was visible at once, before the handle closed.
+- 50 of 50 checks passed with the fix, among them 40 rounds of two real processes at once.
+
 ## A default to confirm
 
 The copy for disks without hard links is gone ([plan](../design/asap-plan.md#supported-disks-2026-12-24)).
 The screensaver needs an NTFS drive. A folder that OneDrive keeps in sync may refuse the link too.
-Status and both guides say so. The owner has not decided this.
+Status and both guides say so. It was explained to the owner on December 25. Their answer is open.
 
 ## Evidence
 
 **WSL-verified** with simulated Windows calls. 1,006 Node passes, 1,048 with the four
 pending edits, zero skips. The tests caught 163 named mutations. The Linux Electron smoke drew two
 fish. The Windows x64 zip was built, and its helper matched a separate build byte for byte.
+`1cd28b2` passes the same 1,006 tests, with 166 mutations caught.
 
 Every interleaving of two copies was searched on this code, driving the real helper source and
 JavaScript, with one failing call or another program in between. No file was lost and no finished
 installation displaced, unless another program swapped the file after the last look. The same search
-finds a planted loss. Three copies were searched on an earlier revision only.
+finds a planted loss. Three copies were searched on an earlier revision only. For `1cd28b2` the search
+uses the measured rule. It finds the loss in `10cab5d` and none in the fix.
 
 **Stub-verified** with 1,253 Lua passes. Both capture replays are unchanged with 743 NO-VERDICT
-windows. No Windows loading, NTFS or Forever client run. No deployment or release.
+windows. Spyglass itself has not run on Windows, and there was no Forever client run. No deployment
+or release.
 
 **Pinned Codex review: approve**, on the tenth run and on exactly the committed files. The first run
 gave no verdict: the service stopped it with an automated security flag, and a plain description of
-the feature avoided that. Eight runs asked for changes. Both pinned merge reviews are still required.
+the feature avoided that. Eight runs asked for changes. `1cd28b2` was approved on its first run.
+Both pinned merge reviews are still required.
 
 ## Next step
 
-Fix the four minor points the approving review left, each with a failing test first, as one small change.
+Fix the four minor points the last approving review left, each with a failing test
+first, as one small change.
 
-1. `install.js`: an app inside the WoW folder can still open the dialog for a `.scr` that is
-   already there and current. Refuse an explicit installation. Startup may skip a current file.
-2. The note beside a kept file suggests **Use as screensaver** just to check the current one. That
-   can change the Windows selection. Suggest it only to a player who wants this screensaver.
-3. `folder` with a kept file sends the player to a fresh folder and back to this one. Give it one way.
-4. `restored` can repeat where Windows refuses links. Name `%LOCALAPPDATA%\Programs`, and say that
-   the older screensaver was put back.
+1. `install.js`: check the WoW folder again after the last asynchronous step, before the final look.
+2. `test/native`: let the simulated interference reach the moment at which the older file's handle
+   closes, or assert there that the new `.scr` is still held.
+3. `test/native/windows.h`: its header still says that nothing was measured on Windows.
+4. A folder at the `.previous` name must not be called a possible earlier screensaver.
 
-After that, continue with automatic selection. Once the owner lifts the desktop hold, run these
-on scratch files in a scratch NTFS folder before any real installation. No source settles them.
+After that, continue with automatic selection. These Windows checks remain, and need the owner's word
+because they start Spyglass or use a synced folder:
 
 1. The helper loads in the packaged app under both program names.
-2. One update and one first installation, with creation and change times read before and after.
-3. The older `.scr` running, read-only, and held by another program.
-4. Deleting the second name of a running program, and a folder kept in sync by OneDrive.
+2. The Windows dialog opens with the new screensaver, and one real update keeps it selected.
+3. A folder that OneDrive keeps in sync.
 
 **Desktop testing stays on hold.** The four earlier Spyglass drafts and the nine documentation drafts
 in main are still pending and uncommitted. `shell.test.js` was merged with this change and passes.

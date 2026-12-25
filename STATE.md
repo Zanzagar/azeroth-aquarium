@@ -33,11 +33,12 @@ One page, current truth. Correct a line where it stands; history lives in git.
      skips repair. At `f23064a`, installation and repair use separate temporary
      names and preserve occupied ones. WSL tests cover links and copies.
      At `fea7e72`, failed updates stop before Windows opens. Use as screensaver
-     compares separate copies before requesting the dialog. At `10cab5d` a Windows
+     compares separate copies before requesting the dialog. At `1cd28b2` a Windows
      helper [makes or replaces the screensaver in one call](docs/handoffs/2026-12-24-one-call-screensaver.md).
      The first finished copy stays, and the older file is kept until the new one is read.
-     Four minor review points and all Windows checks remain open. The screensaver now needs
-     an NTFS drive ([default to confirm](docs/design/asap-plan.md#supported-disks-2026-12-24)).
+     Its file handling was [measured on Windows](docs/handoffs/2026-12-24-one-call-screensaver.md#measured-on-windows-on-december-25)
+     with throwaway files. Spyglass itself has not run there. Four minor review points remain.
+     The screensaver now needs an NTFS drive ([default to confirm](docs/design/asap-plan.md#supported-disks-2026-12-24)).
      **Four files remain unstaged in spyglass.** The directory retry and game
      path trials need separate work. Keep first creation and cleanup distinct.
      See the [December 22 update](docs/handoffs/2026-12-21-spyglass.md#read-only-screensaver-removal-on-december-22).
