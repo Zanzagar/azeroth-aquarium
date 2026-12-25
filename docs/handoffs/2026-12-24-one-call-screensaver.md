@@ -79,6 +79,13 @@ Both pinned merge reviews are still required.
 
 ## Next step
 
+**First, the guided run on the owner's PC.** The owner closed WoW on December 25 and is ready. Follow
+`desk/RUNBOOK.md` in the private scratch folder named below, from step A: check that 5 GB of memory
+is free, run `desk/build`, then send the owner one step at a time and check the files in between.
+Nothing has been built or started yet. Their screensaver wait is 1 minute, so they set it to 60 first.
+
+Then the small change:
+
 Fix the four minor points the last approving review left, each with a failing test
 first, as one small change.
 
@@ -89,7 +96,7 @@ first, as one small change.
 4. A folder at the `.previous` name must not be called a possible earlier screensaver.
 
 After that, continue with automatic selection. The owner allowed a guided first run on their PC, which
-waits until WoW is closed: Windows had 0.2 GB of memory left with it open. The private `desk/RUNBOOK.md`
+needs WoW closed: Windows had 0.2 GB of memory left with it open. The private `desk/RUNBOOK.md`
 beside the notes has the steps. These Windows checks remain. The last needs a separate yes:
 
 1. The helper loads in the packaged app under both program names.
