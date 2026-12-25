@@ -10,11 +10,15 @@ Windows has [its own report](2026-12-25-windows-run.md). Nothing here is merged 
 | Branch | Holds | State |
 |---|---|---|
 | `side/dc1-spyglass` `c8606bb` | settings save, lock and drive cases, quoted selection, `AzerothAquarium.scr`, clearer words | approved; full Windows run passed at `4174403` |
-| `side/dc2-moonbell` `3215577` | the Moonbell reef, 41 fish shapes, the study's sources | approved, loaded by nothing yet. The Look choice is approved but uncommitted; the swimming fish are being built on it |
-| `rung/r1-living-barrel` `736c9d9` | contract, level constants, client seam, traits, species, residents, catch roll, bookkeeping, tank store | approved. *Pending* in worktrees: Keep rule and release (`r1-t`), journal (`r1-f`), window stubs (`r1`) |
+| `side/dc2-moonbell` `5de1ce8` | the Moonbell reef, 41 fish shapes, the study's sources, the Look choice in Status (2D stays the default) | approved, WSL-verified with pictures; never run on Windows |
+| `pending/moonbell-swim` | the Moonbell fish swimming in the reef, with a guard against slowness | *pending* |
+| `rung/r1-living-barrel` `736c9d9` | contract, level constants, client seam, traits, species, residents, catch roll, bookkeeping, tank store | approved. *Pending*: `pending/r1-keep-release` (worktree `r1-t`), `pending/r1-codex` (`r1-f`), `pending/r1-ui-stubs` (`r1`) |
 | `rung/r3-guild-waters` `0481367` | guild judging, derby, boards, messages, text codes, looks and the 3D gate | approved; engines only, no sending and no windows |
-| `evidence/empty-read` `b5a9dd7` | the recorder keeps a fish that the first loot message does not list | *pending*, one condition and one test |
-| `evidence/fishing-trace` | the same repair in full, and a permanent fishing record | six reviews, none approving; uncommitted |
+| `evidence/empty-read` `9825b13` | the recorder keeps a fish that the first loot message does not list | *pending*, one condition and one test |
+| `pending/fishing-trace` | the same repair in full, and a permanent fishing record | *pending*: six reviews, none approving |
+
+The `pending/*` branches are copies for safekeeping. The same work stands uncommitted in its worktree,
+where the pinned review reads it. After an approval, commit it there and delete the copy.
 
 ## What the night found
 
