@@ -91,6 +91,7 @@ VERIFIED
 **Rule 3. Our own art only where the client has nothing (MUST).**
 - Today exactly one layer qualifies: the water tint (§4).
 - Own art takes its colours from the palette below, never from hand-typed RGB; quality colours are read at run time.
+- Exception, on the desktop only: Spyglass's Moonbell reef keeps the colours the owner approved with it (`owner-forks.md#decided-spyglass-moonbell-hd-2026-12-25`), as typed in `companion/src/renderer/look/moonbell/`.
 
 The palette is VERIFIED; the scope is INFERRED.
 

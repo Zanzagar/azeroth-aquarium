@@ -6,9 +6,13 @@
 const { ORIGIN } = require('./app-protocol.js');
 const { checkOption } = require('./settings.js');
 
+// What the tank page can say it draws (renderer/tank.js): 2D as asked, or the look that was chosen; or, in 2D in its place,
+// why: the look is still loading, this computer cannot draw it, or it stopped with an error. hidden: nobody can see it.
+const DRAWN = Object.freeze(['2d', 'moonbell', 'loading', 'unsupported', 'failed', 'hidden']);
+
 // createCalls(shell) -> the calls, by the names the preload gives them. shell does the work: { showTank, openStatus,
-// quit, openSaveFolder, findSaves, checkSave, chooseAccount, findDisplays, setOption, installScreensaver, removeScreensaver }
-// (shell.js).
+// quit, openSaveFolder, findSaves, checkSave, chooseAccount, findDisplays, setOption, installScreensaver, removeScreensaver,
+// sawLook } (shell.js).
 function createCalls(shell) {
   let picks = 0;
 
@@ -49,6 +53,10 @@ function createCalls(shell) {
     },
     installScreensaver: () => shell.installScreensaver(),
     removeScreensaver: () => shell.removeScreensaver(),
+    reportLook(word) {
+      if (!DRAWN.includes(word)) throw new TypeError('not a word for what the tank draws');
+      return shell.sawLook(word);
+    },
   };
 }
 

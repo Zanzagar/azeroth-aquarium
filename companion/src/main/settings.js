@@ -6,12 +6,17 @@
 //   account     the WTF\Account folder the player picked, else null for the newest save.
 //   alwaysOnTop, borderless, noFocus: the viewer's three options (asap-plan.md section 3.1).
 //   screensaverDisplay: the id of the display where the screensaver shows the tank, else null for the primary (displays.js).
+//   look        the tank's look, by its name: 2d or moonbell. null, and not in the file, until the player picks one: such a
+//               player gets DEFAULT_LOOK, also when a later version changes it.
 //   window      the tank window's last display, and its bounds on each display (placement.js).
 // `v` numbers the file's shape from the start, so a later change can be told apart.
 const nodePath = require('node:path');
 
 const VERSION = 1;
 const OPTIONS = Object.freeze(['alwaysOnTop', 'borderless', 'noFocus']);
+const LOOKS = Object.freeze(['2d', 'moonbell']);
+// The look without a choice. When Moonbell becomes the standard one is the owner's to say.
+const DEFAULT_LOOK = '2d';
 // The tank window is never smaller than this.
 const MIN_SIZE = Object.freeze({ width: 240, height: 160 });
 const FARTHEST = 100000; // no desktop reaches this many pixels from its origin
@@ -59,17 +64,23 @@ function parseSettings(text, path = nodePath, known) {
   if (isFolderName(get(file, 'account'))) settings.account = file.account;
   for (const name of OPTIONS) settings[name] = get(file, name) === true;
   settings.screensaverDisplay = isDisplay(get(file, 'screensaverDisplay')) ? file.screensaverDisplay : null;
+  settings.look = LOOKS.includes(get(file, 'look')) ? file.look : null;
   settings.window = windowOf(get(file, 'window'));
   return settings;
 }
 
-const formatSettings = (settings) => `${JSON.stringify(settings, null, 2)}\n`;
+const formatSettings = (settings) => `${JSON.stringify({ ...settings, look: settings.look ?? undefined }, null, 2)}\n`;
 
-// The page's setOption may name one of the viewer's options and give it true or false, or screensaverDisplay and give it
-// a display's id. Anything else throws. Whether that display is there is for bridge.js to ask.
+// The page's setOption may name one of the viewer's options and give it true or false, screensaverDisplay and give it a
+// display's id, or look and give it a look's name. Anything else throws. Whether that display is there is for bridge.js to
+// ask.
 function checkOption(name, value) {
   if (name === 'screensaverDisplay') {
     if (!isDisplay(value)) throw new TypeError('screensaverDisplay must be a display\'s id');
+    return;
+  }
+  if (name === 'look') {
+    if (!LOOKS.includes(value)) throw new TypeError(`look must be ${LOOKS.join(' or ')}`);
     return;
   }
   if (!OPTIONS.includes(name)) throw new TypeError(`no such option: ${String(name)}`);
@@ -84,6 +95,8 @@ function withOption(settings, name, value) {
 
 const withAccount = (settings, account) => ({ ...settings, account });
 const withWindow = (settings, window) => ({ ...settings, window });
+// The name of the look to draw with.
+const lookOf = (settings) => settings.look ?? DEFAULT_LOOK;
 const optionsOf = (settings) => Object.fromEntries(OPTIONS.map((name) => [name, settings[name]]));
 
-module.exports = { MIN_SIZE, parseSettings, formatSettings, checkOption, withOption, withAccount, withWindow, optionsOf };
+module.exports = { MIN_SIZE, parseSettings, formatSettings, checkOption, withOption, withAccount, withWindow, optionsOf, lookOf };

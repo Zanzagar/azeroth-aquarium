@@ -1,9 +1,11 @@
 // The tank page: the sim, the art and the frame loop on one canvas (asap-plan.md sections 3.3-3.5). It stays
 // host-agnostic: only the page's own canvas, frame callback and visibility, plus the host object window.aaq when there
-// is one (slice 3's preload bridge). It uses two of the bridge's calls:
+// is one (slice 3's preload bridge). It uses three of the bridge's calls:
 //   onSnapshot(cb): cb(payload), the AAQ 1 payload to show (the last good one), or null when there is none;
-//   onStatus(cb):   cb({ state, battery }), the reader's status for the export as last read, or null before the first
-//                   read, and whether the PC runs on battery, which lowers the frame rate (loop.js).
+//   onStatus(cb):   cb({ state, battery, look, lookPick }), the reader's status for the export as last read, or null before
+//                   the first read; whether the PC runs on battery, which lowers the frame rate (loop.js); and the look to
+//                   draw with, none for 2D, and a number that changes when the player picks one again;
+//   reportLook(word): what the page draws now, where a look was chosen (src/main/bridge.js, DRAWN), at every change.
 // URL flags: ?night=1 draws the screensaver's night water and hides the pointer; ?water=1 draws water only (its other
 // monitors); ?drag=1 lets the water drag the window, for a host window with no title bar.
 // The addon's six Lua files arrive inside the bundle as text (scripts/bundle.mjs), so the page reads no file itself.
@@ -19,6 +21,8 @@ import { createSim } from './sim.js';
 import { drawTank } from './draw.js';
 import { createLoop, fpsFor } from './loop.js';
 import { tankView } from './banner.js';
+import { createPainter } from './look/painter.js';
+import { openMoonbell } from './look/moonbell/index.js';
 
 const LUA_TEXT = new Map([
   ['Core/Init.lua', initLua],
@@ -28,6 +32,16 @@ const LUA_TEXT = new Map([
   ['Data/Catalog.lua', catalogLua],
   ['Data/Visuals.lua', visualsLua],
 ]);
+
+// The looks besides 2D, by the names that settings.json holds.
+const LOOKS = new Map([['moonbell', openMoonbell]]);
+
+// With a look on, the empty tank's text fades from the screensaver after half a minute, so that it is not on the display all
+// night, and only another save brings it back. The screensaver reads the save once, as it starts (screensaver.js), so there
+// that is at its next start. In the viewer the text stays.
+const MESSAGE_SECONDS = 30;
+const FADE_SECONDS = 3; // TUNABLE: long enough not to look like a flicker
+const messageAlphaAt = (seconds) => Math.min(1, Math.max(0, 1 - (seconds - MESSAGE_SECONDS) / FADE_SECONDS));
 
 const canvas = document.getElementById('tank');
 const ctx = canvas.getContext('2d');
@@ -46,6 +60,20 @@ let state = null;
 let residents = [];
 let positions = new Float64Array(0);
 let time = 0;
+let messageShown = false; // whether the last frame had the empty tank's text in it
+let messageTime = 0; // seconds that it has been on show for this save
+let look = null; // the name of the look to draw with, or null for 2D
+let lookPick; // the number that came with it
+let reported = '2d'; // what the host last heard of it, and takes a new page to draw
+
+const painter = createPainter({
+  openLook() {
+    // A page that ends gives back the graphics card's memory at once. The same function is never added twice.
+    window.addEventListener('pagehide', painter.close);
+    return LOOKS.get(look)();
+  },
+  drawFrame: drawTank,
+});
 
 // The canvas backing store follows its CSS size and the display's pixel ratio.
 function measure() {
@@ -59,18 +87,46 @@ function measure() {
   }
 }
 
-function frame(dt) {
+function frame(dt, passed) {
   time += dt;
   if (sim && residents.length > 0) positions = sim.step(dt);
   measure();
   ctx.setTransform(size.ratio, 0, 0, size.ratio, 0, 0);
-  drawTank(ctx, { width: size.width, height: size.height, night, time, residents, positions,
-    ...tankView({ water: waterOnly, hosted: host !== null, ready: sim !== null, failed: failure !== null, state, payload }) });
+  const view = tankView({ water: waterOnly, hosted: host !== null, ready: sim !== null, failed: failure !== null, state, payload });
+  if (messageShown) messageTime += passed; // passed is how long that last frame was on the screen
+  messageShown = !view.waterOnly && residents.length === 0;
+  const messageAlpha = night && look !== null ? messageAlphaAt(messageTime) : 1;
+  const drew = painter.paint(ctx, { ...size, night, time, residents, positions, messageAlpha, ...view }, look !== null);
+  report(drew ? look : painter.fallback() ?? 'hidden'); // a window without a size gives no reason
+}
+
+// Tells the host what is on the screen, when that changes. The screensaver's host answers no call.
+function report(word) {
+  const now = look === null ? '2d' : word;
+  if (now === reported || night) return;
+  reported = now;
+  host?.reportLook?.(now);
+}
+
+// Draws with the look of this name from the next frame on. While the window is hidden no frame comes, so what cannot wait for
+// one is done here: letting go of the old look, and saying that nothing is on the screen.
+function follow(name, pick) {
+  const next = LOOKS.has(name) ? name : null;
+  if (next !== look) painter.close();
+  else if (pick !== lookPick) painter.retry();
+  look = next;
+  lookPick = pick;
+  if (document.hidden) report('hidden');
 }
 
 // Shows a snapshot's residents once the sim is ready; until then the latest one waits.
 function show(next) {
+  const old = payload;
   payload = next && Array.isArray(next.residents) ? next : null;
+  if (payload?.seq !== old?.seq || payload?.savedAt !== old?.savedAt) {
+    messageShown = false;
+    messageTime = 0;
+  }
   if (!sim) return;
   residents = payload ? sim.setResidents(payload.residents) : sim.setResidents([]);
   positions = sim.step(0);
@@ -84,7 +140,10 @@ const loop = createLoop({
   isHidden: () => document.hidden,
   frame,
 });
-document.addEventListener('visibilitychange', () => loop.visibilityChanged());
+document.addEventListener('visibilitychange', () => {
+  loop.visibilityChanged();
+  if (document.hidden) report('hidden');
+});
 loop.start();
 
 if (host && typeof host.onSnapshot === 'function') host.onSnapshot((next) => show(next));
@@ -92,6 +151,7 @@ if (host && typeof host.onStatus === 'function') {
   host.onStatus((status) => {
     state = status ? status.state : null;
     loop.setFps(fpsFor(status));
+    follow(status?.look, status?.lookPick);
   });
 }
 

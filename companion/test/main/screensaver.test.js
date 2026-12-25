@@ -397,3 +397,64 @@ test('a start that fails leaves no message box on an empty room\'s screen, and e
     assert.ok(t.warnings.some((w) => /could not start/.test(w)), t.warnings.join('; '));
   }
 });
+
+// --- The tank's look (docs/design/owner-forks.md, "Moonbell HD is the desktop tank's look").
+
+test('the look the player chose is on the tank\'s display, at night; the others keep plain night water', async () => {
+  const t = setUp({ settings: { look: 'moonbell', screensaverDisplay: '1' }, saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  assert.equal(t.tank().bounds.x, -2560);
+  const told = t.sentTo(t.tank(), 'aaq:status');
+  assert.ok(told.length > 0 && told.every((status) => status.look === 'moonbell'), JSON.stringify(told));
+  assert.deepEqual(told.at(-1), { state: 'ok', battery: false, look: 'moonbell' });
+  t.electron.powerMonitor.onBattery = true;
+  await t.time.advance(500);
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'ok', battery: true, look: 'moonbell' });
+  assert.deepEqual(t.sentTo(t.water()[0], 'aaq:status').at(-1), { state: null, battery: true });
+  assert.ok(t.sentTo(t.water()[0], 'aaq:status').every((status) => !('look' in status)));
+});
+
+test('with 2D, chosen or not, or a look nobody knows, its pages hear nothing of looks', async () => {
+  for (const settings of [undefined, {}, { look: '2d' }, { look: null }, { look: 'prism' }]) {
+    const t = setUp({ settings, saves: { KEEPER: payloadOf(7) } });
+    await t.start();
+    for (const win of t.windows) for (const status of t.sentTo(win, 'aaq:status')) assert.deepEqual(Object.keys(status), ['state', 'battery']);
+  }
+});
+
+test('with a look on, a key, a click and a real mouse move end it at once, whatever its page is doing, and /p still draws nothing', async () => {
+  // Main never waits for the page and never hears from it, so what the reef does cannot matter. That it does not in a real
+  // Electron, with the reef loading, drawn and failed, is what scripts/check-art.mjs looks at.
+  const inputs = [['rawKeyDown', { key: 'a', code: 'KeyA' }], ['mouseDown', { x: 5, y: 5 }], ['mouseWheel', {}], ['touchStart', {}]];
+  for (const loads of [false, true]) {
+    for (const [type, rest] of inputs) {
+      const t = setUp({ settings: { look: 'moonbell' }, loads });
+      await t.start();
+      t.input(t.tank(), type, rest);
+      assert.deepEqual(t.exits, [0], `${type}, ${loads ? 'loaded' : 'not loaded yet'}`);
+      assert.equal(t.time.pending(), 0);
+    }
+    const t = setUp({ settings: { look: 'moonbell' }, loads });
+    await t.start();
+    t.input(t.tank(), 'mouseMove', { x: 100, y: 100 });
+    t.input(t.tank(), 'mouseMove', { x: 108, y: 100 });
+    assert.deepEqual(t.exits, [], 'a table that shakes');
+    t.input(t.tank(), 'mouseMove', { x: 113, y: 100 });
+    assert.deepEqual(t.exits, [0]);
+    const elsewhere = setUp({ settings: { look: 'moonbell' }, loads });
+    await elsewhere.start();
+    await elsewhere.time.advance(5000);
+    elsewhere.inputElsewhere();
+    await elsewhere.time.advance(500);
+    assert.deepEqual(elsewhere.exits, [0], 'also input that no window of ours saw');
+  }
+  const preview = setUp({ settings: { look: 'moonbell' }, args: ['/p', '1234'] });
+  await preview.start();
+  assert.deepEqual([preview.app.exitCode, preview.windows.length], [0, 0]);
+});
+
+test('its pages can still ask main for nothing with a look on', async () => {
+  const t = setUp({ settings: { look: 'moonbell' } });
+  await t.start();
+  assert.deepEqual(t.answers(), []);
+});

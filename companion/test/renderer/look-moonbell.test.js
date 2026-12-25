@@ -498,15 +498,20 @@ test('a picture whose memory the computer took back is never shown: the look fai
       look.close();
     }
   }
-  // Lost while the frame is drawn: the jellyfish, which come before the ornaments, are the first to read the time.
+  // Lost while the frame is drawn, by the last thing that is drawn in it.
   const during = await openLook();
   finish(during.look, viewOf());
   const last = drawn(during.look, viewOf()).marks.at(-1).image;
-  const view = Object.defineProperty(viewOf(), 'time', { get() {
-    last.gone = true;
-    return 7.3;
+  const { ctx } = drawn(during.look, viewOf());
+  const losing = new Proxy(ctx, { set: (target, key, value) => Reflect.set(target, key, value), get(target, key) {
+    if (key !== 'drawImage') return target[key];
+    return (image, ...box) => {
+      target.drawImage(image, ...box);
+      if (image === last) last.gone = true;
+    };
   } });
-  assert.throws(() => drawn(during.look, view), /dropped/, 'in the middle of a frame');
+  assert.throws(() => during.look.backdrop(losing, viewOf()), /dropped/, 'at the end of a frame');
+  assert.equal(last.gone, true);
 
   const { look, canvases } = await openLook();
   for (let i = 0; i < 9; i++) look.step(viewOf());
@@ -523,11 +528,67 @@ test('no room for a picture, or a smaller drawing buffer than asked for, throws'
   assert.throws(() => finish(small.look, viewOf()), /no room/);
 });
 
-test('its own text says that the reef is scenery, and names the chest and the shell', async () => {
-  const { DESCRIPTION } = await load();
-  assert.match(DESCRIPTION, /scenery/);
-  assert.match(DESCRIPTION, /treasure chest/);
-  assert.match(DESCRIPTION, /pearl shell/);
+// Where a drawn piece is on the tank: the box around its points, each moved as the shader in reef.js moves it.
+function boxOf(mark, { vertices }, FLOATS_PER_VERTEX, isJelly) {
+  const { yaw, tilt, phase, foot, across, up } = placementOf(mark);
+  const box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+  for (let k = 0; k < vertices.length; k += FLOATS_PER_VERTEX) {
+    let [x, y, z] = vertices.subarray(k, k + 3);
+    if (isJelly) {
+      const [x0, z0, trail] = [x, z, Math.max(-y, 0)];
+      const t = Math.min(1, Math.max(0, (y + 0.9) / 0.94));
+      const squeeze = (0.5 - 0.5 * Math.cos(phase - 0.27 * y)) * t * t * (3 - 2 * t);
+      const rim = 1 - 0.17 * squeeze;
+      y += 0.106 * squeeze * (y + 0.5);
+      x = x0 * rim + trail * (0.146 * Math.sin(1.58 * trail - phase * 0.8 + z0) + 0.07 * Math.cos(3.5 * trail - phase));
+      z = z0 * rim + 0.078 * trail * Math.cos(trail * 2 - phase * 0.96 + x0);
+    }
+    const far = Math.cos(yaw) * z - Math.sin(yaw) * x;
+    const [u, v] = [Math.cos(yaw) * x + Math.sin(yaw) * z, Math.cos(tilt) * y - Math.sin(tilt) * far];
+    const [px, py] = [0, 1].map((axis) => foot[axis] + across[axis] * u + up[axis] * v);
+    box.left = Math.min(box.left, px);
+    box.right = Math.max(box.right, px);
+    box.top = Math.min(box.top, py);
+    box.bottom = Math.max(box.bottom, py);
+  }
+  return box;
+}
+
+test('the empty tank\'s text has room of its own, clear of every jellyfish and every ornament, at each size', async () => {
+  const { FLOATS_PER_VERTEX, buildPiece } = await load();
+  const { drawTank } = await import(path.resolve(MOONBELL, '../../draw.js'));
+  const shapeOf = (piece) => {
+    if (!shapes.has(piece)) shapes.set(piece, buildPiece(piece));
+    return shapes.get(piece);
+  };
+  const JELLY = 6; // its place in reef-mesh.js, and those of the arch, the crystals and the grass, which stand at the sides
+  const TALL = [0, 4, 5];
+  // Below the usual sizes the two lines are taller than the gap over the coral and the chest, but still clear of the rest.
+  for (const [width, height, all] of [[960, 600, true], [1340, 650, true], [2560, 1440, true], [3840, 2160, true], [800, 500, false], [640, 400, false]]) {
+    const { look } = await openLook();
+    const view = (time) => viewOf({ width, height, time });
+    finish(look, view(0));
+    const { ctx, marks } = drawn(look, view(0));
+    marks.length = 0;
+    drawTank(ctx, { ...view(0), residents: [] }, { backdrop() {}, message: look.message });
+    const [title, hint] = marks;
+    assert.deepEqual([title.op, hint.op, marks.length], ['text', 'text', 2]);
+    const text = { left: width / 2 - Math.max(title.room, hint.room) / 2, right: width / 2 + Math.max(title.room, hint.room) / 2,
+      top: title.place[1] - title.height / 2, bottom: hint.place[1] + hint.height / 2 };
+    // The longer line takes 28.1 times its height in Windows' own font. A little narrower does not show.
+    assert.ok(hint.room >= hint.height * 28.1 * 0.8, `${width}x${height}: ${hint.room} for text ${hint.height} tall`);
+    // The jellyfish drift for good: ten minutes, at moments that no beat of theirs shares.
+    for (let time = 0; time < 600; time += 13.7) {
+      const pieces = drawn(look, view(time)).marks.filter((m) => m.op === 'image').slice(1);
+      assert.equal(pieces.length, 9, 'three jellyfish and six ornaments');
+      const boxes = pieces.map((mark) => [placementOf(mark).piece, mark]).filter(([piece]) => (piece === JELLY ? all : time === 0 && (all || TALL.includes(piece))))
+        .map(([piece, mark]) => [piece, boxOf(mark, shapeOf(piece), FLOATS_PER_VERTEX, piece === JELLY)]);
+      for (const [piece, box] of boxes) {
+        const clear = box.bottom < text.top || box.top > text.bottom || box.right < text.left || box.left > text.right;
+        assert.ok(clear, `${width}x${height} at ${time} s: piece ${piece} ${JSON.stringify(box)} meets the text ${JSON.stringify(text)}`);
+      }
+    }
+  }
 });
 
 test('an empty tank draws the full reef, and fish wait for a later look: there is no fish part yet', async () => {

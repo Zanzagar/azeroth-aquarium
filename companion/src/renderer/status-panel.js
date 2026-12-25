@@ -11,6 +11,7 @@ const COLOURS = {
   '--water-bottom': WATER.day.bottom,
 };
 const OPTIONS = ['alwaysOnTop', 'borderless', 'noFocus'];
+const LOOKS = ['2d', 'moonbell'];
 
 // createPanel(document, host): host is the bridge, window.aaq.
 export function createPanel(document, host) {
@@ -86,6 +87,9 @@ export function createPanel(document, host) {
         : 'This window keeps its close button. Saved choices for Borderless and Do not take focus apply next time the viewer has a tray icon.';
     }
     for (const name of OPTIONS) get(name).checked = status.options[name];
+    for (const name of LOOKS) get(`look-${name}`).checked = name === (status.look?.chosen ?? '2d');
+    get('look-note').textContent = words.lookProblem;
+    get('look-note').hidden = !words.lookProblem;
   }
 
   // main answers true when it made the change, and sends the new status. When it refuses, the control goes back.
@@ -101,6 +105,9 @@ export function createPanel(document, host) {
   get('open-folder').addEventListener('click', () => host.openSaveFolder());
   get('account').addEventListener('change', ({ target }) => ask(host.chooseSave(target.value)));
   for (const name of OPTIONS) get(name).addEventListener('change', ({ target }) => ask(host.setOption(name, target.checked)));
+  // A click, not a change: choosing the look that is chosen already is how a player tries it again after an error. The keys
+  // that move between the two give a click as well.
+  for (const name of LOOKS) get(`look-${name}`).addEventListener('click', () => ask(host.setOption('look', name)));
   get('screensaverDisplay').addEventListener('change', ({ target }) => ask(host.setOption('screensaverDisplay', target.value)));
   get('use-screensaver').addEventListener('click', () => host.installScreensaver());
   remove.addEventListener('click', () => {

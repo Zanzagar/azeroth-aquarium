@@ -2,19 +2,21 @@
 // is not supported. The 2D tank always works, so a frame is never missing. look/moonbell/index.js holds a look's contract.
 //
 // 'Still loading' is not 'failed': a look may take many frames to get ready. After a failure the painter stays in 2D until
-// the look is turned off and on again.
+// the look is turned off and on again, or chosen again (retry).
 
-// createPainter({ openLook, drawFrame }) -> { paint, fallback, close }
+// createPainter({ openLook, drawFrame }) -> { paint, fallback, retry, close }
 //   openLook() -> a look, opened when it is first wanted. It may throw.
-//   drawFrame(ctx, frame, layers) draws a whole frame. layers.backdrop() and layers.fish(), where they are given, draw the
-//     look's part in place of the 2D water and the 2D fish; the banner and the empty tank's text stay drawFrame's own.
-//     Without layers it draws the 2D tank.
+//   drawFrame(ctx, frame, layers) draws a whole frame, as draw.js's drawTank does. layers.backdrop() and layers.fish(), where
+//     they are given, draw the look's part in place of the 2D water and the 2D fish; the banner and the empty tank's text
+//     stay drawFrame's own, and layers.message says where the look has room for that text. Without layers it draws the 2D
+//     tank.
 export function createPainter({ openLook, drawFrame }) {
   let look = null;
   let reason = null;
   const gaveUp = () => reason === 'failed' || reason === 'unsupported';
 
-  function close() {
+  // Closes the look, with everything it holds.
+  function release() {
     const old = look;
     look = null;
     try {
@@ -29,7 +31,7 @@ export function createPainter({ openLook, drawFrame }) {
     look ??= openLook();
     look.step(frame);
     if (!look.ready()) return false;
-    const layers = { backdrop: () => look.backdrop(ctx, frame) };
+    const layers = { backdrop: () => look.backdrop(ctx, frame), message: look.message };
     if (look.fish) layers.fish = () => look.fish(ctx, frame);
     drawFrame(ctx, frame, layers);
     return true;
@@ -38,10 +40,8 @@ export function createPainter({ openLook, drawFrame }) {
   // One frame on ctx, whose transform the page has set. frame is a view as a look takes it, with what drawFrame needs. It is
   // borrowed for this call only. Returns whether the look drew it.
   function paint(ctx, frame, on = true) {
-    if (!on) {
-      close();
-      reason = null;
-    } else if (!gaveUp() && frame.width > 0 && frame.height > 0) { // a minimised window has no size
+    if (!on) close();
+    else if (!gaveUp() && frame.width > 0 && frame.height > 0) { // a minimised window has no size
       const transform = ctx.getTransform();
       try {
         if (drawWithLook(ctx, frame)) {
@@ -50,7 +50,7 @@ export function createPainter({ openLook, drawFrame }) {
         }
         reason = 'loading';
       } catch (error) {
-        close();
+        release();
         reason = error?.unsupported ? 'unsupported' : 'failed';
         // The frame may have stopped anywhere: drop what it drew and every setting it left behind.
         ctx.reset();
@@ -61,6 +61,17 @@ export function createPainter({ openLook, drawFrame }) {
     return false;
   }
 
+  // Turns the look off. The next frame that wants it opens it anew.
+  function close() {
+    release();
+    reason = null;
+  }
+
+  // After a failure, tries the look once more with the next frame. Changes nothing for a look that is open.
+  function retry() {
+    reason = null;
+  }
+
   // fallback() -> why the last frame was in 2D although the look is on: 'loading', 'failed' or 'unsupported'; else null.
-  return { paint, fallback: () => reason, close };
+  return { paint, fallback: () => reason, retry, close };
 }

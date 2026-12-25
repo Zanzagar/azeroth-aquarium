@@ -2354,3 +2354,164 @@ test('a viewer without a screensaver can offer Remove during a stalled account s
   await t.load(t.panel());
   assert.equal(saverOf(t).repairPending, false);
 });
+
+// --- The tank's look (docs/design/owner-forks.md, "Moonbell HD is the desktop tank's look").
+
+// The viewer with Status open, both pages loaded. tankTold is what the tank page heard last, and look what Status shows.
+async function withLook(options = {}) {
+  const t = setUp({ args: ['--status'], ...options });
+  await t.start();
+  await t.load(t.panel());
+  if (t.tank()) await t.load(t.tank());
+  return { ...t, tankTold: () => t.sentTo(t.tank(), 'aaq:status').at(-1), look: () => t.sentTo(t.panel(), 'aaq:status').at(-1).look,
+    choose: (look) => t.ask(t.panel(), 'setOption', 'look', look), says: (word) => t.ask(t.tank(), 'reportLook', word) };
+}
+
+test('without a chosen look the tank page hears nothing of looks, and no change writes one down', async () => {
+  const t = await withLook();
+  t.tank().close();
+  t.trays[0].pick('Show tank');
+  await t.ask(t.panel(), 'setOption', 'borderless', true);
+  const heard = t.sentTo(t.panel(), 'aaq:status').length;
+  await t.load(t.tank());
+  assert.equal(t.sentTo(t.panel(), 'aaq:status').length, heard, 'a tank that loads is no news for Status');
+  t.tank().setBounds({ x: 100, y: 100, width: 800, height: 500 });
+  await t.time.advance(1000);
+  const [first, , second] = t.windows;
+  const told = [first, second].map((win) => win.webContents.sent);
+  // As the app sent them at commit 3215577, before it knew of looks.
+  assert.deepEqual(told, [[['aaq:snapshot', null], ['aaq:status', { state: 'missing', battery: false }]],
+    [['aaq:snapshot', null], ['aaq:status', { state: 'missing', battery: false }]]]);
+  assert.equal(t.settingsNow().borderless, true);
+  assert.equal('look' in t.settingsNow(), false);
+  assert.ok(t.sentTo(t.panel(), 'aaq:status').every((status) => !('look' in status)), 'Status shows 2D for that');
+});
+
+test('the look picked in Status is stored, told to the tank page at once and to every new one, and 2D takes it away', async () => {
+  const t = await withLook();
+  const first = t.tank();
+  assert.equal(await t.choose('moonbell'), true);
+  assert.equal(t.settingsNow().look, 'moonbell');
+  assert.deepEqual(t.tankTold(), { state: 'missing', battery: false, look: 'moonbell', lookPick: 1 });
+  assert.equal(t.look().chosen, 'moonbell');
+  assert.equal(t.tank(), first, 'the same window');
+  assert.ok(t.inFront(t.panel(), t.tank()));
+  await t.ask(t.panel(), 'setOption', 'borderless', true);
+  await t.load(t.tank());
+  assert.notEqual(t.tank(), first);
+  assert.equal(t.tankTold().look, 'moonbell');
+  assert.equal(await t.choose('2d'), true);
+  assert.equal(t.settingsNow().look, '2d', 'a choice of its own, which a later default leaves alone');
+  assert.deepEqual(t.tankTold(), { state: 'missing', battery: false });
+  assert.equal(t.look(), undefined);
+  const again = await withLook({ settings: { look: 'moonbell' } });
+  assert.deepEqual(again.tankTold(), { state: 'missing', battery: false, look: 'moonbell', lookPick: 0 });
+  const unknown = await withLook({ settings: { look: 'prism' } });
+  assert.deepEqual([unknown.tankTold(), unknown.look()], [{ state: 'missing', battery: false }, undefined]);
+});
+
+test('picking the look that is already chosen tells the page that it was picked again', async () => {
+  const t = await withLook({ settings: { look: 'moonbell' } });
+  await t.choose('moonbell');
+  assert.equal(t.tankTold().lookPick, 1);
+  await t.choose('moonbell');
+  assert.equal(t.tankTold().lookPick, 2);
+  t.electron.powerMonitor.onBattery = true;
+  await t.time.advance(60000);
+  assert.deepEqual([t.tankTold().battery, t.tankTold().lookPick], [true, 2], 'other news is no new pick');
+});
+
+test('Status says why a chosen look is not on the screen, from what the tank page reports', async () => {
+  const t = await withLook();
+  await t.choose('moonbell');
+  assert.deepEqual(t.look(), { chosen: 'moonbell', problem: 'loading' }, 'before the page has said anything');
+  for (const [word, problem] of [['loading', 'loading'], ['moonbell', null], ['failed', 'failed'], ['unsupported', 'unsupported'], ['hidden', null], ['loading', 'loading'], ['moonbell', null]]) {
+    await t.says(word);
+    assert.deepEqual(t.look(), { chosen: 'moonbell', problem }, word);
+  }
+  await t.says('failed');
+  await t.choose('2d');
+  assert.equal(t.look(), undefined);
+});
+
+test('a panel opened later is told the problem too, and a new tank window starts without the old one\'s', async () => {
+  const t = await withLook({ settings: { look: 'moonbell' } });
+  t.panel().close();
+  await t.says('unsupported');
+  t.trays[0].pick('Status');
+  await t.load(t.panel());
+  assert.equal(t.look().problem, 'unsupported');
+  const old = t.tank();
+  await t.ask(t.panel(), 'setOption', 'borderless', true);
+  assert.equal(t.look().problem, 'loading', 'the new page has not said anything yet');
+  await t.load(t.tank());
+  await t.says('moonbell');
+  assert.equal(await t.ask(old, 'reportLook', 'failed'), false, 'a last word of the old page, late');
+  assert.equal(t.look().problem, null);
+});
+
+test('a tank made again while it is minimised stays hidden, and gets the look only when it is shown', async () => {
+  const t = await withLook({ settings: { look: 'moonbell' } });
+  Object.assign(t.tank(), { minimized: true, visible: false }); // as Windows sees such a window, and Electron says no hide for it
+  await t.ask(t.panel(), 'setOption', 'borderless', true);
+  await t.load(t.tank());
+  assert.equal(t.tank().isVisible(), false);
+  assert.deepEqual([t.tankTold(), t.look().problem], [{ state: 'missing', battery: false }, null]);
+  t.trays[0].pick('Show tank');
+  assert.equal(t.tankTold().look, 'moonbell');
+});
+
+test('a tank window that is gone, where there is no tray to close it to, leaves no problem behind in Status', async () => {
+  const t = setUp({ args: ['--status'], settings: { look: 'moonbell' } });
+  t.electron.Tray = class { constructor() { throw new Error('no tray here'); } };
+  await t.start();
+  await t.load(t.panel());
+  await t.load(t.tank());
+  const look = () => t.sentTo(t.panel(), 'aaq:status').at(-1).look;
+  await t.ask(t.tank(), 'reportLook', 'failed');
+  assert.equal(look().problem, 'failed');
+  t.tank().close();
+  assert.equal(t.tank(), undefined);
+  assert.deepEqual(look(), { chosen: 'moonbell', problem: null });
+  await t.ask(t.panel(), 'showTank');
+  await t.load(t.tank());
+  assert.equal(look().problem, 'loading');
+  assert.equal(t.sentTo(t.tank(), 'aaq:status').at(-1).look, 'moonbell');
+});
+
+test('the end of the app is no news for Status', async () => {
+  const t = await withLook({ settings: { look: 'moonbell' } });
+  const { sent } = t.panel().webContents;
+  const { length } = sent;
+  t.app.quit();
+  assert.deepEqual([t.app.hasQuit, sent.length], [true, length]);
+});
+
+test('a tank window closed to the tray lets go of the look, and gets it back when it is shown', async () => {
+  for (const noFocus of [false, true]) {
+    const t = await withLook({ settings: { look: 'moonbell', noFocus } });
+    await t.says('failed');
+    t.tank().close();
+    assert.equal(t.tank().isVisible(), false);
+    assert.deepEqual(t.tankTold(), { state: 'missing', battery: false }, 'as for 2D, so the page closes the look');
+    assert.deepEqual(t.look(), { chosen: 'moonbell', problem: null }, 'nothing is on the screen, so nothing is wrong with it');
+    const first = t.tank();
+    await t.ask(t.panel(), 'setOption', 'borderless', true);
+    await t.load(t.tank());
+    assert.equal(t.tankTold().look, undefined, 'also when its window is made again meanwhile');
+    t.trays[0].pick('Show tank');
+    assert.equal(t.tankTold().look, 'moonbell');
+    first.emit('hide'); // the old window has no say any more
+    await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+    t.electron.powerMonitor.onBattery = true;
+    await t.time.advance(60000);
+    assert.deepEqual([t.tankTold().look, t.look().problem], ['moonbell', 'loading']);
+  }
+});
+
+test('the .scr\'s settings have no tank, so Status shows the choice and never a problem', async () => {
+  const t = await withLook({ execPath: SCR, args: ['/c'] });
+  assert.equal(await t.choose('moonbell'), true);
+  assert.deepEqual(t.look(), { chosen: 'moonbell', problem: null });
+  assert.equal(t.settingsNow().look, 'moonbell');
+});

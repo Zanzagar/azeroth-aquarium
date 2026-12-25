@@ -5,10 +5,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { win32, posix } = require('node:path');
-const { parseSettings, formatSettings, withOption, withAccount, withWindow, optionsOf } = require('../../src/main/settings.js');
+const { parseSettings, formatSettings, withOption, withAccount, withWindow, optionsOf, lookOf } = require('../../src/main/settings.js');
 
 const DEFAULTS = { v: 1, wowFolder: null, account: null, alwaysOnTop: false, borderless: false, noFocus: false,
-  screensaverDisplay: null, window: { display: null, bounds: {} } };
+  screensaverDisplay: null, look: null, window: { display: null, bounds: {} } };
 const parse = (value, path = win32) => parseSettings(typeof value === 'string' || value === null ? value : JSON.stringify(value), path);
 
 test('no file, a damaged file or a file of the wrong shape gives the defaults', () => {
@@ -25,7 +25,7 @@ test('a damaged file can give way to settings already known, instead of the defa
 
 test('a whole settings file reads back as written', () => {
   const all = { v: 1, wowFolder: 'D:\\Games\\World of Warcraft\\_forever_', account: '123456789#1', alwaysOnTop: true,
-    borderless: true, noFocus: true, screensaverDisplay: '1', window: { display: '2528732444', bounds: { 2528732444: { x: -2560, y: 226, width: 960, height: 600 } } } };
+    borderless: true, noFocus: true, screensaverDisplay: '1', look: 'moonbell', window: { display: '2528732444', bounds: { 2528732444: { x: -2560, y: 226, width: 960, height: 600 } } } };
   assert.deepEqual(parse(all), all);
   assert.deepEqual(parse(formatSettings(all)), all);
   assert.match(formatSettings(all), /\n$/);
@@ -52,6 +52,38 @@ test('a settings.json from before the screensaver keeps all it holds, and gets t
   const { screensaverDisplay, ...older } = { ...DEFAULTS, account: 'KEEPER', noFocus: true, window: { display: '1', bounds: { 1: { x: 0, y: 0, width: 800, height: 500 } } } };
   assert.equal(screensaverDisplay, null);
   assert.deepEqual(parse(older), { ...older, screensaverDisplay: null });
+});
+
+test('the tank\'s look is one the app knows, by name; without a choice it is 2D for now', () => {
+  for (const look of ['2d', 'moonbell']) {
+    assert.equal(parse({ look }).look, look);
+    assert.equal(lookOf(parse({ look })), look);
+  }
+  for (const unknown of ['prism', 'Moonbell', '2D', '', null, true, 1, ['moonbell'], { name: 'moonbell' }, '__proto__']) {
+    assert.equal(parse({ look: unknown, noFocus: true }).look, null, JSON.stringify(unknown));
+    assert.equal(parse({ look: unknown, noFocus: true }).noFocus, true, 'and the rest is kept');
+    assert.equal(lookOf(parse({ look: unknown })), '2d');
+  }
+  assert.equal(lookOf(parse(null)), '2d');
+});
+
+test('the look reaches the file only once the player has picked one, 2D too; no other change writes it', () => {
+  const written = (settings) => JSON.parse(formatSettings(settings));
+  const moved = withWindow(withAccount(withOption(parse(null), 'borderless', true), 'KEEPER'), { display: '1', bounds: {} });
+  assert.equal('look' in written(moved), false);
+  assert.equal(parse(formatSettings(moved)).look, null, 'still never chosen');
+  for (const look of ['2d', 'moonbell']) {
+    const chosen = withOption(moved, 'look', look);
+    assert.deepEqual(chosen, { ...moved, look });
+    assert.equal(written(chosen).look, look);
+    assert.equal(parse(formatSettings(withWindow(chosen, DEFAULTS.window))).look, look, 'and stays through other changes');
+  }
+});
+
+test('setOption takes only the looks there are', () => {
+  for (const value of ['prism', 'Moonbell', '2D', '', null, undefined, true, 1, ['moonbell'], { toString: () => 'moonbell' }]) {
+    assert.throws(() => withOption(DEFAULTS, 'look', value), /look must be 2d or moonbell/, JSON.stringify(value));
+  }
 });
 
 test('names the app does not know are dropped, __proto__ and constructor among them', () => {
@@ -87,7 +119,7 @@ test('setOption changes one of the three options and nothing else', () => {
   for (const name of ['alwaysOnTop', 'borderless', 'noFocus']) {
     const on = withOption(DEFAULTS, name, true);
     assert.deepEqual(on, { v: 1, wowFolder: null, account: null, alwaysOnTop: name === 'alwaysOnTop', borderless: name === 'borderless',
-      noFocus: name === 'noFocus', screensaverDisplay: null, window: { display: null, bounds: {} } }, name);
+      noFocus: name === 'noFocus', screensaverDisplay: null, look: null, window: { display: null, bounds: {} } }, name);
     assert.equal(DEFAULTS[name], false, 'the settings passed in are left alone');
     assert.deepEqual(withOption(on, name, false), DEFAULTS, name);
   }

@@ -15,9 +15,6 @@ function newCanvas(width, height) {
 }
 const pixelsOf = (canvas) => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
 
-// The tank page's drawing as it will be: a look's backdrop, or today's 2D tank. The empty tank's text comes with the switch.
-const drawFrame = (ctx, frame, layers) => (layers ? layers.backdrop() : drawTank(ctx, { ...frame, waterOnly: true }));
-
 // How far one picture is from another, over red, green and blue from 0 to 255: the mean, and the share of pixels where any
 // of them is more than 32 apart.
 function difference(a, b) {
@@ -53,17 +50,17 @@ function drawStudy({ width, height, night }, { studySource, shapesSource }) {
 window.checkReef = (view, sources) => {
   const canvas = newCanvas(view.width, view.height);
   const ctx = canvas.getContext('2d');
-  const frame = { ...view, ratio: 1, time: TIME, residents: [], positions: [], banner: null };
+  const frame = { ...view, ratio: 1, time: TIME, residents: [], positions: [], banner: null, waterOnly: true }; // no text: the study has none
   const surfaces = [];
   const createCanvas = () => {
     surfaces.push(newCanvas(300, 150));
     return surfaces.at(-1);
   };
-  const strict = createPainter({ openLook: () => openMoonbell(), drawFrame });
+  const strict = createPainter({ openLook: () => openMoonbell(), drawFrame: drawTank });
   strict.paint(ctx, frame);
   const refused = strict.fallback();
 
-  const painter = createPainter({ openLook: () => openMoonbell({ allowSoftware: true, createCanvas }), drawFrame });
+  const painter = createPainter({ openLook: () => openMoonbell({ allowSoftware: true, createCanvas }), drawFrame: drawTank });
   const times = []; // of each frame until the reef shows, in milliseconds, with the processor doing the card's work too
   let shown = false;
   while (!shown && times.length < 200) {
@@ -80,7 +77,7 @@ window.checkReef = (view, sources) => {
 
   // A card that is lost gives the 2D tank in the very next frame, exactly as drawTank alone draws it.
   const flat = newCanvas(view.width, view.height);
-  drawFrame(flat.getContext('2d'), frame);
+  drawTank(flat.getContext('2d'), frame);
   surfaces[0].getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
   const lost = [painter.paint(ctx, frame), painter.fallback(), difference(canvas, flat).mean];
   return { ...report, near, lost, open: surfaces.filter((s) => s.width > 0).length, picture, study: study.toDataURL('image/png') };

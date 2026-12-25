@@ -1,6 +1,6 @@
 'use strict';
 // Main's side of the bridge (src/main/bridge.js): it checks every call and every argument, so a page can ask only for
-// what the ten calls name (asap-plan.md section 3.5). A chosen save must be one that paths.js finds now; an option
+// what the eleven calls name (asap-plan.md section 3.5). A chosen save must be one that paths.js finds now; an option
 // must exist and be true or false, and the screensaver's display one that is there now; no path or command a page sends is
 // ever used. Evidence: WSL-verified.
 const test = require('node:test');
@@ -29,6 +29,7 @@ function setUp({ findSaves = async () => SAVES, checkSave } = {}) {
     removeScreensaver: (...args) => did.push(['removeScreensaver', ...args]),
     chooseAccount: (...args) => did.push(['chooseAccount', ...args]),
     setOption: (...args) => did.push(['setOption', ...args]),
+    sawLook: (...args) => did.push(['sawLook', ...args]),
   };
   const handlers = new Map();
   const warnings = [];
@@ -39,10 +40,10 @@ function setUp({ findSaves = async () => SAVES, checkSave } = {}) {
   return { did, warnings, handlers, page, ask: (name, ...args) => handlers.get(`aaq:${name}`)(page, ...args) };
 }
 
-test('main answers the eight calls that ask for something, and no others', () => {
+test('main answers the nine calls that ask for something, and no others', () => {
   const { handlers } = setUp();
   assert.deepEqual([...handlers.keys()], ['aaq:showTank', 'aaq:openStatus', 'aaq:quit', 'aaq:chooseSave', 'aaq:openSaveFolder', 'aaq:setOption',
-    'aaq:installScreensaver', 'aaq:removeScreensaver']);
+    'aaq:installScreensaver', 'aaq:removeScreensaver', 'aaq:reportLook']);
 });
 
 test('the calls without arguments do their one thing, whatever a page sends along', async () => {
@@ -109,6 +110,27 @@ test('setOption refuses an unknown name and a wrong-typed value', async () => {
     assert.equal(await ask('setOption', name, value), false, JSON.stringify([name, value]));
   }
   assert.deepEqual(did, []);
+});
+
+test('setOption passes on a look by its name, and refuses one that is not there', async () => {
+  const { did, ask } = setUp();
+  for (const look of ['2d', 'moonbell']) assert.equal(await ask('setOption', 'look', look), true);
+  for (const bad of ['prism', '', null, undefined, true, ['moonbell'], { toString: () => 'moonbell' }]) {
+    assert.equal(await ask('setOption', 'look', bad), false, JSON.stringify(bad));
+  }
+  assert.deepEqual(did, [['setOption', 'look', '2d'], ['setOption', 'look', 'moonbell']]);
+});
+
+test('reportLook passes on one of the words for what the tank page draws, and nothing else', async () => {
+  const { did, warnings, ask } = setUp();
+  const words = ['2d', 'moonbell', 'loading', 'unsupported', 'failed', 'hidden'];
+  for (const word of words) assert.equal(await ask('reportLook', word, 'x'), true, word);
+  assert.deepEqual(did, words.map((word) => ['sawLook', word]));
+  for (const bad of ['', 'Loading', 'x'.repeat(9999), null, undefined, true, 1, ['failed'], { toString: () => 'failed' }, 'constructor']) {
+    assert.equal(await ask('reportLook', bad), false, JSON.stringify(bad)?.slice(0, 40));
+  }
+  assert.equal(did.length, words.length);
+  assert.ok(warnings.every((w) => w.length < 100), 'a page cannot fill the log');
 });
 
 test('only our own pages\' top frames are answered', async () => {

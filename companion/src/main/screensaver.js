@@ -9,6 +9,7 @@ const { planWindows } = require('./displays.js');
 const { createExitPolicy } = require('./exitpolicy.js');
 const { parseCopy } = require('./last-good.js');
 const { saveFile, findSaves } = require('./paths.js');
+const { lookOf } = require('./settings.js');
 const { LAST_GOOD } = require('./store.js');
 const { createOpener, hardenSession, reveal } = require('./windows.js');
 
@@ -55,8 +56,15 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
     app.exit(0);
   }
 
+  // The look each display's page gets: the player's choice for the one with the tank, and 2D's plain night water for the
+  // others. What the others should show is the owner's to say.
+  function lookFor(tank) {
+    const look = lookOf(settings);
+    return tank && look !== '2d' ? { look } : {};
+  }
+
   const tellTank = ({ win, tank }) => { if (tank && shown) tell(win, 'aaq:snapshot', shown.payload); };
-  const tellStatus = ({ win, tank }) => tell(win, 'aaq:status', { state: tank && shown ? shown.state : null, battery });
+  const tellStatus = ({ win, tank }) => tell(win, 'aaq:status', { state: tank && shown ? shown.state : null, battery, ...lookFor(tank) });
 
   function cover({ bounds, tank }) {
     const page = { tank, win: null };

@@ -156,6 +156,13 @@ function screensaverText({ outcome, folder, earlier }) {
   return { text: text === null ? note : `${text}\n${note}`, tone: tone === 'info' && about !== notChecked ? 'warn' : tone };
 }
 
+// Why the tank is in 2D although the reef was chosen (shell.js, panelLook).
+const LOOK_PROBLEMS = {
+  loading: 'The reef is still loading. The tank is in 2D until then.',
+  unsupported: 'This PC\'s graphics cannot draw the reef, so the tank is in 2D.',
+  failed: 'The reef stopped with an error, so the tank is in 2D. To try again, choose Moonbell reef once more.',
+};
+
 function saveText({ save, wowFolder, settingsFile, settingsReadOnly }) {
   if (save) return save.file;
   const missing = `None found in ${wowFolder}.`;
@@ -165,8 +172,8 @@ function saveText({ save, wowFolder, settingsFile, settingsReadOnly }) {
     + `"wowFolder" in ${settingsFile}, with forward slashes, such as "wowFolder": "D:/World of Warcraft/_forever_", and start it again.`;
 }
 
-// panelText(status) -> { save, accounts, asOf, export, tone, wow, addon, displays, screensaver }. displays is empty when
-// there is no choice, and screensaver null until something was asked.
+// panelText(status) -> { settingsWarning, save, accounts, asOf, export, tone, wow, addon, lookProblem, displays, screensaver }.
+// displays is empty when there is no choice, lookProblem when nothing is wrong, and screensaver null until something was asked.
 export function panelText(status) {
   const [words, tone] = exportText(status);
   return {
@@ -182,6 +189,7 @@ export function panelText(status) {
     tone,
     wow: status.wow === null ? 'Unknown' : status.wow ? 'Running' : 'Not running',
     addon: status.addon ?? 'Not found',
+    lookProblem: LOOK_PROBLEMS[status.look?.problem] ?? '',
     displays: status.screensaver.displays.length < 2 ? [] : status.screensaver.displays,
     screensaver: screensaverText(status.screensaver),
   };

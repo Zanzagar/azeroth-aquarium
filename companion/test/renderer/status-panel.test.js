@@ -187,6 +187,10 @@ test('a change that main refuses is put back as it was', async () => {
   get('borderless').checked = true;
   await get('borderless').fire('change');
   assert.equal(get('borderless').checked, false);
+  Object.assign(get('look-moonbell'), { checked: true });
+  Object.assign(get('look-2d'), { checked: false }); // as the browser does for one of a group
+  await get('look-moonbell').fire('click');
+  assert.deepEqual([get('look-2d').checked, get('look-moonbell').checked], [true, false]);
   get('account').value = SECOND;
   await get('account').fire('change');
   assert.equal(get('account').value, FILE);
@@ -207,7 +211,8 @@ test('the page has exactly the elements the code fills, each once', async () => 
 test('the page says what it must, under a policy that lets it load its own script and style and nothing else', () => {
   const html = read('status.html');
   assert.match(html, />\s*Not affiliated with or endorsed by Blizzard Entertainment\.\s*</);
-  for (const words of ['Show tank', 'Open save folder', 'Always on top', 'Borderless', 'Do not take focus', 'Use as screensaver', 'Remove screensaver']) {
+  for (const words of ['Show tank', 'Open save folder', 'Always on top', 'Borderless', 'Do not take focus', 'Use as screensaver', 'Remove screensaver',
+    '2D', 'Moonbell reef (preview)']) {
     assert.ok(html.includes(words), words);
   }
   const policies = [...html.matchAll(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"\s*\/?>/gi)].map((m) => m[1]);
@@ -289,4 +294,43 @@ test('Remove cannot send a click before the first status or during startup repai
   await remove.fire('click');
   assert.deepEqual([remove.disabled, remove.textContent, calls],
     [false, 'Remove screensaver', [['removeScreensaver']]]);
+});
+
+test('the look shows which one is chosen, 2D where main names none, and a click asks for one, also for the one that is chosen already', async () => {
+  const { get, calls, show } = await setUp();
+  const chosen = () => ['2d', 'moonbell'].map((look) => get(`look-${look}`).checked);
+  show(STATUS);
+  assert.deepEqual(chosen(), [true, false]);
+  show({ ...STATUS, look: { chosen: 'moonbell', problem: null } });
+  assert.deepEqual(chosen(), [false, true]);
+  await get('look-2d').fire('click');
+  await get('look-moonbell').fire('click');
+  await get('look-moonbell').fire('click');
+  assert.deepEqual(calls, [['setOption', 'look', '2d'], ['setOption', 'look', 'moonbell'], ['setOption', 'look', 'moonbell']]);
+});
+
+test('when the chosen reef is not on the screen, Status says why in plain words, and nothing otherwise', async () => {
+  const { get, show } = await setUp();
+  const note = get('look-note');
+  show(STATUS);
+  assert.deepEqual([note.hidden, note.textContent], [true, '']);
+  for (const [problem, words] of [
+    ['loading', /^The reef is still loading\. The tank is in 2D until then\.$/],
+    ['unsupported', /^This PC's graphics cannot draw the reef, so the tank is in 2D\.$/],
+    ['failed', /^The reef stopped with an error, so the tank is in 2D\. To try again, choose Moonbell reef once more\.$/],
+  ]) {
+    show({ ...STATUS, look: { chosen: 'moonbell', problem } });
+    assert.equal(note.hidden, false, problem);
+    assert.match(note.textContent, words);
+  }
+  show({ ...STATUS, look: { chosen: 'moonbell', problem: null } });
+  assert.deepEqual([note.hidden, note.textContent], [true, '']);
+});
+
+test('the look is chosen in the box of the tank window, between two of one group, with a line on what is the player\'s own', () => {
+  const box = /<h2>Tank window<\/h2>([\s\S]*?)<\/section>/.exec(read('status.html'))[1];
+  assert.match(box, /<p role="radiogroup" aria-label="Look">Look/);
+  assert.deepEqual([...box.matchAll(/<label><input type="radio" name="(\w+)" id="([\w-]+)"> ([^<]+)<\/label>/g)].map((m) => m.slice(1)),
+    [['look', 'look-2d', '2D'], ['look', 'look-moonbell', 'Moonbell reef (preview)']]);
+  assert.ok(box.includes('<p>The fish come from your save. The reef, its ornaments and its jellyfish are scenery.</p>'), box);
 });

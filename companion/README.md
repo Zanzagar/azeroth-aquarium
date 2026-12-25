@@ -36,6 +36,9 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   - *Borderless*. Drag the window by its water.
   - *Do not take focus*: a click on the tank leaves WoW in front. Windows gives such a window no taskbar button, so
     use the tray icon to bring it back.
+
+  *Look*, beside them, can show your fish in the Moonbell reef instead of the 2D tank, as a preview, here and on the
+  screensaver's tank display.
 - **Without a tray icon**, the tank keeps its close button and can take focus. This also applies
   to a tank opened from the screensaver settings. You can still save *Borderless* and *Do not
   take focus* for the next viewer with a tray icon.
@@ -153,21 +156,23 @@ holds no image, sound or font file.
   - `poller.js` watches the save. Only `store.js` writes the companion's own files. `install.js` has the Windows helper
     make the `.scr`, or look at the one that is there. It alone loads that helper, when you press *Use as screensaver*
     or when a start has an older `.scr` to replace. `programs.js` is the only module that starts a program.
-  - `preload.js` gives the pages their ten calls, and `bridge.js` answers them and checks every argument.
+  - `preload.js` gives the pages their eleven calls, and `bridge.js` answers them and checks every argument.
     `app-protocol.js` and `request-filter.js` decide what a page may load.
   - The rest are small: `settings.js`, `last-good.js`, `placement.js`, `displays.js`, `paths.js`, `dirs.js`,
     `inside.js`, `wow.js` and `addon-version.js`. `smoke.js` is the app's part of the headless smoke.
 - `src/renderer/`: the two pages, as ES modules. They use no Electron API, so another host could load them unchanged.
   - The tank page: `sim.js` (the addon's Lua in wasmoon), `draw.js` and `palette.js` (the art), `loop.js` (at most 30
     frames a second, 10 on battery, none while hidden), `banner.js` (the status line), and `tank.js`, which wires them
-    to the canvas.
+    to the canvas. `look/painter.js` draws with the chosen look, or in 2D whenever that look cannot, and
+    `look/moonbell/` is the Moonbell reef.
   - The status panel: `status-text.js` (its words), `status-panel.js` (its controls) and `status.js`.
 - `src/cli/read-export.js`: decodes a save file's export line from the command line.
 - `scripts/`: build steps. `copy-lua.mjs` copies the addon's six Lua files into `lua/`; `bundle.mjs` bundles the
   pages; `make-icon.mjs` draws the icon; `build-app.mjs` puts the portable app into `out/app/`. For the
   Windows download, `package.mjs` also compiles `native/placement.c` into `src/main/placement.node`
   inside the app archive. In one call that helper gives the app its second name. An older `.scr` is moved aside first,
-  then deleted once the new one was read, or put back (`native/placement.h`). `smoke.mjs` is the headless smoke. Everything they make is gitignored.
+  then deleted once the new one was read, or put back (`native/placement.h`). `smoke.mjs` is the headless smoke, and
+  `check-art.mjs` takes pictures of the Moonbell look. Everything they make is gitignored.
 - `README-FIRST.txt` and `licenses/`: the texts that go into the download. What it holds of others is in
   `THIRD-PARTY-NOTICES.md`.
 - `test/`: `node --test` suites. Every test file is named `*.test.js`.

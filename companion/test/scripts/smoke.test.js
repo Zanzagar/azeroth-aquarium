@@ -16,7 +16,7 @@ const load = () => import(path.resolve(__dirname, '..', '..', 'scripts', 'smoke.
 const ASAR = '/repo/companion/out/smoke/app.asar';
 const REPORT = { status: 'ok', residents: 2, drawn: 2, requests: ['app://aquarium/index.html', 'app://aquarium/tank.js', `file://${ASAR}/page/tank.js`,
   'app://aquarium/index.html?drag=1'] };
-const CALLS = 'onSnapshot onStatus showTank openStatus quit chooseSave openSaveFolder setOption installScreensaver removeScreensaver';
+const CALLS = 'onSnapshot onStatus showTank openStatus quit chooseSave openSaveFolder setOption installScreensaver removeScreensaver reportLook';
 const KEPT = { names: ['last-good.json', 'settings.json', 'viewer'], settings: formatSettings(withOption(parseSettings(null), 'borderless', true)), lastGood: formatCopy({ account: 'smoke', payload: G2.payload }) };
 const PANEL = 'Azeroth Aquarium | On show | As of 09:08 (save 7) | Not affiliated with or endorsed by Blizzard Entertainment.';
 

@@ -1,5 +1,6 @@
 'use strict';
-// The preload (src/main/preload.js): the pages reach main through exactly the ten calls of asap-plan.md section 3.5's list.
+// The preload (src/main/preload.js): the pages reach main through exactly these eleven calls: the ten of asap-plan.md section 3.5's list, and
+// reportLook, by which the tank page says what it draws.
 // The first test reads the one contextBridge call in the source; the others run the file on a stand-in for Electron and
 // watch what each call sends. Evidence: WSL-verified; the headless smoke runs it in a real sandboxed page.
 const test = require('node:test');
@@ -11,7 +12,7 @@ const vm = require('node:vm');
 const FILE = path.join(__dirname, '..', '..', 'src', 'main', 'preload.js');
 const SOURCE = fs.readFileSync(FILE, 'utf8');
 const ALLOWED = ['onSnapshot', 'onStatus', 'showTank', 'openStatus', 'quit', 'chooseSave', 'openSaveFolder', 'setOption', 'installScreensaver',
-  'removeScreensaver'];
+  'removeScreensaver', 'reportLook'];
 
 test('the source makes one contextBridge call, which names exactly the allowed calls', () => {
   const calls = [...SOURCE.matchAll(/contextBridge\s*\.\s*(\w+)\s*\(/g)].map((m) => m[1]);
@@ -60,8 +61,9 @@ test('each call goes to its own channel with its own arguments, and extra ones a
   aaq.setOption('noFocus', true, 'x');
   aaq.installScreensaver('C:\\evil.scr');
   aaq.removeScreensaver('C:\\a.lua');
+  aaq.reportLook('loading', 'x');
   assert.deepEqual(sent, [['aaq:showTank'], ['aaq:openStatus'], ['aaq:quit'], ['aaq:chooseSave', 'C:\\a.lua'], ['aaq:openSaveFolder'],
-    ['aaq:setOption', 'noFocus', true], ['aaq:installScreensaver'], ['aaq:removeScreensaver']]);
+    ['aaq:setOption', 'noFocus', true], ['aaq:installScreensaver'], ['aaq:removeScreensaver'], ['aaq:reportLook', 'loading']]);
 });
 
 test('onSnapshot and onStatus hand the page the value alone, never Electron\'s event', () => {

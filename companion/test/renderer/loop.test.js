@@ -66,6 +66,27 @@ test('on faster displays it still draws at most 30 frames a second', async () =>
   }
 });
 
+test('a frame hears how long it really has been too, however far a step may go', async () => {
+  const { createLoop } = await loadLoop();
+  const d = display({ hz: 60 });
+  const frames = [];
+  const loop = createLoop({ requestFrame: d.requestFrame, cancelFrame: d.cancelFrame, isHidden: d.isHidden, frame: (dt, passed) => frames.push([dt, passed]) });
+  loop.start();
+  d.run(17);
+  d.stall(2000);
+  d.run(17);
+  assert.deepEqual(frames[0], [0, 0]);
+  assert.equal(frames[1][0], 0.25);
+  assert.ok(Math.abs(frames[1][1] - 2) < 0.05, `${frames[1][1]} s`);
+  d.setHidden(true);
+  loop.visibilityChanged();
+  d.stall(60000);
+  d.setHidden(false);
+  loop.visibilityChanged();
+  d.run(17);
+  assert.deepEqual(frames[2], [0, 0], 'the time it was hidden does not count');
+});
+
 test('the frame rate can be lower, such as 10 frames a second on battery (asap-plan.md section 3.5)', async () => {
   const d = display({ hz: 60 });
   const { loop, frames } = await looped(d, 10);

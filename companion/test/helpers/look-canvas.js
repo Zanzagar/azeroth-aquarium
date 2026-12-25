@@ -5,7 +5,8 @@
 const { createGl } = require('./look-gl.js');
 
 const DEFAULTS = { fillStyle: '#000000', strokeStyle: '#000000', lineWidth: 1, globalAlpha: 1, filter: 'none',
-  lineJoin: 'miter', lineCap: 'butt' };
+  lineJoin: 'miter', lineCap: 'butt', font: '10px sans-serif', textAlign: 'start', textBaseline: 'alphabetic', shadowColor: 'rgba(0, 0, 0, 0)',
+  shadowOffsetX: 0, shadowOffsetY: 0, shadowBlur: 0 };
 
 // createCanvases({ gl, no2d }) -> { create, all, pixels }: create() makes a canvas, as document.createElement('canvas')
 // does. gl holds createGl's options, for the WebGL contexts they give, or null for a computer without WebGL 2. no2d is for
@@ -96,6 +97,7 @@ function recorder(canvas) {
     moveTo(x, y) { path.push(['M', at(x, y)]); },
     lineTo(x, y) { path.push(['L', at(x, y)]); },
     quadraticCurveTo(cx, cy, x, y) { path.push(['Q', at(cx, cy), at(x, y)]); },
+    bezierCurveTo(ax, ay, bx, by, x, y) { path.push(['C', at(ax, ay), at(bx, by), at(x, y)]); },
     ellipse(x, y, rx, ry, turn, from, to) {
       const [c, s] = [Math.cos(turn), Math.sin(turn)];
       path.push(['O', at(x, y), at(x + rx * c, y + rx * s), at(x - ry * s, y + ry * c), from, to]);
@@ -105,6 +107,11 @@ function recorder(canvas) {
     stroke() {
       const [a, b] = state.matrix;
       mark('stroke', { style: styled(state.strokeStyle), path, lineWidth: state.lineWidth * Math.hypot(a, b) });
+    },
+    // A line of text, with the most room it may take: it is drawn narrower rather than wider than that.
+    fillText(text, x, y, room) {
+      const [a, , , d] = state.matrix;
+      mark('text', { text, style: styled(state.fillStyle), place: at(x, y), room: room * a, height: parseFloat(state.font) * d });
     },
     fillRect(...box) { mark('rect', { style: styled(state.fillStyle), box: boxOf(...box) }); },
     clearRect(...box) { mark('clear', { box: boxOf(...box) }); },

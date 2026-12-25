@@ -16,7 +16,8 @@ const MAX_STEP_S = 0.25;
 // createLoop({ fps, requestFrame, cancelFrame, isHidden, frame }) -> { start, stop, setFps, visibilityChanged }
 //   requestFrame(cb) -> handle, and cancelFrame(handle): the display's frame callback (requestAnimationFrame);
 //   isHidden() -> whether the page is hidden (document.hidden);
-//   frame(dt) draws one frame, dt seconds after the last. The first frame after a start or a show has dt 0.
+//   frame(dt, passed) draws one frame, dt seconds after the last. The first frame after a start or a show has dt 0. passed is
+//     the same without the limit on a step: how long the last frame really was on the screen.
 // Call visibilityChanged() whenever the page is hidden or shown. setFps(fps) changes the rate, also while it runs.
 export function createLoop({ fps = 30, requestFrame, cancelFrame, isHidden, frame }) {
   let interval = 1000 / fps;
@@ -45,14 +46,14 @@ export function createLoop({ fps = 30, requestFrame, cancelFrame, isHidden, fram
     if (last === null) {
       last = t;
       deadline = t + interval;
-      frame(0);
+      frame(0, 0);
     } else if (t >= deadline - TOLERANCE_MS) {
-      const dt = Math.min((t - last) / 1000, MAX_STEP_S);
+      const passed = (t - last) / 1000;
       last = t;
       deadline += interval;
       // Far behind (a stall, or a display slower than fps): a new grid from now, never a burst of frames.
       if (deadline - TOLERANCE_MS <= t) deadline = t + interval;
-      frame(dt);
+      frame(Math.min(passed, MAX_STEP_S), passed);
     }
   }
 

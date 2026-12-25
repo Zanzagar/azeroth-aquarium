@@ -80,10 +80,22 @@ function createElectron({ isPackaged = true, lock = true, displays, primaryId, a
     isVisible() { this.live(); return this.visible; }
     isMinimized() { return this.minimized === true; }
     restore() { this.minimized = false; }
-    show() { this.live(); this.visible = true; this.focus(); }
-    showInactive() { this.live(); this.visible = true; }
+    show() { this.showInactive(); this.focus(); }
+    // Electron says show and hide of a window that is shown or hidden, and not of one that is minimised.
+    showInactive() {
+      this.live();
+      const was = this.visible;
+      this.visible = true;
+      if (!was) this.emit('show');
+    }
     focus() { this.live(); this.focused = true; this.raise(); }
-    hide() { this.live(); this.visible = false; this.focused = false; }
+    hide() {
+      this.live();
+      const was = this.visible;
+      this.visible = false;
+      this.focused = false;
+      if (was) this.emit('hide');
+    }
     moveTop() {
       this.live();
       if (!this.visible) throw new Error('moveTop would show a hidden window'); // SWP_SHOWWINDOW, Electron's NativeWindowViews::MoveTop [L]
@@ -181,8 +193,9 @@ function createElectron({ isPackaged = true, lock = true, displays, primaryId, a
     request: (url) => { let answer; onBeforeRequest({ url }, (a) => { answer = a; }); return !answer.cancel; },
     // Input for a window, as Electron tells main of it: a type, and for the mouse a place in the window.
     input: (win, type, rest = {}) => win.webContents.emit('input-event', {}, { type, ...rest }),
-    // A call from a window's page, as the preload sends it.
-    ask: (win, name, ...args) => handlers.get(`aaq:${name}`)({ senderFrame: win.webContents.mainFrame, sender: win.webContents }, ...args),
+    // A call from a window's page, as the preload sends it. One still on its way when its window is destroyed has no frame any
+    // more (Electron's documentation of senderFrame).
+    ask: (win, name, ...args) => handlers.get(`aaq:${name}`)({ senderFrame: win.isDestroyed() ? null : win.webContents.mainFrame, sender: win.webContents }, ...args),
     answers: () => [...handlers.keys()],
     // What the window's page was sent on a channel since it was made.
     sentTo: (win, channel) => win.webContents.sent.filter(([c]) => c === channel).map(([, value]) => value),

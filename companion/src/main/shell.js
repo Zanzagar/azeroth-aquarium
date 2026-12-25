@@ -11,7 +11,7 @@ const { createInstaller } = require('./install.js');
 const { parseCopy, formatCopy } = require('./last-good.js');
 const { saveFile, findSaves, scanSaves } = require('./paths.js');
 const { POLL_MS, createPoller } = require('./poller.js');
-const { parseSettings, formatSettings, withOption, withAccount, withWindow, optionsOf } = require('./settings.js');
+const { parseSettings, formatSettings, withOption, withAccount, withWindow, optionsOf, lookOf } = require('./settings.js');
 const { SETTINGS, LAST_GOOD } = require('./store.js');
 const { createTankWindow } = require('./tank-window.js');
 const { createOpener, hardenSession, reveal } = require('./windows.js');
@@ -54,6 +54,46 @@ async function startShell(electron, {
   Menu.setApplicationMenu(null);
   const { WATER } = await import('../renderer/palette.js');
   const { openPage, tell } = createOpener(electron, { appPath, icon, background: WATER.day.bottom, path, warn });
+
+  // --- The look of the tank, where the player's choice is not 2D. With 2D neither page is told anything of it.
+  let lookPicks = 0; // how often one was picked here: picking it again is how a player tries it once more after an error
+  let drawn = '2d'; // what the tank's page last said it draws (bridge.js, DRAWN)
+  let tankClosed = true; // not shown yet, or closed, to the tray or for good; but not one that is only minimised or covered
+
+  // For the tank's page. While its window is closed the page lets go of all that the look holds, as with 2D.
+  function tankLook() {
+    const look = lookOf(settings);
+    return look === '2d' || tankClosed ? {} : { look, lookPick: lookPicks };
+  }
+
+  // For Status, with the reason why the tank on the screen is in 2D all the same: loading, unsupported or failed, else null.
+  function panelLook() {
+    const chosen = lookOf(settings);
+    if (chosen === '2d') return {};
+    const fine = tankClosed || drawn === chosen || drawn === 'hidden';
+    return { look: { chosen, problem: fine ? null : drawn === '2d' ? 'loading' : drawn } }; // in 2D it has not started yet
+  }
+
+  function sawLook(word) {
+    drawn = word;
+    tellPanel();
+  }
+
+  function openTank(...how) {
+    const win = openPage(...how);
+    drawn = '2d'; // as every page starts
+    tankClosed = true;
+    for (const [event, closed] of [['show', false], ['hide', true], ['closed', true]]) {
+      win.on(event, () => {
+        if (win !== tank.win() || quitting) return; // one that another has replaced, or the end of the app
+        tankClosed = closed;
+        if (lookOf(settings) === '2d') return;
+        tellTank();
+        tellPanel();
+      });
+    }
+    return win;
+  }
 
   // --- Settings. This copy of the app follows its own: what settings.json held when it started, and the changes made here
   // since. The file gets each change too, made to what it holds at that moment, because the viewer and the .scr's settings
@@ -150,7 +190,7 @@ async function startShell(electron, {
   });
 
   function tellTank() {
-    tell(tank.win(), 'aaq:status', { state: poller.view().state, battery });
+    tell(tank.win(), 'aaq:status', { state: poller.view().state, battery, ...tankLook() });
   }
 
   // Electron tells of a change to battery power on macOS only, so it is asked.
@@ -200,7 +240,7 @@ async function startShell(electron, {
 
   // --- The tank window.
   const tank = createTankWindow({
-    openPage,
+    openPage: openTank,
     screen,
     timers,
     // Without a tray the tank needs a taskbar entry and its own
@@ -220,6 +260,10 @@ async function startShell(electron, {
   function setOption(name, value) {
     change((s) => withOption(s, name, value));
     tank.applyOptions();
+    if (name === 'look') {
+      lookPicks += 1;
+      tellTank();
+    }
     if (panel) {
       panel.setAlwaysOnTop(settings.alwaysOnTop);
       panel.moveTop();
@@ -266,6 +310,7 @@ async function startShell(electron, {
       wow,
       addon,
       options: optionsOf(settings),
+      ...panelLook(),
       noTray: needsFrame(),
       screensaver: {
         repairPending,
@@ -336,7 +381,7 @@ async function startShell(electron, {
 
   registerBridge(electron.ipcMain, createCalls({
     showTank: tank.show, openStatus, quit, openSaveFolder, findSaves: () => findSaves(folder, files), checkSave, chooseAccount,
-    findDisplays: () => screen.getAllDisplays(), setOption, installScreensaver: screensaver.install, removeScreensaver: screensaver.remove,
+    findDisplays: () => screen.getAllDisplays(), setOption, installScreensaver: screensaver.install, removeScreensaver: screensaver.remove, sawLook,
   }), warn);
 
   // Without a tray icon to bring it back, closing the tank quits the app instead of hiding it.

@@ -17,6 +17,7 @@ async function paintWith(look = {}) {
   const { createPainter } = await load();
   const log = [];
   const frames = []; // as the tank page's drawing gets them
+  const given = []; // the layers that came with each
   const canvas = createCanvases().create(960, 540);
   const ctx = canvas.getContext('2d');
   ctx.setTransform(1.5, 0, 0, 1.5, 0, 0);
@@ -27,13 +28,14 @@ async function paintWith(look = {}) {
   const painter = createPainter({
     openLook() {
       run('open');
-      return { name: 'stand-in', step: (view) => run('step', view), ready: () => look.isReady !== false,
+      return { name: 'stand-in', message: look.message, step: (view) => run('step', view), ready: () => look.isReady !== false,
         backdrop: (c, view) => run('backdrop', c, view), ...(look.fish && { fish: (c, view) => run('fish', c, view) }),
         close: () => run('close') };
     },
     // As the tank page's drawing will: its own water and fish, unless a look brings them.
     drawFrame(c, frame, layers = {}) {
       frames.push(frame);
+      given.push(layers);
       c.save();
       c.fillRect(0, 0, frame.width, frame.height);
       if (layers.backdrop) layers.backdrop();
@@ -51,7 +53,7 @@ async function paintWith(look = {}) {
     const shown = painter.paint(ctx, frame, on);
     return [shown, painter.fallback(), ...log];
   };
-  return { paint, painter, canvas, ctx, look, log, frames };
+  return { paint, painter, canvas, ctx, look, log, frames, given };
 }
 
 test('a look that is ready draws the backdrop, with the tank\'s sprites and banner in front of it', async () => {
@@ -80,6 +82,13 @@ test('an empty tank and a page without fish get the look too', async () => {
 test('a look that brings its own fish draws them in place of the sprites', async () => {
   const { paint } = await paintWith({ fish: () => {} });
   assert.deepEqual(paint(), [true, null, 'open', 'step', 'backdrop', 'fish', 'banner']);
+});
+
+test('the tank\'s drawing hears where the look has room for the empty tank\'s text', async () => {
+  const message = { at: 0.6, width: 0.5 };
+  const { paint, given } = await paintWith({ message });
+  paint();
+  assert.equal(given.at(-1).message, message);
 });
 
 test('an error anywhere draws the same frame in 2D, and the look is not tried again until it is turned off and on', async () => {
@@ -156,32 +165,91 @@ test('an error in the 2D tank itself is not hidden', async () => {
   assert.throws(() => painter.paint(ctx, SCENE), /2D is broken/);
 });
 
-test('with the Moonbell look: 2D while it loads, then the reef, and 2D again in the frame the card is lost', async () => {
+test('after a failure, choosing the look again tries it again; while it loads or draws, that starts nothing over', async () => {
+  for (const reason of ['failed', 'unsupported']) {
+    const { paint, painter, look } = await paintWith({ open() { throw Object.assign(new Error('no'), { unsupported: reason === 'unsupported' }); } });
+    assert.equal(paint()[1], reason);
+    assert.equal(paint().includes('open'), false);
+    painter.retry();
+    assert.deepEqual(paint(), [false, reason, 'open', 'water', 'sprites', 'banner'], 'it may well fail again');
+    look.open = undefined;
+    painter.retry();
+    assert.deepEqual(paint(), [true, null, 'open', 'step', 'backdrop', 'sprites', 'banner']);
+  }
+  const { paint, painter, look } = await paintWith({ isReady: false });
+  paint();
+  painter.retry();
+  assert.deepEqual(paint(), [false, 'loading', 'step', 'water', 'sprites', 'banner']);
+  look.isReady = true;
+  paint();
+  painter.retry();
+  assert.deepEqual(paint(), [true, null, 'step', 'backdrop', 'sprites', 'banner']);
+});
+
+test('closed, the painter forgets a failure too: the next frame opens the look anew', async () => {
+  const { paint, painter, look } = await paintWith({ step() { throw new Error('lost'); } });
+  assert.equal(paint()[1], 'failed');
+  painter.close();
+  assert.equal(painter.fallback(), null);
+  look.step = undefined;
+  assert.deepEqual(paint(), [true, null, 'open', 'step', 'backdrop', 'sprites', 'banner']);
+});
+
+// The painter as the tank page uses it: the Moonbell look, on stand-in canvases with small shapes, and the page's own
+// drawTank. What the pieces look like does not matter here.
+async function moonbellTank() {
   const { createPainter } = await load();
   const { openMoonbell } = await import(path.resolve(__dirname, '../../src/renderer/look/moonbell/index.js'));
   const { drawTank } = await import(path.resolve(__dirname, '../../src/renderer/draw.js'));
   const canvases = createCanvases();
-  // Small shapes: where the pieces are matters here, not what they look like.
   const speck = () => ({ vertices: new Float32Array(30), indices: new Uint32Array(3) });
-  const painter = createPainter({ openLook: () => openMoonbell({ createCanvas: canvases.create, buildPiece: speck }),
-    drawFrame: (c, frame, layers) => (layers ? layers.backdrop() : drawTank(c, { ...frame, residents: [], waterOnly: true, banner: null })) });
+  const painter = createPainter({ openLook: () => openMoonbell({ createCanvas: canvases.create, buildPiece: speck }), drawFrame: drawTank });
   const tank = createCanvases().create(960, 540);
-  const paint = () => {
+  const ctx = tank.getContext('2d');
+  ctx.setTransform(1.5, 0, 0, 1.5, 0, 0);
+  // One frame: whether the look drew it, and its marks in short. A water is the 2D tank's, from the top to the bottom.
+  const paint = (more = {}) => {
     tank.marks.length = 0;
-    return painter.paint(tank.getContext('2d'), { ...SCENE, residents: [] });
+    const shown = painter.paint(ctx, { ...SCENE, ...more });
+    const images = tank.marks.filter((m) => m.op === 'image').length;
+    return { shown, reef: images > 0, water: tank.marks[0].op === 'rect' && tank.marks[0].style.kind === 'linear',
+      texts: tank.marks.filter((m) => m.op === 'text').map((m) => m.text), last: tank.marks.at(-1), marks: [...tank.marks] };
   };
+  return { painter, paint, canvases };
+}
+
+test('with the Moonbell look and the real drawing: 2D while it loads, then the reef, and 2D again in the frame the card is lost', async () => {
+  const { painter, paint, canvases } = await moonbellTank();
+  const G = { residents: [], positions: [] };
   let frames = 0;
-  while (!paint()) {
-    assert.equal(painter.fallback(), 'loading');
-    assert.ok(tank.marks.length > 0 && tank.marks.every((m) => m.op !== 'image'), 'the 2D water');
+  for (let now = paint(G); !now.shown; now = paint(G)) {
+    assert.deepEqual([painter.fallback(), now.water, now.reef], ['loading', true, false], 'the 2D tank');
     frames += 1;
     assert.ok(frames < 60);
   }
   assert.ok(frames > 12);
-  assert.ok(tank.marks.some((m) => m.op === 'image'), 'the reef');
+  const reef = paint(G);
+  // What the painter reports has to be what is on the canvas: a drawing that ignored the look would still show 2D water.
+  assert.deepEqual([reef.shown, painter.fallback(), reef.water, reef.reef], [true, null, false, true]);
+  assert.deepEqual(reef.texts, ['No fish in your tank yet', 'Catch fish in World of Warcraft: Forever, then /reload or log out.', 'Saved']);
+  assert.equal(reef.last.text, 'Saved', 'the banner is on top');
   canvases.all[0].getContext('webgl2').lose();
-  assert.equal(paint(), false);
-  assert.equal(painter.fallback(), 'failed');
-  assert.ok(tank.marks.length > 0 && tank.marks.every((m) => m.op !== 'image'), 'the 2D water again');
+  const lost = paint(G);
+  assert.deepEqual([lost.shown, painter.fallback(), lost.water, lost.reef], [false, 'failed', true, false]);
+  assert.deepEqual(lost.texts, reef.texts, 'with its text and its banner');
   assert.equal(canvases.pixels(), 0, 'nothing of the reef is kept');
+});
+
+test('the player\'s fish swim in front of the reef: today\'s sprites, after everything the look draws, under the banner', async () => {
+  const { painter, paint } = await moonbellTank();
+  const fish = { residents: [{ archetype: 'smallfish', q: 1 }, { archetype: 'shark', q: 4 }], positions: Float64Array.of(0.3, 0.5, 0.2, 1, 0.7, 0.4, 0.6, -1) };
+  for (let frames = 0; !paint(fish).shown; frames++) assert.ok(painter.fallback() === 'loading' && frames < 60, painter.fallback());
+  const { marks, texts } = paint(fish);
+  const { fishColors } = await import(path.resolve(__dirname, '../../src/renderer/palette.js'));
+  const bodies = [fishColors(4, false).body, fishColors(1, false).body];
+  const drawn = marks.map((m, i) => [m.style, i]).filter(([style]) => bodies.includes(style));
+  assert.deepEqual([...new Set(drawn.map(([style]) => style))], bodies, 'the far one first');
+  assert.ok(drawn[0][1] > marks.findLastIndex((m) => m.op === 'image'));
+  assert.deepEqual(texts, ['Saved']);
+  assert.equal(marks.at(-1).op, 'text');
 });

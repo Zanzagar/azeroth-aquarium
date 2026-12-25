@@ -23,6 +23,10 @@ const BUBBLE_COLUMNS = [0.08, 0.21, 0.34, 0.5, 0.63, 0.77, 0.9]; // where bubble
 const BUBBLES_PER_COLUMN = 3;
 const BUBBLE_RISE = 0.07; // of the water's height per second
 const PAD = 12; // text inset, in CSS pixels
+const MESSAGE_AT = 0.42; // how far down the empty tank's text stands
+// TUNABLE: the least a look may leave that text, where the window has it. At its smallest size the longer line takes 309
+// pixels in Windows' own font, and squeezed further than this it is hard to read.
+const LEAST_ROOM = 240;
 const TAU = Math.PI * 2;
 
 // fishBox(x, y, z, width, height) -> { cx, cy, side }: the in-game sprite's box, side
@@ -271,17 +275,18 @@ function textStyle(ctx, size, colour) {
   ctx.shadowBlur = 0;
 }
 
-function drawEmpty(ctx, width, height) {
+function drawEmpty(ctx, width, height, alpha, { at = MESSAGE_AT, width: share = 1 } = {}) {
   const title = clampSize(Math.min(width, height) * 0.055, 13, 28);
   const hint = clampSize(Math.min(width, height) * 0.035, 11, 18);
-  const fit = Math.max(1, width - 2 * PAD);
+  const fit = Math.max(1, Math.min(width - 2 * PAD, Math.max(width * share, LEAST_ROOM)));
   ctx.save();
+  if (alpha < 1) ctx.globalAlpha = alpha;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   textStyle(ctx, title, FONT_COLORS.normal);
-  ctx.fillText(EMPTY_TITLE, width / 2, height * 0.42, fit);
+  ctx.fillText(EMPTY_TITLE, width / 2, height * at, fit);
   textStyle(ctx, hint, FONT_COLORS.highlight);
-  ctx.fillText(EMPTY_HINT, width / 2, height * 0.42 + title * 1.4, fit);
+  ctx.fillText(EMPTY_HINT, width / 2, height * at + title * 1.4, fit);
   ctx.restore();
 }
 
@@ -296,7 +301,7 @@ function drawBanner(ctx, width, height, banner) {
   ctx.restore();
 }
 
-// drawTank(ctx, scene) draws one frame, in CSS pixels. scene:
+// drawTank(ctx, scene, layers) draws one frame, in CSS pixels. scene:
 //   width, height   the canvas size;
 //   night           the screensaver's night water;
 //   time            seconds, for the bubbles;
@@ -304,18 +309,27 @@ function drawBanner(ctx, width, height, banner) {
 //   positions       x, y, z and facing per resident, as sim.step returns them;
 //   banner          { text, tone } (tone info, warn or error), or null for none;
 //   waterOnly       no fish and no empty-tank text: water, sand, bubbles and any banner (the screensaver's other
-//                   monitors pass no banner).
-export function drawTank(ctx, scene) {
-  const { width, height, night = false, time = 0, residents = [], positions = [], banner = null, waterOnly = false } = scene;
+//                   monitors pass no banner);
+//   messageAlpha    how much of the empty-tank text still shows, from 1 (all of it, as when it is not given) to 0.
+// layers is what a look brings (look/painter.js), or nothing for this 2D tank: backdrop() draws all that is behind the
+// fish, in place of the water, bubbles and sand; fish(), where there is one, draws the fish in place of the sprites; and
+// message says where the empty-tank text has room: at, how far down, and width, as shares of the tank's own.
+export function drawTank(ctx, scene, layers = null) {
+  const { width, height, night = false, time = 0, residents = [], positions = [], banner = null, waterOnly = false, messageAlpha = 1 } = scene;
   const colours = sceneColors(night);
   ctx.save();
+  layers?.backdrop(); // before the settings below: its lines have ends of their own
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  drawWater(ctx, width, height, colours);
-  drawBubbles(ctx, width, height, time, colours);
-  drawSand(ctx, width, height, colours);
+  if (!layers) {
+    drawWater(ctx, width, height, colours);
+    drawBubbles(ctx, width, height, time, colours);
+    drawSand(ctx, width, height, colours);
+  }
   if (!waterOnly) {
-    if (residents.length === 0) drawEmpty(ctx, width, height);
+    if (residents.length === 0) {
+      if (messageAlpha > 0) drawEmpty(ctx, width, height, messageAlpha, layers?.message);
+    } else if (layers?.fish) layers.fish();
     else drawResidents(ctx, residents, positions, width, height, night);
   }
   if (banner) drawBanner(ctx, width, height, banner);
