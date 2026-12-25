@@ -86,7 +86,9 @@ function createMemoryFs(clock, resolve = (name) => name) {
       return { ...marks, isFile: () => false, isDirectory: () => true };
     }
     if (!throwIfNoEntry && !files.has(key(p))) return undefined;
-    const { bytes, mtimeMs, ino, moved } = take(p);
+    return statOf(take(p), { bigint });
+  }
+  function statOf({ bytes, mtimeMs, ino, moved }, { bigint = false } = {}) {
     const dates = { atime: new Date(mtimeMs), mtime: new Date(mtimeMs) };
     if (bigint) {
       const time = BigInt(Math.floor(mtimeMs * 1e6));
@@ -129,8 +131,9 @@ function createMemoryFs(clock, resolve = (name) => name) {
       changes.push(['write', p]);
     },
     ftruncateSync(fd, size) {
-      const { file } = descriptors.get(fd);
+      const { path, file } = descriptors.get(fd);
       file.bytes = file.bytes.subarray(0, size);
+      changes.push(['truncate', path]);
     },
     fsyncSync(fd) { assert.ok(descriptors.has(fd)); },
     renameSync(from, to) {
@@ -140,6 +143,7 @@ function createMemoryFs(clock, resolve = (name) => name) {
       files.delete(key(from));
       file.moved = ++moves;
       files.set(key(to), { path: win32.normalize(to), file }); // its time stays
+      for (const open of descriptors.values()) if (open.file === file) open.path = to;
     },
     linkSync(from, to) {
       if (files.has(key(to)) || folders.has(key(to))) throw fail('EEXIST', to);
@@ -163,12 +167,15 @@ function createMemoryFs(clock, resolve = (name) => name) {
     openSync(p, flags) {
       refuseFlags(flags, p);
       if (![0x10000000, 'r+', 'wx'].includes(flags)) throw new Error(`openSync with ${flags} is not in test/helpers/memory-fs.js`);
-      if (flags === 'wx') make(p, '');
+      if (flags === 'wx') {
+        make(p, '');
+        changes.push(['create', p]);
+      }
       descriptors.set(++descriptor, { path: p, file: take(p) });
       return descriptor;
     },
     closeSync(fd) { descriptors.delete(fd); },
-    fstatSync: (fd, options) => stat(descriptors.get(fd).path, options),
+    fstatSync: (fd, options) => statOf(descriptors.get(fd).file, options), // the file opened, whatever has its name now
     realpathSync: Object.assign(realpath, { native: realpath }),
   }, 'fs');
   return {

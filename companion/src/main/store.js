@@ -129,9 +129,8 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     const file = fileOf(name);
     const established = name === SETTINGS && starting === false;
     makeOutsideWow(dir);
-    const lock = inOwnFolder(`${name}.lock`, { lock: true });
     const mine = `${pid}.tmp`;
-    if (!take(lock, mine)) throw new Error(`another copy of the app is changing ${name}`);
+    const lock = hold(name, mine);
     try {
       const temp = path.join(lock, mine);
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -181,7 +180,9 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
             fs.linkSync(temp, file);
             return true;
           } catch (err) {
-            if (starting && ['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EPERM', 'EACCES'].includes(err.code)) {
+            // EISDIR is FAT32 and exFAT on Windows: CreateHardLinkW fails there with ERROR_INVALID_FUNCTION, which libuv
+            // reports so (v1.52.1, src/win/error.c).
+            if (starting && ['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EPERM', 'EACCES', 'EISDIR'].includes(err.code)) {
               warn(`${name} could not be created: ${err.message}`);
               return false;
             }
@@ -223,6 +224,24 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     }
   }
 
+  // Takes the lock for this file and gives its path. Another copy may be removing it at that moment. Windows keeps a deleted
+  // folder's name until the last handle on it closes, and until then refuses to make, open or resolve it with
+  // ERROR_ACCESS_DENIED, which libuv reports as EPERM (v1.52.1, src/win/error.c). So that is worth a wait and a fresh look.
+  // A lock that is really forbidden gives it every time. When the path refused is the companion's own folder, or one above
+  // it, no lock is going, and there is nothing to wait for.
+  function hold(name, mine) {
+    waits = 2 * LOCK_TRIES;
+    for (let refused = 0; ; refused += 1) {
+      try {
+        const lock = inOwnFolder(`${name}.lock`, { lock: true });
+        if (!take(lock, mine)) throw new Error(`another copy of the app is changing ${name}`);
+        return lock;
+      } catch (err) {
+        if (err.code !== 'EPERM' || (err.path && isInside(err.path, dir, path)) || refused === LOCK_TRIES || !wait()) throw err;
+      }
+    }
+  }
+
   // A timeout says nothing about ownership. Only an empty directory
   // may be reclaimed. Removing it fails if another writer has arrived.
   function take(lock, mine) {
@@ -245,9 +264,17 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
   function waitFor(lock, mine) {
     for (let tries = 0; tries < LOCK_TRIES; tries += 1) {
       if (enter(lock, mine)) return true;
-      sleep(LOCK_WAIT_MS);
+      if (!wait()) return false;
     }
     return false;
+  }
+
+  let waits = 0; // still allowed for the lock that is being taken
+  function wait() {
+    if (waits === 0) return false;
+    waits -= 1;
+    sleep(LOCK_WAIT_MS);
+    return true;
   }
 
   // Makes the lock and puts this copy's file in it. Making a folder either works or fails when it is there. Another copy

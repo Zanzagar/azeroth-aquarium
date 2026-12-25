@@ -325,6 +325,80 @@ test('a lock that cannot be made for another reason says that reason at once, an
   }
 });
 
+// While the last handle on a deleted folder is open, Windows keeps its name, and refuses to make, open or resolve it with
+// ERROR_ACCESS_DENIED: EPERM in Node. For recording: so refused, from this call on and that many times.
+const refusing = (step, target, times = Infinity) => (name, args) => {
+  if (name !== step || args[0] !== target || times === 0) return;
+  times -= 1;
+  throw Object.assign(new Error(`EPERM: ${name}`), { code: 'EPERM', path: target });
+};
+
+for (const [call, inside = ''] of [['mkdirSync'], ['realpathSync'], ['lstatSync'], ['writeFileSync', '4242.tmp'], ['readdirSync']]) {
+  test(`a lock that another copy is removing at that moment is waited for, met by ${call}`, (t) => {
+    const dir = tempDir(t);
+    const refuse = refusing(call, path.join(dir, 'settings.json.lock', inside), 1);
+    let waits = 0;
+    const store = storeIn(dir, { fs: recording(fs, refuse).api, sleep: () => { waits += 1; } });
+    store.change('settings.json', () => 'new');
+    assert.deepEqual([waits, store.read('settings.json'), fs.readdirSync(dir)], [1, 'new', ['settings.json']]);
+  });
+
+  test(`a lock that is really forbidden still says so, after half a second, met by ${call}`, (t) => {
+    const dir = tempDir(t);
+    const refuse = refusing(call, path.join(dir, 'settings.json.lock', inside));
+    let waited = 0;
+    const store = storeIn(dir, { fs: recording(fs, refuse).api, sleep: (ms) => { waited += ms; } });
+    assert.throws(() => store.change('settings.json', () => 'new'), { code: 'EPERM' });
+    assert.deepEqual([waited, fs.readdirSync(dir)], [500, []]);
+  });
+}
+
+test('a lock that changes hands all the time, and is refused in between, is waited for no longer than half a second twice', (t) => {
+  const dir = tempDir(t);
+  const lock = path.join(dir, 'settings.json.lock');
+  lockOf(dir, 99);
+  let tries = 0;
+  let waited = 0;
+  const refuse = (name, args) => { if (name === 'mkdirSync' && args[0] === lock && ++tries % 40 === 0) refusing(name, lock)(name, args); };
+  const store = storeIn(dir, { fs: recording(fs, refuse).api, sleep: (ms) => { waited += ms; } });
+  assert.throws(() => store.change('settings.json', () => 'new'), /another copy of the app is changing settings\.json/);
+  assert.deepEqual([waited, fs.readdirSync(lock)], [1000, ['99.tmp']]);
+});
+
+test('while the lock is taken, one refusal of the companion\'s own folder is not waited for either', (t) => {
+  for (const call of ['statSync', 'realpathSync']) {
+    const dir = tempDir(t);
+    storeIn(dir).write('settings.json', 'old');
+    lockOf(dir, 99);
+    const refuse = refusing(call, dir, 1);
+    let made = false; // the store has looked at its folder by then, and moves on to the lock
+    const before = (name, args) => {
+      if (made) refuse(name, args);
+      made ||= name === 'mkdirSync' && args[0] === dir;
+    };
+    const store = storeIn(dir, { fs: recording(fs, before).api, sleep: () => assert.fail('it waited') });
+    assert.throws(() => store.change('settings.json', () => 'new'), { code: 'EPERM' }, call);
+    assert.deepEqual([store.read('settings.json'), fs.readdirSync(path.join(dir, 'settings.json.lock'))], ['old', ['99.tmp']], call);
+  }
+});
+
+test('a refusal that has nothing to do with the lock is not waited for', (t) => {
+  const dir = tempDir(t);
+  const at = (...names) => path.join(dir, ...names);
+  const change = (store) => store.change('settings.json', () => 'new');
+  for (const [call, target, act] of [
+    ['mkdirSync', dir, change],
+    ['openSync', at('settings.json.lock', '4242.tmp'), change],
+    ['renameSync', at('settings.json.lock', '4242.tmp'), change],
+    ['realpathSync', at('viewer'), (store) => store.makeFolder('viewer')],
+  ]) {
+    storeIn(dir).write('settings.json', 'old');
+    const store = storeIn(dir, { fs: recording(fs, refusing(call, target)).api, sleep: () => assert.fail('it waited') });
+    assert.throws(() => act(store), { code: 'EPERM' }, call);
+    assert.deepEqual([store.read('settings.json'), fs.readdirSync(dir)], ['old', ['settings.json']], call);
+  }
+});
+
 test('a lock that cannot be removed is reported, and the change is made all the same; one that is gone already is no news', (t) => {
   const dir = tempDir(t);
   const lock = path.join(dir, 'settings.json.lock');
@@ -563,7 +637,7 @@ test('a regular settings file created during the absence check gets one fresh re
 });
 
 test('a drive refusing first-run publication reports session-only settings', (t) => {
-  for (const code of ['ENOTSUP', 'EPERM', 'EACCES']) {
+  for (const code of ['ENOTSUP', 'EPERM', 'EACCES', 'EISDIR']) { // EISDIR is what FAT32 and exFAT come to on Windows
     const dir = tempDir(t);
     const refuse = (name) => { if (name === 'linkSync') throw Object.assign(new Error(code), { code }); };
     const store = storeIn(dir, { fs: recording(fs, refuse).api, warn: () => {} });
@@ -687,6 +761,53 @@ test('the Windows test drive writes to the file that was opened, over what is th
     assert.throws(() => drive.openSync(file, flags), { code: 'EINVAL' });
     assert.throws(() => drive.writeFileSync(file, '', { flag: flags }), { code: 'EINVAL' });
   }
+});
+
+test('the Windows test drive looks at the file that was opened, whatever has its name by then', () => {
+  const { createMemoryFs } = require('../helpers/memory-fs.js');
+  const { fs: drive, put } = createMemoryFs(() => 0);
+  const [file, moved] = ['C:\\Own\\settings.json', 'C:\\Own\\old.json'];
+  const numberOf = (name) => drive.statSync(name, { bigint: true }).ino;
+  put(file, 'ours');
+  const ours = numberOf(file);
+  const fd = drive.openSync(file, 'r+');
+  const seen = () => [drive.fstatSync(fd, { bigint: true }).ino, drive.fstatSync(fd).size];
+  drive.renameSync(file, moved);
+  put(file, 'their longer one');
+  assert.notEqual(numberOf(file), ours);
+  assert.deepEqual(seen(), [ours, 4]);
+  drive.renameSync(file, moved);
+  assert.deepEqual(seen(), [ours, 4], 'also when it has no name left');
+});
+
+test('the Windows test drive lists what was done to a file before a write to it failed', () => {
+  const { createMemoryFs } = require('../helpers/memory-fs.js');
+  const { fs: drive, put, text, changes, fail } = createMemoryFs(() => 0);
+  const [old, made] = ['C:\\Own\\settings.json', 'C:\\Own\\made.tmp'];
+  put(old, 'old');
+  fail('writeFileSync', 'ENOSPC');
+  drive.openSync(made, 'wx');
+  assert.throws(() => drive.openSync(made, 'wx'), { code: 'EEXIST' });
+  const fd = drive.openSync(old, 'r+');
+  drive.ftruncateSync(fd, 0);
+  assert.throws(() => drive.writeFileSync(fd, 'new'), { code: 'ENOSPC' });
+  assert.deepEqual([text(made), text(old)], ['', '']);
+  assert.deepEqual(changes, [['create', made], ['truncate', old]]);
+});
+
+test('the Windows test drive lists a change under the name the file has by then', () => {
+  const { createMemoryFs } = require('../helpers/memory-fs.js');
+  const { fs: drive, put, changes } = createMemoryFs(() => 0);
+  const [file, moved] = ['C:\\Own\\settings.json', 'C:\\Own\\old.json'];
+  const [replaced, renamed] = ['first', 'second'].map((text) => {
+    put(file, text);
+    return drive.openSync(file, 'r+');
+  });
+  drive.renameSync(file, moved);
+  drive.ftruncateSync(renamed, 0);
+  drive.writeFileSync(renamed, 'new');
+  drive.ftruncateSync(replaced, 0);
+  assert.deepEqual(changes, [['rename', moved], ['truncate', moved], ['write', moved], ['truncate', file]]);
 });
 
 test('a change cannot recreate a file removed or upgraded while the edit runs', (t) => {
