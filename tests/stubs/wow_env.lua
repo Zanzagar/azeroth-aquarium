@@ -87,6 +87,18 @@ local TEMPLATE_CHILDREN = {
   end,
 }
 
+-- A template that one test file alone needs: W.addTemplate(name, { methods =, children =, source = }), before the frames
+-- that use it. methods and children are as in the two tables above, and either may be left out. source says where the
+-- template is defined, as every entry above does. Each test file loads its own copy of this stub, so it stays there. A
+-- template the stub already has is refused: what a frame answers must not depend on the test file.
+function M.addTemplate(name, def)
+  if type(def.source) ~= "string" or def.source == "" then
+    error(name .. " needs a source: the file and line that define the template", 2)
+  end
+  if TEMPLATE_METHODS[name] or TEMPLATE_CHILDREN[name] then error(name .. " is already in the stub client", 2) end
+  TEMPLATE_METHODS[name], TEMPLATE_CHILDREN[name] = def.methods or {}, def.children
+end
+
 -- Index the dump once for fast lookups.
 local DUMP_INDEX = {}
 for k, v in pairs(DUMP) do
@@ -136,7 +148,7 @@ end
 
 function M.new()
   local ctl = {
-    clock = 1000.0, timers = {}, eventFrames = {}, printed = {}, errors = {},
+    clock = 1000.0, timers = {}, tickers = {}, eventFrames = {}, printed = {}, errors = {},
     loot = nil, items = {}, spells = {}, displayToFile = {},
     professions = { indices = {} , info = {} },
     zone = { real = "Elwynn Forest", sub = "", map = nil },
@@ -341,8 +353,29 @@ function M.new()
   api("GetWeaponEnchantInfo", function() return unpack(ctl.lure) end)
   ctl.spellNameCalls = {}
   api("C_Spell.GetSpellName", function(id) ctl.spellNameCalls[#ctl.spellNameCalls + 1] = id; return ctl.spells[id] end)
+  -- ForeverAPI d7ba56e docs/systems/DateAndTime.md:71-73. Twelve hours is only a number to start from; like ctl.serverTime
+  -- it stands still until a test sets it.
+  ctl.untilReset = 43200
+  api("C_DateAndTime.GetSecondsUntilDailyReset", function() return ctl.untilReset end)
   api("C_SkillInfo.GetSkillLineInfoByID", function(id) return ctl.skillLines and ctl.skillLines[id] end)
   api("C_Timer.After", function(sec, fn) ctl.timers[#ctl.timers + 1] = { due = ctl.clock + sec, fn = fn } end)
+  -- NewTicker(seconds, callback, iterations or nil) -> a ticker, which the callback gets too (ForeverAPI d7ba56e docs/
+  -- systems/UITimer.md:22-24; UI/Blizzard_APIDocumentationGenerated/UITimerDocumentation.lua:79-87). Its Cancel and
+  -- IsCancelled: UI/Blizzard_ShakeUtil/Blizzard_ShakeUtil.lua:16, 29. [I] A ticker that ran out was not cancelled.
+  -- ctl.tickers holds the live ones, apart from ctl.timers, which tests count.
+  local function dropTicker(ticker)
+    for i, t in ipairs(ctl.tickers) do if t == ticker then table.remove(ctl.tickers, i) return end end
+  end
+  api("C_Timer.NewTicker", function(sec, fn, iterations)
+    -- [I] The client runs a ticker of 0 s once a frame. Here ctl.advance would never get past it.
+    if sec <= 0 then error("C_Timer.NewTicker: the stub client has no frames to run a ticker of " .. sec .. " s on", 3) end
+    local ticker = { due = ctl.clock + sec, every = sec, fn = fn, left = iterations or math.huge }
+    local cancelled = false
+    function ticker:Cancel() cancelled = true; dropTicker(self) end
+    function ticker:IsCancelled() return cancelled end
+    ctl.tickers[#ctl.tickers + 1] = ticker
+    return ticker
+  end)
   api("GetProfessions", function() local i = ctl.professions.indices return i[1], i[2], i[3], i[4], i[5] end)
   api("GetProfessionInfo", function(index) local info = ctl.professions.info[index]; if info then return unpack(info) end end)
   api("IsFishingLoot", function() return ctl.loot ~= nil and ctl.loot.isFishing == true end)
@@ -358,6 +391,11 @@ function M.new()
   api("C_Item.GetItemInfoInstant", function(item)
     local it = ctl.items[tonumber(item)]
     if it and it.instant then return unpack(it.instant) end
+  end)
+  -- ForeverAPI d7ba56e docs/systems/Item.md:537-539: the icon alone, or nil. [I] Taken to be GetItemInfoInstant's (:558-560).
+  api("C_Item.GetItemIconByID", function(item)
+    local it = ctl.items[tonumber(item)]
+    return it and it.instant and it.instant[5]
   end)
   api("C_Item.GetItemInfo", function(item)
     local it = ctl.items[tonumber(item)]
@@ -408,15 +446,29 @@ function M.new()
     end
     return fired
   end
+  -- Everything due within dt seconds runs in the order it is due, with ctl.clock at that moment. What is due at the same
+  -- moment runs timers first, then in the order it was made: a choice of this stub, not something the client promises.
+  local function nextDue(list, target)
+    local best
+    for i, t in ipairs(list) do if t.due <= target and (not best or t.due < list[best].due) then best = i end end
+    return best
+  end
   function ctl.advance(dt)
     local target = ctl.clock + dt
     while true do
-      local nextI, nextDue = nil, math.huge
-      for i, t in ipairs(ctl.timers) do if t.due <= target and t.due < nextDue then nextI, nextDue = i, t.due end end
-      if not nextI then break end
-      local t = table.remove(ctl.timers, nextI)
-      ctl.clock = math.max(ctl.clock, t.due)
-      t.fn()
+      local i, j = nextDue(ctl.timers, target), nextDue(ctl.tickers, target)
+      if not i and not j then break end
+      if i and (not j or ctl.timers[i].due <= ctl.tickers[j].due) then
+        local t = table.remove(ctl.timers, i)
+        ctl.clock = math.max(ctl.clock, t.due)
+        t.fn()
+      else
+        local t = ctl.tickers[j]
+        ctl.clock = math.max(ctl.clock, t.due)
+        t.due, t.left = t.due + t.every, t.left - 1
+        if t.left <= 0 then dropTicker(t) end
+        t.fn(t)
+      end
     end
     ctl.clock = target
   end

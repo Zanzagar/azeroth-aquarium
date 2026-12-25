@@ -1,0 +1,442 @@
+-- The client calls R1 adds to Adapters/WoWEnv.lua (docs/design/living-barrel.md), and the parts of the stub client that
+-- answer them. Stub-verified only: what the real client answers is not proved here.
+local T = ...
+local W = dofile("tests/stubs/wow_env.lua")
+
+-- The addon loaded but not logged in: Env only needs its own file and the catalogue.
+local function client()
+  local env, ctl = W.new()
+  return W.loadAddon(env).Env, ctl, env
+end
+
+-- In the client a secret has the type of the value it hides, and comparing or joining it is an error. So these are
+-- ordinary values that issecretvalue names: code that only looks at the type would let them through.
+local function hide(env, ...)
+  local secret = {}
+  for i = 1, select("#", ...) do secret[select(i, ...)] = true end
+  env.issecretvalue = function(v) return v ~= nil and secret[v] == true end
+end
+
+local function boom() error("the client refused") end
+
+local MACKEREL = 6303 -- Data/Catalog.lua: Raw Slitherskin Mackerel, quality 1, icon 133910
+local WAGONWHEEL = 6455 -- Old Wagonwheel, quality 0, icon 134955
+local NAMELESS = 8350 -- a row without a name or a quality (served by hotfix)
+local UNLISTED = 990001 -- synthetic, in no table
+
+-- What C_Item.GetItemInfo answers: name, link, quality (ForeverAPI d7ba56e docs/systems/Item.md:547-549).
+local function info(name, quality) return { info = { name, "|Hitem:1|h[link]|h", quality } } end
+
+T.describe("Env.itemName", function()
+  T.it("is the client's own name for the item", function()
+    local Env, ctl = client()
+    ctl.items[MACKEREL] = info("The client's own name", 1)
+    T.eq(Env.itemName(MACKEREL), "The client's own name")
+  end)
+
+  T.it("is the catalogue's name while the client has none, then the item's number", function()
+    local Env, ctl, env = client()
+    local function fallsBack(why)
+      T.eq(Env.itemName(MACKEREL), "Raw Slitherskin Mackerel", why)
+      T.eq(Env.itemName(NAMELESS), "Item 8350", why)
+      T.eq(Env.itemName(UNLISTED), "Item 990001", why)
+    end
+    fallsBack("not loaded yet")
+    ctl.api("C_Item.GetItemInfo", function() return "" end)
+    fallsBack("an empty name")
+    ctl.api("C_Item.GetItemInfo", function() return "Hidden" end)
+    hide(env, "Hidden")
+    fallsBack("a secret")
+    ctl.api("C_Item.GetItemInfo", boom)
+    fallsBack("an error")
+    env.C_Item = nil
+    fallsBack("no API")
+  end)
+end)
+
+T.describe("Env.itemIcon", function()
+  T.it("is the client's own icon for the item", function()
+    local Env, ctl = client()
+    ctl.api("C_Item.GetItemIconByID", function(id) return id == MACKEREL and 237319 or nil end)
+    T.eq(Env.itemIcon(MACKEREL), 237319)
+  end)
+
+  T.it("is the catalogue's icon while the client has none, then the addon's own fish icon", function()
+    local Env, ctl, env = client()
+    local function fallsBack(why)
+      T.eq(Env.itemIcon(WAGONWHEEL), 134955, why)
+      T.eq(Env.itemIcon(UNLISTED), 133888, why) -- the TOC's IconTexture, INV_Misc_Fish_02 (docs/research/wow-assets.md:140)
+    end
+    ctl.api("C_Item.GetItemIconByID", function() return nil end)
+    fallsBack("no answer")
+    ctl.api("C_Item.GetItemIconByID", function() return 0 end)
+    fallsBack("no file")
+    ctl.api("C_Item.GetItemIconByID", function() return 237319 end)
+    hide(env, 237319)
+    fallsBack("a secret")
+    ctl.api("C_Item.GetItemIconByID", boom)
+    fallsBack("an error")
+    env.C_Item = nil
+    fallsBack("no API")
+  end)
+end)
+
+T.describe("Env.itemQuality", function()
+  T.it("is the client's own quality, from Poor 0 to Heirloom 7", function()
+    local Env, ctl = client()
+    for quality = 0, 7 do
+      ctl.items[MACKEREL] = info("Raw Slitherskin Mackerel", quality)
+      T.eq(Env.itemQuality(MACKEREL), quality)
+    end
+  end)
+
+  T.it("is the catalogue's quality while the client has none, then Common", function()
+    local Env, ctl, env = client()
+    local function fallsBack(why)
+      T.eq(Env.itemQuality(WAGONWHEEL), 0, why)
+      T.eq(Env.itemQuality(NAMELESS), 1, why)
+      T.eq(Env.itemQuality(UNLISTED), 1, why)
+    end
+    local function answers(quality) ctl.api("C_Item.GetItemInfo", function() return "Name", "link", quality end) end
+    fallsBack("not loaded yet")
+    for _, bad in ipairs({ -1, 8, 0 / 0, "3" }) do
+      answers(bad)
+      fallsBack("no quality: " .. tostring(bad))
+    end
+    answers(4)
+    hide(env, 4)
+    fallsBack("a secret")
+    ctl.api("C_Item.GetItemInfo", boom)
+    fallsBack("an error")
+    env.C_Item = nil
+    fallsBack("no API")
+  end)
+end)
+
+T.describe("Items without a usable ID", function()
+  -- A unit may come without an item ID (living-barrel.md section 7). Nothing is asked of the client, whose item calls
+  -- refuse nil (ItemInfo is not nilable: Item.md:537-549), so no failure is counted either.
+  T.it("get the last answers, and the client is not asked", function()
+    local Env, ctl, env = client()
+    local asked = 0
+    ctl.api("C_Item.GetItemInfo", function() asked = asked + 1 end)
+    ctl.api("C_Item.GetItemIconByID", function() asked = asked + 1 end)
+    hide(env, MACKEREL)
+    for why, id in pairs({ none = false, secret = MACKEREL, text = "6303", zero = 0, fraction = 6303.5 }) do
+      id = id or nil
+      T.eq(Env.itemName(id), "Item ?", why)
+      T.eq(Env.itemIcon(id), 133888, why)
+      T.eq(Env.itemQuality(id), 1, why)
+    end
+    T.eq(asked, 0)
+    T.deepEq(Env.failures, {})
+  end)
+end)
+
+T.describe("Env.characterName", function()
+  -- UnitFullName(unit) -> name, server (ForeverAPI d7ba56e docs/systems/Unit.md:976-978). In Forever the second value is
+  -- the character's last name (docs/research/fishing-log-addon.md:421). The names here are made up.
+  local function named(first, last)
+    local Env, ctl, env = client()
+    ctl.api("UnitFullName", function(unit) if unit == "player" then return first, last end end)
+    return Env, env, ctl
+  end
+
+  T.it("joins the first and the last name", function()
+    T.eq(named("Firstname", "Lastname").characterName(), "Firstname-Lastname")
+  end)
+
+  T.it("is the first name alone while the last one is missing, empty or secret", function()
+    T.eq(named("Firstname", nil).characterName(), "Firstname")
+    T.eq(named("Firstname", "").characterName(), "Firstname")
+    T.eq(named("Firstname", 7).characterName(), "Firstname")
+    local Env, env = named("Firstname", "Lastname")
+    hide(env, "Lastname")
+    T.eq(Env.characterName(), "Firstname")
+  end)
+
+  T.it("is ? without a first name", function()
+    T.eq(named(nil, "Lastname").characterName(), "?")
+    T.eq(named("", "Lastname").characterName(), "?")
+    local Env, env, ctl = named("Firstname", "Lastname")
+    hide(env, "Firstname")
+    T.eq(Env.characterName(), "?", "a secret")
+    ctl.api("UnitFullName", boom)
+    T.eq(Env.characterName(), "?", "an error")
+    env.UnitFullName = nil
+    T.eq(Env.characterName(), "?", "no API")
+  end)
+end)
+
+T.describe("Env.who", function()
+  -- UnitClass(unit) and UnitRace(unit) -> name, English name, ID (ForeverAPI d7ba56e docs/systems/Unit.md:779-781,
+  -- 2092-2094). The IDs here are only numbers to the code: no class or race is meant.
+  local function being(class, race)
+    local Env, ctl, env = client()
+    ctl.api("UnitClass", function(unit) if unit == "player" then return "Class", "CLASS", class end end)
+    ctl.api("UnitRace", function(unit) if unit == "player" then return "Race", "Race", race end end)
+    return Env, env, ctl
+  end
+
+  T.it("is the class ID times 1000 plus the race ID (living-barrel.md section 7)", function()
+    T.eq(being(1, 3).who(), 1003)
+    T.eq(being(11, 84).who(), 11084)
+  end)
+
+  T.it("is 0 when the client gives no plain class or race ID", function()
+    T.eq(being(nil, 3).who(), 0)
+    T.eq(being(1, nil).who(), 0)
+    local Env, env, ctl = being(1, 3)
+    hide(env, 1)
+    T.eq(Env.who(), 0, "a secret class")
+    hide(env, 3)
+    T.eq(Env.who(), 0, "a secret race")
+    hide(env)
+    ctl.api("UnitRace", boom)
+    T.eq(Env.who(), 0, "an error")
+    env.UnitRace = nil
+    T.eq(Env.who(), 0, "no API")
+  end)
+
+  -- Below 100000 a number reads back as one class and one race; from there up the numbers are kept free (section 7).
+  T.it("is 0 for IDs that would not read back", function()
+    T.eq(being(99, 999).who(), 99999)
+    T.eq(being(100, 3).who(), 0)
+    T.eq(being(1, 1000).who(), 0)
+    T.eq(being(0, 3).who(), 0)
+    T.eq(being(1, 0).who(), 0)
+  end)
+end)
+
+T.describe("Env.inInstance", function()
+  -- IsInInstance() -> bool, string (ForeverAPI d7ba56e docs/systems/Instance.md:135-142). The stub has none of its own.
+  T.it("is the client's plain answer, inside or outside", function()
+    local Env, ctl = client()
+    ctl.api("IsInInstance", function() return true, "party" end)
+    T.eq(Env.inInstance(), true)
+    ctl.api("IsInInstance", function() return false, "none" end)
+    T.eq(Env.inInstance(), false)
+  end)
+
+  T.it("is nil when it is unknown or secret, never false", function()
+    local Env, ctl, env = client()
+    T.eq(Env.inInstance(), nil, "no API")
+    ctl.api("IsInInstance", boom)
+    T.eq(Env.inInstance(), nil, "an error")
+    ctl.api("IsInInstance", function() return "party" end)
+    T.eq(Env.inInstance(), nil, "no boolean")
+    for _, inside in ipairs({ true, false }) do
+      ctl.api("IsInInstance", function() return inside, "none" end)
+      hide(env, inside)
+      T.eq(Env.inInstance(), nil, "a secret " .. tostring(inside))
+    end
+  end)
+end)
+
+T.describe("Env.serverTime", function()
+  T.it("is the server's clock in whole seconds", function()
+    local Env, ctl, env = client()
+    env.time = function() return 1795000999 end
+    ctl.serverTime = 1795000123
+    T.eq(Env.serverTime(), 1795000123, "not the client's own")
+    ctl.serverTime = 1795000123.75
+    T.eq(Env.serverTime(), 1795000123, "the save holds no fractions (gdd.md:732)")
+  end)
+
+  -- time() is the client's own clock (undocumented: ForeverAPI d7ba56e docs/globals-undocumented.md:1562).
+  T.it("is the client's clock without the server's, and 0 without either", function()
+    local Env, ctl, env = client()
+    env.time = function() return 1795000999 end
+    local function fallsBack(why)
+      T.eq(Env.serverTime(), 1795000999, why)
+    end
+    ctl.serverTime = nil
+    fallsBack("no answer")
+    ctl.serverTime = 0
+    fallsBack("a clock not set yet")
+    ctl.serverTime = 1795000123
+    hide(env, 1795000123)
+    fallsBack("a secret")
+    ctl.api("GetServerTime", boom)
+    fallsBack("an error")
+    env.GetServerTime = nil
+    fallsBack("no API")
+    hide(env, 1795000999)
+    T.eq(Env.serverTime(), 0, "two secrets")
+    env.time = boom
+    T.eq(Env.serverTime(), 0, "two errors")
+    env.time = nil
+    T.eq(Env.serverTime(), 0, "neither API")
+  end)
+end)
+
+T.describe("Env.untilDailyReset", function()
+  -- C_DateAndTime.GetSecondsUntilDailyReset() -> seconds (ForeverAPI d7ba56e docs/systems/DateAndTime.md:71-73).
+  T.it("is the client's seconds until the daily reset", function()
+    local Env, ctl = client()
+    T.truthy(Env.untilDailyReset() > 0, "the stub client always has an answer, as the real one does")
+    ctl.untilReset = 4321
+    T.eq(Env.untilDailyReset(), 4321)
+    ctl.untilReset = 0
+    T.eq(Env.untilDailyReset(), 0)
+  end)
+
+  T.it("is nil when the client gives no plain, sound number", function()
+    local Env, ctl, env = client()
+    ctl.untilReset = -1
+    T.eq(Env.untilDailyReset(), nil, "in the past")
+    ctl.untilReset = 4321
+    hide(env, 4321)
+    T.eq(Env.untilDailyReset(), nil, "a secret")
+    ctl.api("C_DateAndTime.GetSecondsUntilDailyReset", boom)
+    T.eq(Env.untilDailyReset(), nil, "an error")
+    env.C_DateAndTime = nil
+    T.eq(Env.untilDailyReset(), nil, "no API")
+  end)
+end)
+
+T.describe("The stub client: item icons", function()
+  T.it("gives the icon of GetItemInfoInstant, whether or not the item's data is loaded, and none for an unknown item", function()
+    local Env, ctl, env = client()
+    ctl.items[UNLISTED] = { instant = { UNLISTED, "Type", "SubType", "", 237319, 7, 8 }, cached = false }
+    T.eq(env.C_Item.GetItemIconByID(UNLISTED), 237319)
+    T.eq(env.C_Item.GetItemIconByID(MACKEREL), nil)
+    T.eq(Env.itemIcon(UNLISTED), 237319)
+  end)
+end)
+
+T.describe("The stub client: C_Timer.NewTicker", function()
+  -- Every call as "what@seconds since the start", in the order they came.
+  local function heard(ctl)
+    local start, calls = ctl.clock, {}
+    return calls, function(what)
+      return function() calls[#calls + 1] = what .. "@" .. (ctl.clock - start) end
+    end
+  end
+
+  T.it("fires a 1 s ticker 60 times in 60 s, in turn with a timer due at 30.5, each at its own time", function()
+    local env, ctl = W.new()
+    local calls, says = heard(ctl)
+    env.C_Timer.After(30.5, says("timer"))
+    env.C_Timer.NewTicker(1, says("tick"))
+    ctl.advance(60)
+    local expected = {}
+    for second = 1, 60 do
+      expected[#expected + 1] = "tick@" .. second
+      if second == 30 then expected[#expected + 1] = "timer@30.5" end
+    end
+    T.deepEq(calls, expected)
+    ctl.advance(0.5)
+    T.eq(#calls, 61, "nothing between two ticks")
+    ctl.advance(0.5)
+    T.eq(calls[62], "tick@61")
+  end)
+
+  T.it("runs what is due at one moment in a fixed order: timers, then tickers as they were made", function()
+    local env, ctl = W.new()
+    local calls, says = heard(ctl)
+    env.C_Timer.NewTicker(2, says("first"))
+    env.C_Timer.NewTicker(1, says("second"))
+    env.C_Timer.After(2, says("timer"))
+    ctl.advance(2)
+    T.deepEq(calls, { "second@1", "timer@2", "first@2", "second@2" })
+  end)
+
+  T.it("stops at Cancel, called from outside or from the ticker's own callback, which gets the ticker", function()
+    local env, ctl = W.new()
+    local calls, says = heard(ctl)
+    local outside = env.C_Timer.NewTicker(1, says("outside"))
+    local inside = env.C_Timer.NewTicker(1, function(ticker)
+      says("inside")()
+      if #calls == 4 then ticker:Cancel() end
+    end)
+    ctl.advance(2)
+    T.eq(#calls, 4)
+    T.eq(inside:IsCancelled(), true)
+    T.eq(outside:IsCancelled(), false)
+    ctl.advance(1)
+    T.eq(calls[5], "outside@3")
+    outside:Cancel()
+    outside:Cancel()
+    T.eq(outside:IsCancelled(), true)
+    ctl.advance(10)
+    T.eq(#calls, 5)
+  end)
+
+  T.it("stops by itself after its iterations", function()
+    local env, ctl = W.new()
+    local calls, says = heard(ctl)
+    env.C_Timer.NewTicker(2, says("tick"), 3)
+    ctl.advance(60)
+    T.deepEq(calls, { "tick@2", "tick@4", "tick@6" })
+  end)
+
+  T.it("keeps its live tickers in ctl.tickers and never adds to ctl.timers", function()
+    local env, ctl = W.new()
+    local function nothing() end
+    local first = env.C_Timer.NewTicker(1, nothing)
+    env.C_Timer.NewTicker(1, nothing, 2)
+    T.eq(#ctl.tickers, 2)
+    ctl.advance(1)
+    T.eq(#ctl.tickers, 2)
+    ctl.advance(1)
+    T.eq(#ctl.tickers, 1, "one has run out")
+    T.eq(ctl.tickers[1], first)
+    first:Cancel()
+    T.eq(#ctl.tickers, 0)
+    T.eq(#ctl.timers, 0)
+  end)
+
+  -- The client runs such a ticker once a frame. The stub has no frames: ctl.advance would never reach the end.
+  T.it("refuses a ticker without a time to wait", function()
+    local env = W.new()
+    T.raises(function() env.C_Timer.NewTicker(0, function() end) end, "no frames")
+    T.raises(function() env.C_Timer.NewTicker(-1, function() end) end, "no frames")
+  end)
+end)
+
+T.describe("The stub client: W.addTemplate", function()
+  -- What a test adds stays in this file's copy of the stub, so each test uses names of its own.
+  local SOURCE = "a made-up template: tests/test_client_seam.lua"
+
+  T.it("gives widgets with the template its methods and children, and no other widget", function()
+    W.addTemplate("AaqWordTemplate", { source = SOURCE,
+      methods = { SetWord = function(self, word) self.Word:SetText(word) end, Flash = true },
+      children = function(frame, name, make) frame.Word = make("FontString", name .. "Word", frame) end })
+    local env = W.new()
+    local with = env.CreateFrame("Frame", "AaqTestFrame", nil, "BackdropTemplate, AaqWordTemplate")
+    with:SetWord("hello")
+    T.eq(with.Word:GetText(), "hello")
+    T.eq(env.AaqTestFrameWord, with.Word)
+    with:Flash(3)
+    T.deepEq(with.__calls, { { "Flash", 3 } })
+    with:SetBackdrop(nil)
+    local without = env.CreateFrame("Frame", nil, nil, "BackdropTemplate")
+    T.raises(function() without:SetWord("hello") end, "SetWord is not a method")
+    T.raises(function() without:Flash() end, "Flash is not a method")
+    T.raises(function() return without.Word end, "Word is not a method")
+  end)
+
+  T.it("needs only what the template has: methods or children alone will do", function()
+    W.addTemplate("AaqMethodsTemplate", { source = SOURCE, methods = { Flash = true } })
+    W.addTemplate("AaqChildrenTemplate", { source = SOURCE, children = function(frame, _, make) frame.Icon = make("Texture", nil, frame) end })
+    local env = W.new()
+    env.CreateFrame("Frame", nil, nil, "AaqMethodsTemplate"):Flash()
+    T.eq(env.CreateFrame("Frame", nil, nil, "AaqChildrenTemplate").Icon:GetObjectType(), "Texture")
+  end)
+
+  T.it("refuses a template without a source", function()
+    for _, def in ipairs({ { methods = { Flash = true } }, { source = "", methods = { Flash = true } }, { source = true } }) do
+      T.raises(function() W.addTemplate("AaqSourcelessTemplate", def) end, "AaqSourcelessTemplate needs a source")
+    end
+    local plain = W.new().CreateFrame("Frame", nil, nil, "AaqSourcelessTemplate")
+    T.raises(function() plain:Flash() end, "Flash is not a method")
+  end)
+
+  T.it("refuses a template it already has, its own or an added one", function()
+    local function add(name) W.addTemplate(name, { source = SOURCE, methods = { Flash = true } }) end
+    T.raises(function() add("ButtonFrameTemplate") end, "ButtonFrameTemplate is already")
+    add("AaqTwiceTemplate")
+    T.raises(function() add("AaqTwiceTemplate") end, "AaqTwiceTemplate is already")
+  end)
+end)

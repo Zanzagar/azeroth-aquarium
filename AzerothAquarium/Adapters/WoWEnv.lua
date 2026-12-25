@@ -61,6 +61,94 @@ function Env.itemIDFromLink(link)
   return tonumber(link:match("item:(%d+)"))
 end
 
+-- What the Living Barrel asks the client (docs/design/living-barrel.md). Each answer is plain and safe to keep: a secret,
+-- a missing API, an error and a value of the wrong kind all count as no answer, and the next source is asked.
+-- Signatures: ForeverAPI d7ba56e, docs/systems/.
+
+-- The value if it is a plain, non-empty string, else nil.
+local function text(v)
+  if Env.isSecret(v) or type(v) ~= "string" or v == "" then return nil end
+  return v
+end
+
+-- The value as a whole number if it is a plain number from min to max, else nil. The save and Rolls.seedFrom take whole
+-- numbers only, below 2^53 (gdd.md:732; Sim/Rolls.lua).
+local function whole(v, min, max)
+  if Env.isSecret(v) or type(v) ~= "number" or not (v >= min and v <= (max or 2^53 - 1)) then return nil end
+  return math.floor(v)
+end
+
+-- What to ask the client, and the item's row in Data/Catalog.lua or an empty one. Both nil without a usable item ID: the
+-- client's item calls refuse nil, and a secret cannot be looked up.
+local function item(itemID)
+  local id = whole(itemID, 1)
+  if not id or id ~= itemID then return nil end
+  return id, ns.Catalog.byID[id] or {}
+end
+
+-- The client's name (Item.md:547-549), which it may not have yet; else the catalogue's; else "Item <id>".
+function Env.itemName(itemID)
+  local id, row = item(itemID)
+  if not id then return "Item ?" end
+  return text((Env.call("C_Item.GetItemInfo", id))) or row.name or "Item " .. id
+end
+
+-- The client's icon, a file ID (Item.md:537-539); else the catalogue's; else INV_Misc_Fish_02, the TOC's own icon.
+local FISH_ICON = 133888
+function Env.itemIcon(itemID)
+  local id, row = item(itemID)
+  if not id then return FISH_ICON end
+  return whole(Env.call("C_Item.GetItemIconByID", id), 1) or row.icon or FISH_ICON
+end
+
+-- The client's quality, 0 Poor to 7 Heirloom (Enum.ItemQuality; its 8 is the WoW Token, no quality of a catch); else the
+-- catalogue's; else Common.
+local COMMON = 1
+function Env.itemQuality(itemID)
+  local id, row = item(itemID)
+  if not id then return COMMON end
+  local _, _, quality = Env.call("C_Item.GetItemInfo", id)
+  return whole(quality, 0, 7) or row.quality or COMMON
+end
+
+-- "First-Last": Forever's UnitFullName gives the last name in the realm's place (Unit.md:976-978; docs/research/
+-- fishing-log-addon.md:421; Comm:IsSelf has the other forms). The first name alone while the client gives no last one, as
+-- early in loading, so ask again for each roll. "?" without a first name.
+-- PRIVATE: only to be hashed into a roll's seed. Never store, print, log or export it.
+function Env.characterName()
+  local first, last = Env.call("UnitFullName", "player")
+  first, last = text(first), text(last)
+  if not first then return "?" end
+  return last and first .. "-" .. last or first
+end
+
+-- Which kind of character caught a fish, naming nobody (living-barrel.md section 7): class ID x 1000 + race ID, the third
+-- values of UnitClass and UnitRace (Unit.md:779-781, 2092-2094). 0: unknown. Always below 100000.
+function Env.who()
+  local _, _, class = Env.call("UnitClass", "player")
+  local _, _, race = Env.call("UnitRace", "player")
+  class, race = whole(class, 1, 99), whole(race, 1, 999)
+  return class and race and class * 1000 + race or 0
+end
+
+-- Whether the character is in an instance: IsInInstance's first value (Instance.md:135-142). nil: unknown, which is no "no".
+function Env.inInstance()
+  local inside = Env.call("IsInInstance")
+  if Env.isSecret(inside) or type(inside) ~= "boolean" then return nil end
+  return inside
+end
+
+-- The server's time in whole seconds (SystemTime.md:33-35), else the client's own clock. Always a number, because
+-- Rolls.seedFrom and the save take nothing else: 0, the contract's unknown time, when neither answers.
+function Env.serverTime()
+  return whole(Env.call("GetServerTime"), 1) or whole(Env.call("time"), 1) or 0
+end
+
+-- Whole seconds until the daily reset (DateAndTime.md:71-73), or nil when the client does not say.
+function Env.untilDailyReset()
+  return whole(Env.call("C_DateAndTime.GetSecondsUntilDailyReset"), 0)
+end
+
 function Env.print(msg)
   local frame = DEFAULT_CHAT_FRAME
   local line = "|cff33ccffAzeroth Aquarium|r: " .. tostring(msg)
