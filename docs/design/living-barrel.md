@@ -20,7 +20,6 @@ rested   = { centiHours = 400, sec = 0 }             sec: 0 to 35, the played se
 kinship  = {}                                        { { at = playedSec, item = speciesID, or 0 for a non-fish }, ... }, oldest first
 aquarium = { nextId = 1, chambers = { brook = { level = 1, floor = 0, half = 0 } }, residents = { [id] = resident },
              reserve = { slots = 10 }, released = { { id = residentID, r = resident, at = serverTime } },
-             waiting = { { id, r = resident, at = serverTime of the catch, wanted = nil or a keep reason } },    section 8
              damaged = { { id = residentID or nil, r = the record as found, why = reason } } }
 codex    = { species = { [speciesID] = { n = 0, live = 0, best = { w = 0, grade = 0, q = 0 }, grades = 0, sheens = 0,
              first = { map = 0, ts = 0, who = 0 }, paid = false, old = nil or { grades, sheens } } },
@@ -31,26 +30,25 @@ codex    = { species = { [speciesID] = { n = 0, live = 0, best = { w = 0, grade 
              grades and sheens are bit masks: grade g is 2^(g-1); Opaline 1, Gleam 2, Ghost 4. old: the bits seeded fish set.
              seen and best: live catches on that page. who: section 7.
 logs     = { restock = {}, catchLog = {}, unknownIDs = {}, clock = {}, pedigree = {}, dropped = {} }    rows are strings joined with ";"
-settings gains verbosity = 1 (0: no reminder line), popups = true, keep = { mode = "rule" } ("rule", "all" or "ask": section 8)
+settings gains verbosity = 1 (0: no reminder line), popups = true, keep = { mode = "rule" } ("rule" or "all"; any other word reads as "rule": section 8)
 
-resident = { item = speciesID, at = "brook" or "reserve" ("waiting" in aquarium.waiting), grade = 1..7, w = hundredths of a pound, q = 1..5,
+resident = { item = speciesID, at = "brook" or "reserve", grade = 1..7, w = hundredths of a pound, q = 1..5,
              traits = Genetics.serialize's string, stage = 3, careSec = 0, fedUntil = playedSec, makeUntil = 0, acc = 0, flags = 0,
              origin = { map, ts, n, who, slot = nil or above 0 }, name = nil or string, iq = nil or the client's item quality for an item Data/Catalog lacks }
 Grades: 1 Runt, 2 Slight, 3 Sound, 4 Hefty, 5 Prize, 6 Colossal, 7 Lunker. q: 1 Common to 5 Legendary.
 acc: Glimmer made and not yet shed as a mote, in whole units: 3600000 make one Glimmer. A second adds floor(perHour * 1000 + 0.5).
 floor: whole Glimmer shed and not yet taken, motes in flight included. half: 1 when a click in flight left an odd half, else 0.
 flags: 1 bloated, 2 seeded, 4 a roll that pity forced. Add and test them with arithmetic; there is no bit library.
-Lists are always in ascending id, so identity and order survive a purchase and a reload. Only `waiting` keeps its own order, oldest first.
+Lists are always in ascending id, so identity and order survive a purchase and a reload.
 
 ## 2. The catch result: one per unit, from ns.Game
 
 { kind, n, item, name, bloated, unknown, home, map, ts,
   grade, w, q, score, parts = { { name, points }, ... }, sheen, lunker, forced = { prize =, sheen =, lunker =, legendary = } or nil,
-  action = "display" | "reserve" | "restock" | "wait" | "log",    "wait": section 8. "log" is a non-fish
+  action = "display" | "reserve" | "restock" | "log",    "log" is a non-fish
   reason = "species" | "grade" | "sheen" | "rare" | "lunker" | "slot" | "all" | "full" | "repeat",
   wanted = the keep reason when reason is "full",
-  id = the id of the resident or the waiting fish, or nil,
-  letGo = nil or the answer record of the waiting fish that this catch sent back (section 8); its pay is not in this record's own,
+  id = the id of the resident, or nil,
   firsts = { species =, grade =, sheen = }, paidSpecies = boolean, page = { id, from, to } or nil (stars before and after),
   glimmer = all Glimmer gained, purses included, xp = all XP gained, levels = { { level, purse, reward, rung }, ... } }
 reward here is ns.KeeperPath.line(level), everything the level brings. keeper.next.reward in the view is the short ns.KeeperPath.head(level).
@@ -60,18 +58,17 @@ reward here is ns.KeeperPath.line(level), everything the level brings. keeper.ne
 The sim has no clock of its own: Living passes the server time, and `released` lists only fish that can still come back.
 
 { chamber = { id = "brook", name = "Brookwater", frame, level, capacity }, display = { row, ... }, reserve = { slots =, rows = { row, ... } },
-  released = { { id, item, q, grade, w, left = seconds }, ... }, waiting = { max = 5, rows = { row, ... } }, glimmer, floor = { glimmer, cap, full },
+  released = { { id, item, q, grade, w, left = seconds }, ... }, glimmer, floor = { glimmer, cap, full },
   keeper = { level, xp, need, total, capped, next = { level, reward, rung }, or nil when capped },
   rested = { centiHours, max = 800, active }, fishing, paused = nil or "away" | "instance" | "restricted", hungry = count,
   nextFrame = nil or { level, name, cost, keeper, capacity, can, why = "glimmer" | "keeper" }, courting = nil or { idA, idB }, live, fast }
 row = { id, item, name, grade, w, q, score, parts, mood = "content" | "making" | "peckish" | "sulking", moodLeft = seconds, perHour,
   hardy, temperament, sheen, mark, carrier, style, lunker, bloated, seasonal, at, origin }
-A waiting row also has caught = serverTime and wanted. It rests, as a Reserve row does.
 
 ## 4. ns.Living (Adapters/Living.lua): the only door from the client to the sim. Call with a dot.
 
 Start() View() CodexPage(pageID) CodexSpecies() CodexSummary() Step(sec) Pause(reason) Cast() SetDay(day) FeedAll() Sweep() Click(moteID) Buy() Move(id, where) Swap(inID, outID)
-Release(id) Undo(id) Answer(id, "keep" or "release") Rename(id, text) Favor(speciesID or nil) SetFast(on) NextDay() Logout()
+Release(id) Undo(id) Rename(id, text) Favor(speciesID or nil) SetFast(on) NextDay() Logout()
 An action returns true, or nil and a short reason key.
 Undo with no free place anywhere returns nil, "full". No fish makes way for it (no eviction: gdd.md:313), and its row stays, so the player can make room and undo until K60's 24 hours are over (gdd.md:239).
 The Codex calls return ns.Codex.pageView, speciesView and summary on the running game's codex. Windows never read ns.db: under a newer addon's save it holds that addon's shape.
@@ -80,8 +77,7 @@ The Codex calls return ns.Codex.pageView, speciesView and summary on the running
 
 LIVING_CATCH(result)      after the unit is saved, one per unit
 LIVING_CHANGED()          anything the view shows has changed
-LIVING_ANSWER(answer)     a waiting fish was kept or let go, one per fish: section 8. For a result's letGo, after that LIVING_CATCH
-LIVING_LEVELS(levels)     levels gained by a catch (then after its LIVING_CATCH), by a fish let go (after its LIVING_ANSWER) or by Feed all
+LIVING_LEVELS(levels)     levels gained by a catch (then after its LIVING_CATCH) or by Feed all
 LIVING_MOTES(list)        { { id, from = resident id, value }, ... } shed this second
 LIVING_FISHING(on)        "while fishing" (K46) began or lapsed
 LIVING_REMINDER()         the first fish turned hungry since none was
@@ -101,8 +97,7 @@ LIVING_REMINDER()         the first fish turned hungry since none was
 - The floor cap is 4 hours at every resident's own rate, without mood or bonuses.
 - A fish that enters the tank from the Reserve is a new arrival (fed for 20 played minutes).
 - XP past level 10 is counted and shown, and pays nothing in R1.
-- Both full: the fish is restocked with its own line (KeepRule.whenFull). The owner is asked; that function is the one place to change. In "ask" this fish waits like every other restock (section 8).
-- The waiting list holds 5 fish.
+- Both full: the fish is restocked with its own line (KeepRule.whenFull). The owner is asked; that function is the one place to change.
 - Every fish may live in Brookwater until R6 adds salt water.
 - fast runs the care clock at 20 times (pitches/living-tank.md:242), hours of care included, since R5's timed checks use it for growth (gdd.md:954-955). Production, rested hours and motes in flight stay at real speed.
 - `traits` is the engine's own 30-character string, not K16's 16 characters (gdd.md:195, gdd.md:749). A wire form can be derived later.
@@ -173,45 +168,10 @@ These bind R1's slices: a later rung cannot add them to what R1 has already save
 - **`pity`** counts whole misses in R1: a miss adds 1. From R2 a get-away counts half a miss, or 5/8 or 3/4 with a talent
   (gdd.md:194, keepers-path.md:207), so R2's migration multiplies every counter by 8, once. firstSheen is a mark, not a counter.
 
-## 8. "Ask me": the waiting list
+## 8. "Ask me" is not in R1
 
-The option "Ask me" is in R1 (gdd.md:281, gdd.md:714) and is off by default. "rule" and "all" still decide at once and hold nothing.
-A list is the one exception to "no holding area for catches" (gdd.md:870), a line the owner confirmed with the rest of that table, so
-it is (T) as a whole: ask him before R1 is merged. It never uses the word "bucket" (owner-forks.md#decided-ground-rules-2026-12-01).
-
-- **What waits.** ns.KeepRule.decide(fish, free, mode) runs the rule first. What the rule keeps is kept at once, as always. In
-  "ask" every "restock" becomes "wait": an ordinary repeat (`wanted` nil), and a fish worth keeping that found both places full,
-  for which ns.KeepRule.whenFull says "restock" until the owner answers (`wanted` its keep reason). Otherwise a Rare would leave
-  at once while a Common waits. If he chooses the list for that case, whenFull returns "wait" and this same list serves every
-  mode.
-- **What a waiting fish is.** A catch like any other: at the catch it is in the Codex, the counts, Kinship, pity and
-  logs.catchLog (action "wait"), and all its catch pay is given. Only the restock's own 1 Glimmer and 1 XP (K11, K28) wait with
-  it. It takes no place, needs nothing and makes nothing, and is in neither the drawn tank nor the AAQ 1 line. It is not owned
-  until it is kept (gdd.md:279), so letting it go is no Release: no confirmation, no 24 hours to undo, no pedigree stub.
-- **The calls.** An id comes from aquarium.nextId when the fish starts to wait, and stays its own when it is kept.
-  - ns.Aquarium.wait(aq, resident, at, wanted) -> id, out. out is the oldest row when 5 were waiting already, taken off the
-    list, else nil.
-  - ns.Aquarium.answer(aq, id, "keep" or "release") -> row, where; or nil and "gone", "full" or "bad" (another word).
-  - game:Answer(id, "keep" or "release") -> an answer record, or nil and that reason. ns.Living.Answer calls it.
-  - "keep": a free display place, as a new arrival, else a free Reserve place. With neither it is refused, "full", and goes on
-    waiting.
-  - "release": the row leaves, and the restock's 1 Glimmer, 1 XP and row in logs.restock follow in the same step. A second
-    answer finds "gone", so it is paid once.
-  - An answer record is { id, item, grade, w, q, sheen, lunker, map, ts, action = "display" | "reserve" | "restock", wanted,
-    glimmer, xp, levels }, the last three as in section 2. A kept fish has 0, 0 and no levels.
-- **A sixth fish** lets the oldest go exactly as "release" does, in the step that saves the catch and after that catch's own
-  pay. The catch result carries it as letGo. Each unit of a stack is a catch of its own.
-- **What the player sees.** Nothing pops up: no dialog, toast, sound or chat line asks. The tank window lists the waiting fish
-  from the view, with "Keep" and "Let go" on each. The trip summary gives a fish let go its usual line, "Restocked", or "No
-  room: restocked" when `wanted` is set. An answer adds its line and its pay to the trip on view, but is no catch and starts no
-  trip. A catch that earns a toast by itself (gdd.md:280) still gets it; it says that the fish is waiting, and a click on it
-  opens the tank window.
-- **Reload.** The rows are in the account save from the step of the catch, whole, and come back with the same ids in the same
-  order. No clock runs on them: neither played time, a logout, a new day nor another character lets one go.
-- **A switch of mode** counts from the next catch. Fish that wait already stay, are shown, and can be answered in every mode.
-  The switch answers nothing, and without new rows nothing is pushed out. Any other saved mode reads as "rule".
-- **Damage** (ns.Aquarium.repair, with notes). A `waiting` that is no table becomes empty. A row that is no table, or whose fish
-  ns.Resident.check refuses, goes to `damaged` and pays nothing. Every other row stays in its place, and its fish is mended as a
-  resident is (section 7), with `at` always "waiting". An unsound time becomes origin.ts, an unknown `wanted` is dropped, holes
-  in the list are closed. A missing id, or one that something else already has, is replaced from nextId, which is kept above
-  every waiting id too. More than 5 rows all stay: a repair lets no fish go, and each new one still sends only the oldest away.
+gdd.md:281 and gdd.md:714 name a third Keep option, "Ask me". It is left out until the owner says how it should ask. The Keep
+rule decides at once and no catch ever waits: the owner confirmed "no holding area for catches" (gdd.md:866, gdd.md:870) and no
+catch "bucket" (owner-forks.md#decided-ground-rules-2026-12-01), and asking per fish is what the rule exists to avoid
+(gdd.md:276, gdd.md:281). So R1 saves no list of waiting fish and offers "rule" and "all" only. A saved mode it does not know
+reads as "rule" and is left as it is. ns.KeepRule.decide is the one place a later answer would change.
