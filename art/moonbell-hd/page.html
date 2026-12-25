@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; connect-src data:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<title>Spyglass · Moonbell HD</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--deep:#051a33;--ink:#020a14;--foam:#eaf5ff;--gold:#ffd200;--muted:#adcbde;--edge:#b4d6ff42}
+body{margin:0;background:radial-gradient(ellipse at 42% 0%,#123650,transparent 53%),var(--ink);color:var(--foam);font:15px system-ui,sans-serif;min-height:100svh;display:flex;flex-direction:column;padding:0 3.5vw}
+header,.flex,.options,nav,footer,.foot{display:flex;align-items:center;gap:12px}
+header,footer,.foot{justify-content:space-between;flex-wrap:wrap}
+header{padding:24px 0}
+h1,h2{font-family:Georgia,'DejaVu Serif',serif;font-weight:400;line-height:1.1;margin:0}
+h1{font-size:clamp(28px,3.2vw,52px);color:var(--gold)}
+h2{font-size:clamp(20px,2.5vw,36px)}
+.small{font-size:11px;letter-spacing:.19em;text-transform:uppercase;color:var(--muted);font-weight:700}
+button,a{font:inherit;text-decoration:none;border-radius:7px;border:1px solid var(--edge);color:var(--foam);background:#051a3380;padding:10px 17px;cursor:pointer;transition:background .2s}
+button:hover,a:hover{background:#1e6191aa;border-color:var(--gold)}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+button[aria-pressed=true]{color:var(--gold);border-color:#ffd20099;background:#020a14be}
+#panel{flex:1;min-height:460px;position:relative;isolation:isolate;border-radius:17px;overflow:hidden;border:1px solid #ffd20075;background:radial-gradient(ellipse at 47% -20%,#65cababa,transparent 73%),linear-gradient(#1a618c,var(--deep) 83%);box-shadow:inset 0 -10px 100px #020a1485}
+#panel.night{background:radial-gradient(ellipse at 60% -60%,#1a618c,transparent 77%),linear-gradient(var(--deep),var(--ink) 90%)}
+#panel:before{content:'';position:absolute;inset:0;background:repeating-linear-gradient(113deg,transparent 0 6%,#ffffff19 7% 9%,transparent 10% 13%,#ffffff0d 14% 18%,transparent 19% 21%);mask-image:linear-gradient(#ffffffab,transparent 82%);filter:blur(7px)}
+#panel.night:before{opacity:.2}
+#panel:after{content:'';position:absolute;inset:0;background:radial-gradient(ellipse at 50% 40%,transparent 47%,#020a14a0);pointer-events:none;z-index:-1}
+canvas{display:block;width:100%;height:100%;position:absolute;inset:0;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+#drift{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+#drift i{position:absolute;display:block;border-radius:50%;background:#fff9;box-shadow:0 0 6px #fff7}
+#drift .bubble{background:radial-gradient(ellipse at 30% 15%,#ffffff99,transparent 42%);border:1px solid #fff7}
+.banner,.cards{position:absolute;left:0;right:0;display:flex;align-items:center}
+.banner{top:0;padding:22px 2.5%;gap:18px;justify-content:space-between;pointer-events:none}
+.banner .small{color:var(--foam)}
+.banner .badge{color:#fff;background:#020a1495;border-radius:100px;font-size:13px;padding:7px 14px}
+.cards{bottom:8%;justify-content:space-around;gap:1%;padding:0 1%;pointer-events:none}
+.card{width:32.6%;text-align:center;pointer-events:all;background:none;border-color:transparent;padding:9px 3px}
+.card span{display:block;font:clamp(17px,1.94vw,36px) Georgia,'DejaVu Serif',serif;color:#fff}
+.card em{display:block;font-size:12px;margin-top:9px;color:var(--muted);font-style:normal}
+.card .line{width:38%;height:1px;background:linear-gradient(to right,transparent,#ffda68b5,transparent);margin:0 auto 14px;position:relative}
+.line:after{content:'';width:6px;height:6px;border:1px solid var(--gold);background:var(--deep);position:absolute;transform:translate(-4px,-3px) rotate(45deg)}
+#panel.solo .card{display:none}
+#panel.solo .card.active{display:block;width:auto;padding:8px 24px}
+#panel.solo .cards{bottom:2%}
+#panel.solo .card .line{display:none}
+#panel.solo .card span{font-size:20px}
+.foot{padding:18px 0}
+nav{gap:5px;flex-wrap:wrap}
+nav button{padding:9px 13px;font-size:14px}
+.foot p,footer{color:var(--muted);font-size:13px;margin:0}
+footer{border-top:1px solid var(--edge);padding:14px 0 19px}
+#fallback{position:absolute;top:12%;left:3%;right:3%;text-align:center}
+@media(max-width:840px){
+header{padding:15px 0}body{padding:0 2.5vw}
+header button{font-size:13px;padding:9px 12px}.foot{padding:12px 0;gap:8px}
+.foot p,footer{font-size:12px}.options{gap:6px}
+}
+@media(max-width:680px){
+header .small{font-size:9px}header .flex svg{display:none}.banner{padding:15px 4%}.banner .small{font-size:10px}
+.banner .badge{font-size:11px}.cards{display:none}#panel.solo .cards{display:flex}
+#panel{min-height:460px}nav{width:100%}nav button{padding:9px 0;flex:1;font-size:12px}
+footer{padding:11px 0;gap:6px}.options button{padding:7px 10px}footer span:last-child{display:none}
+}
+[hidden],#panel.tank .cards{display:none!important}
+#under{pointer-events:none}#panel.flat canvas{cursor:default}#panel.flat #under{pointer-events:auto;cursor:pointer}
+#panel.tank .banner{opacity:.75}
+@media(max-width:680px){.options{width:100%;justify-content:space-between}.options button{flex:1}#reset{display:none}.small{letter-spacing:.12em}}
+#panel:not(.solo) .cards{display:block;inset:0;padding:0}
+#panel:not(.solo) .card{position:absolute;transform:translate(-50%,-50%);padding:4px}
+#panel:not(.solo) .card span{font-size:clamp(14px,1.45vw,26px)}
+#panel:not(.solo) .card em{margin-top:5px}
+#panel:not(.solo) .card .line{margin-bottom:9px}
+#panel.tank canvas{cursor:pointer}
+.foot{gap:8px;padding:13px 0}nav button{font-size:13px}
+@media(max-width:900px){#panel:not(.solo) .card .line,#panel:not(.solo) .card em{display:none}#panel:not(.solo) .card span{font-size:13px}.options{flex-wrap:wrap}}
+@media(max-width:680px){nav{display:grid;grid-template-columns:repeat(4,1fr)}#panel:not(.tank):not(.solo){min-height:766px}#panel:not(.tank):not(.solo) .banner{display:none}}
+#tailor{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;display:flex;justify-content:center;align-items:center;gap:15px;font-size:13px;color:var(--muted);white-space:nowrap}
+#tailor label{display:flex;align-items:center;gap:7px}
+#tailor select,#tailor button{padding:6px 10px;background:#041727;color:var(--foam);border:1px solid var(--edge);border-radius:5px;font:inherit}
+#tailor input{width:102px;accent-color:var(--gold)}
+#tailor output{width:35px;font-variant-numeric:tabular-nums}
+#panel.solo .cards{bottom:10%}
+#panel.solo .card em{display:none}
+#panel.solo.flat .cards{bottom:13%}
+@media(max-width:780px){#tailor{display:grid;grid-template-columns:auto auto;gap:6px 10px;font-size:12px}#tailor input{width:70px}#tailor select{padding:6px}#panel.solo .cards{bottom:18%}#panel.solo .card span{font-size:16px}}
+#handles{position:absolute;inset:0;pointer-events:none}
+#handles button{position:absolute;transform:translateX(-50%);background:#051a33e8;padding:0;width:33px;height:33px;border-radius:50%;pointer-events:auto;touch-action:none;cursor:move;box-shadow:0 3px 9px #020a14aa}
+#handles button[aria-pressed=true], #done{color:var(--ink);background:var(--gold);border-color:var(--gold)}
+#arrange{display:flex;align-items:center;gap:2vw;margin-top:13px;padding:12px 16px;background:#051a33;border:1px solid var(--edge);border-radius:9px}
+#arrange label{color:var(--muted);font-size:13px;flex:1}
+#arrange output{float:right;color:var(--foam);font-variant-numeric:tabular-nums}
+#arrange input,#arrange select{display:block;width:100%;margin:6px 0 0;min-width:80px;accent-color:var(--gold)}
+#arrange select{color:var(--foam);background:#020a14;font:inherit;padding:4px;border-radius:5px}
+#actions{display:flex;gap:7px}
+#actions button{font-size:13px;padding:9px 13px}
+button:disabled{opacity:.4;cursor:default}
+@media(max-width:960px){#arrange{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}#actions{grid-column:1/-1}#actions button{flex:1}#arrange label:first-child{grid-column:span 2}}
+@media(max-width:680px){#panel{min-height:400px}#arrange{padding:10px;grid-template-columns:repeat(2,1fr)}#actions button,.options button{padding:8px 6px;font-size:12px}.options{gap:4px}}
+dialog{color:var(--foam);background:#071b31;border:1px solid #ffd20070;border-radius:18px;max-width:min(90vw,540px);padding:26px;box-shadow:0 20px 64px #020916ab}
+dialog::backdrop{background:#020914ba}dialog h2{color:var(--gold)}dialog p{line-height:1.5;color:#cfe3ef}dialog textarea{background:#030e1c;color:#88ddd1;display:block;resize:vertical;width:100%;border-radius:8px;border:1px solid var(--edge);padding:14px;line-height:1.52;font-size:14px;overflow-wrap:anywhere}
+dialog .flex{flex-wrap:wrap}dialog #apply{color:#071b31;background:var(--gold)}
+#invalid{font-size:14px;color:var(--gold);min-height:22px;margin:9px 0}
+@media(max-width:960px){#reset{display:none}}
+@media(max-width:680px){.options{flex-wrap:wrap;justify-content:center}.options button{white-space:nowrap;padding:9px 5px}#panel.solo .cards{bottom:21%}}
+#panel:not(.solo):not(.tank) .banner{display:none}
+#panel:not(.solo) .card .line{display:none}
+#panel:not(.solo) .card span{font-size:clamp(14px,1.25vw,24px)}
+nav button{padding:8px 10px}
+.foot{flex-direction:column;padding:12px 0 10px;gap:7px}
+nav{justify-content:center}
+@media(max-width:1180px) and (min-width:681px){nav{display:grid;grid-template-columns:repeat(7,1fr)}nav button:first-child{grid-column:span 2}}
+@media(max-width:680px){nav{grid-template-columns:repeat(3,1fr)}nav button:first-child{grid-column:span 3}#panel:not(.solo) .card span{font-size:13px}#panel.solo .card{white-space:nowrap}}
+#tailor #member{border-color:#62859b}
+#tailor #member[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
+#tailor #member[aria-pressed=true]:before{content:'✓ '}
+nav .absent:not([aria-pressed=true]){color:#acc0d1;border-style:dashed}
+@media(max-width:820px){#tailor{display:grid;grid-template-columns:auto auto;gap:6px 10px;font-size:12px}#tailor input{width:70px}#tailor select{padding:6px}#tailor label:nth-child(3){grid-column:1/-1;justify-content:center}#tailor label input{width:58%}#panel.solo .cards,#panel.solo.flat .cards{bottom:28%}#panel.solo .card span{font-size:16px}}
+#habitat{pointer-events:auto;cursor:pointer;background:#02172b99;color:var(--foam);border:1px solid #b4d6ff57;border-radius:24px;padding:6px 12px;font:600 13px system-ui}
+#habitat option{background:#041729}
+#panel.tank .banner{opacity:1}
+#panel.solo #habitat{visibility:hidden}
+@media(max-width:680px){#habitat{font-size:12px;padding:6px 9px}}
+#panel.solo .badge{visibility:hidden}
+@media(max-width:680px){#panel.solo{min-height:480px}#panel.solo .cards{bottom:26%}}
+header{padding:15px 0 14px}
+#school{display:flex;align-items:center;justify-content:center;gap:6px;margin:0 0 12px}
+#school button{font-size:14px;background:#041c30ab;padding:9px 16px;border-radius:20px}
+#school button[aria-pressed=true]{color:#ffedaa;border-color:#efbf5d;background:linear-gradient(#244c5a,#133042);box-shadow:0 0 14px #faaa2912}
+#school button:disabled{cursor:default;opacity:.55}
+#school button:before{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--hue);margin-right:8px;box-shadow:inset 0 2px 2px #ffffff5f}
+#status{margin-right:auto}
+#school label{color:#c4dfec;font-size:13px;display:flex;align-items:center;gap:6px;margin-left:auto;cursor:pointer}
+#match{accent-color:#ffe092}
+@media(max-width:1050px){#school button{font-size:13px;padding:8px 12px}#status{display:none}}
+@media(max-width:810px){#school{flex-wrap:wrap;gap:6px 4px}#school label{margin-left:0}#school button{font-size:12px;padding:7px 9px}#school button:before{display:none}}
+@media(max-width:545px){#school{display:grid;grid-template-columns:1fr 1.12fr 1fr}#school label{font-size:11px;justify-content:center;gap:2px}#school button{padding:7px 1px}}
+#loupe{position:absolute;bottom:12px;left:14px;z-index:3;background:#03182ad9;border-color:#e9c275a0;color:#ffe5aa;border-radius:20px;padding:7px 16px;font-size:13px}
+#loupe:hover{background:#17465a}
+#reefLens{padding:22px 26px;max-width:96vw;width:min(1140px,96vw);max-height:94svh;border:1px solid #ffd27188;
+background:linear-gradient(132deg,#083351,#031424 71%);box-shadow:0 30px 90px #000a}
+#reefLens::backdrop{background:#010915d9;backdrop-filter:blur(7px)}
+.lensTop,#lensGrid{display:flex;justify-content:space-between;align-items:center;gap:18px}
+#lensGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,34%);padding:16px 0;gap:28px}
+#reefName{color:#ffdc89;font-size:36px;margin:9px 0}
+#turn{position:relative;aspect-ratio:1/1;max-height:67svh;width:100%;border-radius:18px;border:1px solid #c9faff30;overflow:hidden;
+background:radial-gradient(ellipse at 47% 0%,#147484aa,transparent 70%),radial-gradient(ellipse at 50% 70%,#193e62,#021429 77%)}
+#turn.dusk{background:radial-gradient(ellipse at 50% 33%,#281951,#010b1b 83%)}
+#turn::before{content:'';position:absolute;width:76%;height:12%;left:12%;bottom:3%;border-radius:100%;box-shadow:0 0 32px #0e95b838;outline:1px solid #6798c34a;background:radial-gradient(ellipse,#0108188f,transparent 70%)}
+#serial,#numbers,.hint{color:#a4d3df}
+#numbers{font-variant-numeric:tabular-nums;font-size:14px}
+#reefLens p{font-size:14px;min-height:44px}
+#reefList{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:18px 0}
+#reefList button{text-align:left;font-size:14px;padding:10px 12px}
+.hint{text-align:center;font-size:13px}
+#reefLens button[aria-pressed=true]{background:#1c4054;color:#ffe19a;border-color:#ffda80}
+@media (max-width:790px){#reefLens{padding:13px}#lensGrid{grid-template-columns:1fr;gap:13px}#turn{max-height:45vh}#reefName{font-size:26px}#reefList{grid-template-columns:repeat(3,1fr);gap:4px;margin:9px 0}#reefList button{font-size:12px;padding:7px 5px}#reefLens p{min-height:0;margin:7px 0;font-size:12px}.lensTop .small{font-size:9px}.lensTop button{font-size:12px;padding:7px 8px;white-space:nowrap}#loupe{font-size:11px;bottom:8px;padding:6px 11px}}
+
+</style>
+</head>
+<body>
+<header><div class="flex">
+<svg width="58" height="58" viewBox="0 0 60 60" fill="none" stroke="#ffd200"><circle cx="30" cy="30" r="27"/><circle cx="30" cy="30" r="23" opacity=".55"/><path d="M10 29Q24 16 37 27L50 18L46 30L50 42L37 33Q24 45 10 29Z" fill="#ffd200"/><path d="M18 24Q21 12 35 21L27 25M21 36L32 44L31 35" fill="#ffd200"/><path d="M22 24Q32 30 21 36M28 24Q38 30 29 36" stroke="#051a33" stroke-width="2"/><circle cx="17" cy="29" r="2" fill="#051a33" stroke="none"/></svg>
+<div><div class="small">Moonbell HD</div><h1>Spyglass</h1></div></div>
+<div class="options"><button id="swim" aria-pressed="false" disabled>Tank</button><button id="decorate" disabled>Decorate</button><button id="sprites" aria-pressed="false" disabled>2D</button><button id="night" aria-pressed="false">Night</button><button id="pause">Pause</button><button id="design" disabled>Design code</button><button id="reset">Reset view</button></div>
+</header>
+<div id="school" role="group" aria-label="Tank art style">
+<span id="status" class="small" aria-live="polite">Loading art…</span>
+<button disabled id="classic" style="--hue:#6dd9db" title="1 · Original geometry and enamel colors">Moonbell</button>
+<button disabled id="hd" style="--hue:#b0dbff" title="2 · Refined geometry and smooth shading">Moonbell HD</button>
+<label><input type="checkbox" id="match" checked><span id="matchCaption">HD scenery</span></label></div>
+<section id="panel">
+<button id="loupe" disabled>Inspect reef</button><div id="drift"></div><canvas id="under" hidden></canvas><canvas id="models" aria-label="Twelve original three-dimensional fish. Use the species buttons or arrow keys to inspect."></canvas>
+<div class="banner"><select id="habitat" aria-label="Habitat"><option value="0">Tideglass Cove</option><option value="1" selected>Moonbell Reef</option></select><span class="badge">12 catalog samples</span></div>
+<div class="cards" id="cards"></div>
+<div id="tailor" hidden>
+<label>Palette <select id="pigment"><option value="0">Original</option><option value="1">Sea glass</option><option value="2">Sunset</option><option value="3">Amethyst</option></select></label>
+<label>Pattern <select id="pattern"><option value="0">Natural</option><option value="1">Bars</option><option value="2">Pearls</option></select></label>
+<label>Size <input id="scale" type="range" min="72" max="120" value="100"><output id="size">100%</output></label>
+<button id="member" aria-pressed="true" title="Show or hide this fish in the tank">In tank</button>
+<button id="clearStyle">Reset fish</button>
+</div>
+<div id="handles" hidden></div><div id="fallback" role="alert" hidden>WebGL 2 is unavailable. Open the supplied GLB files in Blender to inspect the fish.</div>
+</section>
+<div id="arrange" hidden>
+<label>Object<select id="prop" aria-label="Decoration"></select></label>
+<label>Position<output id="acrossValue"></output><input id="across" type="range"></label>
+<label>Depth<output id="depthValue"></output><input id="depth" type="range"></label>
+<label>Scale<output id="objectSizeValue"></output><input id="objectSize" type="range"></label>
+<label>Turn<output id="angleValue"></output><input id="angle" type="range"></label>
+<div id="actions"><button id="removeProp">Hide</button><button id="resetObject">Reset</button><button id="undo">Undo</button><button id="done">Done</button></div></div>
+<div class="foot"><nav id="nav" aria-label="Inspect a fish"><button id="all" aria-pressed="true">Gallery</button></nav><p id="help">Drag to rotate · Select a fish to customize</p></div>
+<footer><span>Moonbell HD · Offline art study · Sample fish from the Forever catalog</span><span>Not affiliated with or endorsed by Blizzard Entertainment.</span></footer>
+<dialog id="reefLens" aria-labelledby="reefName">
+  <div class="lensTop"><span class="small">Moonbell HD &nbsp; / &nbsp; Reef collection</span><button id="dismiss">Back to tank</button></div>
+  <div id="lensGrid"><section id="turn"><canvas id="plinth" aria-label="Rotate this model with a drag or the arrow keys" tabindex="0"></canvas></section>
+  <aside><div id="serial" class="small"></div><h2 id="reefName"></h2>
+    <div id="numbers"></div><p id="note"></p><div id="reefList"></div>
+    <div class="flex"><button id="viewLight" aria-pressed="false">Night</button><button id="turnHome">Reset angle</button></div>
+  </aside></div>
+  <div class="hint">Drag or use the arrow keys to turn the model &nbsp; · &nbsp; Scroll to zoom</div>
+</dialog>
+
+<dialog id="exchange" aria-labelledby="heading">
+<h2 id="heading">Your aquarium</h2>
+<p>Copy this code to keep your fish choices, colors, layout and habitat. Paste a saved code to replace this sample design and clear decoration undo. Older COVE1 codes reopen in Tideglass Cove with seven fish.</p>
+<textarea id="code" rows="6" spellcheck="false" aria-label="Design code"></textarea>
+<p id="invalid" role="status"></p>
+<div class="flex"><button id="copy">Copy code</button><button id="apply">Apply design</button><button id="cancel">Close</button></div>
+</dialog>
+<script>/*LUA*/</script>
+<script>
+'use strict';
+const assets=/*MODELS*/;
+const id=s=>document.getElementById(s);
+const canvas=id('models'), panel=id('panel'),gl=canvas.getContext('webgl2',{alpha:true,antialias:true,preserveDrawingBuffer:true});
+let sim,positions,residents,swim=false,flat=false,habitat=1;
+const fresh=()=>({pigment:0,pattern:0,scale:100});
+const looks=assets.map(fresh), included=assets.map(()=>true);
+id('member').onclick=()=>{
+  if(selected<0)return;
+  included[selected]=!included[selected];
+  mode()
+};
+function wardrobe(){
+  const enabled=selected>=0&&!swim;
+  id('tailor').hidden=!enabled;
+  if(!enabled)return;
+  for(const key of ['pigment','pattern','scale'])id(key).value=looks[selected][key];
+  id('member').setAttribute('aria-pressed',included[selected]);
+  id('size').textContent=looks[selected].scale+'%';
+}
+for(const key of ['pigment','pattern','scale']){
+  id(key).oninput=()=>{
+    if(selected<0)return;
+    looks[selected][key]=Number(id(key).value);
+    wardrobe();repaint()
+  }
+}
+id('clearStyle').onclick=()=>{if(selected>=0){looks[selected]=fresh();wardrobe();repaint()}};
+const ctx=id('under').getContext('2d');
+/*INCLUDE painted.js*/
+
+/*INCLUDE motion.js*/
+/*INCLUDE study.js*/
+/*INCLUDE lustre.js*/
+/*INCLUDE pearls.js*/
+function mode(){
+  wardrobe();arrange();refreshStudy();
+  id('swim').setAttribute('aria-pressed',swim);
+  id('sprites').setAttribute('aria-pressed',flat);
+  panel.classList.toggle('flat',flat);panel.classList.toggle('tank',swim);
+  id('under').hidden=!(swim||flat);
+  canvas.hidden=flat;
+  [...id('cards').children].forEach((b,i)=>{
+    const info=flat?residents[i].archetype+' sprite':descriptions[i];
+    const label=b.querySelector('em');
+    if(label.textContent!==info)label.textContent=info;
+  });
+  const count=included.filter(Boolean).length;
+  document.querySelector('.badge').textContent=selected<0?count+' / '+names.length+' in tank':descriptions[selected];
+  [...id('nav').children].slice(1).forEach((b,i)=>{
+    b.classList.toggle('absent',!included[i]);
+    b.title=names[i]+(included[i]?' · In tank':' · Hidden from tank');
+  });
+  id('help').textContent=selected>=0?(flat?'Copy a design code to keep your edits':'Drag to turn · Copy a design code to keep your edits'):'Select a fish to customize it';
+  if(!count&&swim)id('help').textContent='Select a fish and choose In tank to bring it back';
+  if(editing)id('help').textContent='Drag a number or use the arrow keys · Shift moves farther';
+  repaint();
+}
+id('sprites').onclick=()=>{flat=!flat;mode()};
+id('swim').onclick=()=>{editing=false;goSwim()};
+function advance(dt){time+=dt;if(swim)positions=sim.step(dt)}
+let selected=-1, yaw=-.18, pitch=-.11, time=0, paused=matchMedia('(prefers-reduced-motion:reduce)').matches, dark=false;
+let seed=11;
+const rnd=()=>{ seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296; };
+for(let i=0;i<125;i++){
+  const dot=document.createElement('i'), s=(i%8?1:5)*(1+rnd());
+  if(s>3)dot.className='bubble';
+  dot.style.cssText='width:'+s+'px;height:'+s+'px;left:'+100*rnd()+'%;top:'+95*rnd()+'%;opacity:'+(rnd()*.5+.12);
+  id('drift').append(dot);
+}
+const names=['Brilliant Smallfish','Bloated Brilliant Smallfish','Winter Squid','Darkclaw Lobster','Bristle Whisker Catfish','Firefin Snapper','Lightning Eel','Plated Armorfish','Nightfin Snapper','Rainbow Fin Albacore','Whimsyfin','Spinefin Halibut'];
+const tags=['Smallfish','Bloated','Squid','Lobster','Catfish','Snapper','Eel','Armorfish','Nightfin','Albacore','Whimsyfin','Halibut'];
+const descriptions=['Common · 6291','Uncommon · 6643','Common · 13755','Common · 13888','Common · 6308','Common · 6359','Common · 13757','Common · 13890','Common · 13759','Common · 6361','Common · 251524','Common · 8959'];
+for(let i=0;i<names.length;++i){
+  const button=document.createElement('button'), card=document.createElement('button');
+  button.textContent=tags[i];button.onclick=()=>select(i);id('nav').append(button);
+  card.className='card';card.innerHTML='<div class="line"></div><span>'+names[i]+'</span><em>'+descriptions[i]+'</em>';
+  card.onclick=()=>select(selected===i?-1:i);id('cards').append(card);
+}
+function select(i){
+  editing=false;swim=false;selected=i;yaw=i===8?.245:-.18;pitch=i===8?-.025:-.11;
+  panel.classList.toggle('solo',i>=0);
+  [...id('nav').children].forEach((b,j)=>b.setAttribute('aria-pressed',j-1===i));
+  [...id('cards').children].forEach((b,j)=>b.classList.toggle('active',j===i));
+  mode();
+}
+id('all').onclick=()=>select(-1);
+id('habitat').onchange=e=>{habitat=Number(e.target.value);repaint()};
+id('night').onclick=()=>{dark=!dark;panel.classList.toggle('night',dark);id('night').setAttribute('aria-pressed',dark);repaint()};
+function pause(){id('pause').textContent=paused?'Play':'Pause'}
+pause();
+id('pause').onclick=()=>{paused=!paused;pause()};
+id('reset').onclick=()=>{time=0;if(sim){residents=sim.setResidents(input);positions=sim.step(0)} select(-1)};
+let drag, targets=[];
+function inspect(e){
+  if(editing)return;
+  if(selected>=0){select(-1);return}
+  const b=panel.getBoundingClientRect();
+  const x=e.clientX-b.left-panel.clientLeft,y=e.clientY-b.top-panel.clientTop;
+  let best=Infinity,index=-1;
+  for(const t of targets){
+    const dist=Math.hypot(x-t.x,(y-t.y)*1.45);
+    if(dist<=t.radius&&dist<best){best=dist;index=t.i}
+  }
+  if(index!==-1)select(index);
+}
+canvas.onpointerdown=e=>{
+  if(!e.isPrimary||editing)return;
+  drag=[e.clientX,e.clientY,yaw,pitch];
+  if(e.isTrusted)canvas.setPointerCapture(e.pointerId)
+};
+canvas.onpointermove=e=>{
+  if(!e.isPrimary||!drag||swim)return;
+  yaw=drag[2]+(e.clientX-drag[0])*.012;
+  pitch=Math.max(-1.5,Math.min(1.5,drag[3]+(e.clientY-drag[1])*.01));repaint()
+};
+canvas.onpointerup=e=>{
+  if(!drag||!e.isPrimary)return;
+  if(Math.hypot(e.clientX-drag[0],e.clientY-drag[1])<5)inspect(e);
+  drag=null;
+};
+canvas.onlostpointercapture=canvas.onpointercancel=()=>drag=null;
+id('under').onclick=inspect;
+addEventListener('keydown',e=>{
+  if(modal.open||id('reefLens').open||e.target.matches?.('select,input,textarea'))return;
+  if(editing){if(e.key==='Escape'){editing=false;mode()}return}
+  if(e.key==='Escape')select(-1);
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft')select(((selected<0&&e.key==='ArrowLeft'?0:selected)+(e.key==='ArrowRight'?1:names.length-1))%names.length);
+  if(e.key==='ArrowUp'||e.key==='ArrowDown'){yaw+=e.key==='ArrowUp'?.3:-.3;repaint()}
+});
+/*INCLUDE sculpt.js*/
+/*INCLUDE project.js*/
+/*INCLUDE moonbell.js*/
+/*INCLUDE cove.js*/
+/*INCLUDE tide.js*/
+/*INCLUDE lagoon.js*/
+/*INCLUDE lens.js*/
+/*INCLUDE layout.js*/
+/*INCLUDE design.js*/
+let ready=false,program,fish;
+function start(){
+  if(!gl){id('fallback').hidden=false;return}
+  program=gl.createProgram();
+  for(const [kind,src] of [[gl.VERTEX_SHADER,VERT],[gl.FRAGMENT_SHADER,FRAG]]){
+    const sh=gl.createShader(kind);
+    gl.shaderSource(sh,src);gl.compileShader(sh);
+    if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));
+    gl.attachShader(program,sh)
+  }
+  gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);gl.enable(gl.DEPTH_TEST);
+  fish=assets.map(load);
+  loadRefined();
+  ready=true;mode()
+}
+// A narrow reader for these original Blender exports only. No external resources.
+function load(b64){
+  const raw=typeof b64==='string'?binary(b64).buffer:b64;
+  const n=new DataView(raw).getUint32(12,true);
+  const doc=JSON.parse(new TextDecoder().decode(new Uint8Array(raw,20,n)));
+  function read(i){
+    const a=doc.accessors[i],b=doc.bufferViews[a.bufferView];
+    if(a.sparse){
+      const s=a.sparse,offset=v=>28+n+doc.bufferViews[v.bufferView].byteOffset+(v.byteOffset||0);
+      const I=({5121:Uint8Array,5123:Uint16Array,5125:Uint32Array})[s.indices.componentType];
+      const indices=new I(raw,offset(s.indices),s.count);
+      const values=new Float32Array(raw,offset(s.values),s.count*3);
+      const result=new Float32Array(a.count*3);
+      indices.forEach((idx,j)=>result.set(values.subarray(3*j,3*j+3),3*idx));
+      return result;
+    }
+    const T=({5121:Uint8Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array})[a.componentType];
+    return new T(raw,28+n+b.byteOffset+(a.byteOffset||0),a.count*(a.type==='VEC3'?3:a.type==='VEC2'?2:1))
+  }
+  const mesh=doc.meshes[0].primitives[0],anim=doc.animations[0].samplers[0];
+  const vao=gl.createVertexArray();gl.bindVertexArray(vao);
+  function buffer(kind,data){gl.bindBuffer(kind,gl.createBuffer());gl.bufferData(kind,data,gl.STATIC_DRAW)}
+  const indices=read(mesh.indices);
+  buffer(gl.ELEMENT_ARRAY_BUFFER,indices);
+  [mesh.attributes.POSITION,mesh.attributes.COLOR_0??mesh.attributes.NORMAL,...mesh.targets.map(t=>t.POSITION)].forEach((accessor,i)=>{
+    buffer(gl.ARRAY_BUFFER,read(accessor));gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,3,gl.FLOAT,false,0,0)
+  });
+  const smooth=mesh.attributes.COLOR_0!==undefined&&mesh.attributes.NORMAL!==undefined;
+  if(smooth){
+    buffer(gl.ARRAY_BUFFER,read(mesh.attributes.NORMAL));
+    gl.enableVertexAttribArray(11);gl.vertexAttribPointer(11,3,gl.FLOAT,false,0,0);
+  }
+  let paint;
+  if(mesh.attributes.TEXCOORD_0!==undefined){
+    buffer(gl.ARRAY_BUFFER,read(mesh.attributes.TEXCOORD_0));
+    gl.enableVertexAttribArray(10);gl.vertexAttribPointer(10,2,gl.FLOAT,false,0,0);
+    const v=doc.bufferViews[doc.images[0].bufferView];
+    paint=uploadPaint(new Uint8Array(raw,28+n+v.byteOffset,v.byteLength));
+  }
+  const frames=read(anim.input),weights=read(anim.output);
+  return {vao,smooth,item:doc.nodes[0].extras.catalogID,frames,weights,paint,count:indices.length,indexType:doc.accessors[mesh.indices].componentType}
+}
+const VERT='#version 300 es\n'+currents+
+'layout(location=10)in vec2 tex;out vec2 st;out vec3 facet;layout(location=0)in vec3 p;layout(location=1)in vec3 c;out vec3 pos;out vec3 color;out vec3 rest;uniform float depth;uniform vec4 rect;uniform vec2 rotate;uniform float w[8];'+
+Array.from({length:8},(_,i)=>'layout(location='+(2+i)+')in vec3 t'+i+';').join('')+
+'void main(){vec3 q=p'+Array.from({length:8},(_,i)=>'+w['+i+']*t'+i).join('')+
+';facet=sculpted?smoothNormal:c;if(illustrated)q=swimming(p,facet);float a=rotate.x,b=rotate.y;q.xz=mat2(cos(a),sin(a),-sin(a),cos(a))*q.xz;q.yz=mat2(cos(b),sin(b),-sin(b),cos(b))*q.yz;pos=q;st=tex;color=c;facet.xz=mat2(cos(a),sin(a),-sin(a),cos(a))*facet.xz;facet.yz=mat2(cos(b),sin(b),-sin(b),cos(b))*facet.yz;rest=p;gl_Position=vec4(rect.xy+q.xy*rect.zw*(1.+q.z*.09),depth*1.4-.7-q.z*.21,1.);}';
+const FRAG=['#version 300 es','precision highp float;in vec3 pos;in vec3 color;in vec3 rest;uniform vec2 look;out vec4 px;uniform float night;',glazing,pearlLight,scalePaint,
+'void main(){vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));vec3 l=normalize(vec3(-.32,.77,.54));if(illustrated){px=vec4(flankColor(l),1.);return;}if(sculpted){vec3 soft=normalize(facet);if(soft.z<0.)soft=-soft;n=normalize(mix(n,soft,.78));}if(pearl){px=vec4(pearlColor(l),1.);return;}if(studyFish){px=vec4(portraitColor(n,l),1.);return;}',
+'float lit=max(0.,dot(n,l));float rim=pow(max(0.,1.-abs(n.z)),2.5);float gloss=pow(max(0.,dot(n,normalize(l+vec3(0,0,1)))),28.);',
+'vec3 base=pow(max(color,vec3(0)),vec3(.4545));vec3 ink=base*(.78+.34*lit)+vec3(.02,.05,.06)*(.4+.6*lit);',
+'float lum=dot(base,vec3(.23,.65,.12));float paint=smoothstep(.13,.33,lum)*(1.-smoothstep(.80,.97,lum));',
+'vec3 pigment=look.x<1.5?vec3(.15,.95,.78):look.x<2.5?vec3(1.,.42,.15):vec3(.74,.38,1.);',
+'if(look.x>.5)ink=mix(ink,(pigment*lum*1.48+vec3(.056,.03,.06))*(.75+.42*lit),paint*.87);',
+'vec2 tile=vec2(rest.x*6.0+rest.y*2.0,rest.y*7.0);',
+'float marking=look.y<1.5?1.-smoothstep(.115,.163,abs(fract(tile.x)-.5)):1.-smoothstep(.138,.22,length(fract(tile)-.5));',
+'if(look.y>.5)ink=mix(ink,look.y<1.5?vec3(.028,.073,.15):vec3(1.,.91,.47),paint*marking*.75*(1.-smoothstep(.15,.31,rest.x)));',
+'ink+=vec3(.62,.91,1.)*rim*.28+gloss*.12;if(sculpted){ink+=vec3(.78,.94,1.)*(.08*gloss+.09*rim)+vec3(.043,.019,.008)*lit*paint;}ink=mix(ink,ink*vec3(.43,.61,.8)+vec3(.1,.25,.43)*rim,night);px=vec4(ink,1.);}'].join('\n');
+function repaint(){
+  id('loupe').hidden=!swim||editing||flat||!lagoon.ready();
+  if(!ready&&!flat)return;
+  const r=Math.min(2,devicePixelRatio||1), W=panel.clientWidth,H=panel.clientHeight;
+  const w=Math.floor(W*r),h=Math.floor(H*r);
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+  const visible=i=>swim?included[i]:selected<0||i===selected;
+  const cols=W<650?2:4, rows=Math.ceil(names.length/cols);
+  targets=[];
+  const poses=names.map((_,i)=>{
+    const t=time*[1.19,.81,.91,.77,.92,1.22,1.05,.89,.96,1.18,.82,.77][i]+i*.26;
+    if(selected>=0)return {x:0,y:(W<780?.22:.093)+.018*Math.sin(2*t),size:Math.min(W*.375,H*(selected===8&&W>805?.44:.384)),z:0,facing:1,t};
+    let u,v,z=0,facing=1,size;
+    if(swim){
+      [u,v,z,facing]=positions.slice(4*i,4*i+4);
+      // Keep the full body inside the glass near both turns. The same
+      // projection applies to sprites and meshes. Simulation data is untouched.
+      size=Math.min(W,H)*(.148-.052*z);
+      const margin=Math.max(0,Math.min(.18,1.32*size/W-.047));
+      u=margin+(1-2*margin)*u;
+      v=.043+.90*v;
+    }else{
+      const row=Math.floor(i/cols),count=Math.min(cols,names.length-row*cols);
+      u=(i%cols+.5+(cols-count)/2)/cols;
+      v=1-(row+(cols===2?.35:.43))/rows+.008*Math.sin(2*t);
+      size=Math.min(W/cols*.40,H/rows*.346);
+      const style=id('cards').children[i].style;
+      const left=(100*u)+'%',top=(100*(row+.815)/rows)+'%';
+      if(style.left!==left||style.top!==top){style.left=left;style.top=top;style.width=(98/cols)+'%'}
+    }
+    if(visible(i))targets.push({i,x:u*W,y:(1-v)*H,radius:Math.max(25,size*looks[i].scale*.011)});
+    return {x:u*2-1,y:v*2-1,z,facing,t,size};
+  });
+  const geom=i=>poses[i];
+  const themed=swim&&!flat&&hasPaint&&matchScene&&habitat===1&&decor[artMode];
+  if(swim||flat){
+    if(ctx.canvas.width!==w||ctx.canvas.height!==h){ctx.canvas.width=w;ctx.canvas.height=h}
+    ctx.setTransform(r,0,0,r,0,0);ctx.clearRect(0,0,W,H);
+    if(swim){
+      const scene=()=>{water(ctx,W,H,time,r,dark);props(ctx,W,H)};
+      if(lagoon.active()){
+        try{scene()}catch(e){lagoon.stop();console.warn('Reef fallback',e.message);ctx.setTransform(r,0,0,r,0,0);scene()}
+      }else scene()
+    }
+    id('loupe').hidden=!swim||editing||flat||!lagoon.ready();
+    id('loupe').disabled=!lagoon.ready();
+    if(flat){
+      const order=names.map((_,i)=>i).filter(visible).sort((a,b)=>geom(b).z-geom(a).z);
+      for(const i of order)sprite(i,geom(i),W,H);
+      return;
+    }
+  }
+  gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  const loc=k=>gl.getUniformLocation(program,k);
+  gl.uniform1f(loc('night'),Number(dark));
+  function drawOne({vao,frames,weights,count,paint,indexType,sheet,eye,smooth},i,x,y,size){
+    if(paint)gl.bindTexture(gl.TEXTURE_2D,paint.texture);
+    gl.uniform1i(loc('pearl'),0);
+    gl.uniform1i(loc('studyFish'),0);
+    const {z,facing,t}=geom(i);
+    gl.uniform1i(loc('sculpted'),Number(!!smooth));
+    gl.uniform1i(loc('illustrated'),Number(!!sheet));
+    if(sheet){
+      gl.uniform1i(loc('species'),i);
+      gl.uniform1f(loc('phase'),t*4.712389);
+      gl.uniform1f(loc('feral'),Number(artMode==='wild'));
+      gl.uniform4fv(loc('lensUV'),eye);
+    }else{
+    const frame=t%frames.at(-1);
+    const j=Math.max(0,frames.findIndex(k=>k>frame)-1);
+    const a=(frame-frames[j])/(frames[j+1]-frames[j]);
+    const f=Float32Array.from({length:8},(_,k)=>weights[8*j+k]*(1-a)+weights[8*j+k+8]*a);
+    gl.uniform1fv(loc('w'),f);
+    }
+    gl.uniform1f(loc('depth'),z);
+    const choice=looks[i],rsize=size*choice.scale/100;
+    gl.uniform2f(loc('look'),choice.pigment,choice.pattern);
+    gl.uniform4f(loc('rect'),x,y,2*rsize/W,2*rsize/H);
+    gl.uniform2f(loc('rotate'),(facing<0?Math.PI:0)+yaw+.057*Math.sin(t*2.3),pitch);
+    gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,count,indexType,0)
+  }
+  if(themed){
+    // Render the ornaments from back to front, then give the fish a fresh
+    // depth range. The editor still owns the layout, yaw and visibility.
+    gl.uniform1i(loc('sculpted'),0);gl.uniform1i(loc('illustrated'),1);
+    gl.uniform1i(loc('studyFish'),0);gl.uniform1i(loc('pearl'),0);
+    gl.uniform1f(loc('feral'),Number(artMode==='wild'));
+    gl.uniform1i(loc('species'),-1);
+    gl.uniform2f(loc('look'),0,0);gl.uniform4f(loc('lensUV'),-2,-2,2,2);
+    for(const [i,p] of layout.entries()){
+      if(p.hidden)continue;
+      const mesh=themed[i],size=Math.min(H*.121,W*.08)*p.objectSize/100*(1.14-p.depth*.0038);
+      const x=W*p.across/100,y=H*(.96-p.depth*.00122)-size*mesh.base*.94;
+      gl.uniform1f(loc('depth'),.15+.006*p.depth);
+      gl.uniform4f(loc('rect'),x*2/W-1,1-y*2/H,2*size/W,2*size/H);
+      gl.uniform2f(loc('rotate'),p.angle*Math.PI/180,-.041);
+      gl.bindTexture(gl.TEXTURE_2D,mesh.paint.texture);
+      gl.bindVertexArray(mesh.vao);gl.drawElements(gl.TRIANGLES,mesh.count,mesh.indexType,0);
+    }
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+  }
+  fish.forEach((standard,i)=>{
+    if(!visible(i))return;
+    const {x,y,size}=geom(i);
+    const chosen=hasPaint?schools[artMode][i]:standard;
+    drawOne(chosen,i,x,y,size);
+  })
+}
+let last=0;
+function tick(now){
+  if(now-last>32){if(!paused&&!document.hidden&&!modal.open&&!id('reefLens').open){advance(Math.min(.08,(now-last)*.001));repaint()} last=now}
+  requestAnimationFrame(tick)
+}
+canvas.addEventListener('webglcontextlost',e=>{
+  e.preventDefault();ready=false;
+  if(sim){flat=true;id('sprites').disabled=true;mode()}else id('fallback').hidden=false;
+});
+canvas.addEventListener('webglcontextrestored',()=>{
+  id('fallback').hidden=true;start();id('sprites').disabled=!sim;
+});
+try{start();new ResizeObserver(repaint).observe(panel);requestAnimationFrame(tick)}catch(error){id('fallback').hidden=false;console.error(error)}
+const input=/*FISH*/;
+const setup=Promise.all([tankTools.create(),paintedReady]).then(([instance])=>{
+  sim=instance;residents=sim.setResidents(input);positions=sim.step(0);
+  id('design').disabled=false;id('decorate').disabled=false;id('swim').disabled=false;id('sprites').disabled=!ready;
+  if(!ready){id('fallback').hidden=true;flat=true;goSwim()}else goSwim();
+}).catch(e=>{console.error(e);id('help').textContent='Swim mode unavailable'});
+</script>
+</body>
+</html>

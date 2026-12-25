@@ -9,6 +9,7 @@ move-folders:
 
 ignore:
   - companion
+  - art
   - docs
   - tests
   - tools
