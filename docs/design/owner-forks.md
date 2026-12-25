@@ -464,3 +464,15 @@ guild waters, bodies, bloodlines, ecosystem, azeroth feeds, and paragons and sea
 - **Spyglass on the owner's PC:** the same test may be repeated once its fix is approved, in its own
   folder, with only Spyglass and the screensaver dialog controlled, one start by itself after the wait,
   and everything cleaned up afterwards. WoW must be closed.
+
+<a id="decided-moonbell-run-2026-12-25"></a>
+## Moonbell on the owner's PC, and the fishing skill (2026-12-25)
+
+- **Moonbell may run on the owner's PC.** Asked whether Spyglass may be started there again to show
+  Moonbell and measure its speed once the swimming fish are reviewed, the owner answered "Yes". The rules
+  of the earlier runs hold: its own folder, only Spyglass and the screensaver dialog controlled, WoW
+  closed, everything cleaned up. It lifts the desktop hold for that.
+- **No fish was missed.** The owner has not fished yet: "skill rose from 1 to 4 from the legacy point talent
+  that gives a free skill up ever 23 hours". So a rising Fishing rank does not prove a catch. Nothing may
+  infer fishing, or pay for it, from the rank alone.
+- **The owner bought more Codex credits**, so the pinned reviews go on as before.

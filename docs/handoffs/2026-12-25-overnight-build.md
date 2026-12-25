@@ -4,8 +4,8 @@ Claude Code (Opus 5.6), session `3e6a928e-83d7-41bd-b001-e4791ea75dee`. The owne
 [build ahead on branches](../design/owner-forks.md#decided-overnight-build-2026-12-25). Spyglass on
 Windows has [its own report](2026-12-25-windows-run.md). Nothing here is merged or deployed.
 
-**Codex is out of quota until December 29, 07:13 (its own message).** Every change below marked
-*pending* is built and green but has no approval. Work that rests on it is paused.
+Codex ran out of quota at about 10:07 that morning. The owner bought credits, and reviews resumed at
+13:45. Every change below marked *pending* was built and green without an approval at that point.
 
 | Branch | Holds | State |
 |---|---|---|
@@ -28,7 +28,9 @@ where the pinned review reads it. After an approval, commit it there and delete 
   717 real windows as fishing: the small repair mended two and made none worse. Both versions store the
   same loot twice when a window lists it again, as four windows did with full bags.
 - The owner's saves show Fishing 1/75 on December 11 and 4/75 on December 16 without a recorded catch.
-  The windows of the days between had rolled out. Whether they fished on this PC is an open question.
+  **Answered:** a Legacy talent gives a free skill-up every 23 hours. They have not fished yet, and
+  [nothing was missed](../design/owner-forks.md#decided-moonbell-run-2026-12-25). The large fishing record,
+  built to settle that question, is parked. Decide on it after the first real fishing capture.
 - **"Ask me" is out of R1.** A list of waiting fish would have been the catch bucket the owner
   [ruled out](../design/owner-forks.md#decided-ground-rules-2026-12-01).
 

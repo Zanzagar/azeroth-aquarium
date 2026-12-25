@@ -45,9 +45,9 @@ One page, current truth. Correct a line where it stands; history lives in git.
      Next: automatic selection, lock cleanup and the last-good cache, then both merge reviews.
      The desktop look is now [Moonbell HD](docs/design/owner-forks.md#decided-spyglass-moonbell-hd-2026-12-25), first in DC2.
      The owner also asked to [build ahead overnight](docs/design/owner-forks.md#decided-overnight-build-2026-12-25) on branches, R1 onward.
-     [What exists, and what waits for review](docs/handoffs/2026-12-25-overnight-build.md). Codex is out of quota until December 29.
+     [What exists, and what waits for review](docs/handoffs/2026-12-25-overnight-build.md). Codex reviews resumed on December 25.
      **The installed recorder can lose a fish** whose window opens empty. The repair waits on `evidence/empty-read`.
-     The fishing session need not wait: the raw windows are saved either way. Pull the save right after it, before 400 more loot windows.
+     No fish was missed so far: the rise to Fishing 4 came from a Legacy talent. The fishing session need not wait: the raw windows are saved either way. Pull the save right after it, before 400 more loot windows.
      **Four files remain unstaged in spyglass.** The directory retry and game
      path trials need separate work. Keep first creation and cleanup distinct.
      See the [December 22 update](docs/handoffs/2026-12-21-spyglass.md#read-only-screensaver-removal-on-december-22).
