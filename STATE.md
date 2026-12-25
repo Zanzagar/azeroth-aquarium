@@ -46,7 +46,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
      The desktop look is now [Moonbell HD](docs/design/owner-forks.md#decided-spyglass-moonbell-hd-2026-12-25), first in DC2.
      The owner also asked to [build ahead overnight](docs/design/owner-forks.md#decided-overnight-build-2026-12-25) on branches, R1 onward.
      [What exists, and what waits for review](docs/handoffs/2026-12-25-overnight-build.md). Codex reviews resumed on December 25.
-     **The installed recorder can lose a fish** whose window opens empty. The repair waits on `evidence/empty-read`.
+     The recorder lost a fish whose window opened empty. `69db4e7` repairs it, is approved and was installed on December 25.
      No fish was missed so far: the rise to Fishing 4 came from a Legacy talent. The fishing session need not wait: the raw windows are saved either way. Pull the save right after it, before 400 more loot windows.
      **Four files remain unstaged in spyglass.** The directory retry and game
      path trials need separate work. Keep first creation and cleanup distinct.
@@ -86,7 +86,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
      [Milestone checks](docs/design/milestone-readiness.md) has the R1 and R2 examples and DC2 prerequisites.
   7. Address Catch fix-a, probe filing and INCONCLUSIVE windows, then R1 at account schema 5.
      Finish the design rework and fix Comm ID reuse before R3.
-- **Deployed build** `eb6cc57` uses account schema 4 for AFK settings, P33–P35 evidence and
+- **Deployed build** `69db4e7` (W1 plus the recorder repair) uses account schema 4 for AFK settings, P33–P35 evidence and
   the AAQ 1 logout export. Catch is unchanged since `7f9dbc9`. The WSL-verified installation
   matches the merged addon. The main suite passed 1253 stub tests. Luacheck reported
   no warnings or errors across 60 files. The next fishing session follows `docs/client-checklist.md`.

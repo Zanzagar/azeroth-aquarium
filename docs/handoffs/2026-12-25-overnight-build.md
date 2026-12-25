@@ -14,7 +14,7 @@ Codex ran out of quota at about 10:07 that morning. The owner bought credits, an
 | `pending/moonbell-swim` | the Moonbell fish swimming in the reef, with a guard against slowness | *pending* |
 | `rung/r1-living-barrel` `736c9d9` | contract, level constants, client seam, traits, species, residents, catch roll, bookkeeping, tank store | approved. *Pending*: `pending/r1-keep-release` (worktree `r1-t`), `pending/r1-codex` (`r1-f`), `pending/r1-ui-stubs` (`r1`) |
 | `rung/r3-guild-waters` `0481367` | guild judging, derby, boards, messages, text codes, looks and the 3D gate | approved; engines only, no sending and no windows |
-| `evidence/empty-read` `9825b13` | the recorder keeps a fish that the first loot message does not list | *pending*, one condition and one test |
+| `main` `69db4e7` | the recorder keeps a fish that the first loot message does not list, and stores loot once | approved on the third review; **installed on December 25**. `evidence/empty-read` was its draft |
 | `pending/fishing-trace` | the same repair in full, and a permanent fishing record | *pending*: six reviews, none approving |
 
 The `pending/*` branches are copies for safekeeping. The same work stands uncommitted in its worktree,
@@ -38,7 +38,7 @@ where the pinned review reads it. After an approval, commit it there and delete 
 
 1. The owner's fishing session can go ahead on the installed build. Its catch list may miss or repeat a
    fish, but the raw loot windows hold everything, so run `make captures` right after the session, before
-   400 more loot windows push them out. Review `evidence/empty-read`; after approval, merge and `make deploy`.
+   400 more loot windows push them out.
 2. Then the pending R1 slices, and wave 2 onwards from `plan/r1.json`; Moonbell's swimming fish; the
    full fishing record, made smaller if it still grows.
 3. DC1: automatic selection, lock cleanup (a lock left behind with our own file in it blocks later
