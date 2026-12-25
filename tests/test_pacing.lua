@@ -2,11 +2,11 @@
 -- Evidence tier: stub-verified. The simulator is pure Lua over the K-table; it measures the design's arithmetic,
 -- not the client. Nothing here is client-verified.
 --
--- Seams (fixed by the slice brief): P.constants() (ns.K through the addon loader), P.run (one simulated player),
--- P.sinks (the one-time sinks in their order) and P.report (the printed table, also the golden file).
+-- Seams (fixed by the slice briefs): P.constants() (ns.K, ns.Decided and ns.KP through the addon loader), P.run (one
+-- simulated player), P.sinks (the one-time sinks in their order) and P.report (the printed table, also the golden file).
 local T = ...
 local P = dofile("tools/pacing.lua")
-local K = P.constants()
+local K, Decided, KP = P.constants()
 
 -- A full run costs tens of milliseconds, so each configuration runs once and its assertions share it.
 local cache = {}
@@ -95,15 +95,15 @@ local function copy(v)
 end
 
 -- The measurement itself: model k (every term on its K-row), the default.
-local KRUNS = {}
-for _, C in ipairs({ 40, 80, 120 }) do KRUNS[C] = P.run(K, { C = C }) end
+-- KRUNS[40] carries the same player with release (D55's sensitivity).
+local KRUNS = { [40] = P.withRelease(K, { C = 40 }), [80] = P.run(K, { C = 80 }), [120] = P.run(K, { C = 120 }) }
 
--- P.INTERIM: readings both models share until the code track lands (docs/design/consolidation.md section 6.7).
-T.describe("readings both models share", function()
-  -- K27 now points to K101 (gdd.md:206), but section 6.4's levels are "on K27, as published" (gdd.md:373), and K101
-  -- comes with level purses the tool does not model yet. The published row's totals (gdd.md at 2568ef7, line 166)
-  -- are an independent check on the transcription of its formula (keepers-path.md:58).
-  T.it("levels on K27 as published: 25 + 12 L^1.5, giving its published cumulative XP", function()
+-- P.INTERIM: readings that no K-row states as a value the tool can use (docs/design/consolidation.md section 6.7).
+T.describe("readings no K-row states", function()
+  -- K27 now points to K101 (gdd.md:206), but section 6.4's levels are "on K27, as published" (gdd.md:373), so its model
+  -- keeps the formula. The published row's totals (gdd.md at 2568ef7, line 166) are an independent check on its
+  -- transcription (keepers-path.md:58).
+  T.it("section 6.4 levels on K27 as published: 25 + 12 L^1.5, giving its published cumulative XP", function()
     local c, sum, got = P.INTERIM.levels, 0, {}
     for level = 1, 49 do
       sum = sum + c.base + c.coeff * level ^ c.power
@@ -122,6 +122,108 @@ T.describe("readings both models share", function()
     local from = r.keeper[K.K30.fromKeeper]
     T.truthy(from, "Keeper 8 by 10:00")
     T.near(r.income.visitors, 30 * (600 - from) / 60, 1e-6, "Glimmer from Keeper 8 on")
+  end)
+end)
+
+-- Levels (levels = "k"): K101's curve and K106's purses (docs/design/keepers-path.md section 6).
+T.describe("levels on K101", function()
+  T.it("takes both blocks from the addon: ns.K, the owner's decisions, and the keepers-path block", function()
+    T.truthy(Decided.sessionLength, "ns.Decided stays second")
+    T.eq(KP.need(1), 65, "K101: level 1 to 2 costs 65 (keepers-path.md, section 2)")
+  end)
+
+  -- keepers-path.md:314 (K101): "Cumulative: L5 455, L10 2,115, L15 5,499 ... L50 105,879".
+  T.it("asks K101's published total XP for levels 5, 10, 15 and 50", function()
+    for C, r in pairs(KRUNS) do
+      T.eq(("%s %s %s %s"):format(r.levelXP[5], r.levelXP[10], r.levelXP[15], r.levelXP[50]), "455 2115 5499 105879",
+        "C = " .. C)
+    end
+  end)
+
+  T.it("reaches a level in the first minute whose XP, over every source, makes K101's total", function()
+    local function earned(minutes)
+      local sum = 0
+      for _, xp in pairs(P.run(K, { C = 40, maxHours = (minutes - 0.5) / 60 }).xp) do sum = sum + xp end
+      return sum
+    end
+    for level, total in pairs({ [5] = 455, [10] = 2115, [15] = 5499 }) do
+      local at = KRUNS[40].keeper[level]
+      T.truthy(earned(at) >= total, ("level %d at minute %d: %.1f XP"):format(level, at, earned(at)))
+      T.truthy(earned(at - 1) < total, ("a minute before level %d: %.1f XP"):format(level, earned(at - 1)))
+    end
+  end)
+
+  -- Codex review, pass 1: rounding in the running sum held a level back. At C = 85 the sources make exactly 5,499 XP at
+  -- minute 597: 2,873 + 841 + 768 + 760 + 140 + 77 + 40.
+  T.it("reaches a level in the minute whose XP makes its total exactly", function()
+    local r = P.run(K, { C = 85, maxHours = 596.5 / 60 })
+    local sum = 0
+    for _, xp in pairs(r.xp) do sum = sum + xp end
+    T.near(sum, 5499, 1e-6, "XP by minute 597")
+    T.eq(r.keeper[15], 597, "level 15")
+  end)
+
+  -- K106 (keepers-path.md:319): each new level pays 10 x that level, so 20 + 30 + ... + 100 = 540 to level 10 and
+  -- 12,740 in all (keepers-path.md:158). Section 6.4 pays none.
+  T.it("pays K106's purse on each new level: 540 Glimmer to level 10, 12,740 to the cap, none on section 6.4", function()
+    local journeyman = KRUNS[40].keeper[10]
+    T.eq(P.run(K, { C = 40, maxHours = (journeyman - 0.5) / 60 }).income.purses, 540, "to level 10")
+    for C, r in pairs(KRUNS) do T.eq(r.income.purses, 12740, "to the cap, C = " .. C) end
+    T.eq(run(40, "gdd").income.purses, 0, "section 6.4")
+  end)
+
+  -- milestone-readiness.md:47: catch 1 pays 8 + 50 + 25 and level 2's purse of 20, so 103. At C = 60 it lands in minute
+  -- 1, when the tank has made under 1 Glimmer more: a Cask at 100 needs the purse.
+  T.it("lets the player spend a purse in the minute its level comes", function()
+    local retuned = copy(K)
+    retuned.K26.chambers[1].cost[2] = 100
+    local r = P.run(retuned, { C = 60, maxHours = 1 / 60 })
+    T.eq(r.keeper[2], 1, "level 2")
+    T.eq(r.bought["Brookwater 2"], 1, "the Cask, in the same minute")
+  end)
+end)
+
+-- Codex (codex = "k"): K35's hourly rate is the pages to come, and only an unstarred page in reach can pay it
+-- (consolidation.md D56: beside the starter page's own one-offs it "double counts").
+T.describe("K35's hourly Codex rate", function()
+  -- Codex Glimmer and XP by the end of a played minute, at C = 40.
+  local function codexBy(minute, extra)
+    local opts = { C = 40, maxHours = (minute - 0.5) / 60 }
+    for k, v in pairs(extra or {}) do opts[k] = v end
+    local r = P.run(K, opts)
+    return r.income.codex, r.xp.codex
+  end
+
+  -- Catch 1 comes at 0:02 and stars the one-species starter page, whose one-offs are K12's 50 + 25 + 50 Glimmer and
+  -- 40 + 40 + 80 XP. Until then that page is itself unstarred: one minute of the rate.
+  T.it("is 0 while no unstarred page is in reach: after the starter page's star, only its one-offs are paid", function()
+    local glimmer, xp = codexBy(240)
+    T.near(glimmer, 125 + 50 / 60, 1e-9, "Glimmer by 4:00")
+    T.near(xp, 160 + 80 / 60, 1e-9, "XP by 4:00")
+  end)
+
+  T.it("is unchanged while one is in reach: 50 / 30 / 15 Glimmer and 80 / 50 / 25 XP a played hour (K35)", function()
+    local always = { model = "gdd", terms = { codex = "k" }, pageInReach = function() return true end }
+    for _, hour in ipairs({ { 2, 50, 80 }, { 21, 30, 50 }, { 101, 15, 25 } }) do
+      local g0, x0 = codexBy(60 * (hour[1] - 1), always)
+      local g1, x1 = codexBy(60 * hour[1], always)
+      T.near(g1 - g0, hour[2], 1e-6, "Glimmer in hour " .. hour[1])
+      T.near(x1 - x0, hour[3], 1e-6, "XP in hour " .. hour[1])
+    end
+  end)
+
+  -- The reading of "in reach": from the account catch at which K35's average resident passes species tier I, 200, since
+  -- no starter page has a fish above tier I. At C = 40 that is catch 200, at 5:00.
+  T.it("comes back with K35's 200th account catch, when the player fishes past the starter pages", function()
+    T.eq((codexBy(299)), (codexBy(240)), "nothing more by 4:59")
+    T.near(codexBy(300) - codexBy(299), 50 / 60, 1e-9, "5:00, catch 200")
+    T.near(codexBy(360) - codexBy(300), 50, 1e-9, "hour 6")
+    -- Codex review, pass 3: a caller's own rule may also refuse a page.
+    local never = { pageInReach = function() return false end }
+    local g0, x0 = codexBy(240)
+    local g1, x1 = codexBy(360, never)
+    T.eq(g1, g0, "no page ever again: Glimmer by 6:00")
+    T.eq(x1, x0, "no page ever again: XP by 6:00")
   end)
 end)
 
@@ -195,25 +297,28 @@ T.describe("invariants of the K-row model", function()
 
   -- Codex review, pass 2: grown fry left the Nursery with no Reserve room, so breeding ran on past a full Reserve.
   -- Section 6.5: a grown fry needs a slot; it waits in the Nursery, and a waiting fry blocks further spawning.
-  T.it("a grown fry needs Reserve room: kept, a full Reserve stops breeding; else the player releases", function()
-    local kept = P.run(K, { C = 40, release = false })
+  -- Pacing never assumes a release (consolidation D55), so keeping every fish is the default.
+  T.it("a grown fry needs Reserve room: a full Reserve stops breeding, unless the player releases", function()
+    local kept = KRUNS[40]
     T.eq(kept.released, 0, "nothing released")
     -- every Reserve upgrade is bought, so it fills to 10 + 5 x 10 = 60; then a grown fry waits in each of the 4
     -- Nursery slots (1 + 3 bought) and no slot is free to spawn into
     T.eq(kept.reserveHeld, 60, "the Reserve fills to K24's 60")
     -- Codex review, pass 3: clutches still started after that. Section 6.5: "A full aquarium plus a full Reserve
     -- means no pairing" (the display is always full here: the Keep rule fills a free slot with the next catch).
-    T.truthy(kept.reserveFullAt and kept.breeding.lastSpawn <= kept.reserveFullAt, "no clutch once the Reserve is full")
+    T.truthy(kept.reserveFullAt and kept.breeding.lastSpawn < kept.reserveFullAt, "no clutch once the Reserve is full")
     local waiting = kept.breeding.grown - kept.reserveHeld
     T.truthy(waiting >= 0 and waiting <= K.K23.withBandedCask + #K.K23.costs, "the rest wait in their Nursery slots")
-    local default = KRUNS[40]
-    T.truthy(default.reserveHeld <= K.K24.free + #K.K24.costs * K.K24.step, "the default Reserve holds at most 60")
-    T.eq(default.breeding.grown, default.reserveHeld + default.released, "every grown fry has a Reserve slot")
-    T.truthy(default.released > 0, "the default player made room by releasing")
+    local released = kept.withRelease
+    T.truthy(released.reserveHeld <= K.K24.free + #K.K24.costs * K.K24.step, "a releaser's Reserve holds at most 60")
+    T.eq(released.breeding.grown, released.reserveHeld + released.released, "every grown fry has a Reserve slot")
+    T.truthy(released.released > 0, "the releaser made room")
+    T.eq(tostring(kept.release) .. " " .. tostring(released.release), "false true", "each run says which it was")
   end)
 
   -- Codex review, pass 2: a peckish fish counted toward the pair that starts a clutch. Section 6.5: "two Content
-  -- adults". C = 6, unfed: at 0:55 only the 4th fish (caught 0:40, fed for K4's 20 min) is still Content.
+  -- adults". C = 6, unfed: from 0:50, when the Cask is bought, only the 4th fish (caught 0:40, fed for K4's 20 min) is
+  -- still Content.
   T.it("a clutch starts only with two Content adults (section 6.5)", function()
     local r = P.run(K, { C = 6, maxHours = 1, feed = false })
     T.truthy(r.bought["Brookwater 2"] and r.bought["Brookwater 2"] < 60, "a Nursery slot by 1:00")
@@ -261,6 +366,145 @@ T.describe("the simulator's output", function()
     T.eq(verdicts(P.report(cheaper, { P.run(cheaper, { C = 120 }) })), "120 MISS", "half-price chambers")
   end)
 
+  -- A run's result with some fields replaced, so that these tests set their own times.
+  local function with(r, fields)
+    local out = {}
+    for k, v in pairs(r) do out[k] = v end
+    for k, v in pairs(fields) do out[k] = v end
+    return out
+  end
+
+  -- K115 (keepers-path.md:328): "re-checks the one-time finish at every C. If it comes before 90 played hours at any C".
+  T.it("flags a one-time finish before 90 played hours at any C, and not one at 90 (K115)", function()
+    local function guard(finish40, finish120)
+      local runs = { with(KRUNS[40], { allSinks = finish40 }), with(KRUNS[120], { allSinks = finish120 }) }
+      return P.report(K, runs):match("\nK115: no one%-time finish may come before 90 played h%. ([^\n]+)\n")
+    end
+    T.eq(guard(122 * 60, 90 * 60), "C = 40 122.00 h, clear; C = 120 90.00 h, clear.", "at 90 h")
+    T.eq(guard(122 * 60, 90 * 60 - 1), "C = 40 122.00 h, clear; C = 120 89.98 h, EARLY.", "a minute before, C = 120")
+    T.eq(guard(90 * 60 - 1, 92 * 60), "C = 40 89.98 h, EARLY; C = 120 92.00 h, clear.", "a minute before, C = 40")
+    local text = P.report(K, { P.run(K, { C = 120, maxHours = 1 }) })
+    T.truthy(text:find("C = 120 not known, the run stopped at 1.00 h.", 1, true), "a run too short to tell")
+    -- stopped a minute before 90 h, the soonest finish left is 90 h itself
+    local unfinished = with(KRUNS[120], { ticks = 90 * 60 - 1 })
+    unfinished.allSinks = nil
+    T.truthy(P.report(K, { unfinished }):find("C = 120 none by 89.98 h, clear.", 1, true), "none before 90 h")
+    unfinished.ticks = 90 * 60 - 2
+    T.truthy(P.report(K, { unfinished }):find("C = 120 not known, the run stopped at 89.97 h.", 1, true), "a minute sooner")
+  end)
+
+  -- The verdicts a report gives one goal at one C: "target: verdict" for each of its targets, in order.
+  local function verdictsOf(r, label)
+    local out, on = {}, false
+    for line in P.report(K, { r }):gmatch("[^\n]+") do
+      if line:sub(1, 28) ~= (" "):rep(28) then on = line:sub(1, #label + 1) == label .. " " and line:find("%u+$") end
+      local target, verdict = line:sub(78):match("^(.-)%s%s+(%u+)$")
+      if on and target then out[#out + 1] = target .. ": " .. verdict end
+    end
+    return table.concat(out, "; ")
+  end
+
+  -- K113's target 1 (keepers-path.md:331): "Level 5 ... by 30 min at C = 40 and by 40 min at C = 30".
+  T.it("holds Keeper 5 on K101 to K113's 30 min at C = 40 and 40 min at C = 30", function()
+    local function keeper5(r, C, tick)
+      return verdictsOf(with(r, { C = C, keeper = with(r.keeper, { [5] = tick }) }), "Keeper 5 (talents, orders)")
+    end
+    T.eq(keeper5(KRUNS[40], 40, 30), "K113: at most 30 min: HIT")
+    T.eq(keeper5(KRUNS[40], 40, 31), "K113: at most 30 min: MISS")
+    T.eq(keeper5(KRUNS[40], 30, 40), "K113: at most 40 min: HIT")
+    T.eq(keeper5(KRUNS[40], 30, 41), "K113: at most 40 min: MISS")
+    T.eq(keeper5(run(40, "gdd"), 40, 34), "GDD's figure: 34 min: HIT", "section 6.4's K27")
+  end)
+
+  -- K113's target 6 (keepers-path.md:336): "The cap comes in 120-170 days at 2 h a day for C = 30-40 ... At no C does it
+  -- come before every one-time sink is bought", which "tools/pacing.lua checks ... when K101 lands" (:339; consolidation
+  -- D55). So 240 to 340 played hours, on K101 alone.
+  T.it("holds K101's level cap to K113's 120-170 days at C = 30 to 40, and at every C to after the last sink", function()
+    local function cap(r, C, capTick, sinksTick)
+      local at = with(r, { C = C, keeper = with(r.keeper, { [50] = capTick }), allSinks = sinksTick })
+      if not sinksTick then at.allSinks = nil end
+      return verdictsOf(at, "Level cap (50)")
+    end
+    local window, after = "K113: 240-340 h (120-170 days): ", "K113: not before every one-time sink: "
+    local sinks = 122 * 60
+    T.eq(cap(KRUNS[40], 40, 340 * 60, sinks), window .. "HIT; " .. after .. "HIT", "day 170")
+    T.eq(cap(KRUNS[40], 40, 340 * 60 + 1, sinks), window .. "MISS; " .. after .. "HIT", "a minute later")
+    T.eq(cap(KRUNS[40], 30, 240 * 60, sinks), window .. "HIT; " .. after .. "HIT", "day 120, C = 30")
+    T.eq(cap(KRUNS[40], 30, 240 * 60 - 1, sinks), window .. "MISS; " .. after .. "HIT", "a minute earlier, C = 30")
+    T.eq(cap(KRUNS[80], 80, 100 * 60, 100 * 60), after .. "HIT", "C = 80, with the last sink")
+    T.eq(cap(KRUNS[80], 80, 100 * 60 - 1, 100 * 60), after .. "MISS", "C = 80, a minute before it")
+    T.eq(cap(KRUNS[40], 40, 340 * 60, nil), window .. "HIT; " .. after .. "MISS", "a sink never bought")
+    T.eq(cap(run(40, "gdd"), 40, 250 * 60, sinks), "GDD's figure: 250 h: HIT", "section 6.4's K27")
+  end)
+
+  -- Codex review, pass 3: a run that stopped before a goal was called a miss, though its target could still be met.
+  T.it("calls a goal the run stopped short of a miss only once its target can no longer be met", function()
+    local function line(r, label)
+      return P.report(K, { r }):match("\n" .. label:gsub("%p", "%%%0") .. " +%d+ [^\n]-(%u%w+['s figure]*: [^\n]*)\n")
+    end
+    local function stopped(at, fields) return with(with(KRUNS[40], { ticks = at, keeper = {}, bought = {} }), fields or {}) end
+    local steward, cap = "Turtle steward (companion)", "Level cap (50)"
+    T.truthy(line(stopped(59), steward):find("not known, the run stopped at 0.98 h", 1, true), "a minute before K69's hour")
+    T.truthy(line(stopped(60), steward):find("MISS (not reached)", 1, true), "at K69's hour")
+    T.truthy(line(stopped(340 * 60 - 1), cap):find("not known, the run stopped at 339.98 h", 1, true), "before day 170")
+    T.truthy(line(stopped(340 * 60), cap):find("MISS (not reached)", 1, true), "at day 170")
+    -- the GDD's own figure, at its printed precision: 21 min at C = 80, so minute 22 is already past it
+    local function keeper5(at) return line(with(KRUNS[80], { ticks = at, keeper = {} }), "Keeper 5 (talents, orders)") end
+    T.truthy(keeper5(20):find("not known, the run stopped at 0.33 h", 1, true), "minute 21 can still meet it")
+    T.truthy(keeper5(21):find("MISS (not reached)", 1, true), "minute 22 cannot")
+    -- 16.5 h at C = 80 is met to 16:32; 16:33, on the rounding edge, is a miss (P.agrees)
+    local function saltreach(at) return line(with(KRUNS[80], { ticks = at, bought = {} }), "Saltreach (second chamber)") end
+    T.truthy(saltreach(16 * 60 + 31):find("not known, the run stopped at 16.52 h", 1, true), "16:32 can still meet it")
+    T.truthy(saltreach(16 * 60 + 32):find("MISS (not reached)", 1, true), "16:33 cannot")
+    -- the cap's order is known as soon as the last sink is bought
+    local order = "K113: not before every one%-time sink%s+(%u[^\n]*)\n"
+    T.eq(P.report(K, { with(KRUNS[80], { ticks = 120 * 60, keeper = {}, allSinks = 100 * 60 }) }):match(order), "HIT")
+    local neither = with(KRUNS[80], { ticks = 60 * 60, keeper = {} })
+    neither.allSinks = nil
+    T.truthy(P.report(K, { neither }):find("K113: not before every one%-time sink%s+not known, the run stopped at 60%.00 h"))
+  end)
+
+  -- Codex review, pass 2: one heading spoke for a K27 column and a K101 column.
+  T.it("reports one model at a time, and names K113 only where levels run on K101", function()
+    local k27 = P.run(K, { C = 40, maxHours = 1, terms = { levels = "gdd" } }) -- model k, but for the levels
+    T.eq(k27.levelXP[2] .. " " .. k27.income.purses, "37 0", "K27's cost of level 2, and no purse")
+    T.raises(function() P.report(K, { k27, KRUNS[80] }) end, "one model")
+    T.raises(function() P.report(K, { KRUNS[80], k27 }) end, "one model")
+    T.falsy(P.report(K, { k27 }):find("K113", 1, true), "K27")
+    T.truthy(P.report(K, { KRUNS[80] }):find("K113's targets", 1, true), "K101")
+  end)
+
+  -- Consolidation D55: "Pacing never assumes a release"; "measured as a sensitivity run".
+  T.it("prints what release moves as a sensitivity line, never as the plan", function()
+    local kept = with(KRUNS[120], { keeper = with(KRUNS[120].keeper, { [40] = 180 * 60, [50] = 300 * 60 }) })
+    local released = with(kept, { release = true, keeper = with(kept.keeper, { [40] = 175.5 * 60, [50] = 290 * 60 }) })
+    T.eq(P.report(K, { with(kept, { withRelease = released }), KRUNS[80], with(kept, { withRelease = kept }) }),
+      P.report(K, { kept, KRUNS[80], kept })
+      .. "\nSensitivity (D55), not the plan: the same player releases Reserve fish to make room for grown fry.\n"
+      .. "C = 120: Master Keeper (level 40) 175.5 h, not 180.0 h; Level cap (50) 290.0 h, not 300.0 h\n"
+      .. "C = 120: no printed time moves\n")
+    T.raises(function() P.report(K, { released }) end, "D55")
+  end)
+
+  -- Codex review, passes 1 to 3: runs that differed in more than release were compared, so release took the blame.
+  T.it("plays the same player twice, once with release: every other option is the same", function()
+    local opts = { C = 40, maxHours = 2, sweepEvery = 60, pageInReach = function() return true end }
+    local r = P.withRelease(K, opts)
+    T.eq(opts.release, nil, "the caller's options stay as they were")
+    local twin = r.withRelease
+    r.withRelease = nil
+    T.deepEq(r, P.run(K, opts), "the plan")
+    opts.release = true
+    T.deepEq(twin, P.run(K, opts), "the same with release")
+    T.eq(P.withRelease(K, opts).release, false, "the plan never releases, whatever the caller asks")
+    T.eq(tostring(r.release) .. " " .. tostring(twin.release), "false true", "release")
+  end)
+
+  -- Codex review, pass 1: section 6.4's flat breeding XP asks for no Reserve room, so there release says nothing.
+  T.it("takes release only where fry need Reserve room (breedXP = k)", function()
+    T.raises(function() P.run(K, { C = 40, model = "gdd", maxHours = 1, release = true }) end, "breedXP")
+  end)
+
   -- Codex review, pass 1: the command line also fired under dofile when the caller's own name ended in pacing.lua.
   T.it("runs its command line only as tools/pacing.lua itself, never under dofile", function()
     local savedArg, savedWrite, wrote = _G.arg, io.write, false
@@ -278,11 +522,24 @@ T.describe("the simulator's output", function()
     T.eq(#steps, #P.TERMS + 1, "steps")
     T.deepEq(steps[1].run, P.run(K, { C = 120, model = "gdd", maxHours = 3 }), "starts at the section 6.4 model")
     T.deepEq(steps[#steps].run, P.run(K, { C = 120, maxHours = 3 }), "ends at model k")
-    for i, name in ipairs(P.TERMS) do T.eq(steps[i + 1].term, name, "step " .. i) end
+    -- Each step's level 2 (K27's 37 XP or K101's 65), purses, and Codex Glimmer: the one-offs' 125, plus 50 an hour for
+    -- 3 h, or, once the codex term switches, only from catch 200 at 1:40. Purses to level 10, reached at 2:57: 540.
+    local expected = { levels = { "65", 540, 192.5 }, codex = { "37", 0, 192.5 }, orders = { "37", 0, 192.5 },
+      breedXP = { "37", 0, 192.5 }, gates = { "37", 0, 192.5 } }
+    for i, name in ipairs(P.TERMS) do
+      local step = steps[i + 1]
+      T.eq(step.term, name, "step " .. i)
+      local want = expected[name] or { "37", 0, 275 }
+      T.eq(tostring(step.run.levelXP[2]), want[1], name .. ": the levels' curve")
+      T.eq(step.run.income.purses, want[2], name .. ": purses")
+      T.near(step.run.income.codex, want[3], 1e-6, name .. ": Codex Glimmer")
+      T.eq(step.run.release, false, name .. ": no release (D55)")
+    end
   end)
 
-  -- The golden table is the simulator's own output for C = 40 / 80 / 120. When a K value or a rule changes, the
-  -- diff of fixtures/pacing/golden.txt shows what moved. Regenerate it, from the repository root, with:
+  -- The golden table is the simulator's own output for C = 40 / 80 / 120, with release's sensitivity at C = 40. When a
+  -- K value or a rule changes, the diff of fixtures/pacing/golden.txt shows what moved. Regenerate it, from the
+  -- repository root, with:
   --   tools/lua51/bin/lua tools/pacing.lua --golden > fixtures/pacing/golden.txt
   T.it("prints the golden section 6.4 table for C = 40 / 80 / 120 (fixtures/pacing/golden.txt)", function()
     local f = assert(io.open("fixtures/pacing/golden.txt", "r"))
@@ -457,10 +714,15 @@ T.describe("the K-row mechanics", function()
   end)
 end)
 
-T.describe("what the report leaves out", function()
-  T.it("says the K69 sink check leaves out K106/K107's purses and K108's deed slots, and two unmodelled items", function()
-    local text = P.report(K, { run(40, "k") })
-    T.truthy(text:find("K69's sink check leaves out K106 and K107's purses and K108's deed slots", 1, true), text:sub(1, 600))
-    T.truthy(text:find("D55's release default and F-21 are not modelled yet", 1, true))
+T.describe("what the report says of itself", function()
+  T.it("names the levels each model runs on, and what the K-row model still leaves out", function()
+    local text = P.report(K, { KRUNS[40] })
+    T.truthy(text:find("Levels follow K101, and each new level pays K106's purse.", 1, true), text:sub(1, 900))
+    T.truthy(text:find("K35's hourly Codex rate is paid only while an unstarred page is in reach (F-21).", 1, true))
+    T.truthy(text:find("Not counted: K102's Lunker and skill XP, Feats, the Wayfarer bank (K104), K107's milestone purses, "
+      .. "K108's deed slots.", 1, true))
+    local gdd = P.report(K, { run(40, "gdd") })
+    T.truthy(gdd:find("Levels follow K27 as published, without purses.", 1, true), gdd:sub(1, 900))
+    T.falsy(gdd:find("F-21", 1, true), "section 6.4 pays the rate throughout")
   end)
 end)

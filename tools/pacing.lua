@@ -10,13 +10,13 @@
 --
 -- Terms. Each rule runs on one of two readings: "gdd", the section 6.4 tables' own model, or "k", the K-row
 -- mechanic. model = "gdd" reproduces the published tables, and the test suite holds it to them. model = "k" is
--- the measurement. Switching one term at a time attributes each difference to a named term. Both models share
--- P.INTERIM's readings where a K-row no longer states a value the tool can use yet.
+-- the measurement: its levels are K101's and pay K106's purses, as R1 builds them. Switching one term at a time
+-- attributes each difference to a named term. Both models share P.INTERIM's visitor rates, which no K-row gives yet.
 local P = {}
 
 local min, floor = math.min, math.floor
 
-P.TERMS = { "catches", "care", "feedXP", "kinship", "rested", "motes", "codex", "orders", "breedXP", "gates" }
+P.TERMS = { "catches", "care", "feedXP", "kinship", "rested", "motes", "codex", "orders", "breedXP", "gates", "levels" }
 
 -- The section 6.4 tables' readings that section 5 does not state (the GDD's own throwaway calculation, quoted in
 -- the slice report). Only "gdd" terms use them, so that model = "gdd" reproduces the published tables.
@@ -27,16 +27,25 @@ local GDD = {
   breedXPPerSlotHour = 12, breedFromHour = 1, -- K28's spawn 20, hatch 15 and grow-up 50, flattened per slot
   twoStarTick = 8, twoStarMinC = 30, -- page ** (the first Hefty or better) at minute 8
 }
--- Both models, until the code track lands (docs/design/consolidation.md section 6.7). Section 5 no longer states a
--- value the tool can use for these, so both keep the section 6.4 tables' readings.
--- * levels: K27 as published, 25 + 12 L^1.5 (keepers-path.md:58), as section 6.4 levels (gdd.md:373). K27 now
---   points to K101, which comes with level purses this tool does not model yet (consolidation D7, D56).
--- * visitors: 30 Glimmer a played hour from K30's Keeper 8 (gdd.md:364, "as published") and 10 XP, the throwaway
---   calculation's. The tool is to derive both from K30 (consolidation D16), but K30 gives no share of gifts that
---   are decor, and K28's first-visit XP is a pot sized by the base rows of Data/Visitors, which does not exist yet.
+-- Readings that section 5 no longer states as a value the tool can use.
+-- * levels ("gdd" only): K27 as published, 25 + 12 L^1.5 (keepers-path.md:58), as section 6.4 levels (gdd.md:373). K27
+--   now points to K101, which "k" runs on (consolidation D7).
+-- * visitors (both models): 30 Glimmer a played hour from K30's Keeper 8 (gdd.md:364, "as published") and 10 XP, the
+--   throwaway calculation's. The tool is to derive both from K30 (consolidation D16), but K30 gives no share of gifts
+--   that are decor, and K28's first-visit XP is a pot sized by the base rows of Data/Visitors, which does not exist yet.
 P.INTERIM = {
   levels = { base = 25, coeff = 12, power = 1.5 },
   visitorGlimmerPerHour = 30, visitorXPPerHour = 10,
+}
+
+-- TUNABLE: a small rule no document gives. Provisional default.
+P.TUNABLE = {
+  provisional = true,
+  -- When a page beyond the starter page is in reach (the codex term): from this edge of K35's account catches, 200,
+  -- where its average resident passes species tier I. The starter pages' fish are all tier I (Data/Pages, Data/Species),
+  -- so from there K35 itself has the player fishing other pages. They last: every Codex page takes 300 h or more
+  -- (gdd.md:395).
+  nextPageFromBaseEdge = 1,
 }
 
 local STEWARD, GLEANER = "Turtle steward", "Murloc gleaner"
@@ -72,6 +81,11 @@ P.GOALS = {
   { id = "levelCap", label = "Level cap (50)", unit = "h", decimals = 0, line = 393,
     gdd = { [40] = 250, [80] = 162, [120] = 120 }, at = keeperAt(50) },
 }
+
+-- K113's targets 1 and 6, which are set on K101; this tool checks them with release off (keepers-path.md:339,
+-- consolidation D55). Target 1 (:331): "Level 5 ... by 30 min at C = 40 and by 40 min at C = 30". Target 6 (:336): "The cap comes in
+-- 120-170 days at 2 h a day for C = 30-40 ... At no C does it come before every one-time sink is bought".
+local K113 = { keeper5MaxMin = { [30] = 40, [40] = 30 }, capDays = { 120, 170 }, capDaysC = { 30, 40 } }
 
 -- A goal's value in a run, in the goal's unit (nil if the run never reached it).
 function P.measure(goal, r)
@@ -109,11 +123,19 @@ local function resolveModel(model, overrides)
   return terms
 end
 
--- The K-table, loaded the way the tests load the addon (tests/stubs/wow_env.lua): K, then the owner decisions.
+-- The K-table, loaded the way the tests load the addon (tests/stubs/wow_env.lua): K, then the owner decisions, then
+-- the keepers-path block (K101 up).
 function P.constants()
   local W = dofile("tests/stubs/wow_env.lua")
   local ns = W.loadAddon((W.new()))
-  return ns.K, ns.Decided
+  return ns.K, ns.Decided, ns.KP
+end
+
+-- The addon's own keepers-path block, loaded once: what P.run uses unless opts.KP names another.
+local shippedKP
+local function keepersPath()
+  if not shippedKP then shippedKP = select(3, P.constants()) end
+  return shippedKP
 end
 
 -- The one-time sinks (chambers K26, Nursery K23, Reserve K24, companions K59) in their canonical order, which
@@ -163,10 +185,14 @@ end
 --   checkpoints  played hours at which r.rates records Glimmer per played hour by source (section 6.4's
 --                "Where the Glimmer comes from")
 --   policy       feed (false: nobody feeds), clickShare (0), sweepEvery (1 minute; false: never),
---                weeklyPerSession (1), release (true: make Reserve room for grown fry),
---                catchKind (function(n) -> "fish" or "seasonal" for account catch n)
--- The result holds the tick (played minute) of each Keeper level (keeper[L]) and purchase (bought[key]), the
--- purchase log, Glimmer and XP by source, production and resident minutes by mood, and the run's other counters.
+--                weeklyPerSession (1), release (false; true: release Reserve fish to make room for grown fry),
+--                catchKind (function(n) -> "fish" or "seasonal" for account catch n),
+--                pageInReach (function(played hour, account catches) -> whether an unstarred page other than the starter
+--                page is in reach; default P.TUNABLE's)
+--   KP           the keepers-path block, for the levels term (default: the addon's own, as P.constants() returns it)
+-- The result holds the tick (played minute) of each Keeper level (keeper[L]) and purchase (bought[key]), the total XP
+-- each level asks (levelXP[L]), the purchase log, Glimmer and XP by source, production and resident minutes by mood, and
+-- the run's other counters. Purses are lumps, so income.purses holds them and r.rates leaves them out.
 function P.run(K, opts)
   opts = opts or {}
   local C = assert(opts.C, "opts.C (catches per fishing hour) is required")
@@ -176,8 +202,17 @@ function P.run(K, opts)
   local maxTicks = (opts.maxHours or 600) * 60
   local sinks, firstUpgrade = P.sinks(K, terms.gates)
   local K11, K12, K28, K29, K35 = K.K11, K.K12, K.K28, K.K29, K.K35
-  local curve = P.INTERIM.levels
   local levelCap = K.K57.levelCap
+  -- What the next level costs, and the purse a new level pays, per level. gdd: K27 as published, unrounded, as section
+  -- 6.4 levels, and no purse. k: K101, and K106's 10 Glimmer x the new level.
+  local need, pursePerLevel
+  if terms.levels == "k" then
+    local KP = opts.KP or keepersPath()
+    need, pursePerLevel = KP.need, KP.K106.glimmerPerLevel
+  else
+    local curve = P.INTERIM.levels
+    need, pursePerLevel = function(level) return curve.base + curve.coeff * level ^ curve.power end, 0
+  end
 
   local bandValues = { 0 }
   for i, b in ipairs(K11.bandBonus) do bandValues[i + 1] = b end
@@ -210,15 +245,18 @@ function P.run(K, opts)
   local sweepEvery = opts.sweepEvery
   if sweepEvery == nil then sweepEvery = 1 end
   local weeklyPerSession = opts.weeklyPerSession or 1
-  local release = opts.release ~= false
+  local pageInReach = opts.pageInReach
+    or function(_, catches) return catches >= K35.baseBelowCatches[P.TUNABLE.nextPageFromBaseEdge] end
+  local release = opts.release == true
+  assert(not release or terms.breedXP == "k", "release = true needs breedXP = k (fry that ask for Reserve room)")
   assert(dayTicks > 0 and dayTicks % 1 == 0, "hoursPerDay must be a whole number of minutes")
   assert(playEvery >= 1 and playEvery % 1 == 0, "playEvery must be a whole number of days")
 
   -- The result (r) and the run's own state (s).
   local function moods() return { content = 0, peckish = 0, makingUp = 0, sulking = 0, seasonal = 0 } end
-  local r = { C = C, terms = terms, hoursPerDay = hoursPerDay, playEvery = playEvery,
-    keeper = { [1] = 0 }, bought = {}, purchases = {}, minGlimmer = 0, rates = {},
-    income = { catch = 0, restock = 0, codex = 0, tank = 0, orders = 0, visitors = 0 },
+  local r = { C = C, terms = terms, hoursPerDay = hoursPerDay, playEvery = playEvery, release = release,
+    keeper = { [1] = 0 }, levelXP = { [1] = 0 }, bought = {}, purchases = {}, minGlimmer = 0, rates = {},
+    income = { catch = 0, restock = 0, codex = 0, tank = 0, orders = 0, visitors = 0, purses = 0 },
     xp = { catch = 0, restock = 0, codex = 0, orders = 0, visitors = 0, feeding = 0, breeding = 0 },
     production = moods(), residentMinutes = moods(), shed = 0, floor = 0, shedPausedMinutes = 0, floorOverCap = 0,
     fed = 0, unrestedMinutes = 0, orders = { daily = 0, weekly = 0 }, reserveHeld = 0, released = 0,
@@ -261,13 +299,17 @@ function P.run(K, opts)
     end
   end
 
+  -- XP is a running sum of fractions (3.4 a catch) and K101 asks whole numbers, so a sum that rounding leaves a hair
+  -- short still counts.
   local function levelUp(t)
     while s.level < levelCap do
-      local need = curve.base + curve.coeff * s.level ^ curve.power
-      if s.xp < need then return end
-      s.xp = s.xp - need
+      local cost = need(s.level)
+      if s.xp < cost - 1e-6 then return end
+      s.xp = s.xp - cost
       s.level = s.level + 1
       r.keeper[s.level] = t
+      r.levelXP[s.level] = r.levelXP[s.level - 1] + cost
+      earn("purses", pursePerLevel * s.level)
     end
   end
 
@@ -296,8 +338,8 @@ function P.run(K, opts)
   end
 
   -- A grown fry leaves its Nursery slot for the Reserve (K24: 10 free, +10 for each bought) when there is room. When
-  -- the Reserve is full, the default player releases a Reserve fish (K60) to make room, as the section 6.4 tables'
-  -- steady breeding assumes; opts.release = false keeps everything, so the fry waits and blocks its slot.
+  -- the Reserve is full, the default player keeps every fish, so the fry waits and blocks its slot: pacing never assumes
+  -- a release (consolidation D55). opts.release = true releases a Reserve fish (K60) to make room.
   local function leaveNursery(t)
     for _, nest in ipairs(s.nest) do
       if nest.phase == "grown" then
@@ -486,8 +528,12 @@ function P.run(K, opts)
 
     -- Codex (K12, K35): K35's hourly rates for the pages to come, plus the starter page's one-offs (section 6.12's
     -- one-species Elwynn page): a new species and page * with catch 1, page ** with the first Hefty or better.
-    -- gdd: at minutes 1 and 8. k: with catch 1 and with catch twoStarAt, the expected first Hefty or better.
-    earn("codex", band(h, K35.codexBelowHours, K35.codexGlimmer) / 60, band(h, K35.codexBelowHours, K35.codexXP) / 60)
+    -- gdd: the rate throughout, and the one-offs at minutes 1 and 8. k: the rate only while an unstarred page is in
+    -- reach (consolidation F-21, D56), which is the starter page before its * and any page pageInReach grants; the
+    -- one-offs with catch 1 and with catch twoStarAt, the expected first Hefty or better.
+    if terms.codex == "gdd" or s.pageCatches < 1 or pageInReach(h, now) then
+      earn("codex", band(h, K35.codexBelowHours, K35.codexGlimmer) / 60, band(h, K35.codexBelowHours, K35.codexXP) / 60)
+    end
     local firstPage, twoStar
     if terms.codex == "gdd" then
       firstPage, twoStar = t == 1, t == GDD.twoStarTick and C >= GDD.twoStarMinC
@@ -613,6 +659,15 @@ function P.run(K, opts)
   return r
 end
 
+-- What release changes for one player (D55): the run without it, which is the plan, carrying as withRelease the same
+-- player on the same K-table and options with it. P.report prints the two as a sensitivity line.
+function P.withRelease(K, opts)
+  local function play(release) return P.run(K, setmetatable({ release = release }, { __index = opts })) end
+  local r = play(false)
+  r.withRelease = play(true)
+  return r
+end
+
 -- The report -------------------------------------------------------------------------------------------------------
 
 local function show(goal, value, asPrinted)
@@ -621,46 +676,99 @@ local function show(goal, value, asPrinted)
   return asPrinted and ("%." .. goal.decimals .. "f h"):format(value) or ("%.1f h"):format(value)
 end
 
--- The targets a goal's value is held to at C: K69 where it sets a bound for the goal, otherwise the GDD's own figure
--- at its printed precision.
-local function targets(K, goal, C)
-  local K69, hours = K.K69, K.K35.hoursPerDay
+-- The targets a goal's value is held to in run r: K69's, or K113's targets 1 and 6 on K101, where one sets a bound for
+-- the goal at r's C; otherwise the GDD's own figure at its printed precision.
+-- Each target: its label; ok(value); last, a value past which ok never turns true again; and otherwise, the verdict on
+-- a run that stopped short of the goal while the target could still be met (nil: not known).
+local function targets(K, goal, r)
+  local K69, hours, C = K.K69, K.K35.hoursPerDay, r.C
+  local onK101 = r.terms.levels == "k"
   local list = {}
-  local function add(label, ok) list[#list + 1] = { label = label, ok = ok } end
+  local function add(label, last, ok, otherwise)
+    list[#list + 1] = { label = label, last = last, ok = ok or function(v) return v <= last end, otherwise = otherwise }
+  end
   if goal.id == "firstUpgrade" and K69.firstUpgradeMaxMin[C] then
-    local cap = K69.firstUpgradeMaxMin[C]
-    add(("K69: at most %d min"):format(cap), function(v) return v <= cap end)
+    add(("K69: at most %d min"):format(K69.firstUpgradeMaxMin[C]), K69.firstUpgradeMaxMin[C])
   elseif goal.id == "steward" then
-    add(("K69: at most %d min"):format(K69.companionMaxMin), function(v) return v <= K69.companionMaxMin end)
+    add(("K69: at most %d min"):format(K69.companionMaxMin), K69.companionMaxMin)
   elseif goal.id == "journeyman" then
     local cap = K69.journeymanMaxDays * hours
-    add(("K69: at most %g h (%d days)"):format(cap, K69.journeymanMaxDays), function(v) return v <= cap end)
+    add(("K69: at most %g h (%d days)"):format(cap, K69.journeymanMaxDays), cap)
   elseif goal.id == "allSinks" then
     -- The owner's roughly 1.5-3 months (owner-forks.md#decided-session-length-2026-12-01). A month is 30 days, as
     -- K69 reads it as about 90-180 played h at 2 h a day; the floor flags a finish under 90 h (K69, K115).
     local months = K69.allSinksMonths
     local lo, hi = months[1] * 30 * hours, months[2] * 30 * hours
-    add(("K69: %g-%g h (%g-%g months)"):format(lo, hi, months[1], months[2]),
+    add(("K69: %g-%g h (%g-%g months)"):format(lo, hi, months[1], months[2]), hi,
       function(v) return v >= lo and v <= hi end)
+  elseif goal.id == "keeper5" and onK101 and K113.keeper5MaxMin[C] then
+    add(("K113: at most %d min"):format(K113.keeper5MaxMin[C]), K113.keeper5MaxMin[C])
+  elseif goal.id == "levelCap" and onK101 then
+    if C >= K113.capDaysC[1] and C <= K113.capDaysC[2] then
+      local days = K113.capDays
+      local lo, hi = days[1] * hours, days[2] * hours
+      add(("K113: %g-%g h (%d-%d days)"):format(lo, hi, days[1], days[2]), hi,
+        function(v) return v >= lo and v <= hi end)
+    end
+    add("K113: not before every one-time sink", math.huge,
+      function(v) return r.allSinks ~= nil and v >= r.allSinks / 60 end, r.allSinks and "HIT")
   elseif goal.gdd[C] then
     local published = goal.gdd[C]
-    add("GDD's figure: " .. show(goal, published, true), function(v) return P.agrees(v, published, goal.decimals) end)
+    add("GDD's figure: " .. show(goal, published, true), published,
+      function(v) return P.agrees(v, published, goal.decimals) end)
   end
   return list
 end
 
+-- A target's verdict on a run's value for the goal; nil means that the run stopped before it.
+local function verdictOn(target, goal, value, r)
+  if value then return target.ok(value) and "HIT" or "MISS" end
+  local soonest = goal.unit == "min" and r.ticks + 1 or (r.ticks + 1) / 60
+  if soonest > target.last and not target.ok(soonest) then return "MISS (not reached)" end
+  return target.otherwise or ("not known, the run stopped at %.2f h"):format(r.ticks / 60)
+end
+
+-- K115's guard on a run's one-time finish, in words. The floor is K69's: 90 played hours.
+local function finishGuard(K, r)
+  local floorHours = K.K69.allSinksHours[1]
+  if r.allSinks then
+    local hours = r.allSinks / 60
+    return ("C = %s %.2f h, %s"):format(r.C, hours, hours < floorHours and "EARLY" or "clear")
+  end
+  local soonest, stopped = (r.ticks + 1) / 60, r.ticks / 60
+  if soonest >= floorHours then return ("C = %s none by %.2f h, clear"):format(r.C, stopped) end
+  return ("C = %s not known, the run stopped at %.2f h"):format(r.C, stopped)
+end
+
+-- What release moves (D55): the goals whose printed time differs between a run and the same player's with release.
+local function releaseLine(r)
+  local moved = {}
+  for _, goal in ipairs(P.GOALS) do
+    local with, without = show(goal, P.measure(goal, r.withRelease)), show(goal, P.measure(goal, r))
+    if with ~= without then moved[#moved + 1] = ("%s %s, not %s"):format(goal.label, with, without) end
+  end
+  return ("C = %s: %s"):format(r.C, #moved > 0 and table.concat(moved, "; ") or "no printed time moves")
+end
+
 -- The section 6.4-style table for the given runs (each from P.run), then each figure against the GDD and its
--- targets. Plain ASCII, one line per row, so a golden file diffs cleanly.
+-- targets. Plain ASCII, one line per row, so a golden file diffs cleanly. A run with release is no column of the table,
+-- since pacing never assumes a release (consolidation D55): P.withRelease's runs add a sensitivity line instead.
 function P.report(K, runs)
   -- K69's real-time targets, and the days and months below, assume K35's planning player: a session of K35's
   -- length every server day. A run on another schedule has no K69 target to be held to.
   for _, r in ipairs(runs) do
+    assert(not r.release, "a run with release is not the plan (consolidation D55): use P.withRelease")
     assert(r.hoursPerDay == K.K35.hoursPerDay and r.playEvery == 1, ("C = %s: K69 assumes K35's schedule, %g h " ..
       "every server day; this run played %g h every %d days"):format(r.C, K.K35.hoursPerDay, r.hoursPerDay, r.playEvery))
   end
   local out = {}
   local function line(fmt, ...) out[#out + 1] = select("#", ...) > 0 and fmt:format(...) or fmt end
   local first = runs[1]
+  for _, r in ipairs(runs) do
+    for _, name in ipairs(P.TERMS) do
+      assert(r.terms[name] == first.terms[name], "a report is of one model: its runs differ in the term " .. name)
+    end
+  end
   local model = first.terms[P.TERMS[1]]
   for _, name in ipairs(P.TERMS) do
     if first.terms[name] ~= model then model = "mixed" end
@@ -670,8 +778,16 @@ function P.report(K, runs)
   line("Azeroth Aquarium pacing: tools/pacing.lua over AzerothAquarium/Data/Constants.lua (every value provisional).")
   line("Model %s: %s. %g h a day (K35; owner-forks.md#decided-session-length-2026-12-01).", model, described[model],
     first.hoursPerDay)
-  line("Levels follow K27 as published and visitors pay section 6.4's hourly rates until K101 and K30's rates land.")
-  line("K69's sink check leaves out K106 and K107's purses and K108's deed slots; D55's release default and F-21 are not modelled yet.")
+  if first.terms.levels == "k" then
+    line("Levels follow K101, and each new level pays K106's purse. The GDD's own figures level on K27 without purses.")
+  else
+    line("Levels follow K27 as published, without purses.")
+  end
+  if first.terms.codex == "k" then
+    line("K35's hourly Codex rate is paid only while an unstarred page is in reach (F-21).")
+  end
+  line("Visitors pay section 6.4's hourly rates until Data/Visitors exists to derive them from K30.")
+  line("Not counted: K102's Lunker and skill XP, Feats, the Wayfarer bank (K104), K107's milestone purses, K108's deed slots.")
   line("C is catches per fishing hour. Times are played time; one day is one session.")
   line("")
   local header = ("%-30s"):format("Goal")
@@ -690,9 +806,13 @@ function P.report(K, runs)
   end
   line("Every one-time sink takes %s days of %g h, or %s months of 30 days.", table.concat(days, " / "),
     first.hoursPerDay, table.concat(months, " / "))
+  local guards = {}
+  for i, r in ipairs(runs) do guards[i] = finishGuard(K, r) end
+  line("K115: no one-time finish may come before %g played h. %s.", K.K69.allSinksHours[1], table.concat(guards, "; "))
   line("")
-  line("Against the GDD: delta from its section 6.4 figure (gdd.md line); HIT or MISS against K69 where it sets a")
-  line("bound for the goal, else against the GDD's figure at its printed precision.")
+  line("Against the GDD: delta from its section 6.4 figure (gdd.md line); HIT or MISS against %s",
+    first.terms.levels == "k" and "K69 or K113's targets 1 and 6" or "K69")
+  line("where it sets a bound for the goal, else against the GDD's figure at its printed precision.")
   line("%-28s %-4s %-9s %-14s %-17s %-42s %s", "Goal", "C", "model", "GDD (line)", "delta", "target", "verdict")
   for _, goal in ipairs(P.GOALS) do
     for _, r in ipairs(runs) do
@@ -706,11 +826,10 @@ function P.report(K, runs)
           delta = delta .. (" (%+.1f%%)"):format(100 * d / published)
         end
       end
-      local list = targets(K, goal, r.C)
+      local list = targets(K, goal, r)
       if #list == 0 then list = { { label = "-" } } end
       for i, target in ipairs(list) do
-        local verdict = "-"
-        if target.ok then verdict = value and (target.ok(value) and "HIT" or "MISS") or "MISS (not reached)" end
+        local verdict = target.ok and verdictOn(target, goal, value, r) or "-"
         if i == 1 then
           line("%-28s %-4d %-9s %-14s %-17s %-42s %s", goal.label, r.C, show(goal, value), gddText, delta,
             target.label, verdict)
@@ -719,6 +838,15 @@ function P.report(K, runs)
         end
       end
     end
+  end
+  local moves = {}
+  for _, r in ipairs(runs) do
+    if r.withRelease then moves[#moves + 1] = releaseLine(r) end
+  end
+  if #moves > 0 then
+    line("")
+    line("Sensitivity (D55), not the plan: the same player releases Reserve fish to make room for grown fry.")
+    for _, move in ipairs(moves) do line(move) end
   end
   return table.concat(out, "\n") .. "\n"
 end
@@ -764,8 +892,9 @@ end
 local function main(args)
   local K = P.constants()
   local Cs, model, attribute = { 30, 40, 80, 120 }, "k", false
+  local golden = false -- the golden file keeps release's line at the owner's C = 40 only, so that the test suite stays quick
   for _, a in ipairs(args) do
-    if a == "--golden" then Cs = { 40, 80, 120 }
+    if a == "--golden" then Cs, golden = { 40, 80, 120 }, true
     elseif a == "--gdd" then model = "gdd"
     elseif a == "--attribution" then attribute = true
     else error("usage: tools/pacing.lua [--golden] [--gdd] [--attribution]") end
@@ -775,7 +904,11 @@ local function main(args)
     return
   end
   local runs = {}
-  for i, C in ipairs(Cs) do runs[i] = P.run(K, { C = C, model = model }) end
+  for i, C in ipairs(Cs) do
+    -- section 6.4's flat breeding asks for no Reserve room, so release says nothing there
+    local play = model == "k" and (C == 40 or not golden) and P.withRelease or P.run
+    runs[i] = play(K, { C = C, model = model })
+  end
   io.write(P.report(K, runs))
 end
 
