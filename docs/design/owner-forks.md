@@ -444,3 +444,23 @@ It applies to Spyglass, the viewer and the screensaver. In the game the
 same saved fish, and 2D returns if 3D fails. DC1 finishes in 2D and Moonbell HD is the first part of DC2,
 whose condition, a Windows report on DC1, is now
 [partly met](../handoffs/2026-12-25-windows-run.md).
+
+<a id="decided-overnight-build-2026-12-25"></a>
+## Build ahead overnight, on branches (2026-12-25)
+
+Asked whether the Windows test may be repeated after the fix, the owner wrote: "Yes. Please perform as
+much testing and proceed with the updates as far as you can over night -- whther that is still working
+on keep watch spy glass or living barrel or progressing onto the next sections like keeper's path,
+guild waters, bodies, bloodlines, ecosystem, azeroth feeds, and paragons and seasons."
+
+- **Building may start before a rung's client evidence.** This lifts the "evidence needed to start"
+  column of [the readiness table](milestone-readiness.md#what-can-be-tested-when) for the builds made
+  that night. They are stub-verified and stay on their own branches.
+- **Nothing else moves.** No such branch is merged or deployed before its gate: the installed evidence
+  build has to stay as it is for the first fishing session. Each rung's client-verified exit stands,
+  and so do the reviews.
+- **The design still decides.** A slice builds what a recorded decision or the design documents say.
+  Where they leave a choice that is the owner's, build around it and ask.
+- **Spyglass on the owner's PC:** the same test may be repeated once its fix is approved, in its own
+  folder, with only Spyglass and the screensaver dialog controlled, one start by itself after the wait,
+  and everything cleaned up afterwards. WoW must be closed.

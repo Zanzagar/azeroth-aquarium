@@ -49,8 +49,9 @@ a tank with fish, and CPU, GPU and memory use. The rest of the
 1. One small change on `side/dc1-spyglass`, each point with a failing test first: the settings save
    above and the four minor points in the [earlier brief](2026-12-24-one-call-screensaver.md#next-step).
    Then a pinned review.
-2. Repeat the settings check on Windows. **Desktop testing is on hold again** until the owner allows
-   that run.
+2. Repeat the test on Windows once that is approved. The owner
+   [allowed it](../design/owner-forks.md#decided-overnight-build-2026-12-25), with one start of the
+   screensaver by itself. After it, desktop testing is on hold again.
 3. [Moonbell HD](../design/owner-forks.md#decided-spyglass-moonbell-hd-2026-12-25) for the desktop
    tank, as the first part of DC2. DC1 finishes in 2D.
 4. Automatic selection, lock cleanup and the last-good cache, as the earlier brief lists them.
