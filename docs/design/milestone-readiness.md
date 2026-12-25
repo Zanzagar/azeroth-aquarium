@@ -84,7 +84,14 @@ Record each result separately on the target PC. See [the desktop checklist](asap
 4. Start full-screen mode on both displays, including the one with negative coordinates.
    Test mouse and keyboard exit separately. Record whether a focused WoW prevents startup.
 5. Measure CPU, GPU and memory for ten minutes in each mode.
-6. Remove the screensaver through Status. Verify the selection in Windows again.
+6. With this copy selected, press **Remove screensaver** in Status. Check that the file stays
+   in place and Status shows instructions. In Windows choose **(None)** or another screensaver
+   and click **OK**. Retry in Status. Verify the selection and file are unchanged and the
+   instructions name this copy's folder. Stop on a warning or folder mismatch.
+   Quit all copies and close screensaver settings.
+   If the file or selection has changed, stop and check again. Otherwise show file name
+   extensions in File Explorer and delete only this copy's `AzerothAquarium.scr`. Reopen Status and confirm it reports no
+   local screensaver file on the next check. Verify the new Windows selection remains.
 
 Use that report to prioritize the preview thumbnail, signing, optional update checks, Linux and
 eventual desktop 3D. Automatic startup remains a proposal. Keep AAQ 1 through R1. The return

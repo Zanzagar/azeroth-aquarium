@@ -9,57 +9,29 @@ One page, current truth. Correct a line where it stands; history lives in git.
   Keep watch is display-only. The full-screen view still needs client verification.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
-  1. DC1 Spyglass is in testing on `side/dc1-spyglass`. W1 is integrated.
-     Startup settings protection and temporary save warnings are on GitHub.
-     The frozen trial at `0f3e1b0` built the Windows zip and drew two test fish in WSL.
-     Both reviews found blockers. The package file list and tests are fixed through
-     `a8e83c9`. Battery checks continue during slow searches.
-     A denied lookup keeps the current tank on screen. Each watch tracks
-     failures separately from the last successful check. Manual choices
-     recheck the file. Pinned accounts start loading without waiting for discovery.
-     Through `4414d2d` the viewer and screensaver settings keep no-tray tanks
-     framed and focusable in WSL tests. Windows verification remains open.
-     `91357ef` ignores superseded account listings, including errors.
-     Both editing guides through `0a9a589` explain the one-step save tradeoff.
-     Through `12dc9d8`, the viewer and screensaver settings protect rejected
-     files across retries and Quit. Status and both guides explain the accepted versions.
-     `a6dd1ec` tightened folder lookups and `8fa3ff2` tests concurrent saves with real delays.
-     At `bfdb183`, a timed-out save leaves an occupied lock alone. Spyglass checks
-     for redirects and volume changes before reclaiming an empty lock.
-     At `9a8bfc7`, the viewer and screensaver settings recheck an existing file
-     after Electron starts. A failed check keeps edits in memory through Quit.
-     At `e3ab20a`, automatic repair checks the app and screensaver before
-     reading settings and after account discovery. A detected change
-     skips repair. At `f23064a`, installation and repair use separate temporary
-     names and preserve occupied ones. WSL tests cover links and copies.
-     At `fea7e72`, failed updates stop before Windows opens. Use as screensaver
-     compares separate copies before requesting the dialog. At `1cd28b2` a Windows
-     helper [makes or replaces the screensaver in one call](docs/handoffs/2026-12-24-one-call-screensaver.md).
-     The first finished copy stays, and the older file is kept until the new one is read.
-     Its file handling was [measured on Windows](docs/handoffs/2026-12-24-one-call-screensaver.md#measured-on-windows-on-december-25)
-     with throwaway files. On December 25 [Spyglass ran on the owner's PC](docs/handoffs/2026-12-25-windows-run.md):
-     tank, screensaver, a real update and Remove all worked. Settings were never saved there; `42e8e19` repairs it (seen on Windows).
-     Windows does not start a screensaver whose path it put in quotes, so the file is now `AzerothAquarium.scr`.
-     At `4174403` a [full run on Windows](docs/handoffs/2026-12-25-windows-run.md#the-full-run-with-the-new-file-name) passed every check, the start by itself included.
-     The screensaver now needs an NTFS drive ([owner](docs/design/owner-forks.md#decided-spyglass-windows-run-2026-12-25)).
-     Next: automatic selection, lock cleanup and the last-good cache, then both merge reviews.
-     The desktop look is now [Moonbell HD](docs/design/owner-forks.md#decided-spyglass-moonbell-hd-2026-12-25), first in DC2.
-     The owner also asked to [build ahead overnight](docs/design/owner-forks.md#decided-overnight-build-2026-12-25) on branches, R1 onward.
-     [What exists, and what waits for review](docs/handoffs/2026-12-25-overnight-build.md). Codex reviews resumed on December 25.
-     The recorder lost a fish whose window opened empty. `69db4e7` repairs it, is approved and was installed on December 25.
-     No fish was missed so far: the rise to Fishing 4 came from a Legacy talent. The fishing session need not wait: the raw windows are saved either way. Pull the save right after it, before 400 more loot windows.
-     **Four files remain unstaged in spyglass.** The directory retry and game
-     path trials need separate work. Keep first creation and cleanup distinct.
-     See the [December 22 update](docs/handoffs/2026-12-21-spyglass.md#read-only-screensaver-removal-on-december-22).
-     At `16524fe`, **Remove screensaver** checks the local files and Windows
-     settings without changing them. Only a verified, unselected copy gets
-     manual deletion instructions. Older builds can change the selection and
-     delete the file. **Keep desktop testing on hold.** Startup repair can still
-     replace an existing screensaver before the player presses the button.
-     Finish automatic selection, lock cleanup, cache and screensaver checks.
-     Repeat the full gate before merging.
-     Run the manual workflow on main before a beta tag. Check the client smoke steps
-     in `docs/release.md`, including one real catch and persistence after `/reload`.
+  1. **DC1 Spyglass**, the Windows viewer and screensaver, is on `side/dc1-spyglass` at `c8606bb`. A
+     [full run on the owner's PC](docs/handoffs/2026-12-25-windows-run.md#the-full-run-with-the-new-file-name)
+     passed at `4174403`: tank, saved settings, the start by itself, an update and Remove.
+     - Left: account selection (**Newest save** and pins), cleanup of a settings lock left behind, and an honest
+       backup copy. The owner's [controls](docs/design/owner-forks.md#decided-spyglass-controls-2026-12-18) and
+       [verified handle](docs/design/owner-forks.md#decided-spyglass-cleanup-handle-2026-12-18) decisions bind them.
+       The large [trials of December 18 and 19](docs/handoffs/2026-12-18-spyglass.md) are leads, never patches to apply.
+     - Then both merge reviews, the full gate and the merge. Before a beta tag run the manual workflow on main and
+       the client smoke steps in `docs/release.md`, including one real catch and persistence after `/reload`.
+     - The screensaver needs an NTFS drive ([owner](docs/design/owner-forks.md#decided-spyglass-windows-run-2026-12-25)).
+       Remove only checks and explains: [Windows owns the selection](docs/design/owner-forks.md#decided-spyglass-windows-selection-2026-12-18)
+       and [the player deletes the file](docs/design/owner-forks.md#decided-spyglass-explorer-2026-12-18).
+     - Work in the worktree `dc1-winfix`. The worktree `spyglass` is behind and keeps four earlier unstaged drafts.
+     - **DC2:** [Moonbell HD](docs/design/owner-forks.md#decided-spyglass-moonbell-hd-2026-12-25) is on
+       `side/dc2-moonbell`. Its swimming fish wait for a review, then for the
+       [allowed run](docs/design/owner-forks.md#decided-moonbell-run-2026-12-25) on the owner's PC. Every other
+       desktop test stays on hold. DC1 ships in 2D.
+     - **Built ahead** under the [overnight decision](docs/design/owner-forks.md#decided-overnight-build-2026-12-25):
+       R1 on `rung/r1-living-barrel`, guild engines on `rung/r3-guild-waters`. Nothing there is merged or deployed
+       before its gate. [What exists, and what waits for review](docs/handoffs/2026-12-25-overnight-build.md).
+     - The recorder lost a fish whose window opened empty. `69db4e7` repairs it and is installed. No fish was missed:
+       the rise to Fishing 4 came from a Legacy talent. Pull the save right after the fishing session, before 400
+       more loot windows.
   2. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
      Through `2e7bde5` a later channel start can limit the deadline for
      copied receipts, even if the last loot read has no channel age.
@@ -69,11 +41,13 @@ One page, current truth. Correct a line where it stands; history lives in git.
      request once. A spare can support a hidden start even on a tied timestamp.
      If both histories fit and the receipt timing changes the verdict, say
      “receipt timing uncertain” and keep the rows. The wording is in a draft.
-     Split the paused START and STOP cases from the elapsed-time changes.
-     The W1 handoff records the five reproductions and independent trials.
-     Recheck duplicate events across logins before merging the report.
-     Review request counts in windows separately from the general log.
-     Then finish upper bounds and alternate histories.
+     Review the paused START and STOP split, then handler bounds and
+     duplicate events across logins. Keep elapsed-time changes separate.
+     See the [Lantern trials](docs/handoffs/2026-12-18-spyglass.md#lantern-and-the-build-runner)
+     and the earlier W1 handoff.
+     The [newer scratch trials](docs/handoffs/2026-12-18-spyglass.md#receipt-timing-and-the-runner)
+     separate window and general log requests and test upper bounds.
+     Reconcile eight older cases and two gaps in alternate history coverage.
      The W1 handoff lists the remaining receipt and capture changes.
      Preserve the report changes when integrating the client split. Run a separate full gate.
   3. Pull the next Forever captures when the owner reaches the checklist stops. Finish
@@ -82,6 +56,9 @@ One page, current truth. Correct a line where it stands; history lives in git.
      Keep the answers private.
      Apply choices only after the owner sends them back.
   5. Finish `tools/codex-slices.mjs` before a Codex-led multi-slice run. Claude Code uses its existing Workflow.
+     The offline trial checks plans, snapshots and reviewer verdicts.
+     The process adapter has only driven test doubles. Live integration,
+     shared validation and approval remain open.
   6. The owner's fishing session (`/aquarium checklist`) gates R1 and the Catch slice.
      [Milestone checks](docs/design/milestone-readiness.md) has the R1 and R2 examples and DC2 prerequisites.
   7. Address Catch fix-a, probe filing and INCONCLUSIVE windows, then R1 at account schema 5.
@@ -128,7 +105,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
   every milestone, client-verified item or release. It says "not ready to download" until the owner gives the word.
 - **Target client** is WoW Forever 1.60.1, build 71427 in the December 16–17 saves.
   Research used 71139 and the API dump uses 70862. One unsuffixed TOC declares `## Interface: 16001`.
-- **Research:** `docs/research/`: 17 studies, all indexed in its README (the critic's review covers the first seven).
+- **Research:** `docs/research/`: 18 studies, all indexed in its README (the critic's review covers the first seven).
 - **Tooling:**
   - `make setup` builds Lua 5.1.5 and luacheck, and generates the lint globals from ForeverAPI (not distributed).
   - `make check`; `make package`; `make deploy`; `make captures`.

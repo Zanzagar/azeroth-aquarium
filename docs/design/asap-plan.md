@@ -59,7 +59,7 @@ take the critic's fixes.
 | next | R1 Living Barrel | as gdd.md §14, at account schema 5; its ticker reads W1's `Sim/Away`; the export line takes its fish from the persistent aquarium | the fishing capture (P1) | unchanged |
 | then | R2 Keeper's Path | unchanged | R1 | unchanged |
 | after R2 | **W2 Night Watch** (side) | `Sim/Idle`: bells, reflection, dreams, shadows on K110 pages, the Night Log and the login line; the Watch view starts ringing | R1's Keeper XP; R2's login ledger and Codex journal; P34 | its owner session |
-| any time after DC1 | **DC2 Spyglass II** (side) | owner-driven polish: a static `/p` preview, signed builds, an opt-in update check, Linux, then desktop 3D (Art-3 opt-in or original 3D) | DC1's desktop report | — |
+| any time after DC1 | **DC2 Spyglass II** (side) | owner-driven polish: a static `/p` preview, signed builds, an opt-in update check, Linux, then [original desktop 3D](owner-forks.md#decided-spyglass-original-3d-2026-12-18) | DC1's desktop report | — |
 | once R6 lands | R10 Night Watch II | the night roster and mementos, Night Notes and the six behaviours, courtship reveals, the Keeper's sky; and the screensaver door, which Q4's default puts with R10: the export's watch block (AAQ 2), the companion's `WatchLog.lua`, the claim and clamps (K314) | R4, R5, R6; W2 first (the in-game door ships no later than the screensaver door: idle-progression.md §3); P36, P37 | its owner session |
 
 Why this order:
