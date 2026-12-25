@@ -38,9 +38,10 @@ One page, current truth. Correct a line where it stands; history lives in git.
      The first finished copy stays, and the older file is kept until the new one is read.
      Its file handling was [measured on Windows](docs/handoffs/2026-12-24-one-call-screensaver.md#measured-on-windows-on-december-25)
      with throwaway files. On December 25 [Spyglass ran on the owner's PC](docs/handoffs/2026-12-25-windows-run.md):
-     tank, screensaver, a real update and Remove all worked. **Settings are never saved on Windows** (`EINVAL`).
+     tank, screensaver, a real update and Remove all worked. Settings were never saved there; `42e8e19` repairs it (seen on Windows).
+     Windows does not start a screensaver whose path it put in quotes, so the file loses its space next.
      The screensaver now needs an NTFS drive ([owner](docs/design/owner-forks.md#decided-spyglass-windows-run-2026-12-25)).
-     Next: fix the settings save and four minor review points as one change, then repeat that check on Windows.
+     Next: the new file name, then the repeated run on Windows.
      The desktop look is now [Moonbell HD](docs/design/owner-forks.md#decided-spyglass-moonbell-hd-2026-12-25), first in DC2.
      The owner also asked to [build ahead overnight](docs/design/owner-forks.md#decided-overnight-build-2026-12-25) on branches, R1 onward.
      **Four files remain unstaged in spyglass.** The directory retry and game
