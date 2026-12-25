@@ -399,6 +399,48 @@ T.describe("A resident that cannot be a fish", function()
     T.eq(Aquarium.add(aq, fish(106), "brook"), 78)
   end)
 
+  T.it("that was set aside earlier loses an id that is none, and nothing else", function()
+    for _, bad in ipairs({ -2, 0, 0.5, 0 / 0, 2 ^ 53, "7", true, false }) do
+      local aq = Aquarium.new()
+      aq.nextId = 10
+      aq.damaged = { { id = 3, r = "older", why = "bad item" }, { id = bad, r = "old", why = "bad w" }, 5 }
+      T.eq(repair(aq), "aquarium.damaged.id was damaged: dropped", tostring(bad))
+      T.deepEq(aq.damaged, { { id = 3, r = "older", why = "bad item" }, { r = "old", why = "bad w" }, 5 })
+      T.eq(aq.nextId, 10)
+    end
+  end)
+
+  -- A resident keeps its id. Of two records set aside with one id the first keeps it, by the order of the saved keys. The
+  -- list comes back without holes, whatever order the client loads it in.
+  T.it("that was set aside earlier loses an id that another fish has, and nothing else", function()
+    for _, order in ipairs({ { 1, 2, 3, 4, 5 }, { 5, 4, 3, 2, 1 } }) do
+      local aq, rows = stocked(2), {}
+      rows[1] = { 2, { id = 1, r = "older", why = "bad item" } }
+      rows[2] = { 3, { id = 8, r = "first", why = "bad w" } }
+      rows[3] = { 20, { id = 8, r = "second", why = "bad w" } }
+      rows[4] = { "3", { id = 8, r = "third", why = "bad w" } }
+      rows[5] = { "a", { id = 9, r = "alone", why = "bad w" } }
+      for _, i in ipairs(order) do aq.damaged[rows[i][1]] = rows[i][2] end
+      aq.nextId = 10
+      T.eq(repair(aq), "aquarium.damaged.1 lost its id: another fish has it, aquarium.damaged.8 lost its id: another fish has it, "
+        .. "aquarium.damaged.8 lost its id: another fish has it")
+      T.deepEq(aq.damaged, { { r = "older", why = "bad item" }, { id = 8, r = "first", why = "bad w" },
+        { r = "second", why = "bad w" }, { r = "third", why = "bad w" }, { id = 9, r = "alone", why = "bad w" } })
+      T.eq(list(aq, "brook"), "1 2")
+    end
+  end)
+
+  T.it("goes behind those set aside earlier, also where that list has a hole", function()
+    for _, order in ipairs({ { 1, 3, 4, 5 }, { 5, 4, 3, 1 }, { 4, 5, 1, 3 } }) do
+      local aq = stocked(2)
+      for _, key in ipairs(order) do aq.damaged[key] = { id = 5 + key, r = "row " .. key, why = "bad w" } end
+      aq.residents[10], aq.nextId = "no fish", 11
+      T.eq(repair(aq), "aquarium.residents.10 was set aside: not a table, aquarium.damaged.10 lost its id: another fish has it")
+      T.deepEq(aq.damaged, { { id = 6, r = "row 1", why = "bad w" }, { id = 8, r = "row 3", why = "bad w" },
+        { id = 9, r = "row 4", why = "bad w" }, { id = 10, r = "row 5", why = "bad w" }, { r = "no fish", why = "not a table" } })
+    end
+  end)
+
   T.it("never gives its id to another fish, even when the count was lost with it", function()
     local aq = stocked(2, 1)
     aq.residents[3].w, aq.nextId = nil, nil
@@ -418,7 +460,9 @@ T.describe("Ids after a repair", function()
         aq[where] = { { id = 12, r = fish(112) }, 5, { id = 30, r = fish(130) }, { id = "31", r = fish(131) } }
       end
       repair(aq)
-      return Aquarium.add(aq, fish(102), "reserve")
+      local promised = aq.nextId
+      T.eq(Aquarium.add(aq, fish(102), "reserve"), promised)
+      return promised
     end
     for _, where in ipairs({ "residents", "released", "damaged" }) do
       T.eq(nextAfter(where, 30), 31, where)
@@ -428,7 +472,7 @@ T.describe("Ids after a repair", function()
     end
     for _, bad in ipairs(DAMAGED) do T.eq(nextAfter(nil, bad), 2, tostring(bad)) end
     local aq = Aquarium.new()
-    aq.released[1], aq.nextId = { id = 123456789012345 }, nil
+    aq.damaged[1], aq.nextId = { id = 123456789012345 }, nil
     T.eq(repair(aq), "aquarium.nextId was damaged: now 123456789012346", "every digit of it")
     T.eq(nextAfter(nil, 0), 2)
     T.eq(nextAfter(nil, 1), 2)
@@ -454,6 +498,19 @@ T.describe("Ids after a repair", function()
     table.sort(weights)
     T.deepEq(weights, { 201, 202, 203, 204, 205 })
     T.eq(aq.nextId, 9)
+  end)
+
+  -- 4.5 and "4.5" are two keys that read alike. Numbers come first, then texts, whatever order the client loads them in.
+  T.it("are given in the order of the damaged ones, so that every reload would give the same", function()
+    for _, from in ipairs({ 1, 12 }) do
+      local aq, weights = stocked(0), {}
+      for i = from, 13 - from, from == 1 and 1 or -1 do
+        aq.residents[i <= 6 and i * 2 + 0.5 or tostring(i * 2 - 11.5)] = fish(200 + i)
+      end
+      repair(aq)
+      for id = 1, 12 do weights[id] = aq.residents[id].w end
+      T.eq(table.concat(weights, " "), "201 202 203 204 205 206 211 212 207 208 209 210")
+    end
   end)
 
   -- Close to 2^53 a number plus one can be the same number, and a new fish would take the place of an old one. Only a save
@@ -592,39 +649,50 @@ local function textOf(v)
 end
 
 T.describe("Damage of every kind at once", function()
-  -- Records come under sound and damaged ids, whole, mended and refused. Each one is somewhere afterwards, once.
+  -- Records come as residents and as released fish, under sound and damaged ids, whole, mended and refused. Each one is
+  -- somewhere afterwards, once.
   T.it("never loses a record, sets one aside as it was, and leaves only sound ids behind", function()
     local rng = ns.Rolls.newStream(313)
     local function pick(n) return math.floor(rng() * n) + 1 end
     local fields = { "careSec", "fedUntil", "acc", "flags", "at", "origin", "name", "iq" }
     local wrong
     for round = 1, 200 do
-      local aq, put, was = stocked(0), pick(20), {}
+      local aq, put, was, home = stocked(0), pick(20), {}, {}
       for i = 1, put do
-        local r, key = fish(1000 + i), pick(60)
+        local r, key, at = fish(1000 + i), pick(60), 5
         r.at = pick(2) == 1 and "brook" or "reserve"
         if pick(3) == 1 then r[fields[pick(#fields)]] = DAMAGED[pick(#DAMAGED)] end
         if pick(4) == 1 then r.w = tostring(r.w) end
         if pick(3) == 1 then key = tostring(key) elseif pick(3) == 1 then key = key - 60.5 end
-        while aq.residents[key] do key = key .. "x" end
-        aq.residents[key], was[1000 + i] = r, textOf(r)
+        if pick(3) == 1 then
+          if pick(4) == 1 then at = DAMAGED[pick(#DAMAGED)] end
+          aq.released[pick(2) == 1 and i or #aq.released + 1] = { id = key, r = r, at = at }
+          home[1000 + i] = check(r) and at == 5 and "released" or "damaged"
+        else
+          while aq.residents[key] do key = key .. "x" end
+          aq.residents[key], home[1000 + i] = r, check(r) and "residents" or "damaged"
+        end
+        was[1000 + i] = textOf(r)
       end
       aq.nextId = DAMAGED[pick(#DAMAGED + 2)] or pick(80)
       Aquarium.repair(aq, check)
       if #Aquarium.repair(aq, check) > 0 then wrong = wrong or round .. ": not done after one repair" end
-      local found, n = {}, 0
-      local function see(r)
-        if found[tonumber(r.w)] then wrong = wrong or round .. ": twice" end
-        found[tonumber(r.w)], n = true, n + 1
+      local ids, n = {}, 0
+      local function see(where, r, id)
+        local w = tonumber(r.w)
+        if home[w] ~= where then wrong = wrong or round .. ": " .. w .. " in " .. where end
+        home[w], n = nil, n + 1
+        if where == "damaged" and textOf(r) ~= was[w] then wrong = wrong or round .. ": changed as it was set aside" end
+        if where == "damaged" and id == nil then return end
+        if type(id) ~= "number" or id < 1 or id % 1 ~= 0 or id >= aq.nextId or ids[id] then
+          wrong = wrong or round .. ": the id of one in " .. where
+        else
+          ids[id] = true
+        end
       end
-      for id, r in pairs(aq.residents) do
-        see(r)
-        if type(id) ~= "number" or id < 1 or id % 1 ~= 0 or id >= aq.nextId then wrong = wrong or round .. ": an id" end
-      end
-      for _, row in ipairs(aq.damaged) do
-        see(row.r)
-        if textOf(row.r) ~= was[tonumber(row.r.w)] then wrong = wrong or round .. ": changed as it was set aside" end
-      end
+      for id, r in pairs(aq.residents) do see("residents", r, id) end
+      for _, row in ipairs(aq.released) do see("released", row.r, row.id) end
+      for _, row in ipairs(aq.damaged) do see("damaged", row.r, row.id) end
       if n ~= put then wrong = wrong or round .. ": " .. n .. " of " .. put end
     end
     T.eq(wrong, nil)
