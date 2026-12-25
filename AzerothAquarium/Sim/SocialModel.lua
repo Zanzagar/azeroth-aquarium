@@ -270,8 +270,9 @@ end
 
 local SUCCESS = 0
 local PROVES = { GUILD = true, PARTY = true } -- a whisper that fails changes no mode (owner-forks.md:126)
--- Throttled, lockdown, target offline (forever-api.md:282): a send that failed for these would work later.
-local PROVES_NOTHING = { [3] = true, [11] = true, [12] = true }
+-- Throttled (3 the prefix, 8 the channel; Adapters/Comm sends again after both), lockdown, target offline
+-- (forever-api.md:282, curator-addon.md:311): a send that failed for these would work later.
+local PROVES_NOTHING = { [3] = true, [8] = true, [11] = true, [12] = true }
 
 local function settle(mode)
   mode.name = not mode.sendFails and "full" or mode.receiveFails and "local" or "watch"

@@ -227,7 +227,8 @@ T.describe("what is refused leaves the cache as it was", function()
       { "items:tiers", { tiers = { 1, 0, 0, 0 } } }, { "items:tiers", { tiers = { 1, 0, 0, 0, 0, 0 } } },
       -- Brookwater has 5 levels, Saltreach 4 and the other three 3 each (K26).
       { "range:tiers.1", { tiers = { 6, 0, 0, 0, 0 } } },
-      { "range:tiers.1", { tiers = { 0, 0, 0, 0, 0 } } }, -- the Rain Barrel is the start, so it is never 0 { "range:tiers.2", { tiers = { 1, 5, 0, 0, 0 } } },
+      { "range:tiers.1", { tiers = { 0, 0, 0, 0, 0 } } }, -- the Rain Barrel is the start, so it is never 0
+      { "range:tiers.2", { tiers = { 1, 5, 0, 0, 0 } } },
       { "range:tiers.5", { tiers = { 1, 0, 0, 0, 4 } } }, { "range:tiers.3", { tiers = { 1, 0, -1, 0, 0 } } },
       { "type:optIn", { optIn = true } }, { "type:optIn.feed", { optIn = { feed = 1 } } },
       { "unknown:optIn.wallet", { optIn = { wallet = true } } }, { "unknown:wallet", { wallet = 5 } },
@@ -484,8 +485,8 @@ T.describe("the seed-check", function()
   end)
 end)
 
--- Result codes: forever-api.md:282 (0 Success, 3 throttled, 11 lockdown, 12 target offline) and Adapters/Comm.lua
--- (9 GeneralError).
+-- Result codes: forever-api.md:282 (0 Success, 3 throttled, 11 lockdown, 12 target offline), and Adapters/Comm.lua:48-49
+-- and curator-addon.md:311 (8 channel throttled, 9 general error).
 T.describe("full, watch-only and local-only", function()
   local function guild(code) return { route = "GUILD", code = code, expected = true } end
 
@@ -496,20 +497,20 @@ T.describe("full, watch-only and local-only", function()
     T.eq(SM.note(mode, guild(0)), "full")
   end)
 
-  T.it("a real failure on a route that should work leaves us watching; codes 3, 11 and 12 never do", function()
+  T.it("a real failure on a route that should work leaves us watching; codes 3, 8, 11 and 12 never do", function()
     local SM = fresh()
     for _, route in ipairs({ "GUILD", "PARTY" }) do
       local mode = SM.newMode()
-      for _, code in ipairs({ 3, 11, 12 }) do
+      for _, code in ipairs({ 3, 8, 11, 12 }) do
         T.eq(SM.note(mode, { route = route, code = code, expected = true }), "full", code)
       end
       T.eq(SM.note(mode, { route = route, code = 9, expected = true }), "watch")
       T.eq(mode.name, "watch")
-      -- gdd.md:612 names three codes and no more, so 5 (no group), 8 (channel throttle) and 10 (no guild) count too.
-      for _, code in ipairs({ 1, 2, 4, 5, 6, 7, 8, 10 }) do
+      -- gdd.md:612 names four codes and no more, so 5 (no group) and 10 (no guild) count too.
+      for _, code in ipairs({ 1, 2, 4, 5, 6, 7, 10 }) do
         T.eq(SM.note(SM.newMode(), { route = route, code = code, expected = true }), "watch", code)
       end
-      for _, code in ipairs({ 3, 11, 12 }) do
+      for _, code in ipairs({ 3, 8, 11, 12 }) do
         T.eq(SM.note(mode, { route = route, code = code, expected = true }), "watch", "nor do they bring it back")
       end
     end

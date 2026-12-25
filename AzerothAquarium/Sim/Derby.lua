@@ -8,6 +8,7 @@
 --   status(derby, now) -> "waiting" | "open" | "over"
 --   weight(salt, sender, seq, item, { lo, hi, skew }) -> hundredths of a pound: what an angler's own client sends as w.
 --       seq: his own number for the catch. Every fish he catches in the derby gets the next one, from 1.
+--       skew: the exponent R1 rolls weights with. Only 2 gives every client the same bits, so any other is an error.
 --   add(derby, sender, { { seq, item, at, w }, ... }, ctx) -> how many could be true, { { seq, reason }, ... } for the
 --       rest: "malformed", "unknown", "window", "ceiling" or "weight"; without a seq "sender" or "batch" for a message
 --       refused whole. ctx = { range = function(item) -> lo, hi, species; or nil for no fish we know; skew }: R1's
@@ -24,7 +25,7 @@ local _, ns = ...
 local Derby = {}
 ns.Derby = Derby
 
-local type, pairs, abs, floor, sort = type, pairs, math.abs, math.floor, table.sort
+local type, pairs, error, tostring, floor, sort = type, pairs, error, tostring, math.floor, table.sort
 
 local MAX_INT = 9007199254740992 -- 2^53: whole numbers below it are exact, and are all Sim/Rolls hashes
 
@@ -61,12 +62,14 @@ function Derby.status(derby, now)
 end
 
 -- One skewed roll over the species' own range, from facts everybody has (gdd.md:606). Nothing else goes in: no skill,
--- pity, floor or Lunker. nil without a full name.
+-- pity, floor or Lunker. nil without a full name. The receiver compares it exactly, so the skew is a product and not
+-- Rolls.skewed, whose pow may differ in the last bit between clients (Sim/Rolls.lua:35-37). Hence no exponent but 2.
 function Derby.weight(salt, sender, seq, item, range)
+  if range.skew ~= 2 then error("Derby.weight: the exponent must be 2, got " .. tostring(range.skew), 2) end
   local who, Rolls = ns.SocialModel.key(sender), ns.Rolls
   if not who then return nil end
-  local rng = Rolls.newStream(Rolls.seedFrom("derby", salt, who, seq, item))
-  return floor(Rolls.skewed(rng, range.lo, range.hi, range.skew) + 0.5)
+  local u = Rolls.newStream(Rolls.seedFrom("derby", salt, who, seq, item))()
+  return floor(range.lo + (range.hi - range.lo) * (u * u) + 0.5)
 end
 
 ------------------------------------------------------------------------------------------------
@@ -88,7 +91,7 @@ local function check(derby, who, c, ctx)
   if c.at < derby.start or c.at >= finish(derby) then return "window" end
   if c.w > hi then return "ceiling" end
   local own = Derby.weight(derby.salt, who, c.seq, c.item, { lo = lo, hi = hi, skew = ctx.skew })
-  if abs(c.w - own) > 1 then return "weight" end -- the skew goes through the platform's pow (Sim/Rolls.lua:35-37)
+  if c.w ~= own then return "weight" end -- weight() is the same number on every client (gdd.md:606)
   return nil, { seq = c.seq, item = c.item, at = c.at, w = c.w, species = species or c.item,
     mark = ns.Rolls.seedFrom(who, c.seq, c.item, c.at, c.w) }
 end
@@ -106,9 +109,10 @@ local function batchSize(catches)
 end
 
 -- What we hold under one number: the catch, or a clash for good once two different ones have come (then neither counts
--- [T]). So the order of arrival leaves no trace, a resend changes nothing, and a number holds one catch at most.
+-- [T]). So the order of arrival leaves no trace, a resend changes nothing, and a number holds one catch at most. The
+-- weight needs no look: check() keeps only the one that follows from the number and the item.
 local function merged(held, c)
-  if not held or held.item == c.item and held.at == c.at and held.w == c.w then return c end
+  if not held or held.item == c.item and held.at == c.at then return c end
   return { clash = true }
 end
 
@@ -226,7 +230,7 @@ end
 function Derby.finishers(derby) return #Derby.table(derby) end
 
 -- What the END message carries (gdd.md:592), in [0, 2^32): two clients that hold the same derby and count the same
--- catches, each with its weight as sent, get the same number. A sum, so that no order matters.
+-- catches get the same number. A sum, so that no order matters.
 function Derby.hash(derby)
   local h = ns.Rolls.seedFrom("derby-end", derby.host, derby.salt, derby.start, derby.minutes)
   for _, catches in pairs(derby.anglers) do

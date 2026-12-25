@@ -111,8 +111,21 @@ T.describe("the weight of a catch", function()
     T.eq(D.weight(77, "Angler", 1, 990001, BIG), nil, "no full name, no weight")
   end)
 
-  T.it("follows the exponent it is given, to the nearest hundredth", function()
-    T.eq(fresh().weight(77, "Angler-One", 1, 990001, { lo = 100, hi = 5000, skew = 1 }), 1635) -- 1634.67
+  -- glibc's pow rounds this roll's square up by one bit, and a range of 2^52 shows it: ...536. The product, rounded once
+  -- from the exact square, is ...535, as IEEE 754 has it everywhere.
+  T.it("squares the roll by a product, never by the platform's pow", function()
+    T.eq(fresh().weight(77, "Angler-One", 6789, 990001, { lo = 0, hi = 4503599627370496, skew = 2 }), 2435441549072535)
+  end)
+
+  T.it("knows no other exponent, and stops rather than weigh by one", function()
+    local D = fresh()
+    for _, skew in ipairs({ 1, 2.2, 3, 0 / 0, "2", false }) do
+      T.raises(function() D.weight(77, "Angler-One", 1, 990001, { lo = 100, hi = 5000, skew = skew }) end, "exponent",
+        tostring(skew))
+    end
+    T.raises(function() D.weight(77, "Angler-One", 1, 990001, { lo = 100, hi = 5000 }) end, "exponent", "none")
+    local d, c = D.open(opening()), caught(D, "Angler-One", 1, 990001, 60)
+    T.raises(function() D.add(d, "Angler-One", { c }, { skew = 2.2, range = CTX.range }) end, "exponent", "a catch")
   end)
 end)
 
@@ -160,15 +173,13 @@ T.describe("a catch that arrives", function()
     T.eq(D.add(d, "Angler-One", { c }, CTX), 1)
   end)
 
-  T.it("may weigh one hundredth more or less than our own roll, and no more", function()
-    local w = caught(fresh(), "Angler-One", 4, 990002, 60).w
-    T.eq(try({ w = w + 1 }), "kept")
-    T.eq(try({ w = w - 1 }), "kept")
-    refusedFor("weight", { w = w + 2 })
-    refusedFor("weight", { w = w - 2 })
+  T.it("weighs exactly what our own roll says, not one hundredth more or less", function()
+    T.eq(try({ w = 1792 }), "kept") -- the Python program's
+    refusedFor("weight", { w = 1793 })
+    refusedFor("weight", { w = 1791 })
   end)
 
-  T.it("never weighs more than its species can, not even by that hundredth", function()
+  T.it("never weighs more than its species can", function()
     T.eq(try({ w = 300 }, 990005), "kept")
     refusedFor("ceiling", { w = 301 }, 990005)
     refusedFor("ceiling", { w = 5001 })
@@ -254,7 +265,7 @@ T.describe("a batch of catches", function()
     local D = fresh()
     local d = D.open(opening())
     local sent = batch(D, 4)
-    sent[1].w = sent[1].w + 2
+    sent[1].w = sent[1].w + 1
     sent[3].at = START - 5
     sent[4], sent[5] = "a catch", 7
     local kept, refusals = D.add(d, "Angler-One", sent, CTX)
@@ -369,7 +380,7 @@ T.describe("a number sent twice", function()
 
   T.it("for two different catches counts for neither, however often either comes again", function()
     local function otherItem(D) return caught(D, "Angler-One", 4, 990003, 90) end
-    for _, other in ipairs({ otherItem, changed("at", 1), changed("w", 1) }) do
+    for _, other in ipairs({ otherItem, changed("at", 1) }) do
       for _, last in ipairs({ honest, other }) do
         local D, d, alone, kept = two(honest, other, last)
         T.eq(kept, 3, "each could have been true")
@@ -390,7 +401,8 @@ T.describe("a number sent twice", function()
   end)
 
   T.it("still counts when the other one could not have been true", function()
-    for _, order in ipairs({ { honest, changed("w", 2) }, { changed("w", 2), honest } }) do
+    local heavier, lighter = changed("w", 1), changed("w", -1)
+    for _, order in ipairs({ { honest, heavier }, { heavier, honest }, { honest, lighter }, { lighter, honest } }) do
       local D, d, _, kept, refusals = two(order[1], order[2])
       T.eq(kept, 1)
       T.eq(refusals, 1)
@@ -514,11 +526,20 @@ T.describe("the heaviest fish", function()
     local D = fresh()
     local d = D.open(opening())
     fishFor(D, d, "Angler-One", 1, 990001, 0)
-    local big = caught(D, "Angler-Two", 1, 990002, 60)
-    big.w = big.w + 1
-    D.add(d, "Angler-Two", { big, caught(D, "Angler-Two", 2, 990001, 70) }, CTX)
+    D.add(d, "Angler-Two", { caught(D, "Angler-Two", 1, 990002, 60), caught(D, "Angler-Two", 2, 990001, 70) }, CTX)
     fishFor(D, d, "Angler-Three", 1, 990001, 0)
-    T.deepEq(D.heaviest(d), { sender = "Angler-Two", item = 990002, w = 328, badge = "rolled" }) -- as sent, not our 327
+    T.deepEq(D.heaviest(d), { sender = "Angler-Two", item = 990002, w = 327, badge = "rolled" })
+  end)
+
+  T.it("is never one whose weight was edited, by however little", function()
+    local D = fresh()
+    local d = D.open(opening())
+    D.add(d, "Angler-One", { caught(D, "Angler-One", 7, 990001, 60) }, CTX)
+    local level = caught(D, "Angler-Two", 17, 990001, 90)
+    T.eq(level.w, 14, "both fish weigh the same, and the first of them holds the badge")
+    level.w = 15
+    D.add(d, "Angler-Two", { level }, CTX)
+    T.deepEq(D.heaviest(d), { sender = "Angler-One", item = 990001, w = 14, badge = "rolled" })
   end)
 
   T.it("is one that counts", function()
@@ -558,17 +579,17 @@ T.describe("the closing hash", function()
     T.eq(D.hash(d), 3294590206)
   end)
 
-  T.it("takes each weight as it was sent", function()
+  T.it("takes no edited weight, whether or not the honest one came too", function()
     local D = fresh()
-    local hashes = {}
-    for by = 0, 1 do
+    for _, by in ipairs({ 1, -1 }) do
       local d = D.open(opening())
-      local c = caught(D, "Angler-One", 1, 990002, 60)
-      c.w = c.w + by
-      T.eq(D.add(d, "Angler-One", { c }, CTX), 1)
-      hashes[by] = D.hash(d)
+      local edited = caught(D, "Angler-One", 1, 990002, 60)
+      edited.w = edited.w + by
+      D.add(d, "Angler-One", { edited }, CTX)
+      T.eq(D.hash(d), 2717127395, "still nobody")
+      D.add(d, "Angler-One", { caught(D, "Angler-One", 1, 990002, 60), edited }, CTX)
+      T.eq(D.hash(d), 1344835385, "the honest catch alone")
     end
-    T.truthy(hashes[0] ~= hashes[1])
   end)
 
   T.it("tells two derbies apart, even when nobody entered", function()
@@ -640,7 +661,7 @@ T.describe("two clients", function()
 
   local function message(D, e)
     local c = caught(D, e[1], e[2], e[3], e[4])
-    if e[5] == "weight" then c.w = c.w + 2 end
+    if e[5] == "weight" then c.w = c.w + 1 end
     return c
   end
 
