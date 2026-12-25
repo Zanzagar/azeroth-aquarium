@@ -87,6 +87,416 @@ local TEMPLATE_CHILDREN = {
   end,
 }
 
+-- What R1's windows use of Blizzard's interface ------------------------------------------------------------------------
+-- THE RULE. These helpers exist so that the windows of R1 (docs/design/living-barrel.md) can be tested. They are no copy
+-- of Blizzard's interface. They give what those windows are planned to use, and give it as the client does. Whatever else
+-- the client's template, popup, menu or helper has is refused: calling or reading it raises an error that names it. So a
+-- test may meet a refusal, never a wrong answer. A window that needs more adds it here, with its source and a test.
+--
+-- What is given: methods; then parts and fields.
+--   ColoredProgressBarTemplate           SetText SetFillPercent SetFillTextureByColorType; FillArea Fill Text
+--   PanelDragBarTemplate                 Init SetTarget SetDragSuspended SetOnDragStartCallback SetOnDragStopCallback;
+--                                        the target's own onDragStartCallback and onDragStopCallback
+--   PortraitFrameTemplate                SetTitle GetTitleText SetPortraitToAsset GetPortrait; TitleContainer
+--                                        PortraitContainer NineSlice Bg CloseButton, the window's own onCloseCallback
+--   DefaultPanelFlatTemplate             SetTitle GetTitleText; TitleContainer NineSlice Bg
+--   UIPanelCloseButtonNoScripts, InsetFrameTemplate3, CollectionsBackgroundTemplate: a size, a level or anchors, no more
+--   UIPanelButtonTemplate                SetDisabledTooltip SetDisabledState IsEnabled Click; Text tooltipText
+--                                        tooltipAnchor tooltipDisabled
+--   MaximizeMinimizeButtonFrameTemplate  Maximize Minimize IsMinimized SetOnMaximizedCallback SetOnMinimizedCallback;
+--                                        MaximizeButton MinimizeButton
+--   GameTooltipTemplate                  nothing beyond the widget's own; eight GameTooltip_ helpers are recorded
+--   TalentFrameStarGridTemplate          SetStars Layout; stride childXPadding isHorizontal starPool
+--   AnimatedShineTemplate                Start Stop; Shine1 to Shine4
+--   Popups                               StaticPopupDialogs StaticPopup_Show StaticPopup_Hide StaticPopup_OnClick
+--                                        StaticPopup_IsAnyDialogShown StaticPopup_StandardEditBoxOnEscapePressed: a text,
+--                                        two buttons and an edit box, as the release and the rename popup have
+--   MenuUtil.CreateContextMenu           CreateTitle CreateButton CreateDivider, one level deep
+--   ColorManager.GetColorDataForItemQuality, ColoredProgressBarMixin.ColorType, six game windows as hidden frames
+--
+-- As everywhere in this stub, a widget's C method that has no code here is recorded in __calls and answers nothing, a
+-- template that is not listed gives a bare frame, a global, or a function of a global table, that is not here is nil, and
+-- nothing is laid out: a size or a place that the client works out from anchors, art or text is not known here. Scripts
+-- that the client fires by itself (OnSizeChanged, OnUpdate, OnEnable, OnDisable, the mouse) a test runs through GetScript.
+-- OnShow and OnHide run for a frame's own Show and Hide, not for its parent's.
+-- A frame takes any field an addon sets on it, as in the client, so setting one that no template here acts on goes
+-- unnoticed.
+--
+-- Sources are as above. Sizes and levels are the XML's. Of the anchors inside a template, those of the title and the
+-- close button are here.
+
+local function refuse(what, name, level) error("the stub client does not model " .. tostring(name) .. " of " .. what, level) end
+-- An object that gives these methods, each to be called on the object itself, and refuses everything else.
+local function refusing(what, methods)
+  local object = {}
+  for name, run in pairs(methods or {}) do
+    object[name] = function(self, ...)
+      if self ~= object then refuse(what, name .. " without its owner", 3) end
+      return run(...)
+    end
+  end
+  return setmetatable(object, { __index = function(_, key) refuse(what, key, 3) end })
+end
+
+-- The templates given in part, whose names a refusal gives (newWidget), each with the method that a widget must have to
+-- carry it, or true. still: scripts of the client's template that change nothing a test can see here. They are there, and
+-- do nothing.
+local IN_PART = {}
+local function inPart(name, methods, build, needs, still)
+  TEMPLATE_METHODS[name], IN_PART[name] = methods, needs or true
+  TEMPLATE_CHILDREN[name] = function(frame, ...)
+    for script in (still or ""):gmatch("%S+") do frame:SetScript(script, function() end) end
+    if build then build(frame, ...) end
+  end
+end
+
+-- ColoredProgressBarMixin (UI/Blizzard_SharedXML/Camelot/ProgressBars/ColoredProgressBar.lua:1-48, for camelot:
+-- Blizzard_SharedXML.toc:204-205) and its XML (ColoredProgressBar.xml:3-48).
+inPart("ColoredProgressBarTemplate", {
+  SetText = function(self, text) self.Text:SetText(text) end,
+  SetFillPercent = function(self, percent)
+    local p = math.min(1, math.max(0, percent))
+    local width = p * self.FillArea:GetWidth()
+    self.fillPercent = p
+    self.Fill:SetShown(width > 0) -- a width of 0 would draw the whole atlas (:24-28)
+    self.Fill:SetWidth(width)
+    self.Fill:SetTexCoord(0, p, 1, 0)
+  end,
+  SetFillTextureByColorType = function(self, colorType)
+    local atlas = ({ "red", "green", "blue", "white" })[colorType]
+    if not atlas then return end
+    self.Fill:SetAtlas("common-stat-bar-" .. atlas, true)
+    self.Fill:SetSize(false, false) -- UseAtlasSize: the atlas's own size. The next fill sets the width again
+  end,
+}, function(frame, _, make)
+  frame:SetSize(67, 29)
+  -- Its two anchors, 6 px inside the bar, give FillArea this size. Every other part of a template here answers the size it
+  -- was given, and 0 for one that its anchors give it.
+  frame.FillArea = make("Frame", nil, frame)
+  frame.FillArea.GetWidth = function(area) return math.max(0, area:GetParent():GetWidth() - 12) end
+  frame.FillArea.GetHeight = function(area) return area:GetParent():GetHeight() end
+  frame.Fill = make("Texture", nil, frame)
+  frame.Fill:SetHeight(15)
+  local function known(size)
+    return size or error("the fill has its atlas's own size, which the stub client does not know: fill the bar again", 3)
+  end
+  frame.Fill.GetWidth = function(fill) return known(fill.__w) end
+  frame.Fill.GetHeight = function(fill) return known(fill.__h) end
+  for _, part in ipairs({ frame.FillArea, frame.Fill }) do
+    part.GetSize = function(self) return self:GetWidth(), self:GetHeight() end
+  end
+  frame.Text = make("FontString", nil, frame)
+  frame.Text:SetHeight(20)
+  frame:SetFillPercent(0)
+  frame.FillArea:SetScript("OnSizeChanged", function() frame:SetFillPercent(frame.fillPercent) end)
+end)
+
+-- PanelDragBarMixin (UI/Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.lua:1538-1633; SUPT:1628-1640). A callback
+-- stops the move, or its end, unless it returns something true, and the bar's own has the last word over the target's.
+-- Two things a test cannot see here: the cursor, and whether the target is movable. No source read here says what the
+-- client does with one that is not, so a window's test should look for its SetMovable.
+local function dragBar(which, move)
+  return function(self)
+    if rawget(self, "suspendDrag") then return end
+    local target, go = self.target, true
+    if rawget(target, which) then go = rawget(target, which)(self) end
+    if rawget(self, which) then go = rawget(self, which)(self) end
+    if go then target[move](target) end
+  end
+end
+local function setTarget(self, target) self.target = target end
+inPart("PanelDragBarTemplate", {
+  Init = setTarget,
+  SetTarget = setTarget,
+  SetDragSuspended = function(self, suspend) self.suspendDrag = suspend end,
+  SetOnDragStartCallback = function(self, callback) self.onDragStartCallback = callback end,
+  SetOnDragStopCallback = function(self, callback) self.onDragStopCallback = callback end,
+}, function(frame)
+  frame:RegisterForDrag("LeftButton")
+  frame:SetTarget(rawget(frame, "__parent"))
+  frame:SetScript("OnDragStart", dragBar("onDragStartCallback", "StartMoving"))
+  frame:SetScript("OnDragStop", dragBar("onDragStopCallback", "StopMovingOrSizing"))
+end, nil, "OnEnter OnLeave")
+
+-- What PortraitFrameBaseTemplate (SUPT:566-622) and DefaultPanelBaseTemplate (SUPT:478-508) share. The NineSlice is a bare
+-- frame at the level of NineSlicePanelTemplate (SUPT:381).
+local function titledPanel(frame, name, make, titleLeft)
+  frame:SetSize(338, 424)
+  frame.NineSlice = make("Frame", nil, frame, 500)
+  frame.TitleContainer = make("Frame", nil, frame, 510)
+  frame.TitleContainer:SetHeight(20)
+  frame.TitleContainer:SetPoint("TOPLEFT", titleLeft, -1)
+  frame.TitleContainer:SetPoint("TOPRIGHT", -24, -1)
+  frame.TitleContainer.TitleText = make("FontString", name and name .. "TitleText", frame.TitleContainer)
+end
+local function getTitleText(self) return self.TitleContainer.TitleText end -- PortraitFrame.lua:4-6
+local function setTitle(self, title) self:GetTitleText():SetText(title) end -- :12-14
+
+inPart("PortraitFrameTemplate", { -- SUPT:658-662, from :656 and :624-643
+  GetTitleText = getTitleText,
+  SetTitle = setTitle,
+  GetPortrait = function(self) return self.PortraitContainer.portrait end, -- :34-36
+  SetPortraitToAsset = function(self, texture) self:GetPortrait():SetTexture(texture) end, -- :47-49
+}, function(frame, name, make, env)
+  titledPanel(frame, name, make, 58)
+  frame.PortraitContainer = make("Frame", nil, frame, 400)
+  frame.PortraitContainer:SetSize(1, 1)
+  frame.PortraitContainer.portrait = make("Texture", name and name .. "Portrait", frame.PortraitContainer)
+  frame.PortraitContainer.portrait:SetSize(62, 62)
+  frame.Bg = make("Texture", name and name .. "Bg", frame)
+  -- UIPanelCloseButtonDefaultAnchors (SUPT:153-157) as Forever loads it (UI/Blizzard_SharedXML/Camelot/
+  -- SharedUIPanelTemplates.lua:1-5), with UIPanelCloseButton_OnClick (Mainline/SharedUIPanelTemplates.lua:152-164).
+  local close = make("Button", name and name .. "CloseButton", frame, 510)
+  close:SetSize(28, 28)
+  close:SetPoint("TOPRIGHT", 0, 3)
+  close:SetScript("OnClick", function(self)
+    local parent = rawget(self, "__parent")
+    local ask = parent and rawget(parent, "onCloseCallback")
+    if parent and (not ask or ask(self)) then env.HideUIPanel(parent) end
+  end)
+  frame.CloseButton = close
+end)
+
+inPart("DefaultPanelFlatTemplate", { GetTitleText = getTitleText, SetTitle = setTitle }, function(frame, name, make)
+  titledPanel(frame, name, make, 30) -- SUPT:549-558
+  frame.Bg = make("Frame", name and name .. "Bg", frame, 0) -- FlatPanelBackgroundTemplate (SUPT:404-435)
+end)
+
+inPart("UIPanelCloseButtonNoScripts", {}, function(frame) -- SUPT:134-140
+  frame:SetFrameLevel(510)
+  frame:SetSize(24, 24)
+end, "Click")
+
+inPart("InsetFrameTemplate3", {}) -- UI/Blizzard_UIPanelTemplates/Mainline/UIPanelTemplates.xml:724-799: a border and its fill
+
+-- CollectionsBackgroundTemplate (UI/Blizzard_SharedXML/Mainline/SharedCollectionTemplates.xml:56-202), at its parent's level
+-- (useParentLevel, InsetFrameTemplate, SUPT:389). It brings two anchors, which a window that wants others must clear.
+inPart("CollectionsBackgroundTemplate", {}, function(frame)
+  local parent = rawget(frame, "__parent")
+  if parent then frame:SetFrameLevel(parent.__level) end
+  frame:SetPoint("TOPLEFT", 4, -60)
+  frame:SetPoint("BOTTOMRIGHT", -6, 5)
+end)
+
+-- MaximizeMinimizeButtonFrameMixin (SharedUIPanelTemplates.lua:672-749; OnLoad as Forever has it, Camelot/
+-- SharedUIPanelTemplates.lua:7-9; SUPT:1070-1101). The first argument, isAutomaticAction, matters only to a frame with a
+-- CVar, and SetMinimizedCVar is refused. The template also names itself parent.MaxMinButtonFrame (parentKey). No source
+-- read here says whether CreateFrame does that, so here it does not. Both buttons play
+-- SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON, 856, with no mute.
+local function resize(minimized, callback)
+  return function(self, _, skipCallback)
+    if rawget(self, callback) and not skipCallback then rawget(self, callback)(self) end
+    self.isMinimized = minimized
+    self.MaximizeButton:SetShown(minimized) -- SetMinimizedLook and SetMaximizedLook: this one first (:741-749)
+    self.MinimizeButton:SetShown(not minimized)
+  end
+end
+inPart("MaximizeMinimizeButtonFrameTemplate", {
+  IsMinimized = function(self) return rawget(self, "isMinimized") end,
+  SetOnMaximizedCallback = function(self, callback) self.maximizedCallback = callback end,
+  SetOnMinimizedCallback = function(self, callback) self.minimizedCallback = callback end,
+  Maximize = resize(false, "maximizedCallback"),
+  Minimize = resize(true, "minimizedCallback"),
+}, function(frame, _, make, env)
+  frame:SetFrameLevel(510)
+  frame:SetSize(28, 28)
+  for key, method in pairs({ MaximizeButton = "Maximize", MinimizeButton = "Minimize" }) do
+    frame[key] = make("Button", nil, frame)
+    frame[key]:SetScript("OnClick", function(self)
+      local parent = self:GetParent()
+      parent[method](parent)
+      if env.PlaySound then env.PlaySound(856) end
+    end)
+  end
+  frame.MaximizeButton:Hide()
+end, nil, "OnShow")
+
+-- GameTooltipTemplate (UI/Blizzard_GameTooltip/Mainline/GameTooltip.xml:4-37; strata and hidden: UI/Blizzard_SharedXML/
+-- SharedTooltipTemplates.xml:10, 95). None of the methods its Lua adds is given.
+inPart("GameTooltipTemplate", {}, function(frame)
+  frame:SetFrameStrata("TOOLTIP")
+  frame:RegisterEvent("TOOLTIP_DATA_UPDATE") -- UI/Blizzard_GameTooltip/Mainline/GameTooltip.lua:306-312
+  frame:Hide()
+end, "AddLine", "OnHide OnEvent OnTooltipCleared OnTooltipSetDefaultAnchor")
+
+-- TalentFrameStarGridTemplate (UI/Blizzard_SharedTalentUI/Blizzard_SharedTalentFrameTemplates.xml:231-241; its mixin:
+-- .lua:271-298) is a GridLayoutFrame (UI/Blizzard_SharedXML/LayoutFrame.xml:132; LayoutFrame.lua:539-625, 488-533, 12-16).
+-- Layout here places the stars and takes their size. The grid is not isHorizontal, so stride is the number of stars in a
+-- column: 1, as it comes, makes a row, and 3 makes a column of three (LayoutFrame.lua:553-559; GridLayoutUtil.lua:104-108).
+-- CreateTexturePool (UI/Blizzard_SharedXMLBase/Pools.lua:41-70): a new star is hidden, and one put away is hidden and loses
+-- its place (:519-522).
+local function starPool(grid)
+  local free, active = {}, {}
+  return refusing("the star pool", {
+    ReleaseAll = function()
+      for star in pairs(active) do
+        star:Hide()
+        star:ClearAllPoints()
+        active[star], free[#free + 1] = nil, star
+      end
+    end,
+    Acquire = function()
+      local star, isNew = table.remove(free), false
+      if not star then
+        star, isNew = grid:CreateTexture(nil, "ARTWORK"), true
+        star:Hide()
+      end
+      active[star] = true
+      return star, isNew
+    end,
+    EnumerateActive = function() -- UI/Blizzard_SharedXMLBase/SecureTypes.lua:64-71
+      return function(_, star) return next(active, star) end
+    end,
+  })
+end
+inPart("TalentFrameStarGridTemplate", {
+  SetStars = function(self, filled, total)
+    self.starPool:ReleaseAll()
+    for i = 1, total do
+      local star, isNew = self.starPool:Acquire()
+      if isNew then star:SetSize(20, 18) end
+      star.layoutIndex = i
+      star:SetAtlas(i <= filled and "auctionhouse-icon-favorite" or "auctionhouse-icon-favorite-off", false)
+      star:Show()
+    end
+    self:Layout()
+  end,
+  Layout = function(self)
+    for key in ([[childYPadding layoutFramesGoingRight layoutFramesGoingUp paddingToLast skipLayoutOnShow fixedWidth
+      fixedHeight minimumWidth maximumWidth minimumHeight maximumHeight widthPadding heightPadding]]):gmatch("%S+") do
+      if rawget(self, key) ~= nil then error("the stub client does not lay a star grid out by " .. key, 2) end
+    end
+    if self.stride < 1 or self.stride % 1 ~= 0 then
+      error("the stub client does not lay a star grid out by a stride of " .. self.stride, 2)
+    end
+    if not self:IsShown() then return end -- it waits for OnShow (LayoutFrame.lua:12-16, 591-594)
+    local width, height = 1, 1
+    for star in self.starPool:EnumerateActive() do
+      if not star:IsShown() then error("the stub client does not lay a star grid out by a hidden star", 2) end
+      if star:GetWidth() ~= 20 or star:GetHeight() ~= 18 then
+        error("the stub client does not lay a star grid out by a star of another size", 2)
+      end
+      local line, place = math.floor((star.layoutIndex - 1) / self.stride), (star.layoutIndex - 1) % self.stride
+      local column, row = line, place
+      if rawget(self, "isHorizontal") then column, row = place, line end
+      local x, y = column * (20 + self.childXPadding), row * 18
+      star:ClearAllPoints()
+      star:SetPoint("TOPLEFT", self, "TOPLEFT", x, 0 - y)
+      width, height = math.max(width, x + 20), math.max(height, y + 18)
+    end
+    self:SetSize(width, height)
+  end,
+}, function(frame)
+  frame.stride, frame.childXPadding = 1, 2
+  frame.starPool = starPool(frame)
+  frame:SetScript("OnShow", function(self) self:Layout() end)
+  frame:Layout()
+end)
+
+-- AnimatedShineTemplate (UI/Blizzard_AnimatedShine/Shared/AnimatedShine.xml:3-37, AnimatedShine.lua:17-39, loaded for every
+-- game type). Start runs until Stop. The sparks' way round the frame is not modelled.
+inPart("AnimatedShineTemplate", {
+  Start = function(self, r, g, b)
+    for i = 1, 4 do
+      self["Shine" .. i]:Show()
+      if r then self["Shine" .. i]:SetVertexColor(r, g, b) end
+    end
+  end,
+  Stop = function(self) for i = 1, 4 do self["Shine" .. i]:Hide() end end,
+}, function(frame, _, make)
+  frame:SetSize(37, 37)
+  for i = 1, 4 do
+    frame["Shine" .. i] = make("Texture", nil, frame)
+    frame["Shine" .. i]:SetSize(13, 13)
+    frame["Shine" .. i]:Hide()
+  end
+end)
+
+-- Whether a button is enabled, for the buttons that say so here: an ordinary button of this stub answers nothing. Click is
+-- the left button's, released, and runs OnClick alone, or nothing on a disabled button. The calls are recorded as on any
+-- button. A test that is the mouse itself reads a script with GetScript, so that is where a script the client would not
+-- run on a disabled button is refused, a window's own too: OnClick, and OnEnter and OnLeave before
+-- SetMotionScriptsWhileDisabled(true). That is false by default (UI/Blizzard_SharedXML/UI.xsd:935), and Blizzard sets it
+-- wherever a disabled button has a tooltip (UI/Blizzard_StaticPopup_Game/Mainline/GameDialogDefs.lua:209).
+local function mouse(self, script)
+  if self.__enabled then return end
+  if script == "OnClick" then error("the client runs no OnClick on a disabled button", 3) end
+  if (script == "OnEnter" or script == "OnLeave") and not rawget(self, "__hoversDisabled") then
+    error("the client runs no " .. script .. " on a disabled button before SetMotionScriptsWhileDisabled(true)", 3)
+  end
+end
+local function switch(name, enabled)
+  return function(self, on)
+    self.__calls[#self.__calls + 1] = { name, on }
+    if enabled == nil then self.__enabled = on and true or false else self.__enabled = enabled end
+  end
+end
+local BUTTON = {
+  Enable = switch("Enable", true),
+  Disable = switch("Disable", false),
+  SetEnabled = switch("SetEnabled"),
+  IsEnabled = function(self) return self.__enabled end,
+  GetScript = function(self, script)
+    mouse(self, script)
+    return self.__scripts[script]
+  end,
+  Click = function(self, button, down)
+    if (button or "LeftButton") ~= "LeftButton" or down then refuse("a button", "such a click", 3) end
+    self.__calls[#self.__calls + 1] = { "Click", button, down }
+    local run = self.__enabled and self:GetScript("OnClick")
+    if run then run(self, "LeftButton", false) end
+  end,
+}
+-- StaticPopupButtonTemplate (UI/Blizzard_StaticPopup_Game/GameDialog.xml:3-49), for the popups below.
+inPart("StaticPopupButtonTemplate", BUTTON, function(frame) frame.__enabled, frame.__text = true, "" end, "Click")
+
+-- UIPanelButtonTemplate (SUPT:315-320) = UIPanelButtonNoTooltipTemplate (UI/Blizzard_SharedXML/SecureUIPanelTemplates.
+-- xml:39-86) with UIPanelButtonMixin (SharedUIPanelTemplates.lua:223-238), made from DisabledTooltipButtonMixin (UI/
+-- Blizzard_SharedXML/SharedTooltipTemplates.lua:320-348). The scripts that only swap its art do nothing here. Its tooltip
+-- is GameTooltip (GetAppropriateTooltip, UI/Blizzard_SharedXMLBase/FrameUtil.lua:318-320), which a test must make.
+local PANEL_BUTTON = {
+  SetText = function(self, text) -- a cstring, "" by default (SimpleButtonAPIDocumentation.lua:476-485)
+    if text ~= nil and type(text) ~= "string" and type(text) ~= "number" then
+      refuse("a button", "a text that is no string", 3)
+    end
+    self.__text = tostring(text or "")
+  end,
+  SetDisabledTooltip = function(self, reason, anchor) self.disabledTooltip, self.disabledTooltipAnchor = reason, anchor end,
+  SetDisabledState = function(self, disabled, reason, anchor)
+    self:SetEnabled(not disabled)
+    self:SetDisabledTooltip(reason, anchor)
+  end,
+  SetMotionScriptsWhileDisabled = function(self, on)
+    self.__calls[#self.__calls + 1] = { "SetMotionScriptsWhileDisabled", on }
+    self.__hoversDisabled = on
+  end,
+}
+for name, how in pairs(BUTTON) do PANEL_BUTTON[name] = how end
+inPart("UIPanelButtonTemplate", PANEL_BUTTON, function(frame, name, make, env)
+  frame.__enabled, frame.__hoversDisabled, frame.__text = true, false, ""
+  frame:SetSize(40, 22)
+  -- ButtonText (:81): the font string that the button's own SetText and GetText mean.
+  frame.Text = make("FontString", name and name .. "Text", frame)
+  frame.Text.SetText = function(self, text) self:GetParent():SetText(text) end
+  frame.Text.GetText = function(self) return self:GetParent():GetText() end
+  local function tooltip() return env.GameTooltip or error("the stub client has no GameTooltip until the test makes one", 0) end
+  frame:SetScript("OnEnter", function(self)
+    mouse(self, "OnEnter")
+    if rawget(self, "tooltipDisabled") then return end
+    local text, reason = rawget(self, "tooltipText"), rawget(self, "disabledTooltip")
+    if text then
+      tooltip():SetOwner(self, rawget(self, "tooltipAnchor") or "ANCHOR_RIGHT")
+      env.GameTooltip_SetTitle(tooltip(), text)
+      tooltip():Show()
+    elseif not self.__enabled and reason ~= nil then -- GameTooltip_ShowDisabledTooltip (SharedTooltipTemplates.lua:133-140)
+      tooltip():SetOwner(self, rawget(self, "disabledTooltipAnchor"))
+      env.GameTooltip_SetTitle(tooltip(), reason, env.CreateColor(1, 32 / 255, 32 / 255), true) -- RED_FONT_COLOR, #FF2020
+      tooltip():Show()
+    end
+  end)
+  frame:SetScript("OnLeave", function() if env.GameTooltip then env.GameTooltip:Hide() end end)
+end, "Click", "OnMouseDown OnMouseUp OnShow OnEnable OnDisable")
+
 -- A template that one test file alone needs: W.addTemplate(name, { methods =, children =, source = }), before the frames
 -- that use it. methods and children are as in the two tables above, and either may be left out. source says where the
 -- template is defined, as every entry above does. Each test file loads its own copy of this stub, so it stays there. A
@@ -215,7 +625,17 @@ function M.new()
   env.WOW_PROJECT_ID = 18
   env.SlashCmdList = {}
   env.UISpecialFrames = {}
-  env.CreateColor = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
+  -- ColorMixin's methods (UI/Blizzard_SharedXMLBase/Color.lua:23-70), as far as R1's windows may need them. The fields are
+  -- what the caller gave, as they always were here: a colour made without an alpha has no a, where the client stores 1.
+  local COLOR = { __index = {
+    GetRGB = function(self) return self.r, self.g, self.b end,
+    GetRGBA = function(self) return self.r, self.g, self.b, self.a or 1 end,
+    GenerateHexColorMarkup = function(self)
+      return ("|cff%02x%02x%02x"):format(self.r * 255 + 0.5, self.g * 255 + 0.5, self.b * 255 + 0.5)
+    end,
+    WrapTextInColorCode = function(self, text) return self:GenerateHexColorMarkup() .. text .. "|r" end,
+  } }
+  env.CreateColor = function(r, g, b, a) return setmetatable({ r = r, g = g, b = b, a = a }, COLOR) end
   env.CreateVector3D = function(x, y, z) return { x = x, y = y, z = z } end
   env.Enum = { AddOnProfilerMetric = { RecentAverageTime = 1 }, SendAddonMessageResult = { Success = 0 } }
 
@@ -257,7 +677,7 @@ function M.new()
   function impl.IsShown(self) return self.__shown end
   function impl.IsVisible(self)
     local w = self
-    while w do if not w.__shown then return false end w = w.__parent end
+    while w do if not w.__shown then return false end w = rawget(w, "__parent") end
     return true
   end
   function impl.SetSize(self, w, h) self.__w, self.__h = w, h end
@@ -304,6 +724,10 @@ function M.new()
     assert(allowed, "CreateFrame: the Forever client has no widget type " .. tostring(wtype))
     local extras = {}
     for t in tostring(template or ""):gmatch("[^,%s]+") do
+      local needs = IN_PART[t]
+      if needs and needs ~= true and not allowed[needs] then
+        error(("the stub client gives %s only to a widget that has %s, not to a %s"):format(t, needs, wtype), 3)
+      end
       for m, how in pairs(TEMPLATE_METHODS[t] or {}) do extras[m] = how end
     end
     local w = { __type = wtype, __name = name, __parent = parent, __scripts = {}, __events = {},
@@ -314,7 +738,11 @@ function M.new()
       if allowed[k] or extras[k] then
         return impl[k] or function(self, ...) self.__calls[#self.__calls + 1] = { k, ... } end
       end
-      error(("%s:%s is not a method the Forever client's %s widget has"):format(wtype, tostring(k), wtype), 2)
+      local refused = ""
+      for t in tostring(template or ""):gmatch("[^,%s]+") do
+        if IN_PART[t] then refused = refused .. "; the stub client gives no " .. tostring(k) .. " from " .. t end
+      end
+      error(("%s:%s is not a method the Forever client's %s widget has%s"):format(wtype, tostring(k), wtype, refused), 2)
     end })
     if type(name) == "string" then env[name] = w end
     for t in tostring(template or ""):gmatch("[^,%s]+") do
@@ -334,6 +762,7 @@ function M.new()
     return newWidget(ftype, name, parent, template)
   end
   env.UIParent = newWidget("Frame", "UIParent")
+  env.ColoredProgressBarMixin = { ColorType = { Red = 1, Green = 2, Blue = 3, White = 4 } } -- ColoredProgressBar.lua:3-9
   env.DEFAULT_CHAT_FRAME = newWidget("ScrollingMessageFrame", "DEFAULT_CHAT_FRAME", env.UIParent)
   rawset(env.DEFAULT_CHAT_FRAME, "AddMessage", function(_, msg) ctl.printed[#ctl.printed + 1] = msg end)
 
@@ -428,6 +857,240 @@ function M.new()
     if it then it.requested = true end
   end)
 
+  -- What R1's windows call of Blizzard's interface: the rule and the list stand above, at the templates.
+
+  -- The tooltip helpers of docs/design/ui-style.md, row 13 (UI/Blizzard_SharedXML/SharedTooltipTemplates.lua:128-166;
+  -- GameTooltip_ShowProgressBar: UI/Blizzard_GameTooltip/Mainline/GameTooltip.lua:553-560). Each call lands in the tooltip's
+  -- own __calls as { its name, its arguments }, among the widget calls, in order. As in the client, the recipient must be a
+  -- tooltip and a colour must be a colour object. There is no GameTooltip until a test makes one. What the
+  -- client takes away stays in __calls: a SetTitle clears the lines before it, and a ShowProgressBar the bar before it.
+  for name in ([[SetTitle AddNormalLine AddHighlightLine AddInstructionLine AddErrorLine AddDisabledLine AddColoredLine
+    ShowProgressBar]]):gmatch("%S+") do
+    name = "GameTooltip_" .. name
+    api(name, function(tooltip, ...)
+      local _ = tooltip.AddLine -- raises on a widget that is no tooltip
+      local text, color = ...
+      if name == "GameTooltip_ShowProgressBar" then
+        for i = 1, 3 do if type((select(i, ...))) ~= "number" then refuse(name, "a value that is no number", 4) end end
+      elseif type(text) ~= "string" and type(text) ~= "number" then refuse(name, "a line without a text", 4) end
+      if name == "GameTooltip_AddColoredLine" or (name == "GameTooltip_SetTitle" and color) then color:GetRGB() end
+      tooltip.__calls[#tooltip.__calls + 1] = { name, ... }
+    end)
+  end
+
+  -- ColorManager.GetColorDataForItemQuality (UI/Blizzard_Colors/Mainline/ColorManager.lua:52-60; each row: :19-26). The
+  -- client asks C_ColorOverrides for the colours, so the player may have changed them. These are the wiki's defaults
+  -- (docs/research/wow-progression-systems.md:10), for Enum.ItemQuality 0 to 8. ITEM_QUALITY_COLORS itself
+  -- stays absent.
+  local qualityColors = {}
+  for i, hex in ipairs({ "9d9d9d", "ffffff", "1eff00", "0070dd", "a335ee", "ff8000", "e6cc80", "00ccff", "00ccff" }) do
+    local r, g, b = hex:match("(..)(..)(..)")
+    local color = env.CreateColor(tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255, 1)
+    qualityColors[i - 1] = { r = color.r, g = color.g, b = color.b, hex = color:GenerateHexColorMarkup(), color = color }
+  end
+  api("ColorManager.GetColorDataForItemQuality", function(quality) return qualityColors[quality] end)
+
+  -- The windows a player talks and trades in, as plain hidden frames: UI/Blizzard_UIPanels_Game/Mainline/QuestFrame.xml:42,
+  -- GossipFrame.xml:34, MerchantFrame.xml:94, TradeFrame.xml:179, Camelot/BankFrame.xml:59; UI/Blizzard_MailFrame/
+  -- MailFrame.xml:277.
+  for _, name in ipairs({ "QuestFrame", "GossipFrame", "MerchantFrame", "MailFrame", "BankFrame", "TradeFrame" }) do
+    assert(present(name), name .. " is not in the Forever dump")
+    newWidget("Frame", name, env.UIParent):Hide()
+  end
+
+  local function playSound(kit) if env.PlaySound then env.PlaySound(kit) end end
+
+  -- Blizzard's popups, as far as R1's release and rename need them (UI/Blizzard_StaticPopup/StaticPopup.lua; what a dialog
+  -- shows: UI/Blizzard_StaticPopup_Game/GameDialog.lua and .xml). They play 850 as they open and 851 as they close
+  -- (GameDialog.lua:755-774), and no addon can mute them. A test presses their buttons with ctl.popup, below. How a dialog
+  -- looks and where it stands is not modelled, nor is Escape outside the edit box. SetMaxLetters and SetMaxBytes are only
+  -- recorded: the edit box takes what it is given. Only typing runs OnTextChanged here. In the client a SetText from code
+  -- does too (its userInput says which), at a moment no source read here gives, so a test of a prefilled box must run that
+  -- script itself.
+  local POPUP_FIELDS = {}
+  for key in ([[text button1 button2 OnAccept OnCancel OnShow OnHide timeout whileDead hideOnEscape hasEditBox maxLetters
+    EditBoxOnEnterPressed EditBoxOnEscapePressed EditBoxOnTextChanged]]):gmatch("%S+") do POPUP_FIELDS[key] = true end
+
+  -- Leaves a widget these methods alone, and its own fields. Reading the field empty is no mistake when it holds nothing.
+  local function only(widget, what, methods, empty)
+    local meta, given = getmetatable(widget), {}
+    for name in methods:gmatch("%S+") do given[name] = true end
+    local index = meta.__index
+    meta.__index = function(self, key)
+      if key == "GetScript" and given[key] then
+        local get = index(self, key)
+        return function(w, script) return get(w, script) or refuse(what, "the script " .. tostring(script), 3) end
+      end
+      if given[key] then return index(self, key) end
+      if key ~= empty then refuse(what, key, 3) end
+    end
+    return widget
+  end
+
+  env.StaticPopupDialogs = {}
+  local popupFrames, shownPopups, popupShows = {}, {}, 0 -- every dialog, those on screen, and how many were ever shown
+  -- The client closes a popup with UIParent, handlers, sound and all. A frame of this stub does not hide with its parent.
+  function env.UIParent.Hide(self)
+    if #shownPopups > 0 then refuse("the client", "a popup under a hidden UIParent", 3) end
+    impl.Hide(self)
+  end
+  -- A popup's definition, looked up and checked at each use, as an addon may change it at any time.
+  local function popupInfo(which)
+    local info, what = env.StaticPopupDialogs[which], "a popup (" .. tostring(which) .. ")"
+    if not info then error("Dialog " .. tostring(which) .. " does not exist.", 4) end
+    if getmetatable(info) then refuse(what, "a metatable", 5) end
+    for key, v in pairs(info) do
+      if not POPUP_FIELDS[key] or (key == "timeout" and v ~= 0) then refuse(what, key, 5) end
+    end
+    if info.text == "" then refuse(what, "an empty text", 5) end
+    if not info.button1 then refuse(what, "a missing button1", 5) end
+    return info
+  end
+
+  local function clickPopup(dialog, index) -- StaticPopup_OnClick, :695-759
+    if index ~= 1 and index ~= 2 then refuse("a popup", "button " .. tostring(index), 3) end
+    if not dialog:IsShown() then return end
+    local which, info, keep = dialog.which, popupInfo(dialog.which), nil
+    if index == 1 and info.OnAccept then keep = info.OnAccept(dialog, dialog.data, rawget(dialog, "data2"))
+    elseif index == 2 and info.OnCancel then keep = info.OnCancel(dialog, dialog.data, "clicked") end
+    if not keep and which == dialog.which then dialog:Hide() end
+  end
+
+  -- The client has StaticPopup1 to StaticPopup4 from the start (GameDialog.xml:348-367); here each is made at first use.
+  local function popupFrame(i)
+    if popupFrames[i] then return popupFrames[i] end
+    local dialog = newWidget("Frame", "StaticPopup" .. i, env.UIParent)
+    local text, box = newWidget("FontString", nil, dialog), newWidget("EditBox", nil, dialog)
+    dialog.Text, dialog.EditBox, dialog.__buttons = text, box, {}
+    for n = 1, 2 do
+      local button = newWidget("Button", nil, dialog, "StaticPopupButtonTemplate")
+      button:SetScript("OnClick", function(self, mouse, down) -- GameDialog.lua:54-57
+        if self ~= button or mouse ~= "LeftButton" or down ~= false then refuse("a popup's button", "such a click", 3) end
+        clickPopup(dialog, n)
+      end)
+      dialog.__buttons[n] = only(button, "a popup's button", [[GetText IsShown IsVisible Enable Disable SetEnabled IsEnabled Click
+        GetScript]])
+    end
+    function dialog.GetTextFontString(self) return self.Text end -- the getters: GameDialog.lua:574-617
+    function dialog.GetEditBox(self) return self.EditBox end
+    function dialog.GetEditBoxText(self) return self:GetEditBox():GetText() end
+    function dialog.GetButton(self, n) return self.__buttons[n] or refuse("a popup", "button " .. tostring(n), 3) end
+    function dialog.GetButton1(self) return self:GetButton(1) end
+    function dialog.GetButton2(self) return self:GetButton(2) end
+    function box.SetText(self, value) -- a cstring, not nilable (SimpleEditBoxAPIDocumentation.lua:891-900)
+      if type(value) ~= "string" then refuse("a popup's edit box", "a text that is no string", 3) end
+      impl.SetText(self, value)
+    end
+    box:SetText("")
+    for script, handler in pairs({ OnEnterPressed = "EditBoxOnEnterPressed", OnEscapePressed = "EditBoxOnEscapePressed",
+      OnTextChanged = "EditBoxOnTextChanged" }) do -- StaticPopupEditBoxMixin (Blizzard_StaticPopup/SharedTemplates.lua:44-80)
+      box:SetScript(script, function(self)
+        local run = popupInfo(dialog.which)[handler]
+        if run then run(self, dialog.data) end
+      end)
+    end
+    dialog:SetScript("OnShow", function(self)
+      local info = popupInfo(self.which)
+      if info.OnShow then info.OnShow(self, self.data) end
+      playSound(850)
+    end)
+    dialog:SetScript("OnHide", function(self) -- StaticPopup_OnHide, :630-664
+      local info = popupInfo(self.which)
+      if info.OnHide then info.OnHide(self, self.data) end
+      box:SetText("")
+      for n = #shownPopups, 1, -1 do if not shownPopups[n]:IsShown() then table.remove(shownPopups, n) end end
+      playSound(851)
+    end)
+    dialog.__shown = false
+    only(text, "a popup's text", "GetText IsShown IsVisible")
+    only(box, "a popup's edit box", [[GetText SetText GetParent IsShown IsVisible SetFocus ClearFocus HighlightText
+      SetMaxLetters SetMaxBytes GetScript]])
+    popupFrames[i] = only(dialog, "a popup", "IsShown IsVisible Hide", "data")
+    return dialog
+  end
+
+  api("StaticPopup_Show", function(which, arg1, arg2, data, insertedFrame, customOnHideScript) -- :309-431
+    local info, what = popupInfo(which), "a popup (" .. which .. ")"
+    if not env.UIParent:IsShown() then refuse("the client", "a popup under a hidden UIParent", 4) end
+    if insertedFrame then refuse(what, "insertedFrame", 4) end
+    if customOnHideScript then refuse(what, "customOnHideScript", 4) end
+    -- The client's two show conditions (:1055-1060; GameDialog.lua:907-912), when the test supplies what they ask.
+    if (env.InCinematic and env.InCinematic())
+      or (not info.whileDead and env.UnitIsDeadOrGhost and env.UnitIsDeadOrGhost("player")) then
+      if info.OnCancel then info.OnCancel(nil, data) end
+      return nil
+    end
+
+    local dialog
+    for _, shown in ipairs(shownPopups) do if shown.which == which then dialog = shown break end end
+    if dialog then -- CancelAndHideDialog, :293-307
+      dialog:Hide()
+      local held = popupInfo(dialog.which) -- another popup, if hiding this one opened it in the same frame
+      if held.OnCancel then held.OnCancel(dialog, dialog.data, "override") end
+    else
+      for i = 1, 4 do if not popupFrame(i):IsShown() then dialog = popupFrame(i) break end end
+      if not dialog then refuse("the client", "a fifth popup", 4) end
+    end
+
+    dialog.which, dialog.data = which, data
+    impl.SetText(dialog.Text, info.text:format(arg1, arg2))
+    local box = dialog.EditBox
+    box.__shown = info.hasEditBox and true or false
+    if info.hasEditBox and info.maxLetters then box:SetMaxLetters(info.maxLetters) end
+    for n = 1, 2 do -- SetupButtons (GameDialog.lua:319-343)
+      local button, label = dialog:GetButton(n), info["button" .. n]
+      button.__shown = label and true or false
+      if label then
+        impl.SetText(button, label)
+        button:Enable()
+      end
+    end
+    if not env.tContains(shownPopups, dialog) then shownPopups[#shownPopups + 1] = dialog end
+    popupShows = popupShows + 1
+    impl.Show(dialog)
+    return dialog
+  end)
+  api("StaticPopup_Hide", function(which, data) -- :450-462
+    for i = #shownPopups, 1, -1 do
+      local dialog = shownPopups[i]
+      if dialog and dialog.which == which and (not data or data == dialog.data) then dialog:Hide() end
+    end
+  end)
+  api("StaticPopup_OnClick", clickPopup)
+  api("StaticPopup_StandardEditBoxOnEscapePressed", function(box) box:GetParent():Hide() end) -- :152-154
+  api("StaticPopup_IsAnyDialogShown", function() return #shownPopups > 0 end) -- :1051-1053
+
+  -- MenuUtil.CreateContextMenu(owner or nil, generator, ...) (UI/Blizzard_Menu/MenuUtil.lua:151-167), one level deep: the
+  -- generator fills the root description, and what it asked for is kept while the menu is open. A test reads it through
+  -- ctl.menu() and presses an entry with ctl.pick, below. The menu plays 856 as it opens, and as an entry is pressed
+  -- (MenuTemplates.lua:131-140), and no addon can mute them. What the addon gets back (the menu, an entry, the input) can
+  -- be passed on and tested for nil, and refuses everything else.
+  local openMenu, menuHandle = nil, refusing("an open menu") -- the client's menus take turns with one frame
+  api("MenuUtil.CreateContextMenu", function(owner, generator, ...)
+    owner = owner or env.UIParent
+    local entries, drawn = {}, false
+    local function add(kind, text, callback, data)
+      if drawn then refuse("a context menu", "an entry made after the menu opened", 5) end
+      if callback ~= nil and type(callback) ~= "function" then refuse("a menu's button", "a callback that is no function", 5) end
+      entries[#entries + 1] = { kind = kind, text = text, callback = callback, data = data }
+      return refusing("a menu's entry")
+    end
+    generator(owner, refusing("a context menu", {
+      CreateTitle = function(text, color)
+        if color then refuse("a menu's title", "a colour", 4) end
+        return add("title", text)
+      end,
+      CreateButton = function(text, callback, data) return add("button", text, callback, data) end,
+      CreateDivider = function() return add("divider") end,
+    }), ...)
+    drawn = true
+    openMenu = nil -- every menu closes first (MenuManagerMixin:OpenMenuInternal, Menu.lua:2596-2607)
+    if #entries == 0 then return nil end -- :2461-2467
+    openMenu = { owner = owner, entries = entries }
+    playSound(856)
+    return menuHandle
+  end)
+
   -- Controller helpers ---------------------------------------------------------------------
   function ctl.fire(event, ...)
     local fired = 0
@@ -456,6 +1119,7 @@ function M.new()
   function ctl.advance(dt)
     local target = ctl.clock + dt
     while true do
+      ctl.menu() -- each frame, the client looks whether the owner of the open menu can still be seen
       local i, j = nextDue(ctl.timers, target), nextDue(ctl.tickers, target)
       if not i and not j then break end
       if i and (not j or ctl.timers[i].due <= ctl.tickers[j].due) then
@@ -471,6 +1135,60 @@ function M.new()
       end
     end
     ctl.clock = target
+  end
+  -- Press a button of the popup on screen, 1 to accept and 2 to cancel, after typing text into its edit box when text is
+  -- given. Returns the dialog. It raises when a player could not do it, and when several popups are on screen, where a test
+  -- must say which: dialog:GetButton(n):Click().
+  function ctl.popup(index, text)
+    if #shownPopups == 0 then error("no popup is on screen", 2) end
+    if #shownPopups > 1 then error(#shownPopups .. " popups are on screen: click the one you mean", 2) end
+    local dialog = shownPopups[1]
+    if text then
+      if not dialog.EditBox:IsShown() then error(dialog.which .. " has no edit box", 2) end
+      local which, shows = dialog.which, popupShows
+      dialog.EditBox:SetText(text)
+      dialog.EditBox:GetScript("OnTextChanged")(dialog.EditBox)
+      if not dialog:IsShown() or popupShows ~= shows then error("typing closed " .. which .. " or opened another", 2) end
+    end
+    local button = dialog:GetButton(index)
+    if not button:IsVisible() then error(dialog.which .. " shows no button " .. index, 2) end
+    if not button:IsEnabled() then error("button " .. index .. " of " .. dialog.which .. " is disabled", 2) end
+    button:Click()
+    return dialog
+  end
+  -- The context menu that is open, or nil: { owner =, entries = { { kind = "title", "button" or "divider", text =,
+  -- callback =, data = }, ... } }. The client closes a menu whose owner can no longer be seen (Menu.lua:2547-2554).
+  function ctl.menu()
+    if openMenu and not openMenu.owner:IsVisible() then openMenu = nil end
+    return openMenu
+  end
+  -- Press the entry with this text, or at this place among its entries, in the open context menu. It raises when a player
+  -- could not press it. The callback's answer closes the menu when it is nil or false (Menu.lua:903-947, 2325-2350); any
+  -- other is refused.
+  function ctl.pick(which)
+    local menu = ctl.menu()
+    if not menu then error("no context menu is open", 2) end
+    local name, found, buttons = tostring(which), menu.entries[which], 0
+    if type(which) == "number" then name = "entry " .. which
+    elseif which ~= nil then
+      for _, entry in ipairs(menu.entries) do
+        if entry.text == which then
+          if entry.kind == "button" then buttons = buttons + 1 end
+          if not found or entry.kind == "button" then found = entry end
+        end
+      end
+    end
+    if not found then error("the menu has no entry " .. tostring(which), 2) end
+    if buttons > 1 then
+      error(buttons .. " entries read " .. name .. ": say which by its place in ctl.menu().entries", 2)
+    end
+    if found.kind ~= "button" then error(name .. " cannot be pressed: it is a " .. found.kind, 2) end
+    playSound(856)
+    if not found.callback then return end -- it closes nothing
+    if found.callback(found.data, refusing("the input a menu's callback is given"), menuHandle) then
+      refuse("a menu's callback", "an answer", 2)
+    end
+    if openMenu == menu then openMenu = nil end
   end
   function ctl.slash(msg) return env.SlashCmdList.AZEROTHAQUARIUM(msg) end
 
