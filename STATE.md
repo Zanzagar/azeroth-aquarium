@@ -38,7 +38,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
      The first finished copy stays, and the older file is kept until the new one is read.
      Its file handling was [measured on Windows](docs/handoffs/2026-12-24-one-call-screensaver.md#measured-on-windows-on-december-25)
      with throwaway files. Spyglass itself has not run there. Four minor review points remain.
-     The screensaver now needs an NTFS drive ([default to confirm](docs/design/asap-plan.md#supported-disks-2026-12-24)).
+     The screensaver now needs an NTFS drive ([owner](docs/design/owner-forks.md#decided-spyglass-windows-run-2026-12-25)).
+     A guided first run on the owner's PC is allowed and waits until WoW is closed.
      **Four files remain unstaged in spyglass.** The directory retry and game
      path trials need separate work. Keep first creation and cleanup distinct.
      See the [December 22 update](docs/handoffs/2026-12-21-spyglass.md#read-only-screensaver-removal-on-december-22).

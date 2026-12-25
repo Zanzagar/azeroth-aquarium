@@ -48,11 +48,12 @@ start Spyglass and did not touch the screensaver setting. Windows 11 build 26300
 - **Not as documented.** A rename's change time was visible at once, before the handle closed.
 - 50 of 50 checks passed with the fix, among them 40 rounds of two real processes at once.
 
-## A default to confirm
+## NTFS only
 
 The copy for disks without hard links is gone ([plan](../design/asap-plan.md#supported-disks-2026-12-24)).
 The screensaver needs an NTFS drive. A folder that OneDrive keeps in sync may refuse the link too.
-Status and both guides say so. It was explained to the owner on December 25. Their answer is open.
+Status and both guides say so. The [owner accepted this](../design/owner-forks.md#decided-spyglass-windows-run-2026-12-25)
+on December 25 with the three known cases named.
 
 ## Evidence
 
@@ -87,8 +88,9 @@ first, as one small change.
 3. `test/native/windows.h`: its header still says that nothing was measured on Windows.
 4. A folder at the `.previous` name must not be called a possible earlier screensaver.
 
-After that, continue with automatic selection. These Windows checks remain, and need the owner's word
-because they start Spyglass or use a synced folder:
+After that, continue with automatic selection. The owner allowed a guided first run on their PC, which
+waits until WoW is closed: Windows had 0.2 GB of memory left with it open. The private `desk/RUNBOOK.md`
+beside the notes has the steps. These Windows checks remain. The last needs a separate yes:
 
 1. The helper loads in the packaged app under both program names.
 2. The Windows dialog opens with the new screensaver, and one real update keeps it selected.

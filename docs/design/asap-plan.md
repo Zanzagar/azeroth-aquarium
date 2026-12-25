@@ -346,7 +346,7 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
   admin [I]. It is made by "Use as screensaver", which then opens Windows' own dialog through
   `rundll32.exe desk.cpl,InstallScreenSaver <path>` (this PC's Install verb: screensaver-tech.md §2.1 [V]). It is
   re-linked at each start of the viewer when the exe changed.
-  - <a id="supported-disks-2026-12-24"></a>**Supported disks** (default, Claude, 2026-12-24; the owner may change it): an
+  - <a id="supported-disks-2026-12-24"></a>**Supported disks** ([owner, 2026-12-25](owner-forks.md#decided-spyglass-windows-run-2026-12-25)): an
     NTFS drive of the PC. This replaces the earlier fallback to a copy. Only NTFS gives a link that never replaces a file
     and the verified handles that [the installation decision](owner-forks.md#decided-spyglass-installation-2026-12-18)
     needs, so on FAT32, exFAT or a network drive a second copy of the app could displace the first. A folder that OneDrive

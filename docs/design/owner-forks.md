@@ -409,3 +409,15 @@ editing `settings.json`. If an external editor replaces or deletes the file betw
 read and the rename, Spyglass can overwrite the edit or recreate the file. The owner accepts
 that narrow window. The [session protection rules](#decided-spyglass-controls-2026-12-18)
 still apply to every problem Spyglass observes, even if a subsequent read would succeed.
+
+<a id="decided-spyglass-windows-run-2026-12-25"></a>
+## NTFS only, and a first run on Windows (2026-12-25)
+
+Asked whether the screensaver may need an NTFS drive, the owner answered "sure if there arent any
+practical limitations". A normal installation has none. The owner was told the three cases that do:
+a USB stick or memory card, a folder that OneDrive keeps in sync, and a Windows Dev Drive. The
+viewer works there, and the button says where to move the app. See the
+[supported disks](asap-plan.md#supported-disks-2026-12-24).
+
+The owner also allowed starting Spyglass on their PC for one guided test in its own folder. That
+lifts the desktop hold for this test only. The owner does the clicks and chooses the screensaver.
