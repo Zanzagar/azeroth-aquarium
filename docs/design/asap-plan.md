@@ -345,7 +345,14 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
 - **The `.scr` is an NTFS hard link** to `AzerothAquarium.exe` in the app's own folder: no second 250 MB file and no
   admin [I]. It is made by "Use as screensaver", which then opens Windows' own dialog through
   `rundll32.exe desk.cpl,InstallScreenSaver <path>` (this PC's Install verb: screensaver-tech.md §2.1 [V]). It is
-  re-linked at each start when the exe changed, and falls back to a copy when a link fails.
+  re-linked at each start of the viewer when the exe changed.
+  - <a id="supported-disks-2026-12-24"></a>**Supported disks** (default, Claude, 2026-12-24; the owner may change it): an
+    NTFS drive of the PC. This replaces the earlier fallback to a copy. Only NTFS gives a link that never replaces a file
+    and the verified handles that [the installation decision](owner-forks.md#decided-spyglass-installation-2026-12-18)
+    needs, so on FAT32, exFAT or a network drive a second copy of the app could displace the first. A folder that OneDrive
+    or a similar service keeps in sync may refuse links too [I]. Status and both guides name the folder that works,
+    `%LOCALAPPDATA%\Programs`. No build with the copy was ever released, so none is out there. Spyglass still checks a
+    separate copy of the same build that it finds on NTFS, and replaces an older one there.
   - The verb passes `%l` unquoted, so the companion passes the one argument string `desk.cpl,InstallScreenSaver <path>`
     with `windowsVerbatimArguments`; otherwise Node would quote the path, which has a space [I].
   - "Remove screensaver" reads `SCRNSAVE.EXE` and leaves the choice to Windows
@@ -692,7 +699,7 @@ K1-K70 citations stay valid (`tests/test_constants.lua:70-84`). Run `make check`
 | P33 fails: the flag is secret or never set | The view opens only on a plain flag; fallback only pauses; one switch and a follow-up remove Keep watch (§2.10) |
 | The Watch view misbehaves in the client: size, popups, Escape (P35) | Records in `capture.afk`; the owner's report; the window restores its exact layout |
 | Electron as a screensaver on the secure ScreenSaver desktop | The owner's PC has it off (`ScreenSaverIsSecure` 0: screensaver-tech.md §1); its own userData per mode; checked in DC2 |
-| Hard link refused (another volume, no write access) | Copy fallback; a status line saying to move the app under `%LOCALAPPDATA%\Programs\AzerothAquarium` |
+| Hard link refused (not NTFS, a synced folder, no write access) | Nothing is made or changed; Status says to move the app under `%LOCALAPPDATA%\Programs` ([supported disks](#supported-disks-2026-12-24)) |
 | `InstallScreenSaver` gets a quoted path, because Node quotes an argument with a space and the verb passes `%l` unquoted [I] | One verbatim argument string (`windowsVerbatimArguments`), as the verb runs it; a unit test pins the exact command line; checked by the owner's "Use as screensaver" step (§3.8) |
 | `SCRNSAVE.EXE` holds an 8.3 short path, so "Remove screensaver" misses a selected copy [I] | Resolve and case-fold both paths. Require matching file identities before reporting this copy as selected. Stop on disagreement. The Windows choice and the file must stay unchanged until the player switches (§3.8). |
 | A 158.6 MB unsigned download meets SmartScreen | README-FIRST's steps; SignPath and the Store in DC2 |

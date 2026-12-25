@@ -3,7 +3,7 @@
 One page, current truth. Correct a line where it stands; history lives in git.
 
 - **Development** — Claude Code. Reserve Codex for review.
-  [Resume here](docs/handoffs/2026-12-24-claude-code.md) · [Switch agents](docs/handoffs/README.md)
+  [Resume here](docs/handoffs/2026-12-24-one-call-screensaver.md) · [Switch agents](docs/handoffs/README.md)
 - **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. Forever loaded schema 4 and
   recorded two AFK timer runs. Export 19 still has no fish. The default is **Pause the tank**.
   Keep watch is display-only. The full-screen view still needs client verification.
@@ -33,9 +33,11 @@ One page, current truth. Correct a line where it stands; history lives in git.
      skips repair. At `f23064a`, installation and repair use separate temporary
      names and preserve occupied ones. WSL tests cover links and copies.
      At `fea7e72`, failed updates stop before Windows opens. Use as screensaver
-     compares separate copies before requesting the dialog. At `75a66ce` the Windows
-     package includes a [file helper](docs/handoffs/2026-12-21-spyglass.md#installation-and-client-evidence-on-december-22).
-     The app does not call it yet. Backup, replacement and cleanup remain open.
+     compares separate copies before requesting the dialog. At `10cab5d` a Windows
+     helper [makes or replaces the screensaver in one call](docs/handoffs/2026-12-24-one-call-screensaver.md).
+     The first finished copy stays, and the older file is kept until the new one is read.
+     Four minor review points and all Windows checks remain open. The screensaver now needs
+     an NTFS drive ([default to confirm](docs/design/asap-plan.md#supported-disks-2026-12-24)).
      **Four files remain unstaged in spyglass.** The directory retry and game
      path trials need separate work. Keep first creation and cleanup distinct.
      See the [December 22 update](docs/handoffs/2026-12-21-spyglass.md#read-only-screensaver-removal-on-december-22).

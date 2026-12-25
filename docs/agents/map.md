@@ -42,7 +42,7 @@ The replay inputs are **client-verified** captures. Lint, git and deployment che
 | replay | `make replay FILE=fixtures/captures/capture-20261210-190730-1.lua` | `400 windows: ... 0 MISMATCH, 400 NO-VERDICT` (all mob loot: it cannot fail yet) |
 | worktree suite | in the worktree: `~/projects/azeroth-aquarium/tools/lua51/bin/lua tests/run.lua tests/test_*.lua` | w1-client `1248 passed` at the client gate, Lantern `2286 passed` at `2e7bde5`, spyglass `1253 passed` at `0a9a589` |
 | worktree lint | in the worktree: `~/projects/azeroth-aquarium/tools/luacheck --no-color AzerothAquarium tests` | lantern 0/0 in 60 files, spyglass 0/0 in 60 |
-| companion | in spyglass, pass the absolute path to main’s interpreter in `make LUA=... companion-test` | WSL-verified at `0a9a589`, 648 passed including all six cross-codec tests. Require zero skips. |
+| companion | in spyglass, pass the absolute path to main’s interpreter in `make LUA=... companion-test` | WSL-verified at `10cab5d`, 1,006 passed including all six cross-codec tests. Require zero skips. |
 | Catch untouched | `git log -1 --format=%h -- AzerothAquarium/Adapters/Catch.lua` | `7f9dbc9` |
 | commit gate | `git commit` (hook through `core.hooksPath=.githooks`, set in this clone) | the commit goes through |
 | private scan | `tools/private-scan.sh` | `matches: unpushed 0 ... untracked 0`, exit 0 |
