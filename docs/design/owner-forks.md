@@ -421,3 +421,26 @@ viewer works there, and the button says where to move the app. See the
 
 The owner also allowed starting Spyglass on their PC for one guided test in its own folder. That
 lifts the desktop hold for this test only. The owner does the clicks and chooses the screensaver.
+
+<a id="decided-desktop-view-2026-12-25"></a>
+## Looking at and controlling the owner's screen (2026-12-25)
+
+During that run the owner wrote: "You have the permission to look at my screen like the swords and
+sandals project does to answer your own questions about what is seen etc. You may even take control."
+
+Use it for desktop checks the owner has allowed, with the owner at the PC. Capture and press only the
+app under test and the Windows dialogs it opens. Say so before taking the mouse. Pictures stay in
+private scratch, because Status shows the account folder. This does not lift the desktop hold.
+
+<a id="decided-spyglass-moonbell-hd-2026-12-25"></a>
+## Moonbell HD is the desktop tank's look (2026-12-25)
+
+The owner wrote: "Let's proceed with the HD Moonbell art style -- this is a fine style until we have
+something else". Moonbell HD is the reef, the twelve fish and the ornaments of the December 19 study,
+all original work. It is the current choice, not a final one, so keep the art replaceable.
+
+It applies to Spyglass, the viewer and the screensaver. In the game the
+[Blizzard look](brief.md#decided-blizzlike-ui-2026-12-01) stays. The 2D tank remains: both show the
+same saved fish, and 2D returns if 3D fails. DC1 finishes in 2D and Moonbell HD is the first part of DC2,
+whose condition, a Windows report on DC1, is now
+[partly met](../handoffs/2026-12-25-windows-run.md).

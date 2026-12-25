@@ -3,7 +3,7 @@
 One page, current truth. Correct a line where it stands; history lives in git.
 
 - **Development** — Claude Code. Reserve Codex for review.
-  [Resume here](docs/handoffs/2026-12-24-one-call-screensaver.md) · [Switch agents](docs/handoffs/README.md)
+  [Resume here](docs/handoffs/2026-12-25-windows-run.md) · [Switch agents](docs/handoffs/README.md)
 - **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. Forever loaded schema 4 and
   recorded two AFK timer runs. Export 19 still has no fish. The default is **Pause the tank**.
   Keep watch is display-only. The full-screen view still needs client verification.
@@ -37,9 +37,11 @@ One page, current truth. Correct a line where it stands; history lives in git.
      helper [makes or replaces the screensaver in one call](docs/handoffs/2026-12-24-one-call-screensaver.md).
      The first finished copy stays, and the older file is kept until the new one is read.
      Its file handling was [measured on Windows](docs/handoffs/2026-12-24-one-call-screensaver.md#measured-on-windows-on-december-25)
-     with throwaway files. Spyglass itself has not run there. Four minor review points remain.
+     with throwaway files. On December 25 [Spyglass ran on the owner's PC](docs/handoffs/2026-12-25-windows-run.md):
+     tank, screensaver, a real update and Remove all worked. **Settings are never saved on Windows** (`EINVAL`).
      The screensaver now needs an NTFS drive ([owner](docs/design/owner-forks.md#decided-spyglass-windows-run-2026-12-25)).
-     Next: the guided first run on the owner's PC. They closed WoW and are ready.
+     Next: fix the settings save and four minor review points as one change, then repeat that check on Windows.
+     The desktop look is now [Moonbell HD](docs/design/owner-forks.md#decided-spyglass-moonbell-hd-2026-12-25), first in DC2.
      **Four files remain unstaged in spyglass.** The directory retry and game
      path trials need separate work. Keep first creation and cleanup distinct.
      See the [December 22 update](docs/handoffs/2026-12-21-spyglass.md#read-only-screensaver-removal-on-december-22).
