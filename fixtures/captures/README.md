@@ -37,3 +37,23 @@ zero mismatches. The windows overlap across saves. Count each window only once.
   `codec.aaq1.g3`. The saved export sequence advanced from 1 to 6. **WSL-verified**
   with Spyglass's `companion/src/cli/read-export.js`. All six AAQ 1 lines decoded with the
   matching sequence and zero residents. A populated tank still needs a fishing session.
+
+## December 22, 2026
+
+**Client-verified** in one private Forever 1.60.1.71542 save. The session
+counter was 80. Account schema 4, capture enabled, eight quick login checks
+passed and no recorded addon errors. The save contained no catches. None
+of the 400 retained loot windows showed a positive fishing flag or a catch
+verdict. **Stub-verified** replay returned 400 NO-VERDICT. These windows
+may overlap earlier saves.
+
+- **P33, partial.** The AFK buffer retained 197 player flag readings.
+  All 25 plain booleans agreed with chat. The other 172 were recorded as
+  `<secret>`, including 136 with combat lockdown reported false.
+  These records cannot establish why the flag was hidden. The buffer
+  also recorded entering and leaving Away on the trusted flag.
+- **P34 and P35, open.** A logout record does not establish its cause.
+  The retained records contain no Watch opening or closing.
+- **P36, partial.** The saved export count and the line decoded in WSL
+  both showed sequence 19. The tank was empty. This single save cannot
+  establish that the sequence advanced across the two checklist stops.

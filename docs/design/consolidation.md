@@ -694,7 +694,7 @@ is TBD from the span probe (P38). K404 companion poll interval: 2 s (asap-plan.m
 | K65 world tie-ins | amended: a water instance's set becomes a Reliquary (K79) after v1.0; the relic theme carries the vista and the light | gdd |
 | K67 wire | amended: one HELLO and one VISIT change; GIFT ≤ 1 per 2 min per partner, not 3 a day; absorbs K87 and K212 | gdd (D35, D9) |
 | K69 real-time targets | amended: roughly 1.5-3 months (`owner-forks.md#decided-session-length-2026-12-01`) | gdd (D54) |
-| K70 seeded catches | amended: migration 3 → 4 | gdd |
+| K70 seeded catches | R1 migration 4 → 5 after W1 | gdd |
 | K73 apparitions | amended: a likeness's visiting state | depths-and-shores |
 | K74 boss acts | amended: Ward cut | depths-and-shores |
 | K75 homecoming | amended: arrival motion at most 1.5 s plus a row-18 toast | depths-and-shores |
@@ -786,7 +786,7 @@ and a test (AGENTS.md). A doc names only the next number; later docs say "this r
 | Account `AzerothAquariumDB` | 1 | capture | shipped |
 | | 2 | `capture.windows`, `capture.errors` | shipped (`AzerothAquarium/Core/SavedData.lua`) |
 | | 3 | the capture probe's verdict and slot fields | shipped (`f4f77b0`) |
-| | 4 | W1: `settings.afk`, `settings.sound`, `export.seq`, `capture.afk` (asap-plan.md §2.8) | next |
+| | 4 | W1: `settings.afk`, `settings.sound`, `export.seq`, `capture.afk` (asap-plan.md §2.8) | shipped in the test build |
 | | 5 | R1's persistent tank: the parts of gdd §9's sketch that R1 writes, among them `rested` and the Codex's species and pages, without `tidemarks`, talents or `settings.render`; every other part arrives with its rung's bump below. Migration 4 → 5 seeds K70 from `capture.catches` | |
 | | 6 and on | in build order: R2 (keeper bank, offers, talents, title; `feats` in feats §10's shape; orders; companions; Finds, coins and trophies), W2 (`watch`), R3 (social cache), R5 (Nursery and pedigree), R6 (chambers, decor, visitors), R10 (the night roster's fields and the watch log's claim), R7 (postcards and relics), R8 (Paragons), R9 (`depths`), R11 (the Shore) | |
 | Character `AzerothAquariumCharDB` | 2 | `ui.renderMode`, `ui.modelCap` | shipped |

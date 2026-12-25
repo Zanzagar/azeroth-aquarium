@@ -1,6 +1,6 @@
 # Map: codebase, checks, evidence, words
 
-For any agent (Claude, Codex, human) arriving cold. As of `main`, 2026-12-16. Correct a wrong line where it stands.
+For any agent (Claude, Codex, human) arriving cold. As of `main`, 2026-12-25. Correct a wrong line where it stands.
 
 ## Codebase
 
@@ -28,7 +28,7 @@ For any agent (Claude, Codex, human) arriving cold. As of `main`, 2026-12-16. Co
   its copy of the harness's `implement-slices` workflow.
 - `companion/` (Electron, the Windows viewer and screensaver) exists only on `side/dc1-spyglass` until DC1 merges.
 
-## Checks and what green looks like (2026-12-16)
+## Checks and what green looks like (2026-12-18)
 
 Run suites, Node and packaging under `tools/capped.sh` from main. In a worktree prefix the command with
 `~/projects/azeroth-aquarium/tools/capped.sh`. Suites and local replays are **stub-verified**.
@@ -40,9 +40,9 @@ The replay inputs are **client-verified** captures. Lint, git and deployment che
 | lint | `make lint` (once per clone: `make setup`) | `Total: 0 warnings / 0 errors in 60 files` |
 | replay | `make replay FILE=fixtures/captures/capture-20261207-161832-1.lua` | `343 windows: 0 MATCH, 0 MISMATCH, 343 NO-VERDICT`, exit 0 |
 | replay | `make replay FILE=fixtures/captures/capture-20261210-190730-1.lua` | `400 windows: ... 0 MISMATCH, 400 NO-VERDICT` (all mob loot: it cannot fail yet) |
-| worktree suite | in the worktree: `~/projects/azeroth-aquarium/tools/lua51/bin/lua tests/run.lua tests/test_*.lua` | w1-client `1248 passed` at the client gate, Lantern `2184 passed` at `9fe9943`, spyglass `755 passed` |
-| worktree lint | in the worktree: `~/projects/azeroth-aquarium/tools/luacheck --no-color AzerothAquarium tests` | lantern 0/0 in 60 files, spyglass 0/0 in 48 |
-| companion | in spyglass: `make companion-test` (runs `npm ci`: needs network) | 566 tests: 560 pass, 6 skip until spyglass rebases onto W1, then none should skip |
+| worktree suite | in the worktree: `~/projects/azeroth-aquarium/tools/lua51/bin/lua tests/run.lua tests/test_*.lua` | w1-client `1248 passed` at the client gate, Lantern `2286 passed` at `2e7bde5`, spyglass `1253 passed` at `12dc9d8` |
+| worktree lint | in the worktree: `~/projects/azeroth-aquarium/tools/luacheck --no-color AzerothAquarium tests` | lantern 0/0 in 60 files, spyglass 0/0 in 60 |
+| companion | in spyglass, pass the absolute path to main’s interpreter in `make LUA=... companion-test` | WSL-verified at `1cd28b2`, 1,006 passed including all six cross-codec tests. Require zero skips. |
 | Catch untouched | `git log -1 --format=%h -- AzerothAquarium/Adapters/Catch.lua` | `7f9dbc9` |
 | commit gate | `git commit` (hook through `core.hooksPath=.githooks`, set in this clone) | the commit goes through |
 | private scan | `tools/private-scan.sh` | `matches: unpushed 0 ... untracked 0`, exit 0 |
@@ -61,6 +61,24 @@ Worktrees lack `tools/lua51/` and `tools/.cache/`: run the main tree's interpret
     deployment and replays are under `client-release/`.
   - `night-asap-b3/spyglass/`: `01-shell.*`, and `screensaver/` (both Codex passes, `battery/`, `npm-test-*.txt`,
     `ci-package.txt`, `zip-check-beta.txt`, `snapshot.sh`, `tree-hash.sh`; tree hash 34cea03854b75f20).
+  - `session-1219/shoal-0231/RESUME.md` covers the twelve-fish Moonbell Reef preview,
+    older design imports, editable scene, offline rebuild and browser checks.
+  - `session-1219/harbor-0130/RESUME.md` lists the installation patch, contention measurements,
+    Tideglass Cove source, offline rebuild and checks. The same session's `ntfs-0130/RESUME.md`
+    covers simulated placement and the separate read-only file probe. For the report and runner
+    see `lantern-0130/RESUME.md`, `lantern-0152/RESUME.md` and `runner-0130/RESUME.md`.
+  - `session-1219/install-0055/RESUME.md` lists the combined installation trial, handle checks and patch order.
+    `placement-merge-0053/`, `lantern-0053/` and `runner-0053/` under the same session each have a
+    `RESUME.md` for the installation logic, loot report and offline runner.
+  - `session-1219/picker-0034/RESUME.md` covers the combined account picker and recovery tests.
+    `session-1219/placement-0034/RESUME.md` records the separate installer experiment and its Windows gaps.
+  - `session-1219/native-0012/RESUME.md` lists the isolated backup, Windows helper and Explorer trials,
+    patch order, package checks and remaining Windows tests. See the [December 19 continuation](../handoffs/2026-12-18-spyglass.md#december-19-recovery-and-status).
+  - `session-1218/spyglass-0137/handoff/` holds the settings diff, base, draft checksums and local resume instructions.
+    Its parent holds the reviews and logs. Start with the [December 18 Spyglass handoff](../handoffs/2026-12-18-spyglass.md)
+    and `session-1218/spyglass-0137/continue-1917/evidence/progress.md`. The same folder holds the current
+    `live.base` and `live.diff`. Keep `resume-1755/next/` for the earlier ten-file snapshot.
+  - `session-1217/next-milestones/` holds the Spyglass snapshot, slice 4 report, tests, reviews and trial package checks.
   - `session-1211/verify/out/results.json`: the 2026-12-11 verification. Keys `audit:<w1-watch|w1-export|dc1-shell|dc1-saver>`
     (requirements with a status, findings, overall), `refute:*` (verdicts), `study:<rewards|map|depths|shore|feel>` (the
     U1-U12 study). Inputs and briefs: `session-1211/verify/in/`. Soak: `session-1211/soak/soak-30.txt`.
@@ -82,6 +100,7 @@ end with `Fix:`, `Docs:`, `Chore:` or `Test:` and the reason.
 - Tiers: stub-verified and client-verified (`AGENTS.md`); WSL-verified, ran on this Linux box; interop-observed, a Windows
   binary started from WSL (`asap-plan.md`, top).
 - R0-R12: release rungs (`gdd.md` section 14); v1.0 is R1-R7; R1 "Living Barrel" is the first playable, at account schema 5.
+- [Milestone checks](../design/milestone-readiness.md) covers the R1 and R2 examples and the Windows evidence for DC2.
 - W1 is Keep watch, the AFK Watch view on main. Lantern (`side/w1-lantern`) carries the remaining loot report work.
   W2 is Night Watch, after R2.
 - DC1 "Spyglass": the Windows companion (viewer, tray, status panel, `.scr` screensaver; worktree `spyglass`). DC2 later.

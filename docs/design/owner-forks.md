@@ -343,3 +343,170 @@ read-back with "OK". His comments are quoted verbatim.
 - Claude designs the "best of both worlds" plans (V30, V39) and the Fishing band under
   `brief.md#decided-lean-clarified-2026-12-08`: keep the depth, and no look-alike systems.
 
+<a id="decided-spyglass-controls-2026-12-18"></a>
+## Spyglass account selection, window controls and file recovery (2026-12-18)
+
+- **Newest save** follows the account that saved last. Picking an account pins it, even if its save disappears.
+  Keep the option to return to **Newest save** visible for a lone pin. Remember the mode across launches.
+- Without a tray icon, keep tank windows opened by the viewer or screensaver settings framed and
+  focusable so the player can close them. The full-screen `/s` screensaver stays frameless.
+  Explain that saved **Borderless** and
+  **Do not take focus** choices apply on the next viewer launch with a tray. If settings are also
+  read-only, show their values and disable those two controls. **Always on top** still applies.
+- If an existing settings file disappears, becomes unreadable or uses a newer version, keep edits in
+  memory for that session. Warn in Status and preserve any file that appears later. On a fresh install
+  Spyglass can still create the file.
+- An occupied settings lock may contain someone else's files. A process number alone cannot establish
+  ownership. Leave ambiguous files alone, show the pending-save warning and retry. An empty lock
+  directory can still be reclaimed after waiting. For a temporary file verified as ours, move it
+  to a unique recovery name inside the lock and check again before deleting it. If the file changed
+  during the move, preserve it under the recovery name, warn and retry.
+  Apply the [verified handle rule](#decided-spyglass-cleanup-handle-2026-12-18) to final deletion.
+
+<a id="decided-spyglass-installation-2026-12-18"></a>
+## Spyglass screensaver installation and removal (2026-12-18)
+
+- If two copies install or repair the same screensaver at once, keep the first verified
+  installation. Ask the second copy to retry if needed.
+- Keep a backup of the previous screensaver until the replacement passes verification.
+  If verification fails, including when Spyglass cannot read the replacement, restore
+  the backup only when Spyglass can prove the failed replacement is still its own.
+  Otherwise keep the backup and warn in Status.
+- If the Windows screensaver selection changes during removal or Spyglass cannot verify it,
+  stop immediately. Leave the selection alone and show manual removal instructions in Status.
+
+<a id="decided-spyglass-windows-selection-2026-12-18"></a>
+## Windows controls the screensaver selection during removal (2026-12-18)
+
+**Remove screensaver** never changes the Windows selection. A separate command to clear it
+could erase a different choice made after Spyglass checked. This replaces the earlier
+automatic clearing step in [the companion plan](asap-plan.md#35-modes-and-windows).
+
+If Windows has this copy selected, leave its file in place. Status tells the player to
+choose **(None)** or another screensaver in Windows, click **OK**, then retry removal in
+Spyglass. Preserve the new choice. If the selection changes during removal or cannot be
+verified, keep the files and show instructions. A player who is unsure which copy Windows
+uses should leave the selection alone.
+
+<a id="decided-spyglass-explorer-2026-12-18"></a>
+## The player deletes the screensaver in File Explorer (2026-12-18)
+
+DC1's **Remove screensaver** checks the selection and the local file. It never moves,
+replaces or deletes a file. Another program could replace the file or its backup between
+a check and a deletion by name. Keep the [Windows selection rule](#decided-spyglass-windows-selection-2026-12-18)
+and retry the check in Status after switching in Windows.
+
+If Windows is no longer using this copy and the checks agree, show the app folder and the
+exact file name. Tell the player to quit all copies, close screensaver settings and delete
+only this copy's `Azeroth Aquarium.scr` in File Explorer. If the file or selection changed,
+or the player is unsure, leave everything in place and check again. If the file is already
+absent, there is no local screensaver file to delete.
+
+<a id="decided-spyglass-editor-2026-12-18"></a>
+## Editing Spyglass settings outside the app (2026-12-18)
+
+Keep publishing a complete settings file in one step. Tell players to quit Spyglass before
+editing `settings.json`. If an external editor replaces or deletes the file between the final
+read and the rename, Spyglass can overwrite the edit or recreate the file. The owner accepts
+that narrow window. The [session protection rules](#decided-spyglass-controls-2026-12-18)
+still apply to every problem Spyglass observes, even if a subsequent read would succeed.
+
+<a id="decided-spyglass-original-3d-2026-12-18"></a>
+## Keep aquarium customization across the two renderers (2026-12-18)
+
+The owner chose a shared aquarium with original 3D art on the desktop. Keep Blizzard
+models inside the WoW client. Spyglass can show the saved aquarium while WoW is closed.
+Launching WoW or sitting at character selection is unnecessary. No game asset reader,
+model extraction or copying from Curator is part of this work.
+
+Keep species, body, size, traits, quality effects, swimming behaviour and decoration
+placement consistent where the save provides them. Share the simulation and appearance
+data. Keep the artwork separate so a future licensed source can use the same data.
+Test the same saved fish in both desktop modes, visible 3D output, day and night
+lighting and a return to 2D if 3D fails.
+
+AAQ 1 currently supplies only item, quality and swim style per resident. Use the addon's
+catalogue and visual rules for the rest. A preview may let the player try different
+looks and move decorations. Keep those edits separate from catches until the export
+can identify individual residents and carry their customization and layout.
+[DC2](asap-plan.md) still follows the DC1 Windows report.
+
+<a id="decided-spyglass-cleanup-handle-2026-12-18"></a>
+## Require a verified Windows handle for recovery file deletion (2026-12-18)
+
+A file can change at the recovery name between the last inspection and deletion.
+For settings and last-good cache cleanup, verify the identity on the Windows handle
+used to delete the file. If Spyglass cannot establish ownership or use that handle,
+preserve the recovery file and warn. Never fall back to deleting it by path.
+A retry of a completed save can retry cleanup only.
+
+The [one-step save decision](#decided-spyglass-editor-2026-12-18) still covers
+publication of settings. The player still handles [screensaver deletion in
+Explorer](#decided-spyglass-explorer-2026-12-18).
+
+<a id="decided-spyglass-windows-run-2026-12-25"></a>
+## NTFS only, and a first run on Windows (2026-12-25)
+
+Asked whether the screensaver may need an NTFS drive, the owner answered "sure if there arent any
+practical limitations". A normal installation has none. The owner was told the three cases that do:
+a USB stick or memory card, a folder that OneDrive keeps in sync, and a Windows Dev Drive. The
+viewer works there, and the button says where to move the app. See the
+[supported disks](asap-plan.md#supported-disks-2026-12-24).
+
+The owner also allowed starting Spyglass on their PC for one guided test in its own folder. That
+lifts the desktop hold for this test only. The owner does the clicks and chooses the screensaver.
+
+<a id="decided-desktop-view-2026-12-25"></a>
+## Looking at and controlling the owner's screen (2026-12-25)
+
+During that run the owner wrote: "You have the permission to look at my screen like the swords and
+sandals project does to answer your own questions about what is seen etc. You may even take control."
+
+Use it for desktop checks the owner has allowed, with the owner at the PC. Capture and press only the
+app under test and the Windows dialogs it opens. Say so before taking the mouse. Pictures stay in
+private scratch, because Status shows the account folder. This does not lift the desktop hold.
+
+<a id="decided-spyglass-moonbell-hd-2026-12-25"></a>
+## Moonbell HD is the desktop tank's look (2026-12-25)
+
+The owner wrote: "Let's proceed with the HD Moonbell art style -- this is a fine style until we have
+something else". Moonbell HD is the reef, the twelve fish and the ornaments of the December 19 study,
+all original work. It is the current choice, not a final one, so keep the art replaceable.
+
+It applies to Spyglass, the viewer and the screensaver. In the game the
+[Blizzard look](brief.md#decided-blizzlike-ui-2026-12-01) stays. The 2D tank remains: both show the
+same saved fish, and 2D returns if 3D fails. DC1 finishes in 2D and Moonbell HD is the first part of DC2,
+whose condition, a Windows report on DC1, is now
+[partly met](../handoffs/2026-12-25-windows-run.md).
+
+<a id="decided-overnight-build-2026-12-25"></a>
+## Build ahead overnight, on branches (2026-12-25)
+
+Asked whether the Windows test may be repeated after the fix, the owner wrote: "Yes. Please perform as
+much testing and proceed with the updates as far as you can over night -- whther that is still working
+on keep watch spy glass or living barrel or progressing onto the next sections like keeper's path,
+guild waters, bodies, bloodlines, ecosystem, azeroth feeds, and paragons and seasons."
+
+- **Building may start before a rung's client evidence.** This lifts the "evidence needed to start"
+  column of [the readiness table](milestone-readiness.md#what-can-be-tested-when) for the builds made
+  that night. They are stub-verified and stay on their own branches.
+- **Nothing else moves.** No such branch is merged or deployed before its gate: the installed evidence
+  build has to stay as it is for the first fishing session. Each rung's client-verified exit stands,
+  and so do the reviews.
+- **The design still decides.** A slice builds what a recorded decision or the design documents say.
+  Where they leave a choice that is the owner's, build around it and ask.
+- **Spyglass on the owner's PC:** the same test may be repeated once its fix is approved, in its own
+  folder, with only Spyglass and the screensaver dialog controlled, one start by itself after the wait,
+  and everything cleaned up afterwards. WoW must be closed.
+
+<a id="decided-moonbell-run-2026-12-25"></a>
+## Moonbell on the owner's PC, and the fishing skill (2026-12-25)
+
+- **Moonbell may run on the owner's PC.** Asked whether Spyglass may be started there again to show
+  Moonbell and measure its speed once the swimming fish are reviewed, the owner answered "Yes". The rules
+  of the earlier runs hold: its own folder, only Spyglass and the screensaver dialog controlled, WoW
+  closed, everything cleaned up. It lifts the desktop hold for that.
+- **No fish was missed.** The owner has not fished yet: "skill rose from 1 to 4 from the legacy point talent
+  that gives a free skill up ever 23 hours". So a rising Fishing rank does not prove a catch. Nothing may
+  infer fishing, or pay for it, from the rank alone.
+- **The owner bought more Codex credits**, so the pinned reviews go on as before.

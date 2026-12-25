@@ -695,9 +695,12 @@ function Probe:OnLoot(event, autoLoot, isFromItem)
     channelSpell = channel and channel.spellID, channelAge = channel and (now - channel.t),
   })
   if #self.loose > 0 then self:SettleLoose(now) end
-  -- One set of catch records per loot window. LOOT_READY can fire twice and LOOT_OPENED
-  -- follows it; LOOT_CLOSED (or 2 s of silence) ends the window.
-  if self.lootWindowRecorded and (now - self.lootWindowAt) > 2 then self.lootWindowRecorded = false end
+  -- One set of catch records per loot. LOOT_READY can fire twice, LOOT_OPENED follows it, and with auto-loot a repeat can
+  -- come after LOOT_CLOSED. So for 2 s only what the client calls fishing loot from another source is new: anything else is
+  -- the same loot, or another object's.
+  local enabled = self.capture:Enabled()
+  local another = isFishing and sources and self.lootSources and not overlaps(sources, self.lootSources)
+  if (now - self.lootWindowAt) > 2 or another or enabled ~= self.lootEnabled then self.lootWindowRecorded = false end
   -- LOOT_READY can report "not fishing loot" before LOOT_OPENED corrects it
   -- (docs/research/fishing-log-addon.md). With auto-loot, LOOT_OPENED may never come, so also
   -- accept a window from a game object right after a Fishing cast, flagged as inferred.
@@ -705,9 +708,10 @@ function Probe:OnLoot(event, autoLoot, isFromItem)
   if not isFishing and n > 0 and slots[1].srcKind == "GameObject" and self:RecentFishingCast(now) then
     inferred = true
   end
-  if (isFishing or inferred) and not self.lootWindowRecorded then
+  -- A read that lists nothing records nothing, so it must not use the window up: the fish can follow in a repeat.
+  if (isFishing or inferred) and n > 0 and not self.lootWindowRecorded then
     self.lootWindowRecorded = true
-    self.lootWindowAt = now
+    self.lootWindowAt, self.lootSources, self.lootEnabled = now, sources, enabled
     for i = 1, n do self:RecordCatch(slots[i], autoLoot, event, inferred) end
   end
 end
@@ -786,7 +790,6 @@ function handlers:LOOT_CLOSED()
     w.lastCloseAt = Env.now()
     w.rec.closes = w.rec.closes + 1
   end
-  self.lootWindowRecorded = false
 end
 
 function handlers:CHAT_MSG_LOOT(text, ...)

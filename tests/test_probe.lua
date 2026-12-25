@@ -76,6 +76,108 @@ T.describe("Probe fishing session", function()
     T.eq(#ctl.errors, 0)
   end)
 
+  local function from(ctl, guid)
+    for _, slot in ipairs(ctl.loot.slots) do slot.sources[1] = guid end
+  end
+
+  -- Real windows start this way: the first read listed nothing in 15 of the 400 in
+  -- fixtures/captures/capture-20261210-190730-1.lua, none of them with the fishing flag. In records 36.37 and 36.55 an
+  -- empty LOOT_OPENED and the full LOOT_READY after it carry the same time. No fishing window has been captured yet.
+  T.it("keeps the fish when the first read lists nothing and a repeat lists it, once", function()
+    for _, order in ipairs({ { "LOOT_READY", 0.3, "LOOT_READY" }, { "LOOT_READY", 0.3, "LOOT_OPENED" },
+      { "LOOT_OPENED", 0, "LOOT_READY" } }) do
+      local first, wait, second = order[1], order[2], order[3]
+      local env, ctl = setup()
+      local catches = env.AzerothAquariumDB.capture.catches
+      ctl.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", SPELL)
+      ctl.advance(8)
+      ctl.loot = { isFishing = true, slots = {} }
+      ctl.fire(first, true, false)
+      T.eq(#catches, 0, "nothing was listed yet")
+      if wait > 0 then ctl.advance(wait) end
+      fishingLoot(ctl, true)
+      ctl.fire(second, true, false)
+      T.eq(#catches, 2, first .. " then " .. second)
+      ctl.fire("LOOT_READY", true)
+      ctl.fire("LOOT_OPENED", true, false)
+      T.eq(#catches, 2, "a further repeat adds nothing")
+      ctl.advance(0.1)
+      ctl.fire("LOOT_CLOSED")
+      ctl.advance(0.1)
+      ctl.fire("LOOT_READY", true)
+      T.eq(#catches, 2, "nor does auto-loot's second read after the close")
+      ctl.fire("LOOT_CLOSED")
+      T.eq(#ctl.errors, 0)
+    end
+  end)
+
+  T.it("stores the next cast's fish even within 2 s of the last one and without a close between them", function()
+    local env, ctl = setup()
+    local catches = env.AzerothAquariumDB.capture.catches
+    ctl.fire("UNIT_SPELLCAST_SENT", "player", nil, "Cast-1", SPELL)
+    ctl.advance(8)
+    ctl.loot = { isFishing = true, slots = {} }
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(0.25)
+    fishingLoot(ctl, true)
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("UNIT_SPELLCAST_SENT", "player", nil, "Cast-2", SPELL)
+    ctl.advance(1.9)
+    fishingLoot(ctl, true)
+    from(ctl, "GameObject-0-1-2-3-990900-0000CD")
+    ctl.fire("LOOT_READY", true)
+    T.eq(#catches, 4)
+    ctl.fire("LOOT_READY", true)
+    T.eq(#catches, 4, "once")
+  end)
+
+  -- Records 11.57 and 11.58 of fixtures/captures/capture-20261207-161832-1.lua: a spell between the READY and the OPENED
+  -- of the same loot, 369 ms apart. The evidence splits them into two windows. The loot is still one.
+  T.it("stores loot once when a spell comes between its LOOT_READY and its LOOT_OPENED", function()
+    local env, ctl = setup()
+    fishingLoot(ctl, true)
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("UNIT_SPELLCAST_SENT", "player", nil, "Cast-9", 990555)
+    ctl.advance(0.369)
+    ctl.fire("LOOT_OPENED", true, false)
+    T.eq(#env.AzerothAquariumDB.capture.catches, 2)
+  end)
+
+  T.it("does not take another object's loot for a second catch of the same cast", function()
+    local env, ctl = setup()
+    ctl.fire("UNIT_SPELLCAST_SENT", "player", nil, "Cast-1", SPELL)
+    ctl.advance(8)
+    fishingLoot(ctl, true)
+    ctl.fire("LOOT_READY", true)
+    ctl.advance(1.1)
+    fishingLoot(ctl, false)
+    from(ctl, "GameObject-0-1-2-3-990901-0000EF")
+    ctl.fire("LOOT_READY", true)
+    T.eq(#env.AzerothAquariumDB.capture.catches, 2)
+  end)
+
+  T.it("says CATCH once a slot while the capture is off, and stores the loot when it is on again", function()
+    local env, ctl, ns = setup()
+    local capture, heard = env.AzerothAquariumDB.capture, 0
+    ns.bus:On("CATCH", function() heard = heard + 1 end)
+    capture.enabled = false
+    fishingLoot(ctl, true)
+    ctl.fire("LOOT_READY", true)
+    ctl.fire("LOOT_OPENED", true, false)
+    T.eq(heard, 2)
+    ctl.fire("LOOT_CLOSED")
+    ctl.advance(1)
+    fishingLoot(ctl, true)
+    from(ctl, "GameObject-0-1-2-3-990900-0000CD")
+    ctl.fire("LOOT_READY", true)
+    T.eq(heard, 4, "the next window, a second later")
+    T.eq(#capture.catches, 0)
+    capture.enabled = true
+    ctl.advance(0.5)
+    ctl.fire("LOOT_READY", true)
+    T.eq(#capture.catches, 2)
+  end)
+
   T.it("ignores loot that is not fishing loot", function()
     local env, ctl = setup()
     fishingLoot(ctl, false)

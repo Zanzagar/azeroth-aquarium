@@ -2,34 +2,68 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
-- **Agents (2026-12-13):** development continues in Codex (GPT-6.3 Astra) for now; Claude and Codex may both work here
-  (`docs/design/brief.md#decided-codex-takeover-2026-12-13`). Codex sets up with `docs/agents/codex.md` first. Both agents
-  have the `wow-addon-dev` plugin and the `wow` MCP server (`codex.md`, WoW tools).
+- **Development** — Claude Code. Reserve Codex for review.
+  [Resume here](docs/handoffs/2026-12-25-overnight-build.md) · [Switch agents](docs/handoffs/README.md)
 - **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. Forever loaded schema 4 and
-  recorded two AFK timer runs and six empty tank exports. The default is **Pause the tank**.
+  recorded two AFK timer runs. Export 19 still has no fish. The default is **Pause the tank**.
   Keep watch is display-only. The full-screen view still needs client verification.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
-  1. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
-     Through `96c5585` the report checks the earliest receipt time when the loot
-     windows contain no cast request. The uncommitted replacement checks
-     split into `copyexcluded` and `copychoices`. Keep both sets of regressions.
-     The next decision concerns two recorded requests before one channel start.
-     A separate decision concerns an impossible age on a single opening read.
+  1. **DC1 Spyglass**, the Windows viewer and screensaver, is on `side/dc1-spyglass` at `c8606bb`. A
+     [full run on the owner's PC](docs/handoffs/2026-12-25-windows-run.md#the-full-run-with-the-new-file-name)
+     passed at `4174403`: tank, saved settings, the start by itself, an update and Remove.
+     - Left: account selection (**Newest save** and pins), cleanup of a settings lock left behind, and an honest
+       backup copy. The owner's [controls](docs/design/owner-forks.md#decided-spyglass-controls-2026-12-18) and
+       [verified handle](docs/design/owner-forks.md#decided-spyglass-cleanup-handle-2026-12-18) decisions bind them.
+       The large [trials of December 18 and 19](docs/handoffs/2026-12-18-spyglass.md) are leads, never patches to apply.
+     - Then both merge reviews, the full gate and the merge. Before a beta tag run the manual workflow on main and
+       the client smoke steps in `docs/release.md`, including one real catch and persistence after `/reload`.
+     - The screensaver needs an NTFS drive ([owner](docs/design/owner-forks.md#decided-spyglass-windows-run-2026-12-25)).
+       Remove only checks and explains: [Windows owns the selection](docs/design/owner-forks.md#decided-spyglass-windows-selection-2026-12-18)
+       and [the player deletes the file](docs/design/owner-forks.md#decided-spyglass-explorer-2026-12-18).
+     - Work in the worktree `dc1-winfix`. The worktree `spyglass` is behind and keeps four earlier unstaged drafts.
+     - **DC2:** [Moonbell HD](docs/design/owner-forks.md#decided-spyglass-moonbell-hd-2026-12-25) is on
+       `side/dc2-moonbell`. Its swimming fish wait for a review, then for the
+       [allowed run](docs/design/owner-forks.md#decided-moonbell-run-2026-12-25) on the owner's PC. Every other
+       desktop test stays on hold. DC1 ships in 2D.
+     - **Built ahead** under the [overnight decision](docs/design/owner-forks.md#decided-overnight-build-2026-12-25):
+       R1 on `rung/r1-living-barrel`, guild engines on `rung/r3-guild-waters`. Nothing there is merged or deployed
+       before its gate. [What exists, and what waits for review](docs/handoffs/2026-12-25-overnight-build.md).
+     - The recorder lost a fish whose window opened empty. `69db4e7` repairs it and is installed. No fish was missed:
+       the rise to Fishing 4 came from a Legacy talent. Pull the save right after the fishing session, before 400
+       more loot windows.
+  2. Finish the loot report on `side/w1-lantern`. The owner split it from the client release.
+     Through `2e7bde5` a later channel start can limit the deadline for
+     copied receipts, even if the last loot read has no channel age.
+     A lone opening needs a possible age. Channel fields on a close
+     keep the evidence visible but prevent scoring.
+     Keep every row and withhold disputed scores. The owner chose to count each
+     request once. A spare can support a hidden start even on a tied timestamp.
+     If both histories fit and the receipt timing changes the verdict, say
+     “receipt timing uncertain” and keep the rows. The wording is in a draft.
+     Review the paused START and STOP split, then handler bounds and
+     duplicate events across logins. Keep elapsed-time changes separate.
+     See the [Lantern trials](docs/handoffs/2026-12-18-spyglass.md#lantern-and-the-build-runner)
+     and the earlier W1 handoff.
+     The [newer scratch trials](docs/handoffs/2026-12-18-spyglass.md#receipt-timing-and-the-runner)
+     separate window and general log requests and test upper bounds.
+     Reconcile eight older cases and two gaps in alternate history coverage.
      The W1 handoff lists the remaining receipt and capture changes.
      Preserve the report changes when integrating the client split. Run a separate full gate.
-  2. Pull the next Forever captures when the owner reaches the checklist stops. Finish
+  3. Pull the next Forever captures when the owner reaches the checklist stops. Finish
      the P33 and P34 trials, test P35 and repeat P36 with a fish in the tank.
-  3. Snapshot `spyglass` first. The reader and animation are committed. The desktop shell and screensaver
-     have local changes. Remove the three scratch `mirror/` symlinks, write the screensaver report and
-     address the four takeover findings. Settle `install.js:128` with the owner, rebase onto W1, update the
-     palette test and run the DC1 merge gate including packaging. Follow asap-plan §5.
-  4. Cards U1-U12: rebuild from the corrections and publish the page (the route is the owner's call: codex.md, Pages).
-  5. Codex's own build runner, `tools/codex-slices.mjs` (codex.md, Build runs), before the next multi-slice run.
+  4. The private U1–U12 page and Brookwater preview are ready under the scratch folder’s `pages/`.
+     Keep the answers private.
+     Apply choices only after the owner sends them back.
+  5. Finish `tools/codex-slices.mjs` before a Codex-led multi-slice run. Claude Code uses its existing Workflow.
+     The offline trial checks plans, snapshots and reviewer verdicts.
+     The process adapter has only driven test doubles. Live integration,
+     shared validation and approval remain open.
   6. The owner's fishing session (`/aquarium checklist`) gates R1 and the Catch slice.
+     [Milestone checks](docs/design/milestone-readiness.md) has the R1 and R2 examples and DC2 prerequisites.
   7. Address Catch fix-a, probe filing and INCONCLUSIVE windows, then R1 at account schema 5.
      Finish the design rework and fix Comm ID reuse before R3.
-- **Deployed build** `eb6cc57` uses account schema 4 for AFK settings, P33–P35 evidence and
+- **Deployed build** `69db4e7` (W1 plus the recorder repair) uses account schema 4 for AFK settings, P33–P35 evidence and
   the AAQ 1 logout export. Catch is unchanged since `7f9dbc9`. The WSL-verified installation
   matches the merged addon. The main suite passed 1253 stub tests. Luacheck reported
   no warnings or errors across 60 files. The next fishing session follows `docs/client-checklist.md`.
@@ -71,7 +105,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
   every milestone, client-verified item or release. It says "not ready to download" until the owner gives the word.
 - **Target client** is WoW Forever 1.60.1, build 71427 in the December 16–17 saves.
   Research used 71139 and the API dump uses 70862. One unsuffixed TOC declares `## Interface: 16001`.
-- **Research:** `docs/research/`: 17 studies, all indexed in its README (the critic's review covers the first seven).
+- **Research:** `docs/research/`: 18 studies, all indexed in its README (the critic's review covers the first seven).
 - **Tooling:**
   - `make setup` builds Lua 5.1.5 and luacheck, and generates the lint globals from ForeverAPI (not distributed).
   - `make check`; `make package`; `make deploy`; `make captures`.
@@ -95,6 +129,9 @@ One page, current truth. Correct a line where it stands; history lives in git.
     Session 64 added 144 loot windows and session 66 added seven. None recorded a fishing
     verdict. All six empty AAQ 1 exports decoded in WSL with matching sequences 1–6.
     See `fixtures/captures/README.md`.
+  - Client-verified in the December 22 save on build 71542. Of 197 retained player AFK
+    readings, 172 were secret and all 25 plain readings agreed with chat. The save
+    contained zero catches and no Watch events. Export 19 decoded in WSL with zero residents.
   - Still awaiting client verification are the Watch view, any fishing window, the bench,
     the comm test, ReloadUI, the 3D models, and anything social.
 - **Deploys:** every build merged to `main` that passes `make check` is deployed at once, even mid-session; the owner
