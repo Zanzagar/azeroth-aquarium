@@ -258,6 +258,8 @@ function createInstaller({
       checkFolder();
       if (!place()) await check();
       if (mayBeReplaced()) throw stop('held', 'Another copy may be replacing the screensaver');
+      // The check takes a while, and the WoW folder can lead here by now. Nothing from here to the dialog waits.
+      checkFolder();
       // snapshot requires both files and the folder to match the retained reference.
       const { file } = observed.snapshot();
       if (id !== request) throw new Error('Screensaver request cancelled');

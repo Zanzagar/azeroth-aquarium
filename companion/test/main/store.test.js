@@ -5,7 +5,7 @@
 // recording fs. NTFS's own rename is desktop-verified only.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -13,6 +13,7 @@ const { Worker } = require('node:worker_threads');
 
 const STORE = path.resolve(__dirname, '../../src/main/store.js');
 const { createStore } = require(STORE);
+const { withWindowsOpen } = require('../helpers/windows-open.js');
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-store-'));
@@ -61,13 +62,11 @@ test('what is written reads back, in a folder made for it, and nothing else is l
 test('a write goes to a temporary file in the same folder, then takes the old file\'s place in one step', (t) => {
   const dir = tempDir(t);
   const { api, log } = recording(fs);
-  let flushed = false;
-  const writeFileSync = (file, text, options) => { flushed = options.flush === true; api.writeFileSync(file, text, options); };
-  storeIn(dir, { fs: new Proxy(api, { get: (target, name) => (name === 'writeFileSync' ? writeFileSync : target[name]) }) }).write('last-good.json', 'new');
+  storeIn(dir, { fs: api }).write('last-good.json', 'new');
   const temp = path.join(dir, 'last-good.json.4242.tmp');
   const changes = log.filter(([name]) => name !== 'realpathSync' && name !== 'lstatSync');
-  assert.deepEqual(changes, [['mkdirSync', dir], ['rmSync', temp], ['writeFileSync', temp, 'new'], ['renameSync', temp, path.join(dir, 'last-good.json')]]);
-  assert.equal(flushed, true, 'on the disk before it is renamed, or a power cut could leave an empty file in its place');
+  assert.deepEqual(changes, [['mkdirSync', dir], ['rmSync', temp], ['openSync', temp, 'wx'], ['ftruncateSync'], ['writeFileSync', 'new'], ['fsyncSync'], ['closeSync'],
+    ['renameSync', temp, path.join(dir, 'last-good.json')]]);
 });
 
 test('a temporary file left by a run that crashed, or a link planted in its place, is replaced and never written through', (t) => {
@@ -84,7 +83,7 @@ test('a temporary file left by a run that crashed, or a link planted in its plac
     assert.equal(storeIn(dir).read('last-good.json'), 'new');
     assert.deepEqual(fs.readdirSync(dir), ['last-good.json']);
   }
-  const plant = (name, [temp]) => { if (name === 'writeFileSync') fs.symlinkSync(save, temp); }; // in the last moment before the write
+  const plant = (name, [temp]) => { if (name === 'openSync') fs.symlinkSync(save, temp); }; // in the last moment before the write
   assert.throws(() => storeIn(dir, { fs: recording(fs, plant).api }).write('last-good.json', 'newer'), /EEXIST/);
   assert.equal(fs.readFileSync(save, 'utf8'), 'the player\'s save');
   assert.deepEqual([storeIn(dir).read('last-good.json'), fs.readdirSync(dir)], ['new', ['last-good.json']]);
@@ -262,7 +261,9 @@ async function race(t, { copies, rounds, wait }) {
     const dir = path.dirname(lock);
     // Only the no-wait stress test overrides the store's normal lock delays.
     const sleep = ${wait} ? undefined : () => {};
-    const store = createStore({ dir, wowFolder: () => ${JSON.stringify(WOW)}, pid: copy, sleep });
+    // It does not flush either: that takes longer than all of its tries for the lock.
+    const disk = ${wait} ? fs : Object.assign(Object.create(fs), { fsyncSync() {} });
+    const store = createStore({ dir, wowFolder: () => ${JSON.stringify(WOW)}, pid: copy, sleep, fs: disk });
     function together() { // waits until every copy is here
       const start = Atomics.load(shared, STARTS);
       if (Atomics.add(shared, HERE, 1) === ${copies - 1}) {
@@ -447,6 +448,88 @@ test('a first-run save reports success after publishing the complete file', (t) 
   assert.equal(store.read('settings.json'), '{}');
 });
 
+// WSL-verified against the measured rule in helpers/windows-open.js, on this disk.
+test('where Windows refuses to empty a file it may not make, settings are created and saved all the same', (t) => {
+  const dir = tempDir(t);
+  const store = storeIn(dir, { fs: withWindowsOpen(fs) });
+  assert.equal(store.change('settings.json', () => '{"v":1,"account":"A"}', true), true);
+  assert.equal(store.read('settings.json'), '{"v":1,"account":"A"}');
+  assert.equal(store.change('settings.json', (text) => text.replace('"A"', '"é"'), false), true);
+  assert.equal(store.read('settings.json'), '{"v":1,"account":"é"}');
+  assert.deepEqual(fs.readdirSync(dir), ['settings.json']);
+});
+
+test('where Windows opens files that way, a retry with less to write leaves no old tail, and a lost lock stores nothing', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'settings.json');
+  const lock = `${file}.lock`;
+  const store = storeIn(dir, { fs: withWindowsOpen(fs) });
+  store.change('settings.json', (text) => {
+    if (text !== null) return '{"account":"B"}';
+    fs.writeFileSync(file, '{"account":"B","noFocus":true}');
+    return '{"account":"A much longer name"}';
+  }, true);
+  assert.equal(store.read('settings.json'), '{"account":"B"}');
+  assert.throws(() => store.change('settings.json', () => {
+    fs.rmSync(lock, { recursive: true });
+    lockOf(dir, 99);
+    return 'new';
+  }), { code: 'ENOENT', message: /^This copy may have lost the lock for settings\.json to another copy or a cleanup\. ENOENT/ });
+  assert.deepEqual([store.read('settings.json'), fs.readdirSync(lock)], ['{"account":"B"}', ['99.tmp']]);
+});
+
+test('a save that fails at any step closes its file and stores nothing', (t) => {
+  for (const step of ['ftruncateSync', 'writeFileSync', 'fsyncSync', 'closeSync']) {
+    for (const first of [true, false]) {
+      const dir = tempDir(t);
+      if (!first) storeIn(dir).write('settings.json', 'old');
+      const open = new Set();
+      const api = Object.create(fs);
+      api.openSync = (...args) => { const fd = fs.openSync(...args); open.add(fd); return fd; };
+      api.closeSync = (fd) => { fs.closeSync(fd); open.delete(fd); };
+      const real = api[step];
+      api[step] = (target, ...rest) => {
+        real(target, ...rest);
+        if (typeof target === 'number') throw Object.assign(new Error(`ENOSPC: ${step}`), { code: 'ENOSPC' });
+      };
+      assert.throws(() => storeIn(dir, { fs: api }).change('settings.json', () => 'new', first), { code: 'ENOSPC' }, step);
+      assert.equal(open.size, 0, `${step} left the file open`);
+      assert.deepEqual([storeIn(dir).read('settings.json'), fs.readdirSync(dir)], first ? [null, []] : ['old', ['settings.json']], step);
+    }
+  }
+});
+
+test('a disk that takes only part of the text gets no settings published', (t) => {
+  const dir = tempDir(t);
+  storeIn(dir).write('settings.json', 'old');
+  // With a limit on the size of a file the system takes the part that fits, and refuses the rest.
+  const script = `const { createStore } = require(${JSON.stringify(STORE)});
+    const store = createStore({ dir: ${JSON.stringify(dir)}, wowFolder: () => ${JSON.stringify(WOW)} });
+    try { store.change('settings.json', () => 'x'.repeat(5000), false); console.log('stored'); } catch (err) { console.log(err.code); }`;
+  const { stdout } = spawnSync('sh', ['-c', 'ulimit -f 2; exec "$0" -e "$1"', process.execPath, script], { encoding: 'utf8' });
+  assert.deepEqual([stdout, storeIn(dir).read('settings.json'), fs.readdirSync(dir)], ['EFBIG\n', 'old', ['settings.json']]);
+});
+
+test('a save is on the disk before it is published, or a power cut could leave an empty file in its place', (t) => {
+  const dir = tempDir(t);
+  const saves = [
+    ['last-good.json', 'renameSync', (store) => store.write('last-good.json', 'new')],
+    ['settings.json', 'linkSync', (store) => store.change('settings.json', () => 'first', true)],
+    ['settings.json', 'renameSync', (store) => store.change('settings.json', () => 'second', false)],
+  ];
+  for (const [name, publish, save] of saves) {
+    const steps = [];
+    let written; // which file was written to, and which one was flushed, by number
+    const { api } = recording(fs, (call, [target, text]) => {
+      if (call === 'writeFileSync' && text) written = fs.fstatSync(target).ino;
+      if (call === 'fsyncSync') steps.push([call, fs.fstatSync(target).ino === written]);
+      if (call === publish) steps.push([call, target.endsWith('.tmp')]);
+    });
+    save(storeIn(dir, { fs: withWindowsOpen(api) }));
+    assert.deepEqual(steps, [['fsyncSync', true], [publish, true]], `${name} ${publish}`);
+  }
+});
+
 test('publishing defaults never replaces an intervening file, even after the locked read', (t) => {
   const dir = tempDir(t);
   const name = 'settings.json';
@@ -581,6 +664,31 @@ test('the Windows test drive treats a folder as an occupied name during a settin
   assert.deepEqual(unknownCalls(), []);
 });
 
+test('the Windows test drive writes to the file that was opened, over what is there, and makes none at a taken name', () => {
+  const { createMemoryFs } = require('../helpers/memory-fs.js');
+  const { fs: drive, put, text } = createMemoryFs(() => 0);
+  const [file, moved] = ['C:\\Own\\settings.json', 'C:\\Own\\old.json'];
+  put(file, 'longer');
+  const fd = drive.openSync(file, 'r+');
+  drive.renameSync(file, moved);
+  put(file, 'theirs');
+  drive.writeFileSync(fd, 'new');
+  assert.deepEqual([text(moved), text(file)], ['newger', 'theirs']);
+  drive.ftruncateSync(fd, 3);
+  assert.equal(text(moved), 'new');
+  drive.mkdirSync('C:\\Own\\folder');
+  for (const taken of [file, 'C:\\Own\\folder']) {
+    assert.throws(() => drive.openSync(taken, 'wx'), { code: 'EEXIST' });
+    assert.throws(() => drive.writeFileSync(taken, '', { flag: 'wx' }), { code: 'EEXIST' });
+  }
+  assert.throws(() => drive.openSync('C:\\Own\\missing', 'r+'), { code: 'ENOENT' });
+  const { O_RDWR, O_TRUNC, O_WRONLY } = fs.constants;
+  for (const flags of [O_WRONLY | O_TRUNC, O_RDWR | O_TRUNC]) {
+    assert.throws(() => drive.openSync(file, flags), { code: 'EINVAL' });
+    assert.throws(() => drive.writeFileSync(file, '', { flag: flags }), { code: 'EINVAL' });
+  }
+});
+
 test('a change cannot recreate a file removed or upgraded while the edit runs', (t) => {
   for (const newer of [null, '{"v":2}']) {
     const dir = tempDir(t);
@@ -605,9 +713,9 @@ test('a change merges once into a file edited during the flush and refuses anoth
     fs.writeFileSync(file, 'one');
     let edits = 0;
     const api = Object.create(fs);
-    api.writeFileSync = (target, data, options) => {
-      fs.writeFileSync(target, data, options);
-      if (options.flush && (edits === 1 || twice)) fs.writeFileSync(file, edits === 1 ? 'two' : 'three');
+    api.fsyncSync = (fd) => {
+      fs.fsyncSync(fd);
+      if (edits === 1 || twice) fs.writeFileSync(file, edits === 1 ? 'two' : 'three');
     };
     const publish = () => storeIn(dir, { fs: api }).change('settings.json', (text) => {
       edits += 1;

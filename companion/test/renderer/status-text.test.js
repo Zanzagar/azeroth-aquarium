@@ -166,6 +166,7 @@ test('a kept older screensaver is named, with advice that fits what is beside it
     assert.deepEqual(went('held', earlier), joined('held', ['unknown', 'unread', 'unseen'].includes(earlier) ? note
       : `If that does not help, quit all copies, move ${file} to another folder and start AzerothAquarium.exe again. If Windows does not let you, the account that installed the app can give this one access to the folder. Then try again here.`));
     assert.deepEqual(went('folder', earlier), joined('folder', earlier === 'unread' ? `Spyglass could not find out whether ${file} is also in D:\\AzerothAquarium.`
+      : earlier === 'unknown' ? `Spyglass cannot tell what ${file} in D:\\AzerothAquarium is. Leave it alone.`
       : `${file} in D:\\AzerothAquarium may be your earlier screensaver. Leave it there until the screensaver works in the new folder.`));
     for (const outcome of ['backup', 'restored']) {
       assert.deepEqual(went(outcome, earlier), joined(outcome, keep), outcome);
@@ -175,6 +176,32 @@ test('a kept older screensaver is named, with advice that fits what is beside it
       const { text, tone } = went(outcome, null);
       assert.deepEqual(went(outcome, earlier), { tone, text: `${text}\n${earlier === 'unread' ? `Spyglass could not find out whether ${file} is also in D:\\AzerothAquarium.` : `${file} is also in D:\\AzerothAquarium. Spyglass did not check it. Leave it in place.`}` }, outcome);
     }
+  }
+});
+
+// Every outcome there is. The last test compares this list with the code that tells of them.
+const OUTCOMES = ['absent', 'atWork', 'backup', 'blocked', 'denied', 'dialog', 'folder', 'gone', 'held', 'helper', 'inUse', 'installation', 'localFile', 'missing',
+  'missingPolicy', 'missingRegistry', 'noDialog', 'occupied', 'outdated', 'policy', 'ready', 'registry', 'restart', 'restored', 'selected', 'unverified', 'windowsOnly'];
+
+test('what is not a plain file, or could not be looked at, is never called an earlier screensaver, whatever was just said', async () => {
+  const { panelText } = await load();
+  const file = '"Azeroth Aquarium.scr.previous"';
+  const inTheWay = `Something at ${file} in D:\\AzerothAquarium keeps Spyglass from updating the screensaver, and Spyglass cannot tell what it is. If you are unsure, change nothing. `
+    + 'Quit all copies. First look at "Azeroth Aquarium.scr" there. If it may not be from this app, move it to another folder, because starting AzerothAquarium.exe replaces it. '
+    + `Then move only ${file} to another folder, start AzerothAquarium.exe and press "Use as screensaver".`;
+  const noAnswer = `Spyglass could not find out whether there is a file ${file} in D:\\AzerothAquarium. Make sure that this Windows account can open that folder. Until then Spyglass cannot update the screensaver.`;
+  const notLooked = [`${file} is also in D:\\AzerothAquarium. Spyglass did not check it. Leave it in place.`, `Spyglass could not find out whether ${file} is also in D:\\AzerothAquarium.`];
+  const removal = ['ready', 'absent', 'selected', 'gone', 'missing', 'missingRegistry', 'missingPolicy', 'policy', 'restart', 'localFile', 'unverified', 'registry', 'atWork', 'outdated'];
+  // [unknown, unread]
+  const notes = {
+    ...Object.fromEntries(OUTCOMES.map((outcome) => [outcome, removal.includes(outcome) ? notLooked : [inTheWay, noAnswer]])),
+    installation: [`Leave ${file} in D:\\AzerothAquarium alone as well.`, noAnswer],
+    folder: [`Spyglass cannot tell what ${file} in D:\\AzerothAquarium is. Leave it alone.`, notLooked[1]],
+  };
+  for (const [outcome, expected] of Object.entries(notes)) {
+    const went = (earlier) => panelText({ ...STATUS, screensaver: { ...STATUS.screensaver, outcome, earlier } }).screensaver.text;
+    const alone = went(null);
+    assert.deepEqual(['unknown', 'unread'].map(went), expected.map((note) => `${alone}\n${note}`), outcome);
   }
 });
 
@@ -218,7 +245,6 @@ test('there are words for every outcome that the installer, removal check and sh
   const { panelText } = await load();
   const sources = ['install.js', 'removal.js', 'shell.js'].map((name) => fs.readFileSync(path.resolve(__dirname, '..', '..', 'src', 'main', name), 'utf8'));
   const outcomes = sources.flatMap((text) => [...text.matchAll(/\b(?:(?:tell|stop|screensaverWent)\(|isOutdated\(\) \? )'(\w+)'/g)].map((m) => m[1]));
-  assert.deepEqual([...new Set(outcomes)].toSorted(), ['absent', 'atWork', 'backup', 'blocked', 'denied', 'dialog', 'folder', 'gone', 'held', 'helper', 'inUse', 'installation', 'localFile', 'missing',
-    'missingPolicy', 'missingRegistry', 'noDialog', 'occupied', 'outdated', 'policy', 'ready', 'registry', 'restart', 'restored', 'selected', 'unverified', 'windowsOnly']);
+  assert.deepEqual([...new Set(outcomes)].toSorted(), OUTCOMES);
   for (const outcome of outcomes) assert.ok(panelText({ ...STATUS, screensaver: { ...STATUS.screensaver, outcome } }).screensaver.text, outcome);
 });

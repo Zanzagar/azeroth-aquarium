@@ -20,8 +20,6 @@ const FILES = new Set([SETTINGS, LAST_GOOD]);
 const FOLDERS = new Set(['viewer', 'settings', 'screensaver']);
 // How long one copy of the app waits for another's change, which takes a few milliseconds: half a second, twice at most.
 const LOCK_TRIES = 50;
-// The lock file must already exist. A retry may need fewer bytes.
-const REWRITE = nodeFs.constants.O_WRONLY | nodeFs.constants.O_TRUNC;
 const LOCK_WAIT_MS = 10;
 
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
@@ -93,10 +91,18 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     }
   }
 
-  // Writes the text to the temporary file, and puts that in the old file's place.
-  function put(text, temp, file, flag) {
-    fs.writeFileSync(temp, text, { encoding: 'utf8', flag, flush: true });
-    fs.renameSync(temp, file);
+  // Puts the text, and nothing else, in the file and on the disk. wx makes the file, and r+ needs it to be there. It is
+  // emptied once open: Windows refuses O_TRUNC without O_CREAT with EINVAL (measured with Node v24.22.1 on 2026-12-25).
+  // The flush is a call of its own: writeFileSync ignores its flush option for a UTF-8 string (Node v24.22.1, lib/fs.js).
+  function fill(file, text, flag) {
+    const fd = fs.openSync(file, flag);
+    try {
+      fs.ftruncateSync(fd, 0);
+      fs.writeFileSync(fd, text);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
   }
 
   function write(name, text) {
@@ -107,7 +113,8 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     // land wherever the link leads.
     fs.rmSync(temp, { force: true });
     try {
-      put(text, temp, file, 'wx');
+      fill(temp, text, 'wx');
+      fs.renameSync(temp, file);
     } catch (err) {
       fs.rmSync(temp, { force: true });
       throw err;
@@ -145,8 +152,8 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
         const next = edit(current);
         if (next === null) return true;
         try {
-          // Without O_CREAT a takeover leaves the old writer no file.
-          fs.writeFileSync(temp, next, { encoding: 'utf8', flag: REWRITE, flush: true });
+          // r+ makes no file, so a takeover leaves the old writer none.
+          fill(temp, next, 'r+');
           if (current !== null) {
             // Editors do not use our lock. Check again after flushing,
             // while there is still time to abandon the replacement.

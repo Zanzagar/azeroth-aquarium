@@ -133,6 +133,7 @@ const notChecked = (folder, earlier) => (earlier === 'unread' ? `Spyglass could 
   : `${EARLIER} is also in ${folder}. Spyglass did not check it. Leave it in place.`);
 // This folder will not do, so nothing here is worth another try.
 const elsewhere = (folder, earlier) => (earlier === 'unread' ? notChecked(folder, earlier)
+  : earlier === 'unknown' ? `Spyglass cannot tell what ${EARLIER} in ${folder} is. Leave it alone.`
   : `${EARLIER} in ${folder} may be your earlier screensaver. Leave it there until the screensaver works in the new folder.`);
 // When it stays in the way of the last check before the dialog.
 const freeIt = `If that does not help, quit all copies, move ${EARLIER} to another folder and start AzerothAquarium.exe again. If Windows does not let you, the account that installed the app can give this one access to the folder. Then try again here.`;

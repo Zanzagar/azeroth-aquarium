@@ -524,6 +524,27 @@ test('inside the WoW folder a current screensaver is not offered to Windows, and
   assert.deepEqual([u.told, u.ran], [['folder'], []]);
 });
 
+for (const kind of ['a link that leads elsewhere', 'another plain folder']) {
+  test('a WoW folder that comes to hold the screensaver during the check stops the dialog, by ' + kind, async (t) => {
+    const u = setUp(t, { copy: true });
+    const [link, elsewhere] = ['game', 'other'].map((name) => path.join(u.root, name));
+    fs.mkdirSync(elsewhere);
+    fs.symlinkSync(elsewhere, link);
+    let wow = kind === 'another plain folder' ? elsewhere : link;
+    const disk = Object.create(fs);
+    disk.createReadStream = (name, options) => fs.createReadStream(name, options).once('end', () => {
+      if (name !== u.scr) return;
+      if (kind === 'another plain folder') wow = path.dirname(u.folder);
+      else { fs.unlinkSync(link); fs.symlinkSync(path.dirname(u.folder), link); }
+    });
+    const files = { execPath: u.exe, fs: disk, path, warn: () => {} };
+    const installer = createInstaller({ ...files, ...captureLaunch(files), wowFolder: () => wow, loadHelper: () => standIn({ fs, path }),
+      tell: (o) => u.told.push(o), programs: { start: async (...args) => u.ran.push(args) } });
+    await assert.rejects(installer.install(), /inside the WoW folder/);
+    assert.deepEqual([u.told, u.ran, u.names()], [['folder'], [], ['Azeroth Aquarium.scr', 'AzerothAquarium.exe']]);
+  });
+}
+
 test('a click takes over from a repair that has not started, so its result stays on show', async (t) => {
   for (const [helper, outcome] of [[{ denied: true }, 'denied'], [{ unlinkable: true }, 'restored']]) {
     const u = setUp(t, { helper });
