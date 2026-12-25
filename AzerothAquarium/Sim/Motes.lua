@@ -1,4 +1,101 @@
--- Production as motes, and the floor they lie on (stub: slice tank:motes fills it).
+-- Production as motes, and the floor they lie on until the player takes them. Pure.
+-- Implements docs/design/brief.md#decided-brief-2026-12-01, point 2: the core loop of a virtual tank, its mechanics only. The
+-- rules are docs/design/gdd.md:188 (K9), :216 (K37), :230 (K51) and :343. Shapes: docs/design/living-barrel.md sections 1 and 5.
+-- chamber is the saved { level, floor, half }. A mote is on its floor from the second it is shed, so nothing that happens to
+-- the window or the client can lose one. flight is only the chance to click it: a list { { id, from, value, left }, ... }
+-- that the caller keeps in memory, one for the whole session, and never saves. It begins as {}.
+-- Nothing here pays the wallet: the caller does, and it answers for ns.readOnly. Only shed(), click() and sweep() write to
+-- the save.
 local _, ns = ...
 
-ns.Motes = {}
+local Motes = {}
+ns.Motes = Motes
+
+-- TUNABLE: numbers that no document gives. Provisional defaults.
+Motes.TUNABLE = {
+  provisional = true,
+  ownPerGlimmer = 30, -- a tier I fish makes 30 an hour (K6) and sheds motes of 1; one of 150 or more sheds K51's largest
+  flightSec = 8, -- long enough to see a mote and click it, short enough that few are in the water at once
+}
+
+local GLIMMER = 3600000 -- units, as ns.Production.rates counts them (living-barrel.md section 1, acc)
+
+-- Rounds down. An own rate has at most four decimals, and floating point can put a sum of them just below a whole number.
+local function whole(v) return math.floor(v + 1e-6) end
+
+-- What one mote is worth, in Glimmer. own: what its fish makes in an hour, without mood or bonuses (Production.own).
+function Motes.value(own)
+  local K51 = ns.K.K51
+  return math.max(K51.min, math.min(K51.max, whole(own / Motes.TUNABLE.ownPerGlimmer)))
+end
+
+-- What the floor holds before shedding pauses (K9). owns: the own rate of each fish on display.
+-- TUNABLE, no document says it: moods and bonuses do not count, so neither hunger nor the end of a trip shrinks it.
+function Motes.cap(owns)
+  local sum = 0
+  for _, own in ipairs(owns) do sum = sum + own end
+  return whole(ns.K.K9.floorHours * sum)
+end
+
+-- sec seconds of production. list = { { r = resident, id, units, own }, ... }, ascending: the fish on display, with own and
+-- units from Production.rates. Returns the motes shed, { { from = id, value }, ... }; fly() gives them their ids.
+-- A mote that the floor has no room for stays with its fish, which makes no more until there is room.
+function Motes.shed(chamber, list, sec, cap)
+  local motes = {}
+  for _ = 1, sec do
+    for _, one in ipairs(list) do
+      local value = Motes.value(one.own)
+      local acc, price = one.r.acc + one.units, value * GLIMMER
+      if acc < price then
+        one.r.acc = acc
+      elseif one.units > 0 and chamber.floor + value <= cap then
+        one.r.acc, chamber.floor = acc - price, chamber.floor + value
+        motes[#motes + 1] = { from = one.id, value = value }
+      else
+        one.r.acc = math.max(one.r.acc, price) -- a save can hold more than one mote's worth
+      end
+    end
+  end
+  return motes
+end
+
+-- sec seconds pass in the water: what has settled leaves flight, and the motes just shed begin theirs. Writes its id into
+-- each of motes, which then are what LIVING_MOTES tells. flight.lastId keeps an id from ever coming back.
+function Motes.fly(flight, motes, sec)
+  local n = 0
+  for i = 1, #flight do
+    local mote = flight[i]
+    flight[i], mote.left = nil, mote.left - sec
+    if mote.left > 0 then
+      n = n + 1
+      flight[n] = mote
+    end
+  end
+  for _, mote in ipairs(motes) do
+    flight.lastId = (flight.lastId or 0) + 1
+    mote.id = flight.lastId
+    flight[#flight + 1] = { id = mote.id, from = mote.from, value = mote.value, left = Motes.TUNABLE.flightSec }
+  end
+end
+
+-- A click on a mote. In flight it pays half as much again (K37), an odd half going to the next click. Returns the Glimmer
+-- paid, or nil when the mote has settled or was clicked before.
+function Motes.click(chamber, flight, id)
+  for i, mote in ipairs(flight) do
+    if mote.id == id then
+      local halves = mote.value * 2 * ns.K.K37.mult + chamber.half -- whole only while mult is a multiple of a half
+      table.remove(flight, i)
+      chamber.floor, chamber.half = chamber.floor - mote.value, halves % 2
+      return math.floor(halves / 2)
+    end
+  end
+end
+
+-- Takes all that has settled, at its plain worth. Returns the Glimmer paid. What is in flight can still be clicked.
+function Motes.sweep(chamber, flight)
+  local flying = 0
+  for _, mote in ipairs(flight) do flying = flying + mote.value end
+  local paid = chamber.floor - flying
+  chamber.floor = flying
+  return paid
+end
