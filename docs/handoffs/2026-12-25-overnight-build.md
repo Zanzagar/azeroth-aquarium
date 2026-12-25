@@ -1,6 +1,7 @@
 # The overnight build of December 25
 
-Claude Code (Opus 5.6), session `3e6a928e-83d7-41bd-b001-e4791ea75dee`. The owner asked to
+Claude Code (Opus 5.6), session `3e6a928e-83d7-41bd-b001-e4791ea75dee`, continued the same evening in
+`382b439a-3278-4935-9740-b448c8d349f4`. The owner asked to
 [build ahead on branches](../design/owner-forks.md#decided-overnight-build-2026-12-25). Spyglass on
 Windows has [its own report](2026-12-25-windows-run.md). Nothing here is merged or deployed.
 
@@ -9,16 +10,19 @@ Codex ran out of quota at about 10:07 that morning. The owner bought credits, an
 
 | Branch | Holds | State |
 |---|---|---|
-| `side/dc1-spyglass` `c8606bb` | settings save, lock and drive cases, quoted selection, `AzerothAquarium.scr`, clearer words | approved; full Windows run passed at `4174403` |
+| `side/dc1-spyglass` `0d61887` | settings save, lock and drive cases, quoted selection, `AzerothAquarium.scr`, clearer words, and main merged in | approved; full Windows run passed at `4174403` |
 | `side/dc2-moonbell` `5de1ce8` | the Moonbell reef, 41 fish shapes, the study's sources, the Look choice in Status (2D stays the default) | approved, WSL-verified with pictures; never run on Windows |
-| `pending/moonbell-swim` | the Moonbell fish swimming in the reef, with a guard against slowness | *pending* |
-| `rung/r1-living-barrel` `736c9d9` | contract, level constants, client seam, traits, species, residents, catch roll, bookkeeping, tank store | approved. *Pending*: `pending/r1-keep-release` (worktree `r1-t`), `pending/r1-codex` (`r1-f`), `pending/r1-ui-stubs` (`r1`) |
+| `pending/moonbell-swim` | an older copy of the swimming fish; the current work stands uncommitted in the worktree `moonbell` | *pending*: seven reviews, one major point left, in the slowness guard |
+| `rung/r1-living-barrel` `9d288a7` | every engine: traits, species, catch roll, Keep rule and undo, hunger, Glimmer and motes, journal, tank store, pacing check, trip summary | approved; 1,811 tests. *Being built*: the module that joins them (`r1`), toasts, banner and trip panel (`r1-t`) |
 | `rung/r3-guild-waters` `0481367` | guild judging, derby, boards, messages, text codes, looks and the 3D gate | approved; engines only, no sending and no windows |
 | `main` `69db4e7` | the recorder keeps a fish that the first loot message does not list, and stores loot once | approved on the third review; **installed on December 25**. `evidence/empty-read` was its draft |
 | `pending/fishing-trace` | the same repair in full, and a permanent fishing record | *pending*: six reviews, none approving |
 
 The `pending/*` branches are copies for safekeeping. The same work stands uncommitted in its worktree,
 where the pinned review reads it. After an approval, commit it there and delete the copy.
+
+**Merge `side/dc1-spyglass` into `side/dc2-moonbell` before any Windows run of Moonbell.** The Moonbell branch
+still names the screensaver file with a space, and Windows never starts that one by itself.
 
 ## What the night found
 
@@ -39,10 +43,14 @@ where the pinned review reads it. After an approval, commit it there and delete 
 1. The owner's fishing session can go ahead on the installed build. Its catch list may miss or repeat a
    fish, but the raw loot windows hold everything, so run `make captures` right after the session, before
    400 more loot windows push them out.
-2. Then the pending R1 slices, and wave 2 onwards from `plan/r1.json`; Moonbell's swimming fish; the
-   full fishing record, made smaller if it still grows.
-3. DC1: automatic selection, lock cleanup (a lock left behind with our own file in it blocks later
-   saves) and the last-good cache, then both merge reviews.
+2. Living Barrel: finish wave 3 (`Sim/Game.lua` and the first tank for a new save), then wave 4 (saving, the
+   connection to WoW) and wave 5 (the windows). `Game.repair` mends what is broken where it stands and rebuilds
+   nothing: six reviews of a larger version kept finding faults that the rebuilding itself had made.
+3. Moonbell: the review until approval, the merge above, then the allowed run on the owner's PC in both looks.
+4. DC1: account selection, lock cleanup (a lock left behind with our own file in it blocks later
+   saves) and an honest backup copy, planned small from the code, then both merge reviews.
+5. **The Line Home**, a proposal for our own fishing screen, waits for four answers from the owner. It is a private page
+   for the owner, and nothing of it is decided or built.
 
 Private notes, plans, briefs and run files are in `session-1225/` under the project's scratch folder:
 start with `RESUME.md`, then `questions.md` for the owner's open questions.
