@@ -1,0 +1,39 @@
+# The overnight build of December 25
+
+Claude Code (Opus 5.6), session `3e6a928e-83d7-41bd-b001-e4791ea75dee`. The owner asked to
+[build ahead on branches](../design/owner-forks.md#decided-overnight-build-2026-12-25). Spyglass on
+Windows has [its own report](2026-12-25-windows-run.md). Nothing here is merged or deployed.
+
+**Codex is out of quota until December 29, 07:13 (its own message).** Every change below marked
+*pending* is built and green but has no approval. Work that rests on it is paused.
+
+| Branch | Holds | State |
+|---|---|---|
+| `side/dc1-spyglass` `c8606bb` | settings save, lock and drive cases, quoted selection, `AzerothAquarium.scr`, clearer words | approved; full Windows run passed at `4174403` |
+| `side/dc2-moonbell` `3215577` | the Moonbell reef, 41 fish shapes, the study's sources | approved, loaded by nothing yet. The Look choice is approved but uncommitted; the swimming fish are being built on it |
+| `rung/r1-living-barrel` `736c9d9` | contract, level constants, client seam, traits, species, residents, catch roll, bookkeeping, tank store | approved. *Pending* in worktrees: Keep rule and release (`r1-t`), journal (`r1-f`), window stubs (`r1`) |
+| `rung/r3-guild-waters` `0481367` | guild judging, derby, boards, messages, text codes, looks and the 3D gate | approved; engines only, no sending and no windows |
+| `evidence/empty-read` `b5a9dd7` | the recorder keeps a fish that the first loot message does not list | *pending*, one condition and one test |
+| `evidence/fishing-trace` | the same repair in full, and a permanent fishing record | six reviews, none approving; uncommitted |
+
+## What the night found
+
+- **The installed recorder can lose a fish.** When a fishing window's first `LOOT_READY` lists nothing,
+  no catch is saved, although the pipeline confirms it. Reproduced against stubs. 15 of 400 windows in
+  the public December 10 capture start that way, none of them from fishing.
+- The owner's saves show Fishing 1/75 on December 11 and 4/75 on December 16 without a recorded catch.
+  The windows of the days between had rolled out. Whether they fished on this PC is an open question.
+- **"Ask me" is out of R1.** A list of waiting fish would have been the catch bucket the owner
+  [ruled out](../design/owner-forks.md#decided-ground-rules-2026-12-01).
+
+## Next step
+
+1. Review `evidence/empty-read` first: it gates the owner's fishing session. After approval, merge and
+   `make deploy`.
+2. Then the pending R1 slices, and wave 2 onwards from `plan/r1.json`; Moonbell's swimming fish; the
+   full fishing record, made smaller if it still grows.
+3. DC1: automatic selection, lock cleanup (a lock left behind with our own file in it blocks later
+   saves) and the last-good cache, then both merge reviews.
+
+Private notes, plans, briefs and run files are in `session-1225/` under the project's scratch folder:
+start with `RESUME.md`, then `questions.md` for the owner's open questions.
