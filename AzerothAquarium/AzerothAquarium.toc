@@ -4,6 +4,7 @@
 ## Author: Zanzagar
 ## Version: @project-version@
 ## IconTexture: Interface\Icons\INV_Misc_Fish_02
+## AddonCompartmentFunc: AzerothAquarium_OnAddonCompartmentClick
 ## SavedVariables: AzerothAquariumDB, AzerothAquariumExport
 ## SavedVariablesPerCharacter: AzerothAquariumCharDB
 
@@ -15,27 +16,60 @@ Core\SavedData.lua
 Core\Capture.lua
 Core\Wire.lua
 Core\Codec.lua
+Core\Clock.lua
+Core\Log.lua
 Sim\Motion.lua
 Sim\Tank.lua
 Sim\Genetics.lua
 Sim\Rolls.lua
 Sim\Classify.lua
 Sim\Away.lua
+Sim\Pity.lua
+Sim\Resident.lua
+Sim\CatchRoll.lua
+Sim\Codex.lua
+Sim\KeepRule.lua
+Sim\Aquarium.lua
+Sim\Care.lua
+Sim\Rested.lua
+Sim\Production.lua
+Sim\Motes.lua
+Sim\Keeper.lua
+Sim\Game.lua
+Sim\Seed.lua
+Sim\Trip.lua
 Data\ModelCandidates.lua
 Data\FishingSpells.lua
 Data\Constants.lua
 Data\Catalog.lua
 Data\Visuals.lua
+Data\Genes.lua
+Data\Species.lua
+Data\Pages.lua
+Data\KeeperPath.lua
 Adapters\WoWEnv.lua
 Adapters\Catch.lua
 Adapters\Comm.lua
 Adapters\Export.lua
 Adapters\Away.lua
+Adapters\Living.lua
+Adapters\Ticker.lua
 Capture\Probe.lua
 Capture\Bench.lua
 Capture\CommTest.lua
 Capture\SelfTest.lua
+UI\Kit.lua
 UI\Renderer3D.lua
 UI\TankWindow.lua
+UI\TankBar.lua
+UI\MoteView.lua
+UI\Popups.lua
+UI\CatchToast.lua
+UI\LevelBanner.lua
+UI\TripSummary.lua
+UI\ResidentCard.lua
+UI\Roster.lua
+UI\CodexWindow.lua
+UI\Compartment.lua
 UI\Options.lua
 Main.lua

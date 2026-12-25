@@ -13,6 +13,7 @@ exclude_files = { "tools/.cache/**", "tools/lua51/**", "tools/forever_globals.lu
 local ok, forever = pcall(function() return loadfile("tools/forever_globals.lua")() end)
 forever = ok and forever or {}
 forever.SlashCmdList = nil -- written by the addon; declared writable below
+forever.StaticPopupDialogs = nil -- the same: Blizzard's popup dialogs, to which the addon adds its own two
 
 -- The client's Lua: what the dump saw, minus nothing. Pure code gets only this subset (no WoW API,
 -- no clock or printing: those are injected), so `os`, `debug`, `io` and `require` fail everywhere.
@@ -30,7 +31,12 @@ end
 local addonGlobals = {
   "AzerothAquariumDB", "AzerothAquariumExport", "AzerothAquariumCharDB",
   "SLASH_AZEROTHAQUARIUM1", "SLASH_AZEROTHAQUARIUM2",
+  "AzerothAquarium_OnAddonCompartmentClick",
   SlashCmdList = { fields = { "AZEROTHAQUARIUM" } },
+  -- Our two dialogs only: the table itself is Blizzard's, and replacing it would lose every dialog of the client.
+  StaticPopupDialogs = { read_only = true, fields = {
+    AZEROTHAQUARIUM_RELEASE = { read_only = false, other_fields = true },
+    AZEROTHAQUARIUM_RENAME = { read_only = false, other_fields = true } } },
 }
 
 local glue = { std = "none", read_globals = forever, globals = addonGlobals }
