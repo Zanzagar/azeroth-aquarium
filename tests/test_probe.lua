@@ -76,21 +76,24 @@ T.describe("Probe fishing session", function()
     T.eq(#ctl.errors, 0)
   end)
 
-  -- Real windows start this way: 15 of the 400 in fixtures/captures/capture-20261210-190730-1.lua, from creatures and
-  -- objects. No fishing window has been captured yet.
-  T.it("keeps the fish when the first LOOT_READY lists nothing and a repeat lists it, once", function()
-    for _, second in ipairs({ "LOOT_READY", "LOOT_OPENED" }) do
+  -- Real windows start this way: the first read listed nothing in 15 of the 400 in
+  -- fixtures/captures/capture-20261210-190730-1.lua, all from creatures and objects. In records 36.37 and 36.55 an empty
+  -- LOOT_OPENED came first and the full LOOT_READY in the same frame. No fishing window has been captured yet.
+  T.it("keeps the fish when the first read lists nothing and a repeat lists it, once", function()
+    for _, order in ipairs({ { "LOOT_READY", 0.3, "LOOT_READY" }, { "LOOT_READY", 0.3, "LOOT_OPENED" },
+      { "LOOT_OPENED", 0, "LOOT_READY" } }) do
+      local first, wait, second = order[1], order[2], order[3]
       local env, ctl = setup()
       local catches = env.AzerothAquariumDB.capture.catches
       ctl.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-1", SPELL)
       ctl.advance(8)
       ctl.loot = { isFishing = true, slots = {} }
-      ctl.fire("LOOT_READY", true)
+      ctl.fire(first, true, false)
       T.eq(#catches, 0, "nothing was listed yet")
-      ctl.advance(0.3)
+      if wait > 0 then ctl.advance(wait) end
       fishingLoot(ctl, true)
       ctl.fire(second, true, false)
-      T.eq(#catches, 2, second)
+      T.eq(#catches, 2, first .. " then " .. second)
       ctl.fire("LOOT_READY", true)
       ctl.fire("LOOT_OPENED", true, false)
       T.eq(#catches, 2, "a further repeat adds nothing")
