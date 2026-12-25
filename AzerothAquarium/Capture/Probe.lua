@@ -705,7 +705,8 @@ function Probe:OnLoot(event, autoLoot, isFromItem)
   if not isFishing and n > 0 and slots[1].srcKind == "GameObject" and self:RecentFishingCast(now) then
     inferred = true
   end
-  if (isFishing or inferred) and not self.lootWindowRecorded then
+  -- A read that lists nothing records nothing, so it must not use the window up: the fish can follow in a repeat.
+  if (isFishing or inferred) and n > 0 and not self.lootWindowRecorded then
     self.lootWindowRecorded = true
     self.lootWindowAt = now
     for i = 1, n do self:RecordCatch(slots[i], autoLoot, event, inferred) end
