@@ -20,7 +20,9 @@ Windows has [its own report](2026-12-25-windows-run.md). Nothing here is merged 
 
 - **The installed recorder can lose a fish.** When a fishing window's first `LOOT_READY` lists nothing,
   no catch is saved, although the pipeline confirms it. Reproduced against stubs. 15 of 400 windows in
-  the public December 10 capture start that way, none of them from fishing.
+  the public December 10 capture start that way, none of them from fishing. An independent check replayed
+  717 real windows as fishing: the small repair mended two and made none worse. Both versions store the
+  same loot twice when a window lists it again, as four windows did with full bags.
 - The owner's saves show Fishing 1/75 on December 11 and 4/75 on December 16 without a recorded catch.
   The windows of the days between had rolled out. Whether they fished on this PC is an open question.
 - **"Ask me" is out of R1.** A list of waiting fish would have been the catch bucket the owner
@@ -28,8 +30,9 @@ Windows has [its own report](2026-12-25-windows-run.md). Nothing here is merged 
 
 ## Next step
 
-1. Review `evidence/empty-read` first: it gates the owner's fishing session. After approval, merge and
-   `make deploy`.
+1. The owner's fishing session can go ahead on the installed build. Its catch list may miss or repeat a
+   fish, but the raw loot windows hold everything, so run `make captures` right after the session, before
+   400 more loot windows push them out. Review `evidence/empty-read`; after approval, merge and `make deploy`.
 2. Then the pending R1 slices, and wave 2 onwards from `plan/r1.json`; Moonbell's swimming fish; the
    full fishing record, made smaller if it still grows.
 3. DC1: automatic selection, lock cleanup (a lock left behind with our own file in it blocks later
