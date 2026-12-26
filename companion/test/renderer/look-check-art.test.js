@@ -83,6 +83,8 @@ test('a good run of the app passes, and every way it can be wrong is a problem o
     [{ ...SAVER, askedMs: undefined }, /undefined ms to ask/],
     [{ ...SAVER, endedMs: 3001 }, /ended after 3001/],
     [{ ...SAVER, endedMs: undefined }, /ended after undefined/],
+    [{ ...SAVER, askedMs: -6640 }, /-6640 ms to ask/], // measured by a clock that was set back: nobody knows how long it took
+    [{ ...SAVER, endedMs: -5113 }, /ended after -5113/],
     [{ ...SLOW, notes: SLOW.notes.with(2, 'The reef stopped with an error.') }, /Status said/],
     [{ ...SLOW, notes: SLOW.notes.slice(0, 2) }, /Status said/],
     [{ ...SLOW, held: [true, true] }, /held canvases/],

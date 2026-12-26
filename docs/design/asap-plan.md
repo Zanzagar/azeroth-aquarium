@@ -376,6 +376,14 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
 - **Screensaver windows:** one frameless, full-screen, always-on-top window per display, including negative x
   (screensaver-tech.md §2.2). It quits on a key, a click, the wheel, a mouse move over 12 px, or a drop in
   `powerMonitor.getSystemIdleTime()` after a 2 s grace (GetLastInputInfo [L]).
+- **The look** ([owner, 2026-12-25](owner-forks.md#decided-moonbell-standard-2026-12-25)): the window and the
+  screensaver's tank display show the Moonbell reef, unless the player picked 2D in Status.
+  - `settings.json` names a look only once the player picked one. Everybody else gets the standard look.
+  - 2D (section 3.3) is the choice for a slow PC. The page also draws in 2D by itself while the reef loads, and where the
+    PC cannot draw the reef, lost its graphics or is too slow for it. For the window, Status then says why. None of that
+    is stored, so the next start tries the reef again.
+  - The other displays keep 2D's night water until
+    [the reef without fish](owner-forks.md#decided-both-monitors-2026-12-25) is built.
 - **Power and frame rate:** no `powerSaveBlocker`, so the power plan wins. The page draws 30 fps (K401), 10 fps on
   battery, and nothing while hidden.
 - **Hardening:**
@@ -383,9 +391,9 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
   - a custom `app://` protocol for the app's own files only;
   - a request filter that cancels everything else;
   - CSP `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'`;
-  - sandboxed, context-isolated pages behind a ten-call preload bridge (`onSnapshot`, `onStatus`, `showTank`,
-    `openStatus`, `quit`, `chooseSave`, `openSaveFolder`, `setOption`, `installScreensaver`, `removeScreensaver`),
-    whose every argument main validates: a chosen save must be one of the found candidates;
+  - sandboxed, context-isolated pages behind an eleven-call preload bridge (`onSnapshot`, `onStatus`, `showTank`,
+    `openStatus`, `quit`, `chooseSave`, `openSaveFolder`, `setOption`, `installScreensaver`, `removeScreensaver`,
+    `reportLook`), whose every argument main validates: a chosen save must be one of the found candidates;
   - fuses flipped: RunAsNode, NODE_OPTIONS and the inspect flags off, OnlyLoadAppFromAsar on (S4).
 
   Asar-integrity validation and cookie encryption stay at their defaults until a desktop-verified build has started

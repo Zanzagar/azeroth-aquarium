@@ -15,8 +15,9 @@ const nodePath = require('node:path');
 const VERSION = 1;
 const OPTIONS = Object.freeze(['alwaysOnTop', 'borderless', 'noFocus']);
 const LOOKS = Object.freeze(['2d', 'moonbell']);
-// The look without a choice. When Moonbell becomes the standard one is the owner's to say.
-const DEFAULT_LOOK = '2d';
+// The look without a choice (docs/design/owner-forks.md#decided-moonbell-standard-2026-12-25). 2D is one that a player picks,
+// and what the tank's page draws by itself where the reef cannot be (renderer/look/painter.js).
+const DEFAULT_LOOK = 'moonbell';
 // The tank window is never smaller than this.
 const MIN_SIZE = Object.freeze({ width: 240, height: 160 });
 const FARTHEST = 100000; // no desktop reaches this many pixels from its origin

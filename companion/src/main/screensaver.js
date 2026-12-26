@@ -58,8 +58,8 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
     app.exit(0);
   }
 
-  // The look each display's page gets: the player's choice for the one with the tank, and 2D's plain night water for the
-  // others. What the others should show is the owner's to say.
+  // The look each display's page gets: for the one with the tank Moonbell, unless the player picked 2D, and for the others
+  // 2D's plain night water. The reef without fish is still to come there (owner-forks.md#decided-both-monitors-2026-12-25).
   function lookFor(tank) {
     const look = lookOf(settings);
     return tank && look !== '2d' ? { look, ...(asleep && { asleep }) } : {};

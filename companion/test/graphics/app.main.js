@@ -1,5 +1,5 @@
 'use strict';
-// The whole app on a real Electron with the Moonbell look on, for tests only: scripts/check-art.mjs copies this file into a
+// The whole app on a real Electron, in its standard look, for tests only: scripts/check-art.mjs copies this file into a
 // built app, as the entry in place of the app's own. It starts the app's launch.js as Windows would start the viewer or the
 // screensaver, with stand-ins only for what a computer without a desktop lacks: the display, the tray, the idle clock, and
 // a graphics card, whose work the processor does. It watches, takes the pictures, does what a player would do, and prints one
@@ -17,8 +17,16 @@ const { launch } = require('./src/main/launch.js');
 
 const plan = JSON.parse(process.argv.at(-1));
 const report = { ...plan, notes: [] };
-const LONGEST_MS = 100000;
+// TUNABLE: after this long a run hangs. The processor does the graphics card's work, and may have other work besides: the slow
+// viewer, which has to draw some 335 frames before it gives up, took 95 to 148 s, and the large one with fish 99 to 188 s.
+const LONGEST_MS = 300000;
+// TUNABLE: the least size of a fish in the small picture that PATCHES counts them in. The two of the save were 71 to 187 pixels
+// there, and the tip of a fin that a thin gap cuts off is 1 or 2.
+const LEAST_FISH = 10;
 
+// Milliseconds since the computer started, the same for every program on it (Linux). The time of day will not do: it can be
+// set while a run is under way, and on WSL it was seen to jump six seconds and back every few seconds.
+const now = () => Number(process.hrtime.bigint()) / 1e6;
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 function finish(code, more = {}) {
   process.stdout.write(`${JSON.stringify({ ...report, ...more })}\n`);
@@ -72,8 +80,8 @@ const LOOK = `(() => {
     kept: [...window.kept.canvases].reduce((sum, c) => sum + c.width * c.height, 0) };
 })()`;
 // The fish in the reef: how many separate patches they make on the surface that holds nothing else, made small, for the
-// patches to be found in one go. A patch counts when it is on the tank as well: when nearly all of its solid pixels, one for
-// each of the small picture, are the same there.
+// patches to be found in one go. A patch counts when it has the size of a fish, and is on the tank as well: when nearly all of
+// its solid pixels, one for each of the small picture, are the same there.
 const PATCHES = `(() => {
   const tank = document.getElementById('tank');
   const glass = [...window.kept.canvases].findLast((c) => c.width === tank.width && c.height === tank.height && c.getContext('2d') === null);
@@ -109,7 +117,7 @@ const PATCHES = `(() => {
         if (there && !seen[near]) next.push(near);
       }
     }
-    if (solid > 0 && same >= 0.9 * solid) patches += 1;
+    if (solid >= ${LEAST_FISH} && same >= 0.9 * solid) patches += 1;
   });
   return patches;
 })()`;
@@ -220,7 +228,7 @@ async function screensaver() {
   const { exit } = app;
   let sentAt = null;
   app.exit = (code) => {
-    const times = sentAt === null ? { problem: 'it ended by itself' } : { sentAt, askedMs: Date.now() - sentAt };
+    const times = sentAt === null ? { problem: 'it ended by itself' } : { sentAt, askedMs: now() - sentAt };
     process.stdout.write(`${JSON.stringify({ ...report, ...times })}\n`);
     exit.call(app, code);
   };
@@ -235,7 +243,7 @@ async function screensaver() {
     await save(pageOf('index.html'), plan.picture);
   }
   const { webContents } = pageOf('index.html');
-  sentAt = Date.now();
+  sentAt = now();
   if (plan.input === 'key') webContents.sendInputEvent({ type: 'keyDown', keyCode: 'A' });
   else if (plan.input === 'click') webContents.sendInputEvent({ type: 'mouseDown', x: 9, y: 9, button: 'left', clickCount: 1 });
   else for (const x of [100, 140]) webContents.sendInputEvent({ type: 'mouseMove', x, y: 60 });

@@ -241,13 +241,14 @@ test('the page says what it must, under a policy that lets it load its own scrip
   const html = read('status.html');
   assert.match(html, />\s*Not affiliated with or endorsed by Blizzard Entertainment\.\s*</);
   for (const words of ['Show tank', 'Open save folder', 'Always on top', 'Borderless', 'Do not take focus', 'Use as screensaver', 'Remove screensaver',
-    '2D', 'Moonbell reef (preview)']) {
+    '2D', 'Moonbell reef']) {
     assert.ok(html.includes(words), words);
   }
   const policies = [...html.matchAll(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"\s*\/?>/gi)].map((m) => m[1]);
   assert.deepEqual(policies, ["default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'"]);
   assert.deepEqual([...html.matchAll(/<script\b[^>]*>/gi)].map((m) => m[0]), ['<script type="module" src="status.js">']);
   assert.deepEqual([...html.matchAll(/<link\b[^>]*>/gi)].map((m) => m[0]), ['<link rel="stylesheet" href="status.css">']);
+  assert.doesNotMatch(html, /preview/i, 'the reef is the standard look');
   assert.doesNotMatch(html, /<style\b|\sstyle=|\son[a-z]+=|javascript:|https?:|<img\b/i);
 });
 
@@ -338,7 +339,7 @@ test('the look shows which one is chosen, 2D where main names none, and a click 
   assert.deepEqual(calls, [['setOption', 'look', '2d'], ['setOption', 'look', 'moonbell'], ['setOption', 'look', 'moonbell']]);
 });
 
-test('when the chosen reef is not on the screen, Status says why in plain words, and nothing otherwise', async () => {
+test('when the reef is not on the screen, Status says why in plain words, and nothing otherwise', async () => {
   const { get, show } = await setUp();
   const note = get('look-note');
   show(STATUS);
@@ -346,8 +347,9 @@ test('when the chosen reef is not on the screen, Status says why in plain words,
   for (const [problem, words] of [
     ['loading', /^The reef is still loading\. The tank is in 2D until then\.$/],
     ['unsupported', /^This PC's graphics cannot draw the reef, so the tank is in 2D\.$/],
-    ['slow', /^This PC is too slow for the reef, so the tank is in 2D\. To try again, choose Moonbell reef once more\.$/],
-    ['failed', /^The reef stopped with an error, so the tank is in 2D\. To try again, choose Moonbell reef once more\.$/],
+    // For a player who may never have picked a look, and finds the reef marked already.
+    ['slow', /^This PC is too slow for the reef, so the tank is in 2D\. Choose 2D to keep it that way, or click Moonbell reef to try again\.$/],
+    ['failed', /^The reef stopped with an error, so the tank is in 2D\. Click Moonbell reef to try again\.$/],
   ]) {
     show({ ...STATUS, look: { chosen: 'moonbell', problem } });
     assert.equal(note.hidden, false, problem);
@@ -357,10 +359,11 @@ test('when the chosen reef is not on the screen, Status says why in plain words,
   assert.deepEqual([note.hidden, note.textContent], [true, '']);
 });
 
-test('the look is chosen in the box of the tank window, between two of one group, with a line on what is the player\'s own', () => {
+test('the look is chosen in the box of the tank window, between two of one group, with a line on what 2D is for and one on what is the player\'s own', () => {
   const box = /<h2>Tank window<\/h2>([\s\S]*?)<\/section>/.exec(read('status.html'))[1];
   assert.match(box, /<p role="radiogroup" aria-label="Look">Look/);
   assert.deepEqual([...box.matchAll(/<label><input type="radio" name="(\w+)" id="([\w-]+)"> ([^<]+)<\/label>/g)].map((m) => m.slice(1)),
-    [['look', 'look-2d', '2D'], ['look', 'look-moonbell', 'Moonbell reef (preview)']]);
+    [['look', 'look-2d', '2D'], ['look', 'look-moonbell', 'Moonbell reef']]);
+  assert.ok(box.includes('<p>2D is the choice for a slow PC. Spyglass also goes back to it by itself when this PC cannot draw the reef or is too slow for it.</p>'), box);
   assert.ok(box.includes('<p>The fish come from your save. The reef, its ornaments and its jellyfish are scenery.</p>'), box);
 });

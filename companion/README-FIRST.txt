@@ -46,8 +46,9 @@ The tank, and its status
 ------------------------
 The window shows your tank as it was at your last logout or /reload. Closing the window hides it.
 The gold fish among the icons at the clock brings it back, and has Status and Quit.
-"Look" in Status can show your fish in the Moonbell reef, which is still a preview.
-If this PC is too slow for the reef, the tank goes back to 2D and Status says so.
+Your fish swim in the Moonbell reef, unless you choose "2D" under "Look" in Status. 2D is the choice
+for a slow PC. When this PC cannot draw the reef or is too slow for it, the tank goes back to 2D by
+itself. For the window, Status says why.
 
 With several accounts, "Newest save" follows the one that saved last, within about a minute. Picking
 an account keeps to it, even if its save disappears, until you choose "Newest save" again. The tank

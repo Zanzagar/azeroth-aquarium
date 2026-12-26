@@ -175,12 +175,13 @@ function screensaverText({ outcome, folder, earlier }) {
   return { text: text === null ? note : `${text}\n${note}`, tone: tone === 'info' && about !== notChecked ? 'warn' : tone };
 }
 
-// Why the tank is in 2D although the reef was chosen (shell.js, panelLook).
+// Why the tank is in 2D instead of the reef (shell.js, panelLook). The reef is the standard look, so the player may never have
+// picked it, and it is marked already: to try again takes a click on it.
 const LOOK_PROBLEMS = {
   loading: 'The reef is still loading. The tank is in 2D until then.',
   unsupported: 'This PC\'s graphics cannot draw the reef, so the tank is in 2D.',
-  slow: 'This PC is too slow for the reef, so the tank is in 2D. To try again, choose Moonbell reef once more.',
-  failed: 'The reef stopped with an error, so the tank is in 2D. To try again, choose Moonbell reef once more.',
+  slow: 'This PC is too slow for the reef, so the tank is in 2D. Choose 2D to keep it that way, or click Moonbell reef to try again.',
+  failed: 'The reef stopped with an error, so the tank is in 2D. Click Moonbell reef to try again.',
 };
 
 function saveText({ save, wowFolder, settingsFile, settingsReadOnly }) {

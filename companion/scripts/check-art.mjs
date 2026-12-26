@@ -6,14 +6,14 @@
 //   2. Tanks with fish in the same four views, facing one way and the other: two fish, the study's twelve and a new player's.
 //      The twelve are compared with the study's, fish for fish, and once caught half way round. Then every fish of the
 //      catalogue alone, and one that nobody knows: each has to show.
-//   3. The whole built app with the look on, for pictures to look at: an empty save and one with two fish, in the viewer by
-//      day and in the screensaver by night, at 960x600 and at 2560x1440. In the viewer the reef is lost once, picked again in
-//      Status, closed to the tray and shown again. In one more viewer every frame is late, and Status has to say that the PC is
-//      too slow. The screensaver has to end at once on a key, a click and a mouse that moves, while the reef is loading,
-//      drawn, and after it failed.
+//   3. The whole built app as it is for a player who picked no look, for pictures to look at: an empty save and one with two
+//      fish, in the viewer by day and in the screensaver by night, at 960x600 and at 2560x1440. Each has to show the reef,
+//      the standard look. In the viewer the reef is lost once, picked again in Status, closed to the tray and shown again. In
+//      one more viewer every frame is late, and Status has to say that the PC is too slow. The screensaver has to end at once
+//      on a key, a click and a mouse that moves, while the reef is loading, drawn, and after it failed.
 //
 // It needs companion/out/electron/ (npm run smoke unpacks it), or --electron with another unpacked Electron. The pictures go
-// to companion/out/art/, or to --out. It takes about seven minutes.
+// to companion/out/art/, or to --out. It takes about seven minutes, and longer beside other work.
 //
 // Usage: node scripts/check-art.mjs [--electron <binary>] [--out <folder>] (Linux only)
 import { spawnSync } from 'node:child_process';
@@ -28,7 +28,9 @@ import { buildApp } from './build-app.mjs';
 
 const COMPANION = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const GRAPHICS = path.join(COMPANION, 'test', 'graphics');
-const LONGEST_MS = 600000;
+// TUNABLE: after this long Electron is hanging. The pictures of parts 1 and 2 take six minutes, and beside other work on the
+// computer they took more than ten.
+const LONGEST_MS = 1200000;
 const CHECKS = 9; // reef.main.js's: four views of the reef, the same four with fish, and the catalogue
 // The most a picture may differ from the study's: the mean over all colours, from 0 to 255, and the share of pixels more
 // than 32 away. The port draws at the final size what the study enlarges or shrinks, so the edges differ a little.
@@ -114,7 +116,8 @@ export function judgeApp(report) {
   } else {
     check(report.reef === (report.stage === 'reef') && report.water === (report.stage !== 'reef') && report.lost === (report.stage === 'failed'),
       `it was not ${report.stage} when the input came`);
-    check(report.askedMs <= ASKS_MS && report.endedMs <= ENDS_MS, `it took ${report.askedMs} ms to ask for its end, and ended after ${report.endedMs}`);
+    const within = (ms, most) => ms >= 0 && ms <= most;
+    check(within(report.askedMs, ASKS_MS) && within(report.endedMs, ENDS_MS), `it took ${report.askedMs} ms to ask for its end, and ended after ${report.endedMs}`);
   }
   return problems;
 }
@@ -128,7 +131,7 @@ function run(electron, home, args) {
   const { status, stdout, stderr, error } = spawnSync(electron, ['--ozone-platform=headless', '--no-sandbox', '--disable-background-networking',
     '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', `--user-data-dir=${home}`, ...args],
   { env, cwd: COMPANION, encoding: 'utf8', timeout: LONGEST_MS, killSignal: 'SIGKILL' });
-  const ended = Date.now();
+  const ended = Number(process.hrtime.bigint()) / 1e6; // as app.main.js has it
   if (error) throw error;
   const reports = stdout.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
   return { status, stderr, reports, ended };
@@ -162,7 +165,7 @@ async function checkApp({ electron, out, say, runs }, work, home) {
     fs.rmSync(data, { recursive: true, force: true });
     fs.mkdirSync(own, { recursive: true });
     const { width, height } = plan;
-    fs.writeFileSync(path.join(own, 'settings.json'), JSON.stringify({ v: 1, wowFolder: wow, borderless: true, look: 'moonbell',
+    fs.writeFileSync(path.join(own, 'settings.json'), JSON.stringify({ v: 1, wowFolder: wow, borderless: true,
       window: { display: '1', bounds: { 1: { x: 0, y: 0, width, height } } } }));
     const pictures = { ...(name && { picture: path.join(out, `${name}.png`) }), ...(withStatus && { statusPicture: path.join(out, 'status.png') }) };
     const { status, stderr, reports, ended } = run(electron, home,

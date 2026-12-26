@@ -87,6 +87,7 @@ export function createPanel(document, host) {
         : 'This window keeps its close button. Saved choices for Borderless and Do not take focus apply next time the viewer has a tray icon.';
     }
     for (const name of OPTIONS) get(name).checked = status.options[name];
+    // With 2D main says nothing of looks. That is a pick of the player's: without one it names the standard look.
     for (const name of LOOKS) get(`look-${name}`).checked = name === (status.look?.chosen ?? '2d');
     get('look-note').textContent = words.lookProblem;
     get('look-note').hidden = !words.lookProblem;

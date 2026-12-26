@@ -28,6 +28,7 @@ const LOCK = `${HOME}\\settings.lock`; // what a save of the settings has open, 
 const saveOf = (account) => `${WOW}\\WTF\\Account\\${account}\\SavedVariables\\AzerothAquarium.lua`;
 const fileOf = (payload) => clientFile(frame(JSON.stringify(payload)));
 const payloadOf = (seq, savedAt = 1795000000 + seq) => ({ ...G2.payload, seq, savedAt });
+const REEF = { look: 'moonbell', lookPick: 0 }; // what the tank page hears of its look where the player picked none
 
 // time and memory are another copy's, for two copies of the app on one PC.
 function setUp({ execPath = EXE, args = [], settings, saves = {}, lastGood, toc, tasklist = '"Wow.exe","1"\r\n', time = createTime(1000000),
@@ -841,16 +842,16 @@ test('the tank page gets the snapshot and { state } when it loads, and again at 
   const win = t.tank();
   await t.load(win);
   assert.deepEqual(t.sentTo(win, 'aaq:snapshot'), [null]);
-  assert.deepEqual(t.sentTo(win, 'aaq:status'), [{ state: null, battery: false }]);
+  assert.deepEqual(t.sentTo(win, 'aaq:status'), [{ state: null, battery: false, ...REEF }]);
   await t.time.advance(1500);
   assert.deepEqual(t.sentTo(win, 'aaq:snapshot').slice(1), [payloadOf(7)]);
-  assert.deepEqual(t.sentTo(win, 'aaq:status').at(-1), { state: 'ok', battery: false });
+  assert.deepEqual(t.sentTo(win, 'aaq:status').at(-1), { state: 'ok', battery: false, ...REEF });
   t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(8)));
   await t.time.advance(3500);
   assert.deepEqual(t.sentTo(win, 'aaq:snapshot').at(-1), payloadOf(8));
   await t.load(win); // a page that loads again gets the latest again
   assert.deepEqual(t.sentTo(win, 'aaq:snapshot').at(-1), payloadOf(8));
-  for (const status of t.sentTo(win, 'aaq:status')) assert.deepEqual(Object.keys(status), ['state', 'battery'], 'the tank page is told no more than it draws');
+  for (const status of t.sentTo(win, 'aaq:status')) assert.deepEqual(Object.keys(status), ['state', 'battery', 'look', 'lookPick'], 'the tank page is told no more than it draws');
 });
 
 test('a pinned tank can load and refresh before the first account search finishes', async () => {
@@ -899,11 +900,11 @@ test('the tank is told when the PC runs on battery, at the start and within a mi
   t.electron.powerMonitor.onBattery = true;
   await t.start();
   await t.load(t.tank());
-  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status'), [{ state: null, battery: true }]);
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status'), [{ state: null, battery: true, ...REEF }]);
   await t.time.advance(1500);
   t.electron.powerMonitor.onBattery = false;
   await t.time.advance(60000);
-  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').slice(1), [{ state: 'ok', battery: true }, { state: 'ok', battery: false }]);
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').slice(1), [{ state: 'ok', battery: true, ...REEF }, { state: 'ok', battery: false, ...REEF }]);
   assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [null, payloadOf(7)], 'the fish go on where they were');
 });
 
@@ -982,14 +983,14 @@ test('a torn save never blanks the tank, in this run or the next', async () => {
   t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(8)).slice(0, -40));
   await t.time.advance(20000);
   assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot').at(-1), payloadOf(7));
-  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'torn', battery: false });
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'torn', battery: false, ...REEF });
   const again = setUp({ lastGood: t.memory.text(`${HOME}\\last-good.json`) });
   again.memory.put(saveOf('KEEPER'), t.memory.text(saveOf('KEEPER')));
   await again.start();
   await again.load(again.tank());
   await again.time.advance(20000);
   assert.deepEqual(again.sentTo(again.tank(), 'aaq:snapshot'), [payloadOf(7)]);
-  assert.deepEqual(again.sentTo(again.tank(), 'aaq:status').at(-1), { state: 'torn', battery: false });
+  assert.deepEqual(again.sentTo(again.tank(), 'aaq:status').at(-1), { state: 'torn', battery: false, ...REEF });
 });
 
 // The seq of every tank the page was told to show; null where it was told that there is none.
@@ -1551,7 +1552,7 @@ test('a picked account whose save is not there yet is waited for: with no earlie
   await t.load(t.panel());
   await t.time.advance(70000);
   assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [null]);
-  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'missing', battery: false });
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'missing', battery: false, ...REEF });
   assert.deepEqual(t.sentTo(t.panel(), 'aaq:status').at(-1).save, { account: 'SECOND', file: saveOf('SECOND') }, 'the panel names the one it waits for');
   t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
   await t.time.advance(3500);
@@ -1563,7 +1564,7 @@ test('with no save anywhere, the first one to appear is found within seconds', a
   await t.start();
   await t.load(t.tank());
   await t.time.advance(30000);
-  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'missing', battery: false });
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'missing', battery: false, ...REEF });
   t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(7)));
   await t.time.advance(2000 + 1500);
   assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 7);
@@ -1616,6 +1617,7 @@ test('the status panel is told all it shows when it loads', async () => {
     wow: true,
     addon: 'v0.1.0-beta1',
     options: { alwaysOnTop: false, borderless: false, noFocus: true },
+    look: { chosen: 'moonbell', problem: 'loading' },
     noTray: false,
     screensaver: { repairPending: false, displays: [{ id: '1', name: 'DELL S2721DGF, 2560 x 1440', chosen: false }, { id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }],
       folder: 'C:\\Apps\\AzerothAquarium', earlier: null, outcome: null },
@@ -2990,8 +2992,41 @@ async function withLook(options = {}) {
     choose: (look) => t.ask(t.panel(), 'setOption', 'look', look), says: (word) => t.ask(t.tank(), 'reportLook', word) };
 }
 
-test('without a chosen look the tank page hears nothing of looks, and no change writes one down', async () => {
+// What settings.json can hold of the look: a choice of 2D or of Moonbell, or none. The first is no file at all.
+for (const [what, settings, look] of [
+  ['no settings yet', undefined, 'moonbell'],
+  ['settings without a look', { alwaysOnTop: true }, 'moonbell'],
+  ['a look that this version does not know', { look: 'prism' }, 'moonbell'],
+  ['a file that does not read', '{', 'moonbell'],
+  ['Moonbell', { look: 'moonbell' }, 'moonbell'],
+  ['2D', { look: '2d' }, '2d'],
+]) {
+  test(`with ${what}, the viewer draws ${look === '2d' ? 'in 2D' : 'the Moonbell reef'}, from its first message on, and Status shows that`, async () => {
+    const t = await withLook({ settings });
+    const reef = look === 'moonbell';
+    assert.deepEqual(t.sentTo(t.tank(), 'aaq:status'), [{ state: 'missing', battery: false, ...(reef && REEF) }]);
+    assert.deepEqual(t.look(), reef ? { chosen: 'moonbell', problem: 'loading' } : undefined);
+    await t.says(look);
+    assert.deepEqual(t.look(), reef ? { chosen: 'moonbell', problem: null } : undefined);
+  });
+}
+
+test('the standard look is no choice of the player\'s: no change writes one down, and only a pick does', async () => {
   const t = await withLook();
+  await t.ask(t.panel(), 'setOption', 'borderless', true);
+  await t.load(t.tank());
+  t.tank().setBounds({ x: 100, y: 100, width: 800, height: 500 });
+  await t.time.advance(1000);
+  await t.says('failed'); // nor what the page had to do instead
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  const stored = t.settingsNow();
+  assert.deepEqual([stored.borderless, stored.alwaysOnTop, stored.window.bounds[5].x, 'look' in stored], [true, true, 100, false]);
+  assert.equal(await t.choose('moonbell'), true);
+  assert.equal(t.settingsNow().look, 'moonbell');
+});
+
+test('with 2D picked the tank page hears nothing of looks, and no other change takes the choice away', async () => {
+  const t = await withLook({ settings: { look: '2d' } });
   t.tank().close();
   t.trays[0].pick('Show tank');
   await t.ask(t.panel(), 'setOption', 'borderless', true);
@@ -3006,12 +3041,12 @@ test('without a chosen look the tank page hears nothing of looks, and no change 
   assert.deepEqual(told, [[['aaq:snapshot', null], ['aaq:status', { state: 'missing', battery: false }]],
     [['aaq:snapshot', null], ['aaq:status', { state: 'missing', battery: false }]]]);
   assert.equal(t.settingsNow().borderless, true);
-  assert.equal('look' in t.settingsNow(), false);
+  assert.equal(t.settingsNow().look, '2d');
   assert.ok(t.sentTo(t.panel(), 'aaq:status').every((status) => !('look' in status)), 'Status shows 2D for that');
 });
 
 test('the look picked in Status is stored, told to the tank page at once and to every new one, and 2D takes it away', async () => {
-  const t = await withLook();
+  const t = await withLook({ settings: { look: '2d' } });
   const first = t.tank();
   assert.equal(await t.choose('moonbell'), true);
   assert.equal(t.settingsNow().look, 'moonbell');
@@ -3024,13 +3059,9 @@ test('the look picked in Status is stored, told to the tank page at once and to 
   assert.notEqual(t.tank(), first);
   assert.equal(t.tankTold().look, 'moonbell');
   assert.equal(await t.choose('2d'), true);
-  assert.equal(t.settingsNow().look, '2d', 'a choice of its own, which a later default leaves alone');
+  assert.equal(t.settingsNow().look, '2d', 'and stays so at the next start');
   assert.deepEqual(t.tankTold(), { state: 'missing', battery: false });
   assert.equal(t.look(), undefined);
-  const again = await withLook({ settings: { look: 'moonbell' } });
-  assert.deepEqual(again.tankTold(), { state: 'missing', battery: false, look: 'moonbell', lookPick: 0 });
-  const unknown = await withLook({ settings: { look: 'prism' } });
-  assert.deepEqual([unknown.tankTold(), unknown.look()], [{ state: 'missing', battery: false }, undefined]);
 });
 
 test('picking the look that is already chosen tells the page that it was picked again', async () => {
@@ -3054,16 +3085,15 @@ test('the tank page hears when the PC goes to sleep and when it wakes, but only 
   powerMonitor.emit('resume');
   assert.deepEqual(t.tankTold(), awake);
   assert.equal(t.sentTo(t.panel(), 'aaq:status').length, panelHeard, 'it is no news for Status');
-  const flat = await withLook();
+  const flat = await withLook({ settings: { look: '2d' } });
   const heard = flat.sentTo(flat.tank(), 'aaq:status').length;
   flat.electron.powerMonitor.emit('suspend');
   flat.electron.powerMonitor.emit('resume');
   assert.equal(flat.sentTo(flat.tank(), 'aaq:status').length, heard);
 });
 
-test('Status says why a chosen look is not on the screen, from what the tank page reports', async () => {
+test('Status says why the reef is not on the screen, from what the tank page reports, picked or not', async () => {
   const t = await withLook();
-  await t.choose('moonbell');
   assert.deepEqual(t.look(), { chosen: 'moonbell', problem: 'loading' }, 'before the page has said anything');
   for (const [word, problem] of [['loading', 'loading'], ['moonbell', null], ['failed', 'failed'], ['slow', 'slow'], ['unsupported', 'unsupported'], ['hidden', null], ['loading', 'loading'], ['moonbell', null]]) {
     await t.says(word);

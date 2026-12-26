@@ -40,9 +40,11 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   - *Do not take focus*: a click on the tank leaves WoW in front. Windows gives such a window no taskbar button, so
     use the tray icon to bring it back.
 
-  *Look*, beside them, can show your fish in the Moonbell reef instead of the 2D tank, as a preview, here and on the
-  screensaver's tank display. A crowded tank gets simpler shapes. When the frames still come too late for some seconds,
-  the shapes get simpler step by step, and then the tank goes back to 2D and Status says that this PC is too slow for it.
+  Your fish swim in the Moonbell reef, unless you choose *2D* under *Look* in Status. That goes for this window and for
+  the screensaver's tank display. 2D is the choice for a slow PC. When this PC cannot draw the reef or is too slow for
+  it, the tank goes back to 2D by itself. For the window, Status says why. It tries the reef again at the next start,
+  unless you choose 2D. A crowded tank gets simpler shapes, and so does one whose frames come too late for some seconds,
+  step by step, before it goes back to 2D.
 - **Without a tray icon**, the tank keeps its close button and can take focus. This also applies
   to a tank opened from the screensaver settings. You can still save *Borderless* and *Do not
   take focus* for the next viewer with a tray icon.
@@ -159,9 +161,10 @@ If Windows policy applies or cannot be checked, ask your administrator.
 
 The tank runs the addon's own pure Lua, unchanged: six files (`src/renderer/lua-files.js`) in PUC Lua 5.1 compiled to
 WASM by wasmoon-lua5.1, so fish swim by the same rules as in the game (`docs/design/asap-plan.md` section 3.4). Each
-fish's body comes from the addon's `Data/Visuals.lua` and its name from `Data/Catalog.lua`. The art is our own: simple
-shapes drawn on a canvas, one per body, in Blizzard's palette (`src/renderer/palette.js` cites every colour). The page
-holds no image, sound or font file.
+fish's body in 2D comes from the addon's `Data/Visuals.lua` and its name from `Data/Catalog.lua`. All the art is our
+own, and code draws it: the Moonbell reef, with a body and colours for each fish of the catalogue
+(`src/renderer/look/moonbell/`), and in 2D simple shapes, one per body, in Blizzard's palette (`src/renderer/palette.js`
+cites every colour). The page holds no image, sound or font file.
 
 ## Layout
 
@@ -181,7 +184,7 @@ holds no image, sound or font file.
 - `src/renderer/`: the two pages, as ES modules. They use no Electron API, so another host could load them unchanged.
   - The tank page: `sim.js` (the addon's Lua in wasmoon), `draw.js` and `palette.js` (the art), `loop.js` (at most 30
     frames a second, 10 on battery, none while hidden), `banner.js` (the status line), and `tank.js`, which wires them
-    to the canvas. `look/painter.js` draws with the chosen look, or in 2D whenever that look cannot, `look/guard.js`
+    to the canvas. `look/painter.js` draws with the look that is on, or in 2D whenever that look cannot, `look/guard.js`
     notices frames that stay late, and `look/moonbell/` is the Moonbell reef and its fish. The simulation places the
     fish for every look, so a fish stays where it is when the look changes.
   - The status panel: `status-text.js` (its words), `status-panel.js` (its controls) and `status.js`.
@@ -233,9 +236,10 @@ make companion-smoke
 ```
 
 It fetches Electron's Linux build (kept in `~/.cache/electron`), packs the app into an `app.asar` as the Windows app
-is, and runs it with no display on a test save. It fails unless the tank page draws the save's two fish, again
-after *Borderless* has made its window anew, the status panel shows the save, every request is the app's own, Chromium
-itself used no network, and the app keeps its settings and its last good copy, under `companion/out/smoke/` only.
+is, and runs it with no display on a test save. Nothing there can draw the reef, so the tank goes back to 2D. It fails
+unless the tank page draws the save's two fish, again after *Borderless* has made its window anew, the status panel
+shows the save, every request is the app's own, Chromium itself used no network, and the app keeps its settings and its
+last good copy, under `companion/out/smoke/` only.
 
 To build the Windows download on Linux, allow about 1 GB of free memory. Install `python3` for
 the zip and `x86_64-w64-mingw32-gcc-posix` for the Windows helper (Ubuntu package

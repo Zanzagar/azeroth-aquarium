@@ -55,7 +55,7 @@ async function startShell(electron, {
   const { WATER } = await import('../renderer/palette.js');
   const { openPage, tell } = createOpener(electron, { appPath, icon, background: WATER.day.bottom, path, warn });
 
-  // --- The look of the tank, where the player's choice is not 2D. With 2D neither page is told anything of it.
+  // --- The look of the tank: Moonbell, unless the player picked 2D. With 2D neither page is told anything of it.
   let lookPicks = 0; // how often one was picked here: picking it again is how a player tries it once more after an error
   let drawn = '2d'; // what the tank's page last said it draws (bridge.js, DRAWN)
   let asleep = false; // the PC, from when Windows says that it will be until it says that it woke

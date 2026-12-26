@@ -23,6 +23,7 @@ const saveOf = (account) => `C:\\Program Files (x86)\\World of Warcraft\\_foreve
 const fileOf = (payload) => clientFile(frame(JSON.stringify(payload)));
 const payloadOf = (seq, savedAt = 1795000000 + seq) => ({ ...G2.payload, seq, savedAt });
 const copyOf = (account, payload) => ({ v: 1, account, payload });
+const REEF = { look: 'moonbell' }; // what the tank's page hears of its look where the player picked none
 
 // The PC has been idle for a minute when Windows starts it. Pages load by themselves, a moment after their window opens.
 function setUp({ settings, saves = {}, lastGood, args = ['/s'], ...electronOptions } = {}) {
@@ -109,7 +110,7 @@ test('it shows the save as it is, on the tank\'s page alone, and looks at it onc
   const t = setUp({ saves: { KEEPER: payloadOf(7) } });
   await t.start();
   assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [payloadOf(7)]);
-  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'ok', battery: false });
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'ok', battery: false, ...REEF });
   t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(8)));
   await t.time.advance(120000);
   assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [payloadOf(7)], 'the same fish all night: a second snapshot would start them anew');
@@ -144,7 +145,7 @@ test('when the save does not read, the last good copy shows, and the page is tol
     const t = setUp({ saves: save === undefined ? {} : { KEEPER: save }, lastGood: copyOf('KEEPER', payloadOf(7)) });
     await t.start();
     assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [payloadOf(7)], state);
-    assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state, battery: false });
+    assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state, battery: false, ...REEF });
   }
   const locked = setUp({ saves: { KEEPER: payloadOf(8) }, lastGood: copyOf('KEEPER', payloadOf(7)) });
   locked.memory.fs.promises.readFile = async () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); };
@@ -194,7 +195,7 @@ test('with nothing to show at all it still runs: the page says that there are no
   const t = setUp({ lastGood: { v: 1, account: 7 } });
   await t.start();
   assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [null]);
-  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'missing', battery: false });
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'missing', battery: false, ...REEF });
   await t.time.advance(3600000);
   assert.deepEqual(t.exits, []);
 });
@@ -214,7 +215,7 @@ test('a page that loads late, or again, is told the same', async () => {
   assert.deepEqual(t.tank().webContents.sent, [], 'nothing is sent to a page that is not there yet');
   for (const win of t.windows) win.webContents.emit('did-finish-load');
   assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [payloadOf(7)]);
-  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status'), [{ state: 'ok', battery: false }]);
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status'), [{ state: 'ok', battery: false, ...REEF }]);
   assert.deepEqual(t.sentTo(t.water()[0], 'aaq:status'), [{ state: null, battery: false }]);
 });
 
@@ -225,10 +226,10 @@ test('on a slow disk the displays are covered at once, and the fish come when th
   t.memory.fs.promises.readFile = (...args) => new Promise((resolve) => { disk = () => resolve(readFile(...args)); });
   await t.start();
   assert.deepEqual(t.windows.map((w) => w.visible), [true, true]);
-  assert.deepEqual([t.sentTo(t.tank(), 'aaq:snapshot'), t.sentTo(t.tank(), 'aaq:status')], [[], [{ state: null, battery: false }]], 'nothing is claimed yet');
+  assert.deepEqual([t.sentTo(t.tank(), 'aaq:snapshot'), t.sentTo(t.tank(), 'aaq:status')], [[], [{ state: null, battery: false, ...REEF }]], 'nothing is claimed yet');
   disk();
   await t.time.advance(0);
-  assert.deepEqual([t.sentTo(t.tank(), 'aaq:snapshot'), t.sentTo(t.tank(), 'aaq:status').at(-1)], [[payloadOf(7)], { state: 'ok', battery: false }]);
+  assert.deepEqual([t.sentTo(t.tank(), 'aaq:snapshot'), t.sentTo(t.tank(), 'aaq:status').at(-1)], [[payloadOf(7)], { state: 'ok', battery: false, ...REEF }]);
 });
 
 test('a key in any of its windows ends it at once, with code 0', async () => {
@@ -381,7 +382,7 @@ test('both pages are told when the PC runs on battery, at the start and within h
   t.electron.powerMonitor.onBattery = false;
   await t.time.advance(500);
   for (const win of t.windows) assert.equal(batteryOf(win).at(-1), false);
-  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'ok', battery: false });
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'ok', battery: false, ...REEF });
   assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').length, 1, 'the fish go on where they were');
 });
 
@@ -420,7 +421,23 @@ test('a start that fails leaves no message box on an empty room\'s screen, and e
 
 // --- The tank's look (docs/design/owner-forks.md, "Moonbell HD is the desktop tank's look").
 
-test('the look the player chose is on the tank\'s display, at night; the others keep plain night water', async () => {
+// What settings.json can hold of the look, as the viewer's tests have it (shell.test.js). The first is no file at all.
+for (const [what, settings] of [
+  ['no settings yet', undefined],
+  ['settings without a look', { alwaysOnTop: true }],
+  ['a look that this version does not know', { look: 'prism' }],
+  ['Moonbell', { look: 'moonbell' }],
+]) {
+  test(`with ${what}, the tank's display gets the Moonbell reef from its first message on, and the other one plain night water`, async () => {
+    const t = setUp({ settings, saves: { KEEPER: payloadOf(7) }, loads: false });
+    await t.start();
+    for (const win of t.windows) win.webContents.emit('did-finish-load');
+    assert.deepEqual(t.sentTo(t.tank(), 'aaq:status'), [{ state: 'ok', battery: false, look: 'moonbell' }]);
+    assert.deepEqual(t.water().map((win) => t.sentTo(win, 'aaq:status')), [[{ state: null, battery: false }]]);
+  });
+}
+
+test('the reef is on the display the player picked for the tank, at night, also after other news; the others keep plain night water', async () => {
   const t = setUp({ settings: { look: 'moonbell', screensaverDisplay: '1' }, saves: { KEEPER: payloadOf(7) } });
   await t.start();
   assert.equal(t.tank().bounds.x, -2560);
@@ -445,17 +462,16 @@ test('the page with the look hears when the PC goes to sleep and when it wakes, 
   assert.ok(t.sentTo(t.water()[0], 'aaq:status').slice(before).every((status) => !('asleep' in status)));
 });
 
-test('with 2D, chosen or not, or a look nobody knows, its pages hear nothing of looks, nor of a sleep', async () => {
-  for (const settings of [undefined, {}, { look: '2d' }, { look: null }, { look: 'prism' }]) {
-    const t = setUp({ settings, saves: { KEEPER: payloadOf(7) } });
-    await t.start();
-    const count = () => t.windows.map((win) => t.sentTo(win, 'aaq:status').length);
-    const before = count();
-    t.electron.powerMonitor.emit('suspend');
-    t.electron.powerMonitor.emit('resume');
-    assert.deepEqual(count(), before);
-    for (const win of t.windows) for (const status of t.sentTo(win, 'aaq:status')) assert.deepEqual(Object.keys(status), ['state', 'battery']);
-  }
+test('with 2D picked its pages hear nothing of looks, nor of a sleep', async () => {
+  const t = setUp({ settings: { look: '2d' }, saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  const count = () => t.windows.map((win) => t.sentTo(win, 'aaq:status').length);
+  const before = count();
+  assert.ok(before.every((n) => n > 0));
+  t.electron.powerMonitor.emit('suspend');
+  t.electron.powerMonitor.emit('resume');
+  assert.deepEqual(count(), before);
+  for (const win of t.windows) for (const status of t.sentTo(win, 'aaq:status')) assert.deepEqual(Object.keys(status), ['state', 'battery']);
 });
 
 test('with a look on, a key, a click and a real mouse move end it at once, whatever its page is doing, and /p still draws nothing', async () => {

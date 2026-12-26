@@ -54,7 +54,7 @@ test('a settings.json from before the screensaver keeps all it holds, and gets t
   assert.deepEqual(parse(older), { ...older, screensaverDisplay: null });
 });
 
-test('the tank\'s look is one the app knows, by name; without a choice it is 2D for now', () => {
+test('the tank\'s look is one the app knows, by name; without a choice, or with a name it does not know, it is Moonbell', () => {
   for (const look of ['2d', 'moonbell']) {
     assert.equal(parse({ look }).look, look);
     assert.equal(lookOf(parse({ look })), look);
@@ -62,9 +62,9 @@ test('the tank\'s look is one the app knows, by name; without a choice it is 2D 
   for (const unknown of ['prism', 'Moonbell', '2D', '', null, true, 1, ['moonbell'], { name: 'moonbell' }, '__proto__']) {
     assert.equal(parse({ look: unknown, noFocus: true }).look, null, JSON.stringify(unknown));
     assert.equal(parse({ look: unknown, noFocus: true }).noFocus, true, 'and the rest is kept');
-    assert.equal(lookOf(parse({ look: unknown })), '2d');
+    assert.equal(lookOf(parse({ look: unknown })), 'moonbell', JSON.stringify(unknown));
   }
-  assert.equal(lookOf(parse(null)), '2d');
+  for (const text of [null, '{}', '{']) assert.equal(lookOf(parse(text)), 'moonbell', String(text));
 });
 
 test('the look reaches the file only once the player has picked one, 2D too; no other change writes it', () => {

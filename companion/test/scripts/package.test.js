@@ -400,6 +400,19 @@ test('both guides explain how the account is chosen, and the README what the scr
   assert.ok(readme.includes('Until the save succeeds, the separate screensaver uses the last saved account and the last saved display, or the primary display.'));
 });
 
+test('both guides show the reef as the standard look, and 2D as the choice for a slow PC and what Spyglass falls back to by itself', async () => {
+  const { texts } = await load();
+  const plain = (text) => text.replace(/[*`"]/g, '').replace(/\s+/g, ' ');
+  const download = plain(section(texts().get('README-FIRST.txt'), 'The tank, and its status'));
+  const readme = plain(read(COMPANION, 'README.md').split('## The window, the tray icon and the status panel')[1].split('## ')[0]);
+  for (const guide of [download, readme]) {
+    inOrder(guide, ['Moonbell reef, unless you choose 2D under Look in Status', 'the choice for a slow PC', 'goes back to 2D by itself', 'For the window, Status says why']);
+    assert.match(guide, /cannot draw the reef or is too slow for it/);
+    assert.doesNotMatch(guide, /preview/i);
+  }
+  assert.ok(readme.includes('It tries the reef again at the next start, unless you choose 2D.'));
+});
+
 test('the README says what a failed write can leave beside the app\'s own files, and when it can go', () => {
   const files = read(COMPANION, 'README.md').split('- **Its own files**')[1].split('\n- **')[0].replace(/`/g, '').replace(/\s+/g, ' ');
   assert.ok(files.includes('A failed or interrupted write can leave a small file such as last-good.json.1234.0.tmp. Later runs leave it alone, '
