@@ -47,6 +47,10 @@ The tank, and its status
 The window shows your tank as it was at your last logout or /reload. Closing the window hides it.
 The gold fish among the icons at the clock brings it back, and has Status and Quit.
 
+With several accounts, "Newest save" follows the one that saved last, within about a minute. Picking
+an account keeps to it, even if its save disappears, until you choose "Newest save" again. The tank
+on show stays until the other save has been read.
+
 Before editing settings.json, use Quit in each viewer's tray menu. Close all Status and tank
 windows, including any opened from screensaver settings. Close screensaver settings too.
 For a newer settings file, update Spyglass instead of changing its version.

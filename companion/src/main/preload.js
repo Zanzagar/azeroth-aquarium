@@ -5,7 +5,7 @@
 // when main did it, false when main refused.
 //   onSnapshot(cb)  cb(payload): the AAQ 1 payload to show, or null, when the page has loaded and at every change.
 //   onStatus(cb)    cb(status): { state, battery } for the tank page; the whole of shell.js's panelStatus for the panel.
-//   chooseSave(path)          one of the status panel's saves, by its file.
+//   chooseSave(path)          one of the status panel's saves, by its file, or null for the newest save.
 //   setOption(name, value)    alwaysOnTop, borderless or noFocus, true or false; or screensaverDisplay, a display's id.
 //   installScreensaver(), removeScreensaver()  for the .scr. How that went comes with the panel's next status.
 const { contextBridge, ipcRenderer } = require('electron');

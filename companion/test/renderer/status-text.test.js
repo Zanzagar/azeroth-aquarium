@@ -16,6 +16,7 @@ const STATUS = {
   copy: { account: 'KEEPER', savedAt: 1795010703, clockOffset: 3, seq: 12 }, // the PC's clock read 1795010700, 14:05 UTC on 2026-11-18
   save: { account: 'KEEPER', file: FILE },
   saves: [{ account: 'KEEPER', file: FILE }],
+  pinned: false,
   wowFolder: 'C:\\WoW',
   settingsFile: 'C:\\Users\\Keeper\\AppData\\Local\\AzerothAquarium\\settings.json',
   wow: true,
@@ -85,15 +86,38 @@ test('the save file is named in full, or where it was looked for and how to look
     + '"wowFolder": "D:/World of Warcraft/_forever_". Then show file name extensions in File Explorer and start AzerothAquarium.exe again.');
 });
 
-test('the account picker shows when there is a choice: several saves, or one that is not the save shown', async () => {
+test('the account picker starts with Newest save, chosen until the player picks an account; then that account is the chosen one', async () => {
   const { panelText } = await load();
   const other = { account: 'SECOND', file: FILE.replace('KEEPER', 'SECOND') };
-  assert.deepEqual(panelText(STATUS).accounts, []);
-  assert.deepEqual(panelText({ ...STATUS, saves: [other, STATUS.save] }).accounts,
-    [{ file: other.file, name: 'SECOND', chosen: false }, { file: FILE, name: 'KEEPER', chosen: true }]);
-  assert.deepEqual(panelText({ ...STATUS, saves: [other] }).accounts,
-    [{ file: FILE, name: 'KEEPER', chosen: true }, { file: other.file, name: 'SECOND', chosen: false }], 'the one shown has no save file now');
+  const saves = [other, STATUS.save];
+  assert.deepEqual(panelText({ ...STATUS, saves }).accounts, [{ file: '', name: 'Newest save', chosen: true },
+    { file: other.file, name: 'SECOND', chosen: false }, { file: FILE, name: 'KEEPER', chosen: false }], 'the account that is followed is not marked as picked');
+  assert.equal(panelText({ ...STATUS, saves }).save, FILE, 'the line "Save file" names it');
+  assert.deepEqual(panelText({ ...STATUS, saves, pinned: true }).accounts, [{ file: '', name: 'Newest save', chosen: false },
+    { file: other.file, name: 'SECOND', chosen: false }, { file: FILE, name: 'KEEPER', chosen: true }]);
+  assert.deepEqual(panelText({ ...STATUS, saves: [other], pinned: true }).accounts, [{ file: '', name: 'Newest save', chosen: false },
+    { file: FILE, name: 'KEEPER', chosen: true }, { file: other.file, name: 'SECOND', chosen: false }], 'the picked one has no save file now');
+});
+
+test('a lone picked account keeps the picker, its file there or not; without a pick one account is no choice', async () => {
+  const { panelText } = await load();
+  for (const saves of [STATUS.saves, []]) {
+    assert.deepEqual(panelText({ ...STATUS, saves, pinned: true }).accounts,
+      [{ file: '', name: 'Newest save', chosen: false }, { file: FILE, name: 'KEEPER', chosen: true }], `${saves.length} saves found`);
+    assert.deepEqual(panelText({ ...STATUS, saves }).accounts, [], `${saves.length} saves found`);
+  }
   assert.deepEqual(panelText({ ...STATUS, save: null, saves: [] }).accounts, []);
+  // Before the picked save is watched the way back is there too.
+  assert.deepEqual(panelText({ ...STATUS, save: null, saves: [], pinned: true }).accounts, [{ file: '', name: 'Newest save', chosen: false }]);
+  assert.deepEqual(panelText({ ...STATUS, save: null, pinned: true }).accounts,
+    [{ file: '', name: 'Newest save', chosen: false }, { file: FILE, name: 'KEEPER', chosen: false }]);
+});
+
+test('while a settings save is pending, Status says what the separate screensaver goes by: the last saved account and display', async () => {
+  const { panelText } = await load();
+  assert.equal(panelText({ ...STATUS, settingsPending: true }).settingsWarning, 'Settings are not saved yet. Spyglass will retry within a minute. '
+    + 'Until then the screensaver uses the last saved account and the last saved display, or the primary display.');
+  assert.equal(panelText({ ...STATUS, settingsPending: false }).settingsWarning, '');
 });
 
 test('WoW running, not running or unknown, and the addon\'s version, dev or not found', async () => {

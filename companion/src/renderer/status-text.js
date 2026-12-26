@@ -34,10 +34,13 @@ function exportText({ state, stale, copy }) {
   return ['Up to date. It changes each time you log out or /reload.', 'info'];
 }
 
-// The accounts to choose from, when there is a choice. The save on show is always among them, its file there or not.
-function accountsOf({ save, saves }) {
+// The ways to choose the save: the newest one, which has no file of its own here, or an account. The account watched is always
+// among them, its file there or not. With one account there is a choice only when it was picked: the way back.
+function accountsOf({ save, saves, pinned }) {
   const all = save && !saves.some((s) => s.file === save.file) ? [save, ...saves] : saves;
-  return all.length < 2 ? [] : all.map(({ file, account }) => ({ file, name: account, chosen: Boolean(save) && file === save.file }));
+  if (!pinned && all.length < 2) return [];
+  return [{ file: '', name: 'Newest save', chosen: !pinned },
+    ...all.map(({ file, account }) => ({ file, name: account, chosen: pinned && file === save?.file }))];
 }
 
 // How "Use as screensaver" or "Remove screensaver" went, and what to do next.
@@ -186,7 +189,7 @@ export function panelText(status) {
     settingsWarning: status.settingsReadOnly
       ? `Settings unavailable at ${status.settingsFile}. Settings changes apply only to this session. Choose Quit in the viewer tray menu. Close all screensaver settings and tank windows. With no tray, close every Status and tank window. For a newer settings file, update Spyglass instead of changing its version. For a link, check the target. Repair the file or restore access. Then show file name extensions in File Explorer and restart with AzerothAquarium.exe. Use a UTF-8 JSON object with at most one leading byte-order mark. In a new file, omit "v" or use the number 1, without quotes. If the drive lacks hard links and the file is missing, create it with {}.`
       : status.settingsPending
-        ? 'Settings are not saved yet. Spyglass will retry within a minute. The screensaver uses the last saved display or the primary display.'
+        ? 'Settings are not saved yet. Spyglass will retry within a minute. Until then the screensaver uses the last saved account and the last saved display, or the primary display.'
         : '',
     save: saveText(status),
     accounts: accountsOf(status),

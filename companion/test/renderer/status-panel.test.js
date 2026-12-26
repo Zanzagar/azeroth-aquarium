@@ -15,9 +15,10 @@ const load = () => import(path.join(RENDERER, 'status-panel.js'));
 const FILE = 'C:\\WoW\\WTF\\Account\\KEEPER\\SavedVariables\\AzerothAquarium.lua';
 const SECOND = FILE.replace('KEEPER', 'SECOND');
 const STATUS = { state: 'ok', stale: false, copy: { account: 'KEEPER', savedAt: 1795010703, clockOffset: 3, seq: 12 }, save: { account: 'KEEPER', file: FILE },
-  saves: [{ account: 'KEEPER', file: FILE }], wowFolder: 'C:\\WoW', settingsFile: 'C:\\settings.json', wow: false, addon: 'dev',
+  saves: [{ account: 'KEEPER', file: FILE }], pinned: false, wowFolder: 'C:\\WoW', settingsFile: 'C:\\settings.json', wow: false, addon: 'dev',
   options: { alwaysOnTop: true, borderless: false, noFocus: false },
   screensaver: { displays: [{ id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }], folder: 'C:\\Apps', outcome: null } };
+const SEVERAL = { ...STATUS, saves: [{ account: 'SECOND', file: SECOND }, { account: 'KEEPER', file: FILE }] };
 const TWO_DISPLAYS = [{ id: '1', name: 'DELL S2721DGF, 2560 x 1440', chosen: false }, { id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }];
 
 class FakeElement {
@@ -105,30 +106,48 @@ test('the panel explains session-only settings with and without a WoW save', asy
   assert.equal(note.textContent, '');
 });
 
-test('the account picker is hidden until there is a choice, then names every account with the chosen one picked', async () => {
+// The names in the account picker, and the entries marked as chosen. The stand-in's value is '' both for Newest save and when nothing
+// is marked, so the marks are what counts.
+const accountsIn = (get) => get('account').children.map((o) => o.textContent);
+const chosenIn = (get) => get('account').children.filter((o) => o.selected).map((o) => o.textContent);
+
+test('the account picker is hidden until there is a choice, then has Newest save and every account, with the chosen one picked', async () => {
   const { get, show } = await setUp();
   show(STATUS);
   assert.equal(get('accounts').hidden, true);
-  const several = { ...STATUS, saves: [{ account: 'SECOND', file: SECOND }, { account: 'KEEPER', file: FILE }] };
-  show(several);
+  show(SEVERAL);
   assert.equal(get('accounts').hidden, false);
-  const options = get('account').children;
-  assert.deepEqual(options.map((o) => [o.tag, o.value, o.textContent, o.selected]), [['option', SECOND, 'SECOND', false], ['option', FILE, 'KEEPER', true]]);
+  assert.deepEqual(get('account').children.map((o) => [o.tag, o.value, o.textContent, o.selected]),
+    [['option', '', 'Newest save', true], ['option', SECOND, 'SECOND', false], ['option', FILE, 'KEEPER', false]]);
   const { rebuilt } = get('account');
-  show({ ...several, wow: true });
+  show({ ...SEVERAL, wow: true });
+  show({ ...SEVERAL, save: { account: 'SECOND', file: SECOND } });
   assert.equal(get('account').rebuilt, rebuilt, 'an unchanged list is left alone, so an open picker does not close');
-  show({ ...several, save: { account: 'SECOND', file: SECOND } });
-  assert.equal(get('account').rebuilt, rebuilt + 1);
+  show({ ...SEVERAL, pinned: true });
+  assert.deepEqual([get('account').rebuilt, chosenIn(get)], [rebuilt + 1, ['KEEPER']]);
 });
 
-test('picking an account asks for its save; the buttons ask for theirs', async () => {
+test('a lone picked account keeps the picker on show, with the way back to Newest save', async () => {
+  const { get, show } = await setUp();
+  for (const saves of [STATUS.saves, []]) { // its file there or not
+    show({ ...STATUS, saves, pinned: true });
+    assert.deepEqual([get('accounts').hidden, accountsIn(get), chosenIn(get)], [false, ['Newest save', 'KEEPER'], ['KEEPER']]);
+  }
+  show(STATUS);
+  assert.equal(get('accounts').hidden, true);
+});
+
+test('picking an account asks for its save, and Newest save for none; the buttons ask for theirs', async () => {
   const { get, calls, show } = await setUp();
-  show({ ...STATUS, saves: [{ account: 'SECOND', file: SECOND }, { account: 'KEEPER', file: FILE }] });
+  show(SEVERAL);
   get('account').value = SECOND;
+  await get('account').fire('change');
+  show({ ...SEVERAL, pinned: true });
+  get('account').value = '';
   await get('account').fire('change');
   await get('show-tank').fire('click');
   await get('open-folder').fire('click');
-  assert.deepEqual(calls, [['chooseSave', SECOND], ['showTank'], ['openSaveFolder']]);
+  assert.deepEqual(calls, [['chooseSave', SECOND], ['chooseSave', null], ['showTank'], ['openSaveFolder']]);
 });
 
 test('each option\'s box sends its own name and whether it is ticked', async () => {
@@ -183,13 +202,23 @@ test('the screensaver\'s two buttons ask for theirs, and how it went shows under
 
 test('a change that main refuses is put back as it was', async () => {
   const { get, show } = await setUp({ answer: false });
-  show({ ...STATUS, saves: [{ account: 'SECOND', file: SECOND }, { account: 'KEEPER', file: FILE }] });
+  show(SEVERAL);
   get('borderless').checked = true;
   await get('borderless').fire('change');
   assert.equal(get('borderless').checked, false);
-  get('account').value = SECOND;
-  await get('account').fire('change');
-  assert.equal(get('account').value, FILE);
+  // What the player picks is marked until the list is built again.
+  const pick = async (name) => {
+    for (const option of get('account').children) option.selected = option.textContent === name;
+    get('account').value = get('account').children.find((o) => o.selected).value;
+    await get('account').fire('change');
+  };
+  await pick('SECOND');
+  assert.deepEqual([get('account').value, chosenIn(get)], ['', ['Newest save']]);
+  show({ ...SEVERAL, pinned: true });
+  for (const name of ['SECOND', 'Newest save']) {
+    await pick(name);
+    assert.deepEqual([get('account').value, chosenIn(get)], [FILE, ['KEEPER']], name);
+  }
   show({ ...STATUS, screensaver: { ...STATUS.screensaver, displays: TWO_DISPLAYS } });
   get('screensaverDisplay').value = '1';
   await get('screensaverDisplay').fire('change');

@@ -389,6 +389,17 @@ test('the download explains how to avoid losing an external settings edit', asyn
     + 'between the final read and the rename, Spyglass can overwrite the change or recreate the file.'));
 });
 
+test('both guides explain how the account is chosen, and the README what the screensaver goes by while a settings save is pending', async () => {
+  const { texts } = await load();
+  const choice = 'With several accounts, Newest save follows the one that saved last, within about a minute. Picking an account keeps to it, '
+    + 'even if its save disappears, until you choose Newest save again. The tank on show stays until the other save has been read.';
+  const plain = (text) => text.replace(/[*`"]/g, '').replace(/\s+/g, ' ');
+  const readme = plain(read(COMPANION, 'README.md'));
+  assert.ok(plain(section(texts().get('README-FIRST.txt'), 'The tank, and its status')).includes(choice));
+  assert.ok(readme.includes(choice));
+  assert.ok(readme.includes('Until the save succeeds, the separate screensaver uses the last saved account and the last saved display, or the primary display.'));
+});
+
 test('both guides explain the optional numeric settings version without suggesting a downgrade', async () => {
   const { texts } = await load();
   for (const text of [texts().get('README-FIRST.txt'), read(COMPANION, 'README.md')]) {

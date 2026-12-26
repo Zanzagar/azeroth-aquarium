@@ -31,7 +31,9 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   brings it back, and *Quit* ends the app. It looks at your save every 2 seconds, and shows a new one once the file
   has been quiet for 1.5 seconds. When a save is damaged or only half written, the last good copy stays.
 - **The status panel** (the tray icon's *Status*) says what is on show and why, whether WoW is running, and which
-  version of the addon is installed. With several accounts it lets you pick one; until you do, the newest save shows.
+  version of the addon is installed. With several accounts, *Newest save* follows the one that saved last, within about
+  a minute. Picking an account keeps to it, even if its save disappears, until you choose *Newest save* again. The tank
+  on show stays until the other save has been read.
   It also holds the window's three options:
   - *Always on top*. The panel then stays on top too, so the tank never covers it.
   - *Borderless*. Drag the window by its water.
@@ -46,7 +48,7 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   checking one also leaves a copy of a small helper in Windows' temporary folder, which Electron makes to load it.
 - **If a settings save is pending**, Status shows a warning. Spyglass retries within a minute,
   on your next edit and when you quit. Until the save succeeds, the separate screensaver uses
-  the last saved display or the primary display.
+  the last saved account and the last saved display, or the primary display.
 - **Before editing `settings.json`**, select **Quit** in each viewer’s tray menu.
   Close all Status and tank windows, including any opened from screensaver settings.
   Close screensaver settings too.

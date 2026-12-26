@@ -1,8 +1,8 @@
 'use strict';
 // Main's side of the preload's calls (preload.js; asap-plan.md section 3.5). A page can only ask: every call is answered
 // for our own pages alone, every argument is checked here, and nothing a page sends is used as a path or a command. A
-// chosen save is matched against the saves paths.js finds at that moment, and only its account goes further. A chosen
-// display is matched against Electron's list the same way.
+// chosen save is matched against the saves paths.js finds at that moment, and only its account goes further; null is the
+// newest save, with no file to match. A chosen display is matched against Electron's list the same way.
 const { ORIGIN } = require('./app-protocol.js');
 const { checkOption } = require('./settings.js');
 
@@ -25,6 +25,7 @@ function createCalls(shell) {
     async chooseSave(file) {
       picks += 1;
       const pick = picks;
+      if (file === null) return shell.chooseAccount(null);
       let save, info;
       try {
         save = (await shell.findSaves()).find((s) => s.file === file);
