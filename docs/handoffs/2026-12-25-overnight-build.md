@@ -1,5 +1,7 @@
 # The overnight build of December 25
 
+> **Closed.** This brief is frozen as of December 26, 16:40. Go on with [the next tasks](2026-12-26-next-tasks.md).
+
 Claude Code (Opus 5.6), session `3e6a928e-83d7-41bd-b001-e4791ea75dee`, continued the same evening in
 `382b439a-3278-4935-9740-b448c8d349f4`. The owner asked to
 [build ahead on branches](../design/owner-forks.md#decided-overnight-build-2026-12-25). Spyglass on
