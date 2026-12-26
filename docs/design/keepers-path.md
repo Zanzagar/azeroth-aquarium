@@ -34,7 +34,7 @@ Aliases are local to this doc. Lines of `D/gdd.md` and `D/ui-style.md` are as of
   - The trip summary carries an XP line.
 - **Lean and Blizzlike.**
   - No daily login reward, streak or appointment. The banked daily order is decided (`owner-forks.md#decided-orders-cadence-2026-12-01`). Breeding's clocks and the ray seer count played hours (K5, K18, K19, K59; `owner-forks.md#decided-played-hour-breeding-2026-12-07`). The server-day clocks left are the respec fee's fall over 30 days (K55) and the Wildborn echo's 30 days (K45).
-  - No pop-up windows. Nothing earned is ever lost; weekly allowances reset with the week, as weekly orders do.
+  - No pop-up windows, but for one panel, once, after the first fish (`owner-forks.md#decided-line-home-2026-12-25`). Nothing earned is ever lost; weekly allowances reset with the week, as weekly orders do.
   - Pity shows on hover only (`brief.md#decided-lean-ups-2026-12-01`).
   - All art and sound are Blizzard's own Forever atlases and kits.
 
@@ -274,7 +274,7 @@ Each of tiers 1-5 holds exactly 6 ranks and the capstone 1, so every tree holds 
 - **Timing.** It fades in over 0.5 s and out over 1.0 s, as Blizzard's event toasts do (`D/ui-style.md:412`). It holds about 4 s, and a click dismisses it (`D/ui-style.md:421`).
 - **Etiquette.** One banner at a time, waiting out combat, instances, StaticPopups and game windows, as Curator's queue does (`CUR/UI/Toast.lua:267-273` V).
 - **Bursts merge.** A level-up that arrives while a banner is showing or queued joins it, so the banner reads "Keeper Level 4" with levels 2-4's rewards on one line.
-- **Ranks and milestones.** A rank adds its title. A milestone adds the line "A reward awaits on the Keeper's Path" (`D/ui-style.md:343`). **No window opens by itself.**
+- **Ranks and milestones.** A rank adds its title. A milestone adds the line "A reward awaits on the Keeper's Path" (`D/ui-style.md:343`). **No window opens by itself,** but for the one panel of `owner-forks.md#decided-line-home-2026-12-25`.
 - **Not Curator's full screen.** Curator's level-up takes the whole screen (`CUR/UI/LevelUp.lua:7-11` V), and Peg'gul's end screen plays out a count-up (`FMG/UI/EndScreen.lua:3-7` V). The owner bans long unskippable reveals (`brief.md#decided-lean-progression-2026-12-01`), so the Path keeps Blizzard's short banner (`R/blizzlike-ui.md:88` I).
 
 **The XP bars.**

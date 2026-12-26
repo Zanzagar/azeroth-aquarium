@@ -1,6 +1,7 @@
 # The overnight build of December 25
 
-Claude Code (Opus 5.6), session `3e6a928e-83d7-41bd-b001-e4791ea75dee`. The owner asked to
+Claude Code (Opus 5.6), session `3e6a928e-83d7-41bd-b001-e4791ea75dee`, continued the same evening in
+`382b439a-3278-4935-9740-b448c8d349f4`. The owner asked to
 [build ahead on branches](../design/owner-forks.md#decided-overnight-build-2026-12-25). Spyglass on
 Windows has [its own report](2026-12-25-windows-run.md). Nothing here is merged or deployed.
 
@@ -9,10 +10,9 @@ Codex ran out of quota at about 10:07 that morning. The owner bought credits, an
 
 | Branch | Holds | State |
 |---|---|---|
-| `side/dc1-spyglass` `c8606bb` | settings save, lock and drive cases, quoted selection, `AzerothAquarium.scr`, clearer words | approved; full Windows run passed at `4174403` |
-| `side/dc2-moonbell` `5de1ce8` | the Moonbell reef, 41 fish shapes, the study's sources, the Look choice in Status (2D stays the default) | approved, WSL-verified with pictures; never run on Windows |
-| `pending/moonbell-swim` | the Moonbell fish swimming in the reef, with a guard against slowness | *pending* |
-| `rung/r1-living-barrel` `736c9d9` | contract, level constants, client seam, traits, species, residents, catch roll, bookkeeping, tank store | approved. *Pending*: `pending/r1-keep-release` (worktree `r1-t`), `pending/r1-codex` (`r1-f`), `pending/r1-ui-stubs` (`r1`) |
+| `side/dc1-spyglass` `fe3ab5c` | the repairs from the Windows runs, a tank that stays until another save is read, and **Newest save** in Status | approved; the last full Windows run was at `4174403`. *Being built*: an honest backup copy (`dc1-winfix`). The settings lock comes next |
+| `side/dc2-moonbell` `fbdbc1f` | the Moonbell reef, 41 fish shapes that swim, the Look choice in Status (2D stays the default), on DC1 as of `0d61887` | approved, WSL-verified with pictures; never run on Windows. One independent check and the full picture check are left |
+| `rung/r1-living-barrel` `1cdf543` | every engine and the module that joins them, the first tank for a new save, the shared window parts, catch toasts and level banner | approved; 2,106 tests. *Being built*: account schema 5, then the connection to WoW (`r1`), and the trip panel (`r1-t`) |
 | `rung/r3-guild-waters` `0481367` | guild judging, derby, boards, messages, text codes, looks and the 3D gate | approved; engines only, no sending and no windows |
 | `main` `69db4e7` | the recorder keeps a fish that the first loot message does not list, and stores loot once | approved on the third review; **installed on December 25**. `evidence/empty-read` was its draft |
 | `pending/fishing-trace` | the same repair in full, and a permanent fishing record | *pending*: six reviews, none approving |
@@ -39,10 +39,12 @@ where the pinned review reads it. After an approval, commit it there and delete 
 1. The owner's fishing session can go ahead on the installed build. Its catch list may miss or repeat a
    fish, but the raw loot windows hold everything, so run `make captures` right after the session, before
    400 more loot windows push them out.
-2. Then the pending R1 slices, and wave 2 onwards from `plan/r1.json`; Moonbell's swimming fish; the
-   full fishing record, made smaller if it still grows.
-3. DC1: automatic selection, lock cleanup (a lock left behind with our own file in it blocks later
-   saves) and the last-good cache, then both merge reviews.
+2. Living Barrel: finish wave 4 (account schema 5, the connection to WoW, the trip panel), then wave 5 (the windows). `Game.repair` mends what is broken where it stands and rebuilds
+   nothing: six reviews of a larger version kept finding faults that the rebuilding itself had made.
+3. Moonbell, with WoW closed: the check that was cut off, the full picture check, a build, then the allowed run on the
+   owner's PC in both looks.
+4. DC1: the backup copy and the settings lock (decided and measured on December 25), then both merge reviews.
+5. After R1: **the Line Home** ([decided](../design/owner-forks.md#decided-line-home-2026-12-25)), its words first.
 
 Private notes, plans, briefs and run files are in `session-1225/` under the project's scratch folder:
 start with `RESUME.md`, then `questions.md` for the owner's open questions.
