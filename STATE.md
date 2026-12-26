@@ -20,10 +20,10 @@ One page, current truth. Correct a line where it stands; history lives in git.
        Remove only checks and explains: [Windows owns the selection](docs/design/owner-forks.md#decided-spyglass-windows-selection-2026-12-18)
        and [the player deletes the file](docs/design/owner-forks.md#decided-spyglass-explorer-2026-12-18).
      - Work in the worktree `dc1-winfix`. The worktree `spyglass` is behind and keeps four earlier unstaged drafts.
-     - **DC2:** Moonbell is on `side/dc2-moonbell`, its swimming fish approved. It waits for a last check with WoW closed,
-       then for the [allowed run](docs/design/owner-forks.md#decided-moonbell-run-2026-12-25) on the owner's PC. Every
-       other desktop test stays on hold. Then: Moonbell as [the standard look](docs/design/owner-forks.md#decided-moonbell-standard-2026-12-25)
-       and [one tank across both monitors](docs/design/owner-forks.md#decided-both-monitors-2026-12-25) as an option. DC1 ships in 2D.
+     - **DC2:** Moonbell is on `side/dc2-moonbell` at `480c511` and [ran on the owner's PC](docs/handoffs/2026-12-25-windows-run.md#moonbell-december-26-at-0512)
+       on December 26 without a failure, at 2 % of the processor and 6 to 8 % of the graphics card. Being built: Moonbell as
+       [the standard look](docs/design/owner-forks.md#decided-moonbell-standard-2026-12-25), the reef on the other displays and
+       [one tank across both](docs/design/owner-forks.md#decided-both-monitors-2026-12-25). Any further desktop test needs a new yes.
      - **Built ahead** under the [overnight decision](docs/design/owner-forks.md#decided-overnight-build-2026-12-25):
        R1 on `rung/r1-living-barrel`, guild engines on `rung/r3-guild-waters`. Nothing there is merged or deployed
        before its gate. Right after R1 comes [the Line Home](docs/design/owner-forks.md#decided-line-home-2026-12-25),

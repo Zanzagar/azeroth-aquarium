@@ -72,6 +72,25 @@ itself, the automatic replacement after an update, and the restored settings.
   of the processor, 10 % of the graphics card and 675 MB (27 seconds, 2D tank). The viewer alone used
   0.9 %, 2.3 % and 320 MB (41 seconds).
 
+## Moonbell, December 26 at 05:12
+
+One build of `480c511` (DC2 with DC1's last pieces merged in), started by a script after the owner had been away for
+ten minutes with WoW closed, under [the rules of the earlier runs](../design/owner-forks.md#decided-moonbell-run-2026-12-25).
+A sample save of twelve different fish. **All checks passed**, and everything was cleaned up.
+
+| Measured | Processor | Graphics card, average and peak | Memory |
+|---|---|---|---|
+| 2D in a window of 946 x 593 (42 s) | 1.2 % | 3.4 %, 3.9 % | 323 MB |
+| Moonbell in that window (42 s) | 2.1 % | 7.9 %, 11.5 % | 354 MB |
+| Moonbell as the screensaver on 2560 x 1440, plain water on the other display (28 s) | 1.9 % | 5.6 %, 7.7 % | 323 MB |
+
+- Moonbell drew all twelve fish, the slowness guard never fired, and the choice was saved both ways.
+- The screensaver covered both displays, ended within a second of a key, and started by itself after 59 seconds.
+- **The settings lock held up:** ended by force right after a change, three times, the next change was stored at once each
+  time. `settings.lock` was one empty file, and no draft or old lock folder was left.
+- The owner's displays are not level: the second one lies at -2560, 294.
+- Some of our builds ran beside it. It has not been measured next to a running WoW.
+
 ## Not tested
 
 A real key ending the self-started screensaver (it was ended from outside), ten-minute measurements,
@@ -84,7 +103,7 @@ open too.
 1. Done on `side/dc1-spyglass`: the settings save with the four minor points (`42e8e19`), the lock and
    drive cases (`35524f2`), the quoted selection (`20a61db`) and the file name without a space (`4174403`).
 2. The [allowed repeat](../design/owner-forks.md#decided-overnight-build-2026-12-25) on Windows is done.
-   **Desktop testing is on hold again** until the owner allows the next run.
+   Moonbell's run of December 26 is done too. **Desktop testing is on hold again** until the owner allows the next run.
 3. [Moonbell HD](../design/owner-forks.md#decided-spyglass-moonbell-hd-2026-12-25) for the desktop
    tank, as the first part of DC2. DC1 finishes in 2D.
 4. Automatic selection, lock cleanup and the last-good cache, as the earlier brief lists them.
