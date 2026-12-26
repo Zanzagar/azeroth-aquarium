@@ -11,8 +11,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
   1. **DC1 Spyglass**, the Windows viewer and screensaver, **merged on December 26** (`24e7791`). Both reviews of the whole
      branch approved that tree. It ran on Windows in full at `4174403`, and its settings lock at `480c511`.
-     - Before a beta tag: a manual run of the release workflow on main, and the client smoke steps in `docs/release.md`,
-       including one real catch and persistence after `/reload`. No tag without the owner's word.
+     - The release workflow built it on GitHub (manual run, December 26). Before a beta tag: the client smoke steps in
+       `docs/release.md`, including one real catch and persistence after `/reload`. No tag without the owner's word.
      - The screensaver needs an NTFS drive ([owner](docs/design/owner-forks.md#decided-spyglass-windows-run-2026-12-25)).
        Remove only checks and explains: [Windows owns the selection](docs/design/owner-forks.md#decided-spyglass-windows-selection-2026-12-18)
        and [the player deletes the file](docs/design/owner-forks.md#decided-spyglass-explorer-2026-12-18).
@@ -96,7 +96,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
     the GDD's 26 known issues are resolved in `consolidation.md` §5.
 - **Release:** `.pkgmeta` and `.github/workflows/release.yml` run the BigWigs packager (v2.7.0 pin). A tag publishes a
   GitHub Release; manual runs never upload. CurseForge switches on when the TOC ID and `CF_API_KEY` exist. The
-  readiness gates are in `docs/release.md`. A real GitHub run has not happened yet; make the first tag a beta.
+  readiness gates are in `docs/release.md`. A manual run on December 26 built both
+  packages on GitHub; make the first tag a beta.
 - **README Progress section:** for the owner's guildmates (`brief.md#decided-readme-status-2026-12-01`). Update it with
   every milestone, client-verified item or release. It says "not ready to download" until the owner gives the word.
 - **Target client** is WoW Forever 1.60.1, build 71427 in the December 16–17 saves.
