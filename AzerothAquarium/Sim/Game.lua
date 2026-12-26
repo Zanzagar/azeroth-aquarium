@@ -199,8 +199,8 @@ end
 -- One unit, from its number to its rows in the logs.
 local function catchUnit(save, ev, mode)
   local n = save.counts.live + 1
-  local out = { kind = ev.kind, n = n, item = ev.item, name = ev.name, map = ev.map, ts = ev.ts, bloated = false, home = false,
-    unknown = ev.item ~= nil and not ns.Catalog.byID[ev.item], lunker = false, action = "log",
+  local out = { kind = ev.kind, n = n, item = ev.item, caught = ev.item, name = ev.name, map = ev.map, ts = ev.ts,
+    bloated = false, home = false, unknown = ev.item ~= nil and not ns.Catalog.byID[ev.item], lunker = false, action = "log",
     firsts = { species = false, grade = false, sheen = false }, paidSpecies = false }
   local isFish = ev.kind == "fish"
   local glimmer, xp

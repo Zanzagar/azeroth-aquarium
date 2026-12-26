@@ -62,6 +62,7 @@ local function client(opts)
   local account = opts.account or { schema = 4, settings = { afk = "pause", sound = true } }
   local ns = W.loadAddon(env, nil, { AzerothAquariumDB = account })
   ns.MoteView = nil -- it asks for the view on its own account
+  for _, name in ipairs(PANELS) do ns[name].Toggle = nil end -- one that is not built has none
   for _, name in ipairs(opts.panels or PANELS) do
     ns[name].Toggle = function() c.opened[#c.opened + 1] = name end
   end

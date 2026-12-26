@@ -1,6 +1,8 @@
 -- The one polite queue behind every toast and banner. One shows at a time, in order, a banner before the toasts that wait.
 -- None shows in combat, in an instance, over a game window or over the Watch view: it waits, and nothing is dropped in
--- silence. Implements docs/design/brief.md#decided-level-progression-2026-12-01, by docs/design/ui-style.md section 5 and
+-- silence. Accepted: past five waiting toasts the rest share one line, and what waits does not survive a reload. The catch
+-- itself does: it is saved before its toast is asked for (docs/design/living-barrel.md section 5).
+-- Implements docs/design/brief.md#decided-level-progression-2026-12-01, by docs/design/ui-style.md section 5 and
 -- docs/design/keepers-path.md section 5.2 (Etiquette, Bursts merge). What a popup says and wears is its own file's business:
 -- UI/CatchToast.lua and UI/LevelBanner.lua. All time runs on the frames' own OnUpdate, so it stands still while the
 -- interface is hidden. In citations UI/ is Blizzard's Forever source, as in ui-style.md's path keys.
@@ -35,11 +37,21 @@ local TUNABLE = {
   -- leave the screen has shown already, and does not count.
   most = 5,
   -- The windows a player deals with the game or with another player in: talk, trade, mail, bank, guild, trainer, stable,
-  -- travel, loot, a letter to read, and the game menu. One that the client does not have, or has not made yet, is passed
-  -- over. Windows he only looks at, such as the character's or the map, are not here: a popup may stand beside them.
+  -- travel, loot, a letter to read, and the game menu. From ReadyCheckFrame on they are the questions that the game asks by
+  -- itself in a frame of its own: ready checks, loot rolls and a choice (UI/Blizzard_FrameXML/Mainline/ReadyCheck.xml:15;
+  -- UI/Blizzard_UIPanels_Game/Mainline/GroupLootFrame.xml:599, 641-645; UI/Blizzard_PlayerChoice/Blizzard_PlayerChoice.xml:4).
+  -- Its other questions are StaticPopups or count as one (UI/Blizzard_StaticPopup/StaticPopup.lua:897-957): Blocked's
+  -- "dialog". The last five are large windows at strata HIGH or above, where a popup would lie under or over them: a report,
+  -- the options, help, news and the trial's offer (UI/Blizzard_ReportFrame/ReportFrame.xml:3;
+  -- UI/Blizzard_Settings_Shared/Blizzard_SettingsPanel.xml:4-8; UI/Blizzard_SplashFrame/Mainline/SplashFrame.xml:23-26). A
+  -- window that the client does not have, or has not made yet, is passed over. Windows he only looks at, such as the
+  -- character's or the map, and small tools he opens, such as the colour picker, are not here: a popup may stand beside them.
   gameWindows = { "QuestFrame", "GossipFrame", "ItemTextFrame", "PetitionFrame", "GuildRegistrarFrame", "TabardFrame",
-    "MerchantFrame", "MailFrame", "BankFrame", "GuildBankFrame", "TradeFrame", "AuctionHouseFrame", "ClassTrainerFrame",
-    "PetStableFrame", "TaxiFrame", "FlightMapFrame", "LootFrame", "GameMenuFrame" },
+    "GuildRenameFrame", "MerchantFrame", "MailFrame", "BankFrame", "GuildBankFrame", "TradeFrame", "AuctionHouseFrame",
+    "ClassTrainerFrame", "PetStableFrame", "TaxiFrame", "FlightMapFrame", "LootFrame", "GameMenuFrame",
+    "ReadyCheckFrame", "GroupLootFrame1", "GroupLootFrame2", "GroupLootFrame3", "GroupLootFrame4",
+    "GamepadGroupLootRollFrame", "BonusRollFrame", "PlayerChoiceFrame",
+    "ReportFrame", "SettingsPanel", "HelpFrame", "SplashFrame", "SubscriptionInterstitialFrame" },
   lookEvery = 0.25, -- seconds between two looks at the way while popups wait: soon enough for the eye, and next to no work
   longestFrame = 0.5, -- seconds that one frame can count for, so that a hitch or a loading screen swallows no popup
 }
