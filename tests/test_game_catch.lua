@@ -590,18 +590,27 @@ T.describe("A damaged save", function()
       r.fedUntil = 0
       return ns.Care.feedAll({ { r = r } }, now, db.counts)
     end
+    local hour, xp = "counts.feedHour was damaged: now 12", "counts.feedXP was damaged: now 10"
+    local cases = { -- the hour of the last meal that paid, what that hour had paid, the numbers that are damaged, and the notes
+      { 12, 10, { "feedHour" }, { hour } }, { 12, 2, { "feedHour" }, { hour, xp } }, { 12, 2, { "feedXP" }, { xp } },
+      { 11, 2, { "feedXP" }, { hour, xp } }, { 12, 2, { "feedHour", "feedXP" }, { hour, xp } },
+      { 13, 2, {}, { hour, xp } }, { 12, 11, {}, { xp } }, { 11, 11, {}, { hour, xp } }, -- an hour to come, and more than any pays
+    }
     for _, now in ipairs({ 43200, 46799 }) do -- the first and the last second of hour 12
-      for field, spent in pairs({ feedHour = 12, feedXP = 10 }) do
+      for i, case in ipairs(cases) do
         for _, bad in ipairs({ -1, 0.5, 2 ^ 53, 0 / 0, "12", false }) do -- false: gone
-          local db = played()
-          db.clock.played, db.counts.feedHour, db.counts.feedXP = now, 12, 10
-          db.counts[field] = bad or nil
-          T.deepEq(Game.repair(db), { "counts." .. field .. " was damaged: now " .. spent })
-          T.deepEq(feed(db, now), { fed = 1, xp = 0 }, field)
-          T.deepEq(feed(db, 46800), { fed = 1, xp = 1 }, field)
+          local db, name = played(), "case " .. i .. " with " .. tostring(bad)
+          db.clock.played, db.counts.feedHour, db.counts.feedXP = now, case[1], case[2]
+          for _, field in ipairs(case[3]) do db.counts[field] = bad or nil end
+          T.deepEq(Game.repair(db), case[4], name)
+          T.deepEq(feed(db, now), { fed = 1, xp = 0 }, name)
+          T.deepEq(feed(db, 46800), { fed = 1, xp = 1 }, name)
         end
       end
     end
+    local whole = played()
+    whole.clock.played, whole.counts.feedHour, whole.counts.feedXP = 43200, 11, 10
+    T.deepEq(Game.repair(whole), {}, "the hour before is full, and this one has paid nothing yet")
   end)
 
   -- living-barrel.md section 7: from 1 to 4294967295, or 0, which Living.Start replaces.

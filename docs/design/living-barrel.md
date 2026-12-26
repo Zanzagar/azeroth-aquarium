@@ -91,6 +91,7 @@ LIVING_REMINDER()         the first fish turned hungry since none was
 - A non-fish catch pays 1 Glimmer and 3 XP, uses up a first-ten bonus and counts for the all-residents half of Kinship.
 - A Lunker pays Colossal's grade XP plus its 100, and resets the Prize counter.
 - The first live catch of a species that was only seeded is kept as a first of its species.
+- stackMax = 100: a catch holds 1 to 100 units (Game.TUNABLE). Any other quantity counts as one.
 - Feed all feeds only hungry fish. A click that feeds at least one pays 1 XP.
 - Kinship and rested count only while fishing (K46). Epic auras add up, never on the fish that gives one.
 - A mote is worth its fish's own rate / 30, rounded down, from 1 to 5. What it does not pay stays in acc. It is on the floor, and saved, from the second it is shed; for its first 8 seconds it is also in flight, a chance to click it that is never saved. Odd halves carry to the next click.
@@ -100,6 +101,8 @@ LIVING_REMINDER()         the first fish turned hungry since none was
 - Both full: the fish is restocked with its own line (KeepRule.whenFull). The owner is asked; that function is the one place to change.
 - Every fish may live in Brookwater until R6 adds salt water.
 - fast runs the care clock at 20 times (pitches/living-tank.md:242), hours of care included, since R5's timed checks use it for growth (gdd.md:954-955). Production, rested hours and motes in flight stay at real speed.
+  Feeding while fast is on earns no XP: K28's 10 XP an hour would come round 20 times as fast, and the purses of the levels would pay Glimmer that real time does not.
+  Accepted: a second under fast pays the real rate for the mood of that moment. The 15 minutes of making up after a sulk (K3) take 45 seconds then, so a fish can earn a little more, once per sulk.
 - `traits` is the engine's own 30-character string, not K16's 16 characters (gdd.md:195, gdd.md:749). A wire form can be derived later.
 - A fish's name is 1 to 24 bytes of whole UTF-8 characters, without control characters or "|". A repair drops any other name.
 - Every grade is rolled on K13's row for skill below 150 (gdd.md:192). What skill 150, 225 and 300 change waits until R2 reads the skill.

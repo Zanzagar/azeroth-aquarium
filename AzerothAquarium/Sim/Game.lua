@@ -21,7 +21,7 @@
 --       lapsed since the last Tick, else nil. A new game does not tell what its save already says: View().fishing does.
 --       reminder: the first fish turned hungry. changed: the view shows something new, beyond the seconds left of each mood.
 --   game:Cast()          a Fishing cast, now
---   game:FeedAll()       -> how many fish ate, XP, levels as in a catch result
+--   game:FeedAll()       -> how many fish ate, XP (none under /aquarium fast), levels as in a catch result
 --   game:Click(moteID)   -> Glimmer, or nil when that mote is out of the water
 --   game:Sweep()         -> Glimmer
 --   game:Buy(), Move(id, "brook" or "reserve"), Swap(inID, outID), Rename(id, text), Release(id, serverTime), Undo(id, serverTime),
@@ -121,9 +121,14 @@ function Game.repair(db)
   if not (sound(db.seed) and db.seed < 2 ^ 32) then mend(db, "seed", "seed", 0) end
   if not sound(db.wallet.glimmer) then mend(db.wallet, "glimmer", "wallet.glimmer", 0) end
   local counts, last = db.counts, lastLogged(db.logs)
-  -- What feeding has paid in this hour is lost with either number, so it counts as all of it (K28).
-  if not sound(counts.feedHour) then mend(counts, "feedHour", "counts.feedHour", floor(now / 3600)) end
-  if not sound(counts.feedXP) then mend(counts, "feedXP", "counts.feedXP", ns.K.K28.feedingPerHourMax) end
+  -- What feeding has paid in this hour is lost with either number, so it counts as all of it (K28). An hour that the clock has
+  -- not reached, and more XP than an hour pays, are damage too.
+  local hour, spent = floor(now / 3600), ns.K.K28.feedingPerHourMax
+  local function upTo(v, most) return sound(v) and v <= most end
+  if not (upTo(counts.feedHour, hour) and upTo(counts.feedXP, spent)) then
+    if counts.feedHour ~= hour then mend(counts, "feedHour", "counts.feedHour", hour) end
+    if counts.feedXP ~= spent then mend(counts, "feedXP", "counts.feedXP", spent) end
+  end
   -- Counted from 0 again, the first ten catches would pay their bonus twice.
   if not sound(counts.live) or counts.live < last then mend(counts, "live", "counts.live", last) end
   -- No meal outlasts the clock that timed it, and none ends later than the longest one could (K1).
@@ -369,7 +374,8 @@ end
 
 -- One second. The moods, the rates and "while fishing" are those of its beginning. factor: how far the played clock goes on
 -- in it (/aquarium fast). Hours of care go with it, for they are played hours (K5). Production, rested hours and motes in
--- flight do not (living-barrel.md section 6), so nobody gets rich by it.
+-- flight do not (living-barrel.md section 6), so nobody gets rich by it. Accepted: the second pays the real rate for the mood
+-- of that moment. Making up after a sulk (K3) takes 45 seconds then, so a fish can earn a little more, once per sulk.
 local function step(game, factor, out)
   local db = game.db
   local clock, chamber, rested = db.clock, db.aquarium.chambers.brook, db.rested
@@ -418,6 +424,9 @@ function Game:FeedAll()
     list[i] = { r = r, hardy = factsOf(self, r).hardy }
   end
   local meal = ns.Care.feedAll(list, db.clock.played, db.counts)
+  -- The played hour of K28 comes round 20 times as fast under /aquarium fast, so a meal then earns nothing. It still counts in
+  -- its hour.
+  if self.fast then meal.xp = 0 end
   local levels, purses = ns.Keeper.add(db.keeper, meal.xp)
   earn(self, purses)
   return meal.fed, meal.xp, levels

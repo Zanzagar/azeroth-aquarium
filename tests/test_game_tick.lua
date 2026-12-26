@@ -43,7 +43,7 @@ end
 
 local function mood(game) return game:View().display[1].mood end
 
--- `sec` played seconds in one step: hunger alone needs no more.
+-- `sec` played seconds in one step, under fast: hunger alone needs no more.
 local function wait(game, sec) return game:Tick(1, { fast = sec }) end
 
 T.describe("A new arrival that nobody feeds", function()
@@ -276,6 +276,25 @@ T.describe("A second at 20 times", function()
     T.eq(game:View().fast, true)
   end)
 
+  -- K28 pays 10 XP for feeding in a played hour, and fast brings that hour round in three minutes. K106: the XP would become
+  -- Glimmer, as the purse of a level.
+  T.it("feeds for nothing, and a meal pays again once a second has passed at real speed", function()
+    local game, db = tank(1)
+    db.keeper = { level = 1, xp = 64, total = 64 } -- a point short of level 2
+    local purse = db.wallet.glimmer
+    game:Tick(60, FAST)
+    local fed, xp, levels = game:FeedAll()
+    T.eq(fed .. " " .. xp .. " " .. #levels, "1 0 0")
+    T.eq(mood(game), "content")
+    T.deepEq(db.keeper, { level = 1, xp = 64, total = 64 })
+    T.eq(db.wallet.glimmer, purse)
+    game:Tick(270, FAST) -- the 90 minutes of a Delicate meal
+    game:Tick(1)
+    fed, xp, levels = game:FeedAll()
+    T.eq(fed .. " " .. xp .. " " .. #levels, "1 1 1")
+    T.eq(db.wallet.glimmer, purse + 20)
+  end)
+
   T.it("runs the five minutes of a cast and Kinship's thirty, but neither rested hours nor a mote's eight seconds", function()
     local game, db = tank(4)
     catch(game)
@@ -336,11 +355,16 @@ end
 T.describe("Time", function()
   T.it("comes to the same in steps of one second and of five", function()
     for _, opts in ipairs({ {}, { fast = 20 } }) do
-      local one, a = underWay()
-      local five, b = underWay()
-      T.deepEq(run(five, 400, 5, opts), run(one, 400, 1, opts))
-      T.deepEq(b, a)
-      T.eq(five:Sweep(), one:Sweep(), "as many are still in the water")
+      -- After 20 seconds there are motes in the water that were shed before the last five, and after 400 there are none.
+      for sec, inWater in pairs({ [20] = true, [400] = false }) do
+        local one, a = underWay()
+        local five, b = underWay()
+        T.deepEq(run(five, sec, 5, opts), run(one, sec, 1, opts))
+        T.deepEq(b, a)
+        T.eq(five:Sweep(), one:Sweep(), "as many are still in the water after " .. sec)
+        T.eq(a.aquarium.chambers.brook.floor > 0, inWater, sec .. " seconds")
+        for id = 1, 30 do T.eq(five:Click(id), one:Click(id), "mote " .. id .. " after " .. sec) end
+      end
     end
   end)
 
@@ -415,7 +439,8 @@ T.describe("An action", function()
     game:Move(3, "reserve")
     local fed, xp, levels = game:FeedAll()
     T.eq(fed .. " " .. xp .. " " .. #levels, "0 0 0")
-    wait(game, 1200)
+    wait(game, 1199)
+    game:Tick(1) -- at real speed: a meal under fast pays nothing
     db.keeper = { level = 1, xp = 64, total = 64 }
     local before = db.wallet.glimmer
     fed, xp, levels = game:FeedAll()
@@ -498,8 +523,9 @@ T.describe("An action", function()
     local game, db = tank(3)
     local aq, pedigree = db.aquarium, db.logs.pedigree
     refused(game, db, "gone", "Release", 9, 1000)
+    local first = copy(aq.residents[1])
     T.eq(game:Release(1, 1000), true)
-    T.deepEq(aq.released, { { id = 1, r = aq.released[1].r, at = 1000 } })
+    T.deepEq(aq.released, { { id = 1, r = first, at = 1000 } })
     T.eq(aq.residents[1], nil)
     game:Release(2, 1000 + 86399)
     T.eq(#pedigree, 0, "a second is left")

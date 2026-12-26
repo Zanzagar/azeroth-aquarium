@@ -30,7 +30,7 @@ local _, ns = ...
 local Codex = {}
 ns.Codex = Codex
 
-local floor, max = math.floor, math.max
+local floor, max, min = math.floor, math.max, math.min
 
 local HEFTY, LUNKER = 4, 7 -- grades (ns.Resident.GRADES)
 local LEGENDARY = 5 -- the highest of K14's tiers
@@ -333,7 +333,7 @@ function Codex.repair(codex)
   local function mendTally(t, path, part) -- part: a tally of some of the same units
     whole(t, "live", path, part.live)
     whole(t, "lunkers", path, part.lunkers)
-    whole(t, "n", path, part.n + max(t.live - part.live, t.lunkers - part.lunkers))
+    whole(t, "n", path, min(part.n + max(t.live - part.live, t.lunkers - part.lunkers), 2 ^ 53 - 1)) -- the most a save holds
   end
   for _, map in ipairs(keysOf(codex.maps, isID)) do
     if isTable(codex.maps, map, "codex.maps", newMap()) then

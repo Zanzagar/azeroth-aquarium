@@ -3,7 +3,7 @@
 -- :773, and docs/design/living-barrel.md section 7.
 -- Pure: no WoW API, no clock. It writes to no save and never changes the list: its caller keeps what it returns.
 --   Seed.living(catches) -> state, info
---       catches: capture.catches as found, any value at all.
+--       catches: capture.catches as found, any value a save can hold.
 --       state: what ns.Game.newState() gives, with the oldest four fish in the tank and every old catch that names its item
 --         counted in the Codex. None of it is live: no Glimmer, XP, star or counter of Tide's Favor comes from it, and the first
 --         live catch of each species still pays in full.
@@ -21,8 +21,13 @@ local function isID(v) return sound(v) and v > 0 end
 local function known(v) return sound(v) and v or 0 end
 local function fieldsOf(v) return type(v) == "table" and v or {} end
 
--- The first of the three that is a number. The marker of a value that the client hid is none (Core/Capture.lua, Sanitize).
-local function number(a, b, c) return tonumber(a) or tonumber(b) or tonumber(c) end
+-- The first of the three that is a finite number. The marker of a value that the client hid is none, and neither is the text
+-- "inf", which tonumber takes for one (Core/Capture.lua, Sanitize).
+local function finite(v)
+  v = tonumber(v)
+  return v and v - v == 0 and v or nil
+end
+local function number(a, b, c) return finite(a) or finite(b) or finite(c) end
 
 -- A row with a sound value in every field, or nil when it names no item. What the client did not give is unknown, as in
 -- game:Catch. The class comes from the same places as in Main.lua.

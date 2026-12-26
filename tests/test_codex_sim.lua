@@ -772,6 +772,18 @@ T.describe("Codex.repair", function()
       [DUROTAR] = { n = 1, live = 0, lunkers = 0, plain = { n = 1, live = 0, lunkers = 0 } } })
   end)
 
+  -- living-barrel.md section 1: every number of a save is below 2^53. The total of a map is worked out from its two halves.
+  T.it("never makes a map's total that no save may hold", function()
+    local top = 2 ^ 53 - 1
+    for n, notes in pairs({ [-1] = 1, [7] = 1, [top] = 0 }) do -- damaged, less than its parts prove, and as high as it can be
+      local codex = Codex.new()
+      codex.maps[ELWYNN] = { n = n, live = 3, lunkers = 0, plain = { n = top, live = 1, lunkers = 0 } } -- 2 seasonal ones
+      T.eq(#Codex.repair(codex), notes, "with " .. n)
+      T.truthy(codex.maps[ELWYNN].n == top, "with " .. n)
+      T.deepEq(Codex.repair(codex), {}, "once is enough")
+    end
+  end)
+
   -- Every value of the whole codex, one at a time, lost or replaced by what no save may hold.
   T.it("mends any one damaged value in one go, pays nothing again, and the next catch and every view work", function()
     local odd, tried = { "x", -1, 0.5, {} }, 0

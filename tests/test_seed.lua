@@ -109,6 +109,21 @@ T.describe("The four that were rolled", function()
     T.deepEq(state.codex.maps, { [ELWYNN] = { n = 9, live = 0, lunkers = 1, plain = { n = 9, live = 0, lunkers = 1 } } })
   end)
 
+  -- living-barrel.md section 6: "The first sheen is certain on the first fish at or after live catch 12." No old catch is live.
+  T.it("get no certain sheen, however far down the list they stand", function()
+    local rows = {}
+    for i = 1, 11 do rows[i] = row(WAGONWHEEL) end
+    rows[12] = row(SMALLFISH)
+    local r = Seed.living(rows).aquarium.residents[1]
+    T.eq(r.flags, 2, "seeded, and nothing that Tide's Favor forced")
+    T.eq(ns.Resident.facts(r).sheen, nil)
+    -- A live catch of the same facts has one.
+    local db = Game.newState()
+    db.counts.live = 11
+    Game.new(db):Catch({ itemID = SMALLFISH, qty = 1, kind = "fish", map = ELWYNN, ts = TIME, slot = 1 })
+    T.truthy(ns.Resident.facts(db.aquarium.residents[1]).sheen)
+  end)
+
   -- gdd.md:295: "home pages only". Elwynn Forest's page does not list the Mackerel.
   T.it("are Lunkers in home water only", function()
     for map, grade in pairs({ [NO_PAGE] = 7, [ELWYNN] = 3 }) do
@@ -208,8 +223,9 @@ T.describe("An odd row", function()
     T.eq(state.aquarium.residents[1].origin.ts, 2 ^ 53 - 1)
   end)
 
-  T.it("is a fish by whichever class the client did not hide", function()
-    for _, marker in ipairs({ "<secret>", "<nan>", true, false, {} }) do
+  -- Core/Capture.lua, Sanitize, writes an infinite number as the text "inf" or "-inf", and Lua reads that text as a number.
+  T.it("is a fish by whichever class the client did not hide, or give as no real number", function()
+    for _, marker in ipairs({ "<secret>", "<nan>", "inf", "-inf", "nan", 1 / 0, 0 / 0, true, false, {} }) do
       local state = Seed.living({ row(990001, { quality = marker, classID = marker, subclassID = marker,
         item = { classID = marker, subClassID = marker }, itemInfo = { quality = 2, classID = 7, subclassID = 8 } }) })
       T.eq(residents(state), "990001", tostring(marker))
