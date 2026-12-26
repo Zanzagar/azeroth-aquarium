@@ -568,8 +568,8 @@ T.describe("Keep watch: tank clicks renew the presence window", function()
   end
   for _, way in ipairs({
     { "the tank", function(c) down(c.frame) end },
+    { "the title band", function(c) down(c.win.titleBand) end },
     { "the ordinary close button", function(c) click(c.frame.CloseButton) end },
-    { "the mode button", function(c) click(c.win.modeButton) end },
     { "the resize grip", function(c) down(c.win.grip) end },
   }) do
     T.it(way[1] .. " counts as presence", function()
@@ -1375,7 +1375,7 @@ T.describe("Keep watch: when the view cannot open at once", function()
     c.ctl.fire("PLAYER_LEAVING_WORLD")
     endsWith(c, false)
     openWindow(c)
-    click(c.win.modeButton)
+    c.frame:GetScript("OnMouseDown")(c.frame, "LeftButton")
     T.eq(c.ns.Away.IsIdle(), false, "a pending open is not a visible view")
     c.ctl.advance(0)
     T.eq(c.win:IsWatching(), false)
@@ -1672,21 +1672,42 @@ T.describe("Watch view: errors outside the event bus reach capture.errors and th
   end)
 
   -- A cosmetic failure must not prevent restoring the geometry in combat.
-  for _, component in ipairs({ "grip", "water" }) do
+  for component, method in pairs({ grip = "Show", water = "SetGradient", well = "SetPoint", subheader = "Show",
+    buttonBar = "Show" }) do
     T.it("combat restores the tank despite a failed " .. component .. " update", function()
       local c = client()
-      local before = openWindow(c)
+      local function deep() -- how green the deep water is: darker under the Watch view
+        for i = #c.win.water.__calls, 1, -1 do
+          local call = c.win.water.__calls[i]
+          if call[1] == "SetGradient" then return call[3].g end
+        end
+      end
+      -- What the ordinary window has: the grip, the water by day, both bands, and the well's top below the subheader.
+      local function parts()
+        local top
+        for _, p in ipairs(c.win.well.__points) do if p[1] == "TOPLEFT" then top = p[5] end end
+        return { grip = c.win.grip:IsShown(), water = deep(), well = top, subheader = c.win.subheader:IsShown(),
+          buttonBar = c.win.buttonBar:IsShown() }
+      end
+      local before, whole, day = openWindow(c), parts(), deep()
       c.ctl.slash("watch")
+      T.truthy(deep() < day)
       local part = c.win[component]
-      local method = component == "grip" and "Show" or "SetGradient"
       local original = part[method]
       part[method] = function() error("cosmetic failure", 0) end
       enterCombat(c)
       T.eq(#c.ns.db.capture.errors, 1)
       T.eq(c.win:IsWatching(), false)
       T.deepEq(placement(c.frame), before)
+      for name, state in pairs(parts()) do
+        T.eq(state == whole[name], name ~= component, "one failure costs the others nothing: " .. name)
+      end
+      T.truthy(#c.win.well.__points >= 2, "and the well always has its place")
       part[method] = original
       leaveCombat(c)
+      c.ctl.slash("")
+      c.ctl.slash("")
+      T.deepEq(parts(), whole, "the next open mends it")
       c.ctl.slash("watch")
       c.ctl.slash("watch")
       T.deepEq(placement(c.frame), before)
@@ -1705,7 +1726,7 @@ T.describe("Watch view: errors outside the event bus reach capture.errors and th
     c.frame:ClearAllPoints()
     c.frame:SetPoint("TOPLEFT", c.env.UIParent, "TOPLEFT", 250, -90)
     c.frame:SetSize(620, 410)
-    c.frame:GetScript("OnDragStop")(c.frame)
+    c.win.titleBand:GetScript("OnDragStop")(c.win.titleBand)
     T.eq(c.ns.charDB.ui.tank.w, 620)
     local expected = placement(c.frame)
     expected.strata = "LOW"
@@ -1718,13 +1739,14 @@ T.describe("Watch view: errors outside the event bus reach capture.errors and th
   T.it("the ordinary tank opens despite a persistent grip failure and recovers on the next show", function()
     local c = client()
     c.ctl.slash("watch")
-    local original = c.win.grip.Show
+    local original, bar = c.win.grip.Show, c.win.buttonBar.Show
     c.win.grip.Show = function() error("grip failed", 0) end
-    T.eq(T.raises(function() c.ctl.slash("watch") end), "grip failed")
+    c.win.buttonBar.Show = function() error("bar failed", 0) end
+    T.eq(T.raises(function() c.ctl.slash("watch") end), "grip failed", "the first of two")
     c.ctl.slash("")
     T.eq(c.frame:IsShown(), true)
     c.ctl.slash("")
-    c.win.grip.Show = original
+    c.win.grip.Show, c.win.buttonBar.Show = original, bar
     c.ctl.slash("")
     T.eq(c.win.grip:IsShown(), true)
   end)

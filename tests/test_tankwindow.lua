@@ -12,7 +12,8 @@ local FISHING_ICON, TOC_ICON = 136245, 133888 -- ui-style.md section 4, item 1
 local OPEN, CLOSE = 839, 840
 
 -- A logged-in client. opts.account and opts.char are the saved variables (by default a schema-4 account save
--- with Sounds on); opts.stubs(ctl) adds API stubs before the addon loads. Every CreateFrame call is recorded with
+-- with Sounds on); opts.stubs(ctl) adds API stubs before the addon loads; opts.loaded(ns) changes the addon between its
+-- load and the login. Every CreateFrame call is recorded with
 -- its template, every texture and font string made on the window itself in `regions`, and every PlaySound call in
 -- ctl.sounds.
 local function client(opts)
@@ -42,7 +43,10 @@ local function client(opts)
   ctl.api("PlaySound", function(kit) ctl.sounds[#ctl.sounds + 1] = kit; return true end)
   if opts.stubs then opts.stubs(ctl) end
   local account = opts.account or { schema = 4, settings = { afk = "pause", sound = true } }
-  local ns = W.boot(env, { AzerothAquariumDB = account, AzerothAquariumCharDB = opts.char })
+  local ns = W.loadAddon(env, nil, { AzerothAquariumDB = account, AzerothAquariumCharDB = opts.char })
+  if opts.loaded then opts.loaded(ns) end
+  ctl.fire("ADDON_LOADED", "AzerothAquarium")
+  ctl.fire("PLAYER_LOGIN")
   return { env = env, ctl = ctl, ns = ns, made = made, regions = regions, win = ns.TankWindow, frame = env[FRAME] }
 end
 
@@ -116,13 +120,14 @@ local function knowsFishingIcon(ctl)
   end)
 end
 
--- The client runs a button's OnClick script when it is clicked, a frame's OnDragStop when a drag ends, and a
--- button's OnMouseUp when it is released.
+-- The client runs a button's OnClick script when it is clicked, OnDragStart and OnDragStop on the frame a drag began on,
+-- and a button's OnMouseUp when it is released.
 local function click(button) button:GetScript("OnClick")(button, "LeftButton", false) end
+local function dragStart(frame) frame:GetScript("OnDragStart")(frame) end
 local function dragStop(frame) frame:GetScript("OnDragStop")(frame) end
 local function release(button) button:GetScript("OnMouseUp")(button, "LeftButton") end
 
--- The resize grip: the window's own button made with no template (the mode button is a UIPanelButtonTemplate).
+-- The resize grip: the window's own button made with no template.
 local function grip(c)
   for _, m in ipairs(c.made) do
     if m.ftype == "Button" and m.parent == c.frame and m.template == nil then return m.frame end
@@ -205,29 +210,23 @@ T.describe("Tank window chrome (M2): Blizzard's ButtonFrameTemplate", function()
       if r.kind == "Texture" then textures = textures + 1 else fonts[#fonts + 1] = r end
     end
     T.eq(textures, 0, "textures drawn on the window itself")
-    -- W1's watchview slice adds the second: "Paused while away" (tests/test_watch.lua).
-    T.eq(#fonts, 2, "font strings on the window itself: the fish count and the paused line, no title")
-    T.eq(fonts[1].template, "GameFontHighlightSmall", "the count's font object (ui-style.md Rule 4)")
-    T.eq(fonts[1].region, c.win.countText)
-    T.eq(fonts[2].template, "GameFontDisableSmall", "the paused line's")
-    T.eq(fonts[2].region, c.win.pausedText)
+    -- W1's watchview slice added the one there is: "Paused while away" (tests/test_watch.lua).
+    T.eq(#fonts, 1, "font strings on the window itself: the paused line, no title and no count")
+    T.eq(fonts[1].template, "GameFontDisableSmall", "the paused line's font object (ui-style.md Rule 4)")
+    T.eq(fonts[1].region, c.win.pausedText)
     T.eq(#madeWith(c, "UIPanelCloseButton"), 0, "a close button of our own")
   end)
 
-  -- ui-style.md section 8, steps M5 and M6, move these two later. Until then they sit where the template leaves room:
-  -- the band between its title bar (20 px tall from y -1: SharedUIPanelTemplates.xml:597-601) and its Inset (from
-  -- y -60: :716). The stub computes no layout, so this reads the anchors.
-  T.it("keeps the render-mode button and the fish count in the band between the title bar and the Inset", function()
+  -- ui-style.md section 7, "Don't" 7: the title band "holds the title, close and min/max only". Step M5 took the button that
+  -- switched the look away; /aquarium render still does (tests/test_wiring.lua, tests/test_tank.lua).
+  T.it("has no button of its own beside the title band, the resize grip and the lantern", function()
     local c = client()
-    local button = c.win.modeButton
-    T.eq(#button.__points, 1, "one anchor")
-    local point, rel, relPoint, _, y = unpack(button.__points[1])
-    T.eq(rel, c.frame, "anchored to the window")
-    T.truthy(point:find("^TOP") and relPoint:find("^TOP"), "by its top, to the window's top edge")
-    T.eq(button:GetHeight(), 22, "a 22 px UIPanelButtonTemplate (ui-style.md row 8)")
-    T.truthy(y <= -21, "below the title bar: top at " .. y)
-    T.truthy(y - button:GetHeight() >= -60, "above the Inset: bottom at " .. (y - button:GetHeight()))
-    T.eq(c.win.countText.__points[1][2], button, "the count sits beside the button")
+    local buttons = {}
+    for _, m in ipairs(c.made) do
+      if m.ftype == "Button" and m.parent == c.frame then buttons[#buttons + 1] = m.frame end
+    end
+    T.eq(#buttons, 3)
+    for i, part in ipairs({ "titleBand", "grip", "lantern" }) do T.truthy(buttons[i] == c.win[part], part) end
   end)
 end)
 
@@ -238,7 +237,7 @@ T.describe("Tank window chrome: what the template keeps (ui-style.md section 4, 
     T.truthy(called(c.frame, "SetToplevel", true), "toplevel")
     T.truthy(called(c.frame, "SetClampedToScreen", true), "clamped")
     T.truthy(called(c.frame, "SetMovable", true), "movable")
-    T.truthy(called(c.frame, "RegisterForDrag", "LeftButton"), "dragged with the left button")
+    T.truthy(called(c.win.titleBand, "RegisterForDrag", "LeftButton"), "dragged with the left button")
     T.truthy(c.env.tContains(c.env.UISpecialFrames, FRAME), "Escape closes it")
     T.eq(c.frame:IsShown(), false)
   end)
@@ -249,7 +248,7 @@ T.describe("Tank window chrome: what the template keeps (ui-style.md section 4, 
     T.eq(c.frame:GetHeight(), 400)
     T.deepEq(c.frame.__points, { { "CENTER", c.env.UIParent, "CENTER", 10, -20 } })
     c.frame:SetSize(640, 420)
-    dragStop(c.frame)
+    dragStop(c.win.titleBand)
     T.eq(c.env.AzerothAquariumCharDB.ui.tank.w, 640, "saved at the drag's end")
     c.frame:SetSize(700, 450)
     release(grip(c))
@@ -263,14 +262,230 @@ T.describe("Tank window chrome: what the template keeps (ui-style.md section 4, 
     T.truthy(c.ns.readOnly)
     c.ctl.slash("")
     c.frame:SetSize(640, 420)
-    dragStop(c.frame)
+    dragStop(c.win.titleBand)
     release(grip(c))
     click(c.frame.CloseButton)
     T.deepEq(c.env.AzerothAquariumCharDB, future(), "the character save after login, a drag, a resize and a close")
     local account = client({ account = { schema = 99, capture = { enabled = true } }, char = { schema = 2 } })
     T.truthy(account.ns.readOnly)
-    dragStop(account.frame)
+    dragStop(account.win.titleBand)
     T.eq(account.env.AzerothAquariumCharDB.ui, nil, "no layout while the account save is read-only")
+  end)
+end)
+
+T.describe("Tank window chrome (M4): the title band alone moves the window", function()
+  -- The client starts a drag only on a frame that asked for it with RegisterForDrag, and tells that frame.
+  local function handles(c)
+    local frames, found = { c.frame.Inset, c.frame.TitleContainer }, {} -- the template's own, which no CreateFrame tells of
+    for _, m in ipairs(c.made) do frames[#frames + 1] = m.frame end
+    for _, frame in ipairs(frames) do
+      if frame:GetScript("OnDragStart") or lastCall(frame, "RegisterForDrag") then found[#found + 1] = frame end
+    end
+    return found
+  end
+
+  T.it("moves by its title band, Blizzard's PanelDragBarTemplate, and saves its place when it is dropped", function()
+    local c = client()
+    local band = c.win.titleBand
+    local made = madeWith(c, "PanelDragBarTemplate")
+    T.eq(#made, 1)
+    T.eq(made[1].frame, band)
+    T.eq(made[1].parent, c.frame, "the bar moves its parent (SharedUIPanelTemplates.lua:1541-1545)")
+    T.truthy(fills(band, c.frame.TitleContainer), "over the template's title")
+    c.ctl.slash("")
+    dragStart(band)
+    T.truthy(called(c.frame, "StartMoving"))
+    T.eq(called(c.frame, "StopMovingOrSizing"), false, "it hangs on the mouse")
+    rawset(c.frame, "GetCenter", function() return 700, 380 end) -- where the mouse has it
+    rawset(c.env.UIParent, "GetCenter", function() return 640, 400 end)
+    dragStop(band)
+    local calls = c.frame.__calls
+    T.eq(calls[#calls - 1][1], "StopMovingOrSizing")
+    T.deepEq(calls[#calls], { "SetUserPlaced", false }, "and out of the client's layout cache")
+    local saved = c.env.AzerothAquariumCharDB.ui.tank
+    T.deepEq({ saved.x, saved.y }, { 60, -20 })
+    T.eq(#c.ctl.errors, 0)
+  end)
+
+  -- Whether a frame that is hidden in the middle of a drag still hears of its end is not known here. So the drag ends with
+  -- the window: closed by Escape, or hidden with the whole interface.
+  T.it("keeps the place it was dragged to when it closes in the middle of the drag", function()
+    local c = client()
+    local function saved() return c.env.AzerothAquariumCharDB.ui.tank.w end
+    local function stops()
+      local n = 0
+      for _, call in ipairs(c.frame.__calls) do if call[1] == "StopMovingOrSizing" then n = n + 1 end end
+      return n
+    end
+    c.ctl.slash("")
+    dragStart(c.win.titleBand)
+    c.frame:SetSize(640, 420) -- the width stands for the place, which the stub does not work out
+    pressEscape(c.env)
+    T.deepEq({ stops(), saved() }, { 1, 640 }, "let go and saved")
+    T.eq(lastCall(c.frame, "SetUserPlaced")[1], false)
+    c.ctl.slash("")
+    c.frame:SetSize(700, 450)
+    pressEscape(c.env)
+    T.deepEq({ stops(), saved() }, { 1, 640 }, "the next close is no drag's end")
+    c.ctl.slash("")
+    dragStart(c.win.titleBand)
+    dragStop(c.win.titleBand)
+    local ended = stops()
+    pressEscape(c.env)
+    T.eq(stops(), ended, "nor is one after the drag has ended")
+  end)
+
+  T.it("takes a drag that starts on the water, or anywhere else, for no drag", function()
+    local c = client()
+    T.deepEq({ #handles(c), handles(c)[1] == c.win.titleBand }, { 1, true })
+    T.eq(called(c.frame, "EnableMouse", true), true, "a click on the water still does not reach the world")
+  end)
+end)
+
+-- Where a region lies in a window of w by h: its edges, counted from the window's top left corner, down and to the right.
+-- Worked out from its anchors, which must all be on the window's own corners, and its height when they do not give one.
+local function edges(c, region, w, h)
+  local at = {}
+  for _, p in ipairs(region.__points) do
+    local point, rel, relPoint, x, y = unpack(p)
+    T.truthy(rel == c.frame, "anchored to the window")
+    local across, down = (relPoint:find("RIGHT") and w or 0) + x, (relPoint:find("BOTTOM") and h or 0) - y
+    if point:find("LEFT") then at.left = across end
+    if point:find("RIGHT") then at.right = across end
+    if point:find("TOP") then at.top = down end
+    if point:find("BOTTOM") then at.bottom = down end
+  end
+  at.top = at.top or at.bottom - region:GetHeight()
+  at.bottom = at.bottom or at.top + region:GetHeight()
+  return at
+end
+
+T.describe("The room round the well: a subheader above it and a button bar below", function()
+  local SMALLEST, LARGEST = { 320, 220 }, { 1600, 1000 } -- the window's own bounds (ui-style.md section 4, item 4)
+  local windows = {
+    ["Blizzard's window"] = { titleEnds = 21, left = 4, right = 6 }, -- SharedUIPanelTemplates.xml:597-601, 714-718
+    ["the classic dialog box"] = { titleEnds = 24, left = 7, right = 7, stubs = lacking("ButtonFrameTemplate") },
+  }
+  for what, window in pairs(windows) do
+    T.it("in " .. what .. ", at every size it can have", function()
+      local c = client({ stubs = window.stubs })
+      T.deepEq(lastCall(c.frame, "SetResizeBounds"), { 320, 220, 1600, 1000 })
+      local well = c.win.layer.__points[1][2] -- the fish swim in all of it
+      local title = c.win.titleBand.__points[1][2]
+      if #title.__points > 0 then -- the stub gives the template's own title no place
+        local band = edges(c, title, 320, 220)
+        T.eq(band.bottom, window.titleEnds)
+        T.truthy(band.left > 0 and band.right <= 320 - 26, "clear of the close button")
+      end
+      for _, size in ipairs({ SMALLEST, LARGEST }) do
+        local w, h = unpack(size)
+        local wet, sub, bar = edges(c, well, w, h), edges(c, c.win.subheader, w, h), edges(c, c.win.buttonBar, w, h)
+        T.deepEq({ wet.left, w - wet.right, wet.top, h - wet.bottom }, { window.left, window.right, 78, 26 }, "the well")
+        T.truthy(wet.bottom - wet.top >= 100, "water enough")
+        T.truthy(sub.top >= window.titleEnds - 1 and sub.bottom <= wet.top, "between the title and the well")
+        T.truthy(sub.bottom - sub.top >= 48, "two lines of controls")
+        T.truthy(sub.left >= 4 and sub.right <= w - 4, "inside the frame")
+        local lantern = edges(c, c.win.lantern, w, h)
+        T.truthy(lantern.top >= window.titleEnds and lantern.top + 32 <= sub.bottom and lantern.left >= sub.left,
+          "the lantern is in it, and off the band that drags")
+        T.truthy(bar.top >= wet.bottom and bar.bottom <= h - 4, "below the well")
+        T.eq(bar.bottom - bar.top, 22, "as high as a button (ui-style.md section 6)")
+        T.truthy(bar.left >= 4 and bar.right <= w - 20, "clear of the resize grip")
+      end
+      T.deepEq({ c.win.subheader:GetParent() == c.frame, c.win.buttonBar:GetParent() == c.frame }, { true, true })
+      T.deepEq({ c.win.subheader:IsShown(), c.win.buttonBar:IsShown() }, { true, true })
+      T.eq(#c.ctl.errors, 0)
+    end)
+  end
+
+  -- The paused line is drawn on the window itself, so what the subheader draws must lie under it, as the Inset's own
+  -- background does, which is at its parent's level too (useParentLevel: SharedUIPanelTemplates.xml:389).
+  T.it("puts the subheader level with the window, under the lantern", function()
+    local c = client()
+    T.eq(c.win.subheader:GetFrameLevel(), c.frame:GetFrameLevel())
+    T.truthy(c.win.lantern:GetFrameLevel() > c.win.subheader:GetFrameLevel())
+  end)
+end)
+
+T.describe("What others put on the window (UI/TankBar.lua, UI/MoteView.lua)", function()
+  T.it("asks each for its part once, when everything they stand on is there", function()
+    local seen = {}
+    local c = client({ loaded = function(ns)
+      for _, name in ipairs({ "TankBar", "MoteView" }) do
+        ns[name].Attach = function(win)
+          seen[#seen + 1] = name
+          T.eq(win, ns.TankWindow)
+          for _, part in ipairs({ "frame", "subheader", "buttonBar", "layer", "tank" }) do T.truthy(win[part], part) end
+        end
+      end
+    end })
+    T.deepEq(seen, { "TankBar", "MoteView" })
+    c.win:Create(c.ns.tank)
+    T.eq(#seen, 2, "the window is there already")
+    T.eq(#c.ctl.errors, 0)
+  end)
+
+  T.it("opens without a part that fails, which is recorded and told, or that is not there", function()
+    local attached = false
+    local c = client({ loaded = function(ns)
+      ns.TankBar.Attach = function() error("no bar today", 0) end
+      ns.MoteView.Attach = function() attached = true end
+    end })
+    T.eq(bootStep(c, "tank"), "ok")
+    T.eq(attached, true, "the next one still has its turn")
+    local errors = c.ns.db.capture.errors
+    T.deepEq({ #errors, errors[1].where, errors[1].msg }, { 1, "Tank:TankBar", "no bar today" })
+    T.deepEq(c.ctl.errors, { "no bar today" }, "the client's error handler hears of it")
+    c.ctl.slash("")
+    T.eq(c.frame:IsShown(), true)
+    step(c, 3)
+    T.eq(#c.ctl.errors, 1)
+    local bare = client({ loaded = function(ns) ns.TankBar, ns.MoteView = nil, {} end })
+    T.eq(bootStep(bare, "tank"), "ok")
+    T.eq(#bare.ctl.errors, 0)
+  end)
+
+  T.it("calls OnFrame's functions with each frame it draws: the seconds since the last and the water's size", function()
+    local c = client()
+    local first, second = {}, {}
+    c.win.OnFrame(function(...) first[#first + 1] = { ... } end)
+    c.win.OnFrame(function(...) second[#second + 1] = { ... } end)
+    c.win.layer:SetSize(0, 0)
+    step(c)
+    T.eq(#first, 0, "no water to draw in yet")
+    c.win.layer:SetSize(400, 300)
+    c.frame:GetScript("OnUpdate")(c.frame, 0.25)
+    T.deepEq(first, { { 0.25, 400, 300 } })
+    T.deepEq(second, first)
+  end)
+
+  T.it("begins a function that a frame brings with the next frame", function()
+    local c = client()
+    c.win.layer:SetSize(400, 300)
+    local ran = 0
+    local function more()
+      ran = ran + 1
+      if ran < 50 then c.win.OnFrame(more) end
+    end
+    c.win.OnFrame(more)
+    step(c)
+    T.eq(ran, 1)
+    step(c)
+    T.eq(ran, 3)
+  end)
+
+  T.it("goes on drawing past one of them that fails, and tells of it once, not with every frame", function()
+    local c = client({ account = withFish({ schema = 4, settings = { afk = "pause", sound = true } }) })
+    c.win.layer:SetSize(400, 300)
+    local drawn = 0
+    c.win.OnFrame(function() error("no motes", 0) end)
+    c.win.OnFrame(function() drawn = drawn + 1 end)
+    step(c, 5)
+    T.eq(drawn, 5)
+    T.truthy(next(c.win.sprites), "the fish swim")
+    local errors = c.ns.db.capture.errors
+    T.deepEq({ #errors, errors[1].where, errors[1].msg, errors[1].n }, { 1, "Tank:frame", "no motes", 1 })
+    T.deepEq(c.ctl.errors, { "no motes" })
   end)
 end)
 
@@ -388,21 +603,42 @@ T.describe("Tank window chrome (Rule 7): probe each template, then fall back to 
     c.win.frame = nil -- a second build in the same session
     c.win:Create(c.ns.tank)
     T.eq(c.ctl.templateAsks.ButtonFrameTemplate, 1, "a template the client has")
-    T.eq(c.ctl.templateAsks.UIPanelButtonTemplate, 1, "another it has")
+    T.eq(c.ctl.templateAsks.PanelDragBarTemplate, 1, "another it has")
     T.eq(c.ctl.templateAsks.ShadowOverlayTemplate, 1, "a template the client lacks")
     T.eq(#c.ctl.errors, 0)
   end)
 
+  local EVERY = { "ButtonFrameTemplate", "BackdropTemplate", "UIPanelCloseButtonNoScripts", "ShadowOverlayTemplate",
+    "PanelDragBarTemplate", "SquareIconButtonTemplate" }
+  T.it("opens, moves and closes on a client that lacks any one of them, and on one that lacks all and cannot say so", function()
+    local clients = { ["all of them"] = function(ctl)
+      ctl.lacks = {}
+      for _, name in ipairs(EVERY) do ctl.lacks[name] = true end
+    end }
+    for _, name in ipairs(EVERY) do clients[name] = lacking(name) end
+    for what, stubs in pairs(clients) do
+      local c = client({ stubs = stubs })
+      T.eq(bootStep(c, "tank"), "ok", what)
+      T.eq(#c.ctl.errors, 0, what)
+      c.ctl.slash("")
+      T.eq(c.frame:IsShown(), true, what)
+      T.truthy(called(c.win.titleBand, "RegisterForDrag", "LeftButton"), what)
+      dragStart(c.win.titleBand)
+      T.truthy(called(c.frame, "StartMoving"), what)
+      dragStop(c.win.titleBand)
+      T.truthy(called(c.frame, "StopMovingOrSizing"), what)
+      T.truthy(c.win.subheader:IsShown() and c.win.buttonBar:IsShown(), what)
+      pressEscape(c.env)
+      T.eq(c.frame:IsShown(), false, what)
+    end
+  end)
+
   T.it("still opens, wearing no art of its own, on a client that lacks every template it uses", function()
-    local c = client({ stubs = lacking("ButtonFrameTemplate", "BackdropTemplate", "UIPanelCloseButtonNoScripts",
-      "ShadowOverlayTemplate", "UIPanelButtonTemplate", "SquareIconButtonTemplate") })
+    local c = client({ stubs = lacking(unpack(EVERY)) })
     T.eq(bootStep(c, "tank"), "ok")
     T.eq(#c.ctl.errors, 0)
     T.eq(madeNamed(c, FRAME).template, nil, "a plain frame")
     T.eq(#madeWith(c, "UIPanelCloseButtonNoScripts"), 0, "no close button: Escape and /aquarium close it")
-    local button = c.win.modeButton
-    T.truthy(called(button, "SetNormalFontObject", "GameFontNormal"), "the mode button's label in Blizzard's font")
-    T.eq(button:GetText(), "2D")
     c.ctl.slash("")
     T.eq(c.frame:IsShown(), true)
     pressEscape(c.env)
@@ -440,11 +676,14 @@ T.describe("Tank window chrome (M7): open and close sounds behind the Sounds set
     T.deepEq(c.ctl.sounds, { OPEN }, "turned off again")
   end)
 
-  T.it("plays nothing unless the setting is exactly on (a newer version's save, opened read-only)", function()
-    local c = client({ account = { schema = 99, settings = { sound = 1 } } })
-    T.truthy(c.ns.readOnly)
-    c.ctl.slash("")
-    c.ctl.slash("")
-    T.deepEq(c.ctl.sounds, {})
+  -- docs/design/living-barrel.md section 4: such a save "holds that addon's shape", whatever its settings.sound says.
+  T.it("plays nothing under a newer version's account save, opened read-only", function()
+    for _, sound in ipairs({ 1, true }) do
+      local c = client({ account = { schema = 99, settings = { sound = sound } } })
+      T.truthy(c.ns.readOnly)
+      c.ctl.slash("")
+      c.ctl.slash("")
+      T.deepEq(c.ctl.sounds, {})
+    end
   end)
 end)

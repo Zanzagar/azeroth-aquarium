@@ -1,6 +1,6 @@
 -- Tank window: a movable, resizable window whose water layer draws the tank's swimmers. Its chrome is
--- Blizzard's own ButtonFrameTemplate (docs/design/ui-style.md section 4; section 8, steps M1-M3 and M7):
--- the template's frame, portrait, title and close button, with the water well in its Inset.
+-- Blizzard's own ButtonFrameTemplate (docs/design/ui-style.md section 4; section 8, steps M1-M7):
+-- the template's frame, portrait, title and close button, with the water well in its Inset. The title band moves it.
 -- The render mode picks the look, saved per character in charDB.ui.renderMode:
 --   "2d"      each fish is its item icon, mirrored to face its swim direction (the default until
 --             /aquarium bench says the 3D look is affordable);
@@ -14,10 +14,10 @@ local _, ns = ...
 local TankWindow = {}
 ns.TankWindow = TankWindow
 
+local Kit = ns.Kit
+
 TankWindow.RENDER_MODES = { "2d", "scene", "models" }
 local VALID_MODE = { ["2d"] = true, scene = true, models = true }
-local NEXT_MODE = { ["2d"] = "scene", scene = "models", models = "2d" }
-local MODE_LABEL = { ["2d"] = "2D", scene = "Scene", models = "Models" }
 
 local FRAME_NAME = "AzerothAquariumTankFrame"
 local TITLE = "Azeroth Aquarium"
@@ -38,6 +38,22 @@ local GRABBER_DOWN = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down"
 local GRABBER_HL = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight"
 local FALLBACK_ICON = "Interface\\Icons\\INV_Misc_Fish_02"
 
+-- TUNABLE: numbers and small rules that no document gives. Provisional defaults.
+local TUNABLE = {
+  provisional = true,
+  -- How far the well begins below the window's top. It leaves the subheader 56, where Forever's stable gives its own 50,
+  -- from 20 to its scene at 72 (UI/Blizzard_StableUI/Camelot/Blizzard_StableUI.xml:109-121).
+  wellTop = 78,
+  -- What the paused line says while a restriction alone holds the tank, a fight outside an instance: nothing. A fight is
+  -- short, and the line would only flicker.
+  fightLine = false,
+}
+TankWindow.TUNABLE = TUNABLE
+
+-- How far below the window's top ButtonFrameTemplate begins its Inset (SharedUIPanelTemplates.xml:714-718), and the Watch
+-- view its well.
+local INSET_TOP = 60
+
 -- The water tint, our one own-drawn layer (ui-style.md section 4, item 5.2; Rule 3): a vertical gradient, deep at the
 -- bottom to shallow at the top. The Watch view shows it at night (idle-progression.md section 2.1: night is a state, not
 -- a clock): the same gradient darkened by NIGHT_SHADE, so night adds no colour of its own.
@@ -55,66 +71,63 @@ end
 local DIALOG_EDGE = "Interface\\DialogFrame\\UI-DialogBox-Border"
 local DIALOG_FILL = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark"
 
--- ui-style.md Rule 7: probe, then fall back to older Blizzard art, never to custom art. A probe asks the client once and
--- keeps the answer. Only the client's answer that it lacks the thing falls back: a client that cannot answer (no probe
--- function, or one that fails) keeps the designed art, which Forever's own windows use (ui-style.md section 2).
-local probed = {}
-local function clientHas(probe, what, isYes)
-  local key = probe .. "|" .. tostring(what)
-  if probed[key] == nil then
-    local has = true
-    local fn = ns.Env.resolve(probe)
-    if type(fn) == "function" then
-      local ok, answer = pcall(fn, what)
-      if ok then has = isYes(answer) end
-    end
-    probed[key] = has
-  end
-  return probed[key]
-end
-
--- C_XMLUtil.GetTemplateInfo returns nothing for a template the client lacks (ForeverAPI docs, systems/XMLUtil.md).
-local function hasTemplate(name)
-  return clientHas("C_XMLUtil.GetTemplateInfo", name, function(info) return info ~= nil end)
-end
-
--- C_Texture.GetFilenameFromFileDataID is the probe ui-style.md section 9 runs on these files.
-local function hasFile(fileID)
-  return clientHas("C_Texture.GetFilenameFromFileDataID", fileID,
-    function(name) return type(name) == "string" and name ~= "" end)
-end
-
 -- The window: Blizzard's ButtonFrameTemplate (ui-style.md section 4, item 1; SharedUIPanelTemplates.xml:711-719, which
 -- Forever loads for camelot: Blizzard_SharedXML.toc:193): its frame, portrait, centred GameFontNormal title, close
 -- button and Inset. A client without it gets the classic dialog box instead, with a title, a well where the template
--- has its Inset, and Blizzard's close button when it has one. Returns the frame, the well, the close button (or nil)
--- and the well's own border (or nil).
+-- has its Inset, and Blizzard's close button when it has one (Rule 7: older Blizzard art, never our own). Returns the
+-- frame and its parts: the well, the close button (or nil), the well's own border (or nil), the frame that holds the
+-- title, how far the title reaches down, and how far the well stays from the window's left side.
 local function makeWindow()
-  if hasTemplate("ButtonFrameTemplate") then
-    local f = CreateFrame("Frame", FRAME_NAME, UIParent, "ButtonFrameTemplate")
+  local f = Kit.Make("Frame", FRAME_NAME, UIParent, "ButtonFrameTemplate")
+  if f then
     f:SetTitle(TITLE) -- TitledPanelMixin (UI/Blizzard_SharedXML/PortraitFrame.lua:12)
-    f:SetPortraitToAsset(hasFile(PORTRAIT) and PORTRAIT or PORTRAIT_FALLBACK) -- PortraitFrameMixin (:47)
-    return f, f.Inset, f.CloseButton, f.Inset.NineSlice
+    f:SetPortraitToAsset(Kit.HasFile(PORTRAIT) and PORTRAIT or PORTRAIT_FALLBACK) -- PortraitFrameMixin (:47)
+    return f, { well = f.Inset, close = f.CloseButton, border = f.Inset.NineSlice, title = f.TitleContainer,
+      titleEnds = 20, left = 4 }
   end
-  local backdrop = hasTemplate("BackdropTemplate")
-  local f = CreateFrame("Frame", FRAME_NAME, UIParent, backdrop and "BackdropTemplate" or nil)
-  if backdrop then
+  f = Kit.Make("Frame", FRAME_NAME, UIParent, "BackdropTemplate")
+  if f then
     f:SetBackdrop({ bgFile = DIALOG_FILL, edgeFile = DIALOG_EDGE, tile = true, tileSize = 32, edgeSize = 24,
       insets = { left = 6, right = 6, top = 6, bottom = 6 } })
+  else
+    f = CreateFrame("Frame", FRAME_NAME, UIParent)
   end
   local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   title:SetPoint("TOP", f, "TOP", 0, -11)
   title:SetText(TITLE)
+  local close = Kit.Make("Button", nil, f, "UIPanelCloseButtonNoScripts") -- SharedUIPanelTemplates.xml:134-140
+  if close then close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2) end
+  -- The title's band, clear of the close button and of the lantern, which begins at 24.
+  local band = CreateFrame("Frame", nil, f)
+  band:SetHeight(17)
+  band:SetPoint("TOPLEFT", f, "TOPLEFT", 30, -7)
+  band:SetPoint("TOPRIGHT", f, "TOPRIGHT", -30, -7)
   local well = CreateFrame("Frame", nil, f)
-  well:SetPoint("TOPLEFT", f, "TOPLEFT", 7, -60)
   well:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -7, 26)
-  local close
-  if hasTemplate("UIPanelCloseButtonNoScripts") then -- SharedUIPanelTemplates.xml:134-140
-    close = CreateFrame("Button", nil, f, "UIPanelCloseButtonNoScripts")
-    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
-  end
-  return f, well, close, nil
+  return f, { well = well, close = close, title = band, titleEnds = 24, left = 7 }
 end
+
+-- The two frames round the well that others fill (UI/TankBar.lua). The subheader lies between the title and the well, as the
+-- stable's, which ends 2 above its scene (ui-style.md section 4, item 6). The button bar lies in the template's bottom band
+-- (item 7), where the template's own buttons go, 4 up and 22 high (MagicButton_OnLoad, SharedUIPanelTemplates.lua:32-39).
+-- The resize grip keeps the corner.
+-- The subheader is level with the window, as the Inset is (useParentLevel), so what it draws in the lower layers stays
+-- under the window's own text and the lantern.
+local function makeBands(f, parts)
+  local subheader, bar = CreateFrame("Frame", nil, f), CreateFrame("Frame", nil, f)
+  subheader:SetFrameLevel(f:GetFrameLevel())
+  subheader:SetPoint("TOPLEFT", f, "TOPLEFT", parts.left, -parts.titleEnds)
+  subheader:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", -parts.left, 2 - TUNABLE.wellTop)
+  bar:SetHeight(22)
+  bar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", parts.left, 4)
+  bar:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -22, 4)
+  return subheader, bar
+end
+
+-- The well begins that far below the window's top: TUNABLE.wellTop beside the subheader, INSET_TOP under the Watch view.
+-- An anchor takes the place of the last one at its own corner, as MagicButton_OnLoad moves its button
+-- (SharedUIPanelTemplates.lua:32-39), so the well is never without a place.
+local function beginWell(self, top) self.well:SetPoint("TOPLEFT", self.frame, "TOPLEFT", self.wellLeft, -top) end
 
 -- The lantern's tooltip, in Blizzard's tooltip helpers (ui-style.md row 13: UI/Blizzard_SharedXML/
 -- SharedTooltipTemplates.lua:128-166): the view's name, the "When AFK" choice (UI/Options.lua) and where to change it,
@@ -140,12 +153,12 @@ local SQUARE_UP, SQUARE_DOWN = "Interface\\Buttons\\UI-SquareButton-Up", "Interf
 local SQUARE_HIGHLIGHT = "Interface\\Buttons\\UI-Common-MouseHilight"
 
 local function makeLantern(parent)
-  if hasTemplate("SquareIconButtonTemplate") then
-    local button = CreateFrame("Button", nil, parent, "SquareIconButtonTemplate")
+  local button = Kit.Make("Button", nil, parent, "SquareIconButtonTemplate")
+  if button then
     button:SetIcon(LANTERN_ICON) -- IconButtonMixin:SetIcon (IconButtonTemplate.lua:40-42)
     return button
   end
-  local button = CreateFrame("Button", nil, parent)
+  button = CreateFrame("Button", nil, parent)
   button:SetSize(32, 32)
   button:SetNormalTexture(SQUARE_UP)
   button:SetPushedTexture(SQUARE_DOWN)
@@ -156,14 +169,6 @@ local function makeLantern(parent)
   icon:SetTexture(LANTERN_ICON)
   button.Icon = icon
   return button
-end
-
--- A sound of ours plays only while the account's Sounds setting is on (ui-style.md Rule 5; settings.sound arrived
--- with account schema 4, Core/SavedData.lua). Read at each sound, so a change applies at once.
-local function playSound(kit)
-  local db = ns.db
-  local settings = type(db) == "table" and db.settings
-  if type(settings) == "table" and settings.sound == true then ns.Env.call("PlaySound", kit) end
 end
 
 -- The character's saved window layout, created when missing; nil while the saved data is read-only (a newer addon
@@ -261,15 +266,66 @@ function TankWindow:ApplyRenderMode()
   for _, r in pairs(self.renderers or {}) do
     if r.scene then r.scene:SetShown(r == self.renderer) end
   end
-  self.modeButton:SetText(MODE_LABEL[mode])
 end
 
+-- What the Watch view took away. Each part comes back whatever happens to the others, and the next open mends what failed.
 local function restoreAppearance(self)
-  local gripOK, gripError = pcall(self.grip.Show, self.grip)
-  local tintOK, tintError = pcall(tintWater, self.water, DAY_SHADE)
-  self.appearancePending = not gripOK or not tintOK
-  if not gripOK then return false, gripError end
-  return tintOK, tintError
+  local restored, firstError = true, nil
+  local function try(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok and restored then restored, firstError = false, err end
+  end
+  try(self.grip.Show, self.grip)
+  try(tintWater, self.water, DAY_SHADE)
+  try(beginWell, self, TUNABLE.wellTop)
+  try(self.subheader.Show, self.subheader)
+  try(self.buttonBar.Show, self.buttonBar)
+  self.appearancePending = not restored
+  return restored, firstError
+end
+
+-- What others put on the window ---------------------------------------------------------------------------------------
+-- UI/TankBar.lua and UI/MoteView.lua build their parts in Attach(TankWindow), at the end of Create: on frame, subheader,
+-- buttonBar and layer, the water. A part that fails is recorded and told to the client's error handler, and costs the
+-- window nothing else.
+local function report(where, err)
+  if ns.Probe then ns.Probe.RecordError(where, err) end
+  geterrorhandler()(err)
+end
+
+local function attach(name)
+  local part = ns[name]
+  if not part or not part.Attach then return end
+  local ok, err = pcall(part.Attach, TankWindow)
+  if not ok then report("Tank:" .. name, err) end
+end
+
+local onFrame = {} -- { fn =, failed = whether its failure has been told }
+
+-- fn(elapsed, w, h) runs on each frame the window draws, after the fish: the seconds since the last one, and the water's
+-- size. One that fails is told of once, not sixty times a second.
+function TankWindow.OnFrame(fn) onFrame[#onFrame + 1] = { fn = fn } end
+
+local function runOnFrame(elapsed, w, h)
+  for i = 1, #onFrame do -- as many as there are now: one that a frame brings begins with the next
+    local part = onFrame[i]
+    local ok, err = pcall(part.fn, elapsed, w, h)
+    if not ok and not part.failed then
+      part.failed = true
+      report("Tank:frame", err)
+    end
+  end
+end
+
+-- Why the tank stands still, in words, or false. A player who is away reads that he is, wherever he is, as before there was
+-- another reason. In a dungeon Ticker's reason is "restricted", as in a fight: the client keeps a restriction of its own on
+-- there (Adapters/Ticker.lua). So the place decides.
+local AWAY_LINE, INSTANCE_LINE = "Paused while away", "Paused in an instance"
+local function pausedLine()
+  if ns.Away.IsAway() then return AWAY_LINE end
+  local reason = ns.Ticker.Reason()
+  if reason == "instance" then return INSTANCE_LINE end
+  return reason == "restricted" and (ns.Env.inInstance() and INSTANCE_LINE or TUNABLE.fightLine)
 end
 
 function TankWindow:Create(tank)
@@ -280,8 +336,9 @@ function TankWindow:Create(tank)
 
   -- Keep the controls usable even if the probe failed to load.
   local guard = ns.Probe and ns.Probe.Guard or function(_, fn) return fn end
-  local f, well, close, border = makeWindow()
-  self.frame = f
+  local f, parts = makeWindow()
+  local well, close, border = parts.well, parts.close, parts.border
+  self.frame, self.well, self.wellLeft = f, well, parts.left
   local layout = savedLayout() or {}
   f:SetSize(layout.w or DEFAULT_W, layout.h or DEFAULT_H)
   -- Any place the client's layout cache gave the window when it was made is cleared first (see SetUserPlaced below).
@@ -299,17 +356,18 @@ function TankWindow:Create(tank)
   -- Blizzard_TimeManager.lua:613-620). Then a logout with the Watch view open stores nothing there. Said once the
   -- window is movable and resizable, as every one of those frames already is.
   f:SetUserPlaced(false)
+  -- A click on the window, the water included, is presence. Only the title band moves it (ui-style.md section 4, item 3), and
+  -- not while the Watch view is up. The band takes the clicks on the title, so it tells of them itself.
+  local function present() ns.Away.Presence("click") end
   f:EnableMouse(true)
-  f:RegisterForDrag("LeftButton")
-  f:SetScript("OnMouseDown", function() ns.Away.Presence("click") end)
-  f:SetScript("OnDragStart", function(frame) if not self.watching then frame:StartMoving() end end)
-  f:SetScript("OnDragStop", function(frame)
-    frame:StopMovingOrSizing()
-    frame:SetUserPlaced(false)
-    saveLayout(frame)
-  end)
+  f:SetScript("OnMouseDown", present)
+  self.titleBand = Kit.DragBand(f, parts.title, function() return not self.watching end, saveLayout)
+  self.titleBand:HookScript("OnMouseDown", present)
   f:Hide()
   table.insert(UISpecialFrames, FRAME_NAME) -- Escape closes it
+
+  self.subheader, self.buttonBar = makeBands(f, parts)
+  beginWell(self, TUNABLE.wellTop)
 
   -- The water well is the template's Inset (ui-style.md section 4, item 5). Its first layer of ours is the water
   -- tint (item 5.2): a vertical gradient, darker at depth, drawn in the Inset over the Inset's own background
@@ -319,26 +377,6 @@ function TankWindow:Create(tank)
   water:SetColorTexture(1, 1, 1, 1)
   tintWater(water, DAY_SHADE)
   self.water = water
-
-  -- The render-mode toggle cycles 2D, scene, models (UIPanelButtonTemplate, 22 px: ui-style.md row 8; it ships in
-  -- Forever's Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:315). It and the fish count sit at the right of
-  -- the band the template leaves between its title bar and the Inset (SharedUIPanelTemplates.xml:597-601,714-718),
-  -- until ui-style.md section 8, steps M5 and M6, move them. Without the template, Blizzard's font object alone draws
-  -- its label (Rule 7: no art of our own).
-  local buttonTemplate = hasTemplate("UIPanelButtonTemplate") and "UIPanelButtonTemplate" or nil
-  local modeButton = CreateFrame("Button", nil, f, buttonTemplate)
-  if not buttonTemplate then modeButton:SetNormalFontObject("GameFontNormal") end
-  modeButton:SetSize(70, 22)
-  modeButton:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -29)
-  modeButton:SetScript("OnClick", function()
-    ns.Away.Presence("click")
-    self:SetRenderMode(NEXT_MODE[self:GetRenderMode()])
-  end)
-  self.modeButton = modeButton
-
-  local count = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  count:SetPoint("RIGHT", modeButton, "LEFT", -6, 0)
-  self.countText = count
 
   -- The template's close button hides through HideUIPanel, which refuses addon code in combat (ui-style.md
   -- section 1, Rule 1): ours is a plain Hide, which works in combat too.
@@ -364,8 +402,8 @@ function TankWindow:Create(tank)
   -- The renderers' ModelScene and PlayerModels are the layer's children, a level above it, so the shadow goes two
   -- levels above the layer, as Blizzard's ScrollBox lifts its shadows over its content
   -- (UI/Blizzard_SharedXML/Shared/Scroll/ScrollBox.lua:46), and the border one more.
-  if hasTemplate("ShadowOverlayTemplate") then
-    local shadow = CreateFrame("Frame", nil, well, "ShadowOverlayTemplate") -- SharedUIPanelTemplates.xml:163
+  local shadow = Kit.Make("Frame", nil, well, "ShadowOverlayTemplate") -- SharedUIPanelTemplates.xml:163
+  if shadow then
     shadow:SetAllPoints(well)
     shadow:SetFrameLevel(layer:GetFrameLevel() + 2)
   end
@@ -388,9 +426,9 @@ function TankWindow:Create(tank)
   end)
   self.grip = grip
 
-  -- The lantern (ui-style.md row 36), in the band's left part, clear of the portrait (62 px wide from x -5:
-  -- SharedUIPanelTemplates.xml:581-584) and level with the mode button. A click counts as presence unless it closes the
-  -- view during an AFK spell, when the view must stay shut (asap-plan.md section 2.4).
+  -- The lantern (ui-style.md row 36), in the subheader's left part, clear of the portrait (62 px wide from x -5:
+  -- SharedUIPanelTemplates.xml:581-584). A click counts as presence unless it closes the view during an AFK spell, when
+  -- the view must stay shut (asap-plan.md section 2.4).
   -- The template's own OnClick, UIButtonMixin's, would play 856 with no mute (UIButtonTemplate.lua:12-18;
   -- ui-style.md Rule 5), so ours replaces it: the view's 839 and 840 are the lantern's sounds.
   local lantern = makeLantern(f)
@@ -403,21 +441,22 @@ function TankWindow:Create(tank)
   lantern:SetScript("OnLeave", function() ns.Env.call("GameTooltip_Hide") end) -- GameTooltip.lua:618-622
   self.lantern = lantern
 
-  -- "Paused while away" (asap-plan.md section 2.5; idle-progression.md section 2.1, Pause the tank) in the band, from the
-  -- lantern to the fish count, in Blizzard's disabled font object, on one line. OnUpdate shows it while the player is
-  -- away and the Watch view is not open. Nothing else changes: the fish keep swimming, and nothing produces before R1.
+  -- The paused line (asap-plan.md section 2.5; idle-progression.md section 2.1, Pause the tank) in the subheader, level with
+  -- the lantern, in Blizzard's disabled font object, on one line. OnUpdate shows it and says why (pausedLine). It and the
+  -- lantern belong to the window, not to the subheader: that one hides under the Watch view, which the lantern closes.
+  -- The fish keep swimming while it shows.
   local paused = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   paused:SetPoint("LEFT", lantern, "RIGHT", 6, 0)
-  paused:SetPoint("RIGHT", count, "LEFT", -6, 0)
+  paused:SetPoint("RIGHT", f, "TOPRIGHT", -10, -24 - 16) -- the lantern's middle
   paused:SetJustifyH("LEFT")
   paused:SetWordWrap(false)
-  paused:SetText("Paused while away")
+  paused:SetText(AWAY_LINE)
   paused:Hide()
   self.pausedText = paused
 
   f:SetScript("OnUpdate", function(_, elapsed) self:OnUpdate(elapsed) end)
   -- Hidden windows hold no models (docs/design/gdd.md §7: "models clear on hide"), hidden with the whole UI too.
-  f:SetScript("OnHide", function() if self.renderer then self.renderer:ReleaseAll() end end)
+  f:HookScript("OnHide", function() if self.renderer then self.renderer:ReleaseAll() end end) -- Kit.DragBand has its own
   -- The window closes when its own shown state goes, whoever hides it: our code, or the client, which hides every shown
   -- frame in UISpecialFrames at Escape and on its own (UIParentPanelManager.lua:1106-1116). OnHide cannot tell that: it
   -- follows visibility, so it also runs when only UIParent hides (Alt-Z: UI/Blizzard_ChatFrameBase/Mainline/
@@ -495,6 +534,8 @@ function TankWindow:Create(tank)
   end)
   ns.Away.Subscribe(guard(nil, function(action) self:OnAwayAction(action) end))
   self:ApplyRenderMode()
+  attach("TankBar")
+  attach("MoteView")
   return f
 end
 
@@ -508,7 +549,9 @@ function TankWindow:SpriteFor(swimmer)
 end
 
 function TankWindow:OnUpdate(elapsed)
-  self.pausedText:SetShown(not self.watching and ns.Away.IsAway())
+  local line = not self.watching and pausedLine()
+  if line then self.pausedText:SetText(line) end
+  self.pausedText:SetShown(line ~= false)
   local tank = self.tank
   if not tank then return end
   tank:Step(elapsed)
@@ -539,7 +582,7 @@ function TankWindow:OnUpdate(elapsed)
       self.free[#self.free + 1] = sprite
     end
   end
-  self.countText:SetText(("%d / %d fish"):format(tank:Count(), tank.capacity))
+  runOnFrame(elapsed, w, h)
 end
 
 -- The Watch view (docs/design/ui-style.md row 36; docs/design/asap-plan.md section 2.4; docs/design/idle-progression.md
@@ -619,7 +662,7 @@ local function restoreWindow(self, silent)
     if not f:IsShown() then
       f:Show() -- OnClosed plays 840 for a window hidden by the client.
     elseif not silent then
-      playSound(SOUND_CLOSE)
+      Kit.Sound(SOUND_CLOSE)
     end
   end
   self.stash = nil
@@ -650,9 +693,13 @@ local function showWatch(self, how)
   f:SetAllPoints(UIParent)
   f:SetFrameStrata("HIGH")
   self.grip:Hide() -- no resizing, dragging or layout saving while it fills the screen
+  -- The view only displays the tank, whose clock stands still (docs/design/milestone-readiness.md:16).
+  beginWell(self, INSET_TOP)
+  self.subheader:Hide()
+  self.buttonBar:Hide()
   tintWater(self.water, NIGHT_SHADE)
   f:Show()
-  playSound(SOUND_OPEN) -- 839 as the view opens (ui-style.md row 36), over a hidden window or an open one
+  Kit.Sound(SOUND_OPEN) -- 839 as the view opens (ui-style.md row 36), over a hidden window or an open one
   recordView(true, how)
 end
 
@@ -724,7 +771,7 @@ end
 -- The window closed, whoever hid it: the Watch view closes with it, and the close sound plays (ui-style.md row 1), as
 -- Blizzard's panels play theirs. The open sound plays where the window opens (TankWindow:Show, EnterWatch).
 function TankWindow:OnClosed()
-  playSound(SOUND_CLOSE) -- the window has closed even if ExitWatch reports a failed measurement
+  Kit.Sound(SOUND_CLOSE) -- the window has closed even if ExitWatch reports a failed measurement
   if self.watching then
     self:ExitWatch(hiddenBy())
   elseif self.stash and not self.restoreShown then
@@ -781,7 +828,7 @@ function TankWindow:Show()
   end
   self.restoreShown = nil
   self.frame:Show()
-  playSound(SOUND_OPEN)
+  Kit.Sound(SOUND_OPEN)
 end
 
 -- /aquarium. While watching it closes the view as /aquarium watch does.

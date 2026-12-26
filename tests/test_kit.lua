@@ -117,6 +117,7 @@ local function tooltip(c)
   T.eq(#made, 1, "one tooltip for all")
   local tip, says, owner, anchor = made[1].frame, {}, nil, nil
   for _, call in ipairs(tip.__calls) do
+    if call[1] == "ClearLines" or call[1] == "GameTooltip_SetTitle" then says = {} end -- SharedTooltipTemplates.lua:128-131
     if call[1] == "SetOwner" then says, owner, anchor = {}, call[2], call[3]
     elseif call[1] == "GameTooltip_ShowProgressBar" then says[#says + 1] = "bar: " .. table.concat(call, " ", 2)
     elseif HELPERS[call[1]] then says[#says + 1] = HELPERS[call[1]] .. call[2] end
@@ -214,6 +215,18 @@ T.describe("Kit.Sound (Rule 5: every sound behind the one Sounds setting)", func
       c.Kit.Sound(852)
     end
     T.deepEq(c.ctl.sounds, {})
+  end)
+
+  -- docs/design/living-barrel.md section 4: a newer addon's save "holds that addon's shape", so what its settings.sound means
+  -- is not known here, and Options offers no way to change it.
+  T.it("is silent under an account save of a newer addon, whatever it holds, and not under a character's", function()
+    local c = client()
+    c.ns.dbReport, c.ns.charDBReport = { future = true }, { future = false }
+    c.Kit.Sound(852)
+    T.deepEq(c.ctl.sounds, {})
+    c.ns.dbReport, c.ns.charDBReport = { future = false }, { future = true }
+    c.Kit.Sound(840)
+    T.deepEq(c.ctl.sounds, { 840 }, "the account's save is ours, and it is read as always")
   end)
 end)
 
@@ -324,6 +337,24 @@ T.describe("Kit.Tooltip", function()
     noTip(c)
   end)
 
+  -- So that the tests here can fail: a line that is cleared again is not said.
+  T.it("(in these tests, a tooltip says only what no later title or ClearLines took away)", function()
+    local c = client()
+    local owner = c.env.CreateFrame("Frame", nil, c.parent)
+    c.Kit.Tooltip(owner, function(tip)
+      c.env.GameTooltip_AddNormalLine(tip, "lost to the title")
+      c.env.GameTooltip_SetTitle(tip, "Reserve")
+      c.env.GameTooltip_AddNormalLine(tip, "4 fish")
+    end)
+    enter(owner)
+    T.deepEq((tooltip(c)), { "title: Reserve", "normal: 4 fish" })
+    c.Kit.Tooltip(owner, function(tip)
+      c.env.GameTooltip_SetTitle(tip, "Reserve")
+      tip:ClearLines()
+    end)
+    T.deepEq((tooltip(c)), {})
+  end)
+
   T.it("keeps the scripts its owner has", function()
     local c = client()
     local owner, ran = c.env.CreateFrame("Frame", nil, c.parent), {}
@@ -371,6 +402,24 @@ T.describe("Kit.Tooltip", function()
     enter(c.Kit.Button(c.parent, "Sweep", function() end))
     T.eq(last(game, "SetOwner")[1], c.parent, "a button with nothing to say does not touch it")
     T.eq(game:IsShown(), true)
+  end)
+
+  -- The mouse can enter the next owner before the last one hears that it left.
+  T.it("takes the last owner's words away when the next one has none, in the game's tooltip as in our own", function()
+    for what, lacks in pairs({ ["our own"] = {}, ["the game's"] = { "GameTooltipTemplate" } }) do
+      local c = client({ lacks = lacks })
+      local game = c.env.CreateFrame("GameTooltip", "GameTooltip", c.env.UIParent)
+      rawset(game, "IsOwned", function(self, frame) return last(self, "SetOwner")[1] == frame end)
+      local a, quiet = c.Kit.Button(c.parent, "Sweep", function() end), c.Kit.Button(c.parent, "Codex", function() end)
+      a:SetReason("The floor is empty")
+      enter(a)
+      local tip = c.env.AzerothAquariumTooltip or game
+      T.eq(tip:IsShown(), true, what)
+      enter(quiet)
+      T.eq(tip:IsShown(), false, what)
+      leave(a)
+      T.eq(tip:IsShown(), false, what)
+    end
   end)
 end)
 
@@ -988,6 +1037,35 @@ T.describe("Kit.Panel and Kit.Window", function()
       end
       T.deepEq(c.ctl.sounds, { kind.opens, kind.closes, kind.opens, kind.closes }, what)
       T.deepEq(muted.ctl.sounds, {}, what)
+    end)
+  end)
+
+  -- A movie and Alt-Z hide the whole interface, and with it every frame that stays shown: "OnHide is called, but
+  -- self:IsShown() is still true" (UI/Blizzard_ChatFrameBase/Mainline/FloatingChatFrame.lua:119). The stub runs neither
+  -- script for a parent's sake, so this test does.
+  T.it("is silent while the whole interface hides and comes back, for it stays open, and still lets go of the mouse", function()
+    each(function(what, kind)
+      local c = client()
+      local create = c.env.CreateFrame
+      c.env.CreateFrame = function(ftype, name, ...)
+        local frame = create(ftype, name, ...)
+        -- The client's SetShown is a method of its own, which calls no Show or Hide that somebody hooked.
+        if name == "AAQTestPanel" then rawset(frame, "SetShown", function(self, shown) rawset(self, "__shown", shown) end) end
+        return frame
+      end
+      local f = kind.make(c)
+      f:Show()
+      local band = madeWith(c, "PanelDragBarTemplate")[1].frame
+      band:GetScript("OnDragStart")(band)
+      f:GetScript("OnHide")(f)
+      T.truthy(last(f, "StopMovingOrSizing"), what .. ": a drag ends there")
+      if f:GetScript("OnShow") then f:GetScript("OnShow")(f) end
+      T.deepEq(c.ctl.sounds, { kind.opens }, what)
+      f:SetShown(false)
+      f:SetShown(false)
+      T.deepEq(c.ctl.sounds, { kind.opens, kind.closes }, what .. ": closed once")
+      f:SetShown(true)
+      T.deepEq(c.ctl.sounds, { kind.opens, kind.closes, kind.opens }, what)
     end)
   end)
 

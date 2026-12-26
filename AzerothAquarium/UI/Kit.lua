@@ -6,6 +6,7 @@
 --
 -- ns.Kit (call with a dot; what a piece can do itself, with a colon):
 --   HasTemplate(name), HasAtlas(name), HasFile(fileID)   whether the client has it; one that cannot say has it
+--   Make(type, name, parent, template)                   -> CreateFrame's frame, or nil when the client lacks the template
 --   Atlas(texture, name, fallbackFile, useSize)          -> whether it is the atlas, or else the file
 --   Sound(kit)                                           plays it, unless the Sounds setting is off
 --   QualityColor(q) -> r, g, b;  QualityWord(q)          q: 1 Common to 5 Legendary
@@ -18,6 +19,7 @@
 --   Icon(parent, size)                                   :Set(itemID, q)
 --   Mood(parent)                                         :Set(mood, seconds)
 --   Panel(name, title, w, h);  Window(name, title, portrait, w, h)
+--   DragBand(frame, title, mayMove, moved)               the title band of a window made elsewhere
 local _, ns = ...
 
 local Kit = {}
@@ -75,7 +77,7 @@ function Kit.HasAtlas(name) return has("C_Texture.GetAtlasInfo", name, something
 function Kit.HasFile(fileID) return has("C_Texture.GetFilenameFromFileDataID", fileID, named) end
 
 -- A frame of one of Blizzard's templates, or nil when the client lacks it. A client that could not say may still refuse it.
-local function make(ftype, name, parent, template)
+function Kit.Make(ftype, name, parent, template)
   if not Kit.HasTemplate(template) then return nil end
   local ok, frame = pcall(CreateFrame, ftype, name, parent, template)
   return ok and frame or nil
@@ -96,8 +98,10 @@ function Kit.Atlas(texture, name, fallbackFile, useSize)
 end
 
 -- Sound --------------------------------------------------------------------------------------------------------------
--- The one mute (ui-style.md Rule 5): settings.sound, read at each sound, so a change applies at once.
+-- The one mute (ui-style.md Rule 5): settings.sound, read at each sound, so a change applies at once. Silent under an account
+-- save of a newer addon: it "holds that addon's shape" (docs/design/living-barrel.md section 4), and no setting could change it.
 function Kit.Sound(kit)
+  if ns.dbReport and ns.dbReport.future then return end
   local settings = type(ns.db) == "table" and ns.db.settings
   if type(settings) == "table" and settings.sound == true then Env.call("PlaySound", kit) end
 end
@@ -143,7 +147,7 @@ end
 local TOOLTIP = "AzerothAquariumTooltip" -- the template names its lines after it
 local ours
 local function ourTooltip()
-  ours = ours or make("GameTooltip", TOOLTIP, UIParent, "GameTooltipTemplate")
+  ours = ours or Kit.Make("GameTooltip", TOOLTIP, UIParent, "GameTooltipTemplate")
   return ours or Env.resolve("GameTooltip")
 end
 
@@ -156,13 +160,14 @@ local function taken(owner)
   return tooltip ~= ours and tooltip:IsShown() and not tooltip:IsOwned(owner)
 end
 
--- Beside the owner, as UIPanelButtonMixin puts its own (SharedUIPanelTemplates.lua:225-238).
+-- Beside the owner, as UIPanelButtonMixin puts its own (SharedUIPanelTemplates.lua:225-238). An owner with nothing to say
+-- takes away what the last one said: the mouse can be here before that one hears that it left.
 local function showTip(owner)
-  local tooltip, tip = ourTooltip(), tips[owner]
+  local tooltip, tip, before = ourTooltip(), tips[owner], hovered
   hovered = owner
   if not tooltip then return end
   if not tip.fill and not tip.reason then
-    if not taken(owner) then tooltip:Hide() end
+    if not taken(owner) or before and not taken(before) then tooltip:Hide() end
     return
   end
   tooltip:SetOwner(owner, "ANCHOR_RIGHT")
@@ -269,7 +274,7 @@ local CLICK = 852 -- SOUNDKIT.IG_MAINMENU_OPTION (SoundKitConstants.lua:44)
 --   button:SetReason(text or nil)   disables it while there is a reason, which its tooltip then says, in red, below what
 --       Kit.Tooltip(button, fill) has it say
 function Kit.Button(parent, text, onClick)
-  local button = make("Button", nil, parent, "UIPanelButtonTemplate") or plainButton(parent)
+  local button = Kit.Make("Button", nil, parent, "UIPanelButtonTemplate") or plainButton(parent)
   button:SetText(text)
   button:SetScript("OnClick", function(...)
     Kit.Sound(CLICK)
@@ -340,7 +345,7 @@ local PLAIN = { Green = "UNCOMMON_GREEN_COLOR", Blue = "RARE_BLUE_COLOR" } -- UI
 local function makeBar(parent, color)
   local drawn = Kit.HasAtlas("common-stat-bar-" .. color:lower()) and Kit.HasAtlas("common-stat-bar-BG")
     and Kit.HasAtlas("common-stat-bar-Mask")
-  local bar = drawn and make("Frame", nil, parent, "ColoredProgressBarTemplate")
+  local bar = drawn and Kit.Make("Frame", nil, parent, "ColoredProgressBarTemplate")
   if bar then
     -- Before the first fill: it gives the fill its atlas's own size (UI/Blizzard_SharedXML/Camelot/ProgressBars/
     -- ColoredProgressBar.lua:38-47).
@@ -497,7 +502,7 @@ local FISH_ICON = 133888 -- INV_Misc_Fish_02, the TOC's icon: a portrait for a c
 -- windows use of the two templates.
 local DIALOG_FILL = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark"
 local function classicFrame(name)
-  local f = make("Frame", name, UIParent, "BackdropTemplate")
+  local f = Kit.Make("Frame", name, UIParent, "BackdropTemplate")
   if f then
     f:SetBackdrop({ bgFile = DIALOG_FILL, edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
       tile = true, tileSize = 32, edgeSize = 24, insets = { left = 6, right = 6, top = 6, bottom = 6 } })
@@ -524,7 +529,7 @@ end
 -- SharedUIPanelTemplates.lua:1-5), or the older one's files.
 local MINIMIZE = "Interface\\Buttons\\UI-Panel-MinimizeButton-"
 local function closeButton(f)
-  local close = make("Button", nil, f, "UIPanelCloseButtonNoScripts")
+  local close = Kit.Make("Button", nil, f, "UIPanelCloseButtonNoScripts")
   if not close then
     close = CreateFrame("Button", nil, f)
     close:SetNormalTexture(MINIMIZE .. "Up")
@@ -543,20 +548,49 @@ local function letGo(f)
   f:SetUserPlaced(false)
 end
 
--- The title band (ui-style.md section 8, M4).
-local function dragBand(f)
-  local band = make("Button", nil, f, "PanelDragBarTemplate") -- it moves its parent (SharedUIPanelTemplates.lua:1538-1610)
-  if not band then
+-- Runs fn(shown) when f is opened or closed, by us or by the client (Escape). Its OnShow and OnHide follow visibility instead:
+-- they also run when a movie or Alt-Z hides the whole interface, and f stays open (TankWindow.lua's Create has the sources).
+local function onOpenOrClose(f, fn)
+  local shown = f:IsShown()
+  local function check()
+    if f:IsShown() == shown then return end
+    shown = not shown
+    fn(shown)
+  end
+  for _, method in ipairs({ "Show", "Hide", "SetShown" }) do hooksecurefunc(f, method, check) end
+end
+
+-- The title band (ui-style.md section 8, M4): the button over `title`, the frame that holds f's title, that alone moves f.
+-- Before a move it asks mayMove(), if there is one, and after it calls moved(f). A move also ends when f is hidden, or f
+-- would hang on the mouse when it opens again: no source says whether a hidden band still hears OnDragStop. For a script of
+-- f's own on OnHide, use HookScript. Returns the band.
+function Kit.DragBand(f, title, mayMove, moved)
+  local moving = false
+  local function start()
+    moving = not mayMove or mayMove() == true
+    return moving
+  end
+  local function stop()
+    moving = false
+    letGo(f)
+    if moved then moved(f) end
+  end
+  local band = Kit.Make("Button", nil, f, "PanelDragBarTemplate") -- it moves its parent (SharedUIPanelTemplates.lua:1538-1610)
+  if band then
+    band:SetOnDragStartCallback(start) -- a move begins only when it returns something true (:1559-1581)
+  else
     band = CreateFrame("Button", nil, f)
     band:RegisterForDrag("LeftButton")
-    band:SetScript("OnDragStart", function() f:StartMoving() end)
+    band:SetScript("OnDragStart", function() if start() then f:StartMoving() end end)
   end
-  band:SetAllPoints(f.TitleContainer)
-  band:HookScript("OnDragStop", function() letGo(f) end)
+  band:SetAllPoints(title)
+  band:HookScript("OnDragStop", stop)
+  f:HookScript("OnHide", function() if moving then stop() end end)
+  return band
 end
 
 local function makeWindow(template, hasClose, opens, closes, name, title, w, h)
-  local f = make("Frame", name, UIParent, template)
+  local f = Kit.Make("Frame", name, UIParent, template)
   if not f then f, hasClose = classicFrame(name), false end
   if not hasClose then f.CloseButton = closeButton(f) end
   f.CloseButton:SetScript("OnClick", function() f:Hide() end)
@@ -568,21 +602,17 @@ local function makeWindow(template, hasClose, opens, closes, name, title, w, h)
   f:SetClampedToScreen(true)
   f:SetMovable(true)
   f:EnableMouse(true)
-  dragBand(f)
+  Kit.DragBand(f, f.TitleContainer)
   f:Hide()
-  f:HookScript("OnShow", function() Kit.Sound(opens) end)
-  f:HookScript("OnHide", function()
-    letGo(f) -- closed in the middle of a drag, it must not hang on the mouse when it opens again
-    Kit.Sound(closes)
-  end)
+  onOpenOrClose(f, function(shown) Kit.Sound(shown and opens or closes) end)
   table.insert(UISpecialFrames, name) -- Escape closes it (UIParentPanelManager.lua:21-27)
   return f
 end
 
 -- A flat panel (ui-style.md row 2) and a window with a portrait, a fileID (row 1). name is the frame's global name, so each
 -- is made once. Both come hidden, in the middle of the screen; Show and Hide open and close them. f:SetTitle(text),
--- f:SetPortraitToAsset(fileID) on a window, f.CloseButton, f.TitleContainer. For a script of your own on OnShow or OnHide,
--- use HookScript: theirs play the sounds.
+-- f:SetPortraitToAsset(fileID) on a window, f.CloseButton, f.TitleContainer. For a script of your own on OnHide, use
+-- HookScript: the title band has one there.
 function Kit.Panel(name, title, w, h)
   return makeWindow("DefaultPanelFlatTemplate", false, 850, 851, name, title, w, h)
 end

@@ -228,6 +228,21 @@ local function client(opts)
   return { env = env, ctl = ctl, ns = ns, st = st, made = made, fonts = fonts, win = ns.TankWindow, frame = frame }
 end
 
+-- A client that lacks these templates: C_XMLUtil.GetTemplateInfo answers nothing for them (it "may return nothing":
+-- ForeverAPI docs/systems/XMLUtil.md:14-17) and CreateFrame refuses them. It answers for every other name, and counts
+-- the questions in ctl.templateAsks.
+local function lacking(...)
+  local names = { ... }
+  return function(ctl)
+    ctl.lacks, ctl.templateAsks = {}, {}
+    for _, n in ipairs(names) do ctl.lacks[n] = true end
+    ctl.api("C_XMLUtil.GetTemplateInfo", function(name)
+      ctl.templateAsks[name] = (ctl.templateAsks[name] or 0) + 1
+      if not ctl.lacks[name] then return { type = "Frame", width = 0, height = 0, keyValues = {}, sourceLocation = "" } end
+    end)
+  end
+end
+
 -- How many times the stub recorded a call of method on widget.
 local function calls(widget, method)
   local n = 0
@@ -235,8 +250,8 @@ local function calls(widget, method)
   return n
 end
 
--- The resize grip: the window's first own button made with no template (the mode button is a UIPanelButtonTemplate,
--- the lantern a SquareIconButtonTemplate).
+-- The resize grip: the window's own button made with no template (the title band is a PanelDragBarTemplate, the lantern a
+-- SquareIconButtonTemplate).
 local function grip(c)
   for _, m in ipairs(c.made) do
     if m.ftype == "Button" and m.parent == c.frame and m.template == nil then return m.frame end
@@ -839,14 +854,14 @@ T.describe("The Watch view: a drag under way when it opens", function()
     local mouseMove = modelDrag(c.frame)
     c.ctl.slash("")
     local before = placement(c.frame)
-    c.frame:GetScript("OnDragStart")(c.frame) -- the player starts dragging the window
+    c.win.titleBand:GetScript("OnDragStart")(c.win.titleBand) -- the player starts dragging the window
     local placed = calls(c.frame, "SetUserPlaced")
     c.ctl.slash("watch") -- a key-bound /aquarium watch, mid-drag
     mouseMove(300, 200)
     T.truthy(fills(c.frame, c.env.UIParent), "the view still fills UIParent")
     T.eq(calls(c.frame, "SetUserPlaced"), placed + 1, "and stays out of the client's layout cache")
     T.deepEq(lastCall(c.frame, "SetUserPlaced"), { false })
-    c.frame:GetScript("OnDragStop")(c.frame) -- the button comes up
+    c.win.titleBand:GetScript("OnDragStop")(c.win.titleBand) -- the button comes up
     c.ctl.slash("watch")
     T.deepEq(placement(c.frame), before)
   end)
@@ -975,10 +990,10 @@ T.describe("The Watch view: no dragging, resizing or layout saving while it is o
     local before = copy(c.env.AzerothAquariumCharDB.ui.tank)
     c.ctl.slash("watch")
     c.frame:SetSize(1920, 1080) -- the size the client gives a window that fills UIParent (the stub computes none)
-    local f, g = c.frame, grip(c)
+    local f, g, band = c.frame, grip(c), c.win.titleBand
     T.eq(g:IsShown(), false, "no resize grip while watching")
-    f:GetScript("OnDragStart")(f)
-    f:GetScript("OnDragStop")(f)
+    band:GetScript("OnDragStart")(band)
+    band:GetScript("OnDragStop")(band)
     g:GetScript("OnMouseDown")(g, "LeftButton")
     g:GetScript("OnMouseUp")(g, "LeftButton")
     T.eq(calls(f, "StartMoving"), 0, "no drag")
@@ -986,14 +1001,27 @@ T.describe("The Watch view: no dragging, resizing or layout saving while it is o
     T.deepEq(c.env.AzerothAquariumCharDB.ui.tank, before, "no layout saved")
     c.ctl.slash("watch")
     T.eq(g:IsShown(), true, "the grip is back")
-    f:GetScript("OnDragStart")(f)
+    band:GetScript("OnDragStart")(band)
     T.eq(calls(f, "StartMoving"), 1, "it drags again")
     f:SetSize(640, 420)
-    f:GetScript("OnDragStop")(f)
+    band:GetScript("OnDragStop")(band)
     T.eq(c.env.AzerothAquariumCharDB.ui.tank.w, 640, "and saves its layout again")
     g:GetScript("OnMouseDown")(g, "LeftButton")
     T.eq(calls(f, "StartSizing"), 1, "it resizes again")
     T.eq(#c.ctl.errors, 0)
+  end)
+end)
+
+T.describe("The Watch view: the title band of a client without PanelDragBarTemplate", function()
+  T.it("moves nothing either while the view is open, and the window again after it", function()
+    local c = client({ stubs = lacking("PanelDragBarTemplate") })
+    local band = c.win.titleBand
+    c.ctl.slash("watch")
+    band:GetScript("OnDragStart")(band)
+    T.eq(calls(c.frame, "StartMoving"), 0)
+    c.ctl.slash("watch")
+    band:GetScript("OnDragStart")(band)
+    T.eq(calls(c.frame, "StartMoving"), 1)
   end)
 end)
 
@@ -1033,6 +1061,46 @@ T.describe("The Watch view: opened twice, and closed when it is not open", funct
     T.deepEq(placement(c.frame), open)
     T.deepEq(c.ctl.sounds, { OPEN })
   end)
+end)
+
+-- docs/design/milestone-readiness.md:16: the view "only displays the tank". Its played clock stands still too, so a Sweep or a
+-- Buy there would act on a paused tank.
+T.describe("The Watch view: the tank alone, without the subheader and the button bar", function()
+  -- How far the well lies from the window's left, top, right and bottom.
+  local function wellInsets(c)
+    local well, at = c.win.layer.__points[1][2], {}
+    for _, p in ipairs(well.__points) do -- a later anchor takes the place of an earlier one at the same corner
+      T.truthy(p[2] == c.frame and p[1] == p[3], "corner on corner")
+      at[p[1]] = { p[4], p[5] }
+    end
+    return { at.TOPLEFT[1], -at.TOPLEFT[2], -at.BOTTOMRIGHT[1], at.BOTTOMRIGHT[2] }
+  end
+  local windows = {
+    { "Blizzard's window", {}, 4, 6 }, -- as its template lays the Inset (SharedUIPanelTemplates.xml:714-718)
+    { "the classic dialog box", { stubs = lacking("ButtonFrameTemplate") }, 7, 7 },
+  }
+  for _, window in ipairs(windows) do
+    T.it("in " .. window[1] .. ": the well reaches as high as the template has it, and leaving gives the bands back", function()
+      local c = client(window[2])
+      local win, left, right = c.win, window[3], window[4]
+      local lantern = win.lantern.__points[1]
+      for _ = 1, 2 do
+        T.deepEq({ win.subheader:IsShown(), win.buttonBar:IsShown() }, { true, true })
+        T.deepEq(wellInsets(c), { left, 78, right, 26 })
+        c.ctl.slash("watch")
+        T.eq(win:IsWatching(), true)
+        T.deepEq({ win.subheader:IsShown(), win.buttonBar:IsShown() }, { false, false })
+        T.deepEq(wellInsets(c), { left, 60, right, 26 })
+        T.eq(win.lantern:IsVisible(), true, "the lantern closes the view")
+        T.eq(win.lantern.__points[1], lantern, "and has not moved")
+        click(win.lantern)
+        T.eq(win:IsWatching(), false)
+      end
+      T.deepEq({ win.subheader:IsShown(), win.buttonBar:IsShown() }, { true, true })
+      T.deepEq(wellInsets(c), { left, 78, right, 26 })
+      T.eq(#c.ctl.errors, 0)
+    end)
+  end
 end)
 
 T.describe("The Watch view: the water at night (idle-progression.md section 2.1: night is a state)", function()
@@ -1175,21 +1243,6 @@ T.describe("The lantern's tooltip (ui-style.md rows 13 and 36; idle-progression.
   end)
 end)
 
--- A client that lacks these templates: C_XMLUtil.GetTemplateInfo answers nothing for them (it "may return nothing":
--- ForeverAPI docs/systems/XMLUtil.md:14-17) and CreateFrame refuses them. It answers for every other name, and counts
--- the questions in ctl.templateAsks.
-local function lacking(...)
-  local names = { ... }
-  return function(ctl)
-    ctl.lacks, ctl.templateAsks = {}, {}
-    for _, n in ipairs(names) do ctl.lacks[n] = true end
-    ctl.api("C_XMLUtil.GetTemplateInfo", function(name)
-      ctl.templateAsks[name] = (ctl.templateAsks[name] or 0) + 1
-      if not ctl.lacks[name] then return { type = "Frame", width = 0, height = 0, keyValues = {}, sourceLocation = "" } end
-    end)
-  end
-end
-
 T.describe("The lantern (ui-style.md Rule 7): probe the template, then fall back to older Blizzard art", function()
   T.it("is rebuilt from the template's own files when the client lacks SquareIconButtonTemplate, and still works", function()
     local c = client({ stubs = lacking("SquareIconButtonTemplate") })
@@ -1297,7 +1350,41 @@ T.describe("The paused line (asap-plan.md section 2.5; idle-progression.md secti
     T.truthy(fish.x ~= x or fish.y ~= y, "it moved")
   end)
 
-  T.it("runs in the band from the lantern to the fish count; the lantern sits clear of the portrait, level with the mode button", function()
+  -- docs/design/gdd.md:323: an instance pauses the tank. A dungeon keeps a restriction of its own on until the player leaves
+  -- (docs/research/instance-signals.md section 1.1), so the reason that Ticker gives there is "restricted", as in a fight.
+  T.it("reads Paused in an instance in one, whatever else holds the tank there, and says nothing of a fight outside", function()
+    local c = client()
+    local COMBAT, MAP = 0, 4 -- Enum.AddOnRestrictionType: docs/research/instance-signals.md section 1.1
+    local function restrict(kind, on) c.ctl.fire("ADDON_RESTRICTION_STATE_CHANGED", kind, on and 2 or 0) end
+    local function line() -- after the tank's next second
+      c.ctl.advance(1)
+      step(c)
+      return c.win.pausedText:IsShown() and c.win.pausedText:GetText() or nil
+    end
+    c.ctl.slash("")
+    T.eq(line(), nil)
+    restrict(COMBAT, true)
+    T.eq(line(), nil, "a fight")
+    T.eq(c.ns.Ticker.Reason(), "restricted", "though the tank stands still")
+    restrict(COMBAT, false)
+    c.st.instance = true
+    T.eq(line(), "Paused in an instance", "a client without that restriction")
+    restrict(MAP, true)
+    T.eq(line(), "Paused in an instance", "a dungeon")
+    restrict(COMBAT, true)
+    T.eq(line(), "Paused in an instance", "a fight in it")
+    restrict(COMBAT, false)
+    restrict(MAP, false)
+    c.st.instance = false
+    T.eq(line(), nil, "outside again")
+    goAway(c)
+    T.eq(line(), "Paused while away")
+    c.st.instance = true
+    T.eq(line(), "Paused while away", "as before for a player who is away, wherever he is")
+    T.eq(#c.ctl.errors, 0)
+  end)
+
+  T.it("runs in the subheader from the lantern to its right end; the lantern sits clear of the portrait", function()
     local c = client()
     local lantern, paused = c.win.lantern, c.win.pausedText
     T.eq(#lantern.__points, 1, "one anchor")
@@ -1305,12 +1392,10 @@ T.describe("The paused line (asap-plan.md section 2.5; idle-progression.md secti
     T.truthy(rel == c.frame and point == "TOPLEFT" and relPoint == "TOPLEFT", "by its top left, to the window's")
     T.truthy(x >= 57, "right of the portrait, which ends at x 57 (SharedUIPanelTemplates.xml:581-584): " .. x)
     local height = 32 -- SquareIconButtonTemplate's own size (IconButtonTemplate.xml:44)
-    T.truthy(y <= -21 and y - height >= -60, "between the title bar (to y -21) and the Inset (from y -60): " .. y)
-    local mode = c.win.modeButton
-    local modeY = mode.__points[1][5]
-    T.eq(y - height / 2, modeY - mode:GetHeight() / 2, "centred level with the mode button")
-    -- Element by element: a widget's child keys point back at it, so deepEq would never end.
-    local want = { { "LEFT", lantern, "RIGHT", 6, 0 }, { "RIGHT", c.win.countText, "LEFT", -6, 0 } }
+    T.truthy(y <= -21 and y - height >= -60, "between the title bar (to y -21) and the Watch view's well (from y -60): " .. y)
+    -- Element by element: a widget's child keys point back at it, so deepEq would never end. Its two ends are level: the
+    -- lantern's middle is where the second one is, below the window's top.
+    local want = { { "LEFT", lantern, "RIGHT", 6, 0 }, { "RIGHT", c.frame, "TOPRIGHT", -10, y - height / 2 } }
     T.eq(#paused.__points, #want, "two anchors")
     for i, w in ipairs(want) do
       for k = 1, 5 do T.truthy(paused.__points[i][k] == w[k], ("anchor %d, value %d"):format(i, k)) end
@@ -1584,10 +1669,10 @@ T.describe("The window stays out of the client's own layout cache, so a logout f
   -- (charDB.ui.tank), so a logout with the view open (GDD probe P35's /camp step) must leave nothing in that cache.
   T.it("is not user-placed after a drag's end or a resize's end", function()
     local c = client()
-    local f, g = c.frame, grip(c)
+    local f, g, band = c.frame, grip(c), c.win.titleBand
     local n = calls(f, "SetUserPlaced")
-    f:GetScript("OnDragStart")(f)
-    f:GetScript("OnDragStop")(f)
+    band:GetScript("OnDragStart")(band)
+    band:GetScript("OnDragStop")(band)
     T.eq(calls(f, "SetUserPlaced"), n + 1, "after a drag")
     T.deepEq(lastCall(f, "SetUserPlaced"), { false })
     n = calls(f, "SetUserPlaced")
