@@ -5,7 +5,8 @@
 --   Codex.new()                              -> an empty codex
 --   Codex.record(codex, unit, where, live)   -> firsts, paid, page. One fish.
 --       unit = { item, grade, sheen, q, w }, as ns.CatchRoll gives them. Without a grade it was not rolled: a seeded fish.
---         A live one without a grade is the caller's mistake: it raises, and nothing is written.
+--         A live one without a grade, or a grade that is none of the seven, is the caller's mistake: it raises, and nothing
+--         is written.
 --       where = { map, ts, who }. live = false for a fish seeded from the old captures: it pays nothing, reaches no star, and
 --         its `who` is not kept.
 --       firsts = { species, grade, sheen }, each true or false: the account's first of the species, and the species' first of
@@ -85,6 +86,7 @@ end
 
 local function newPage() return { stars = 0, seen = {}, best = {} } end
 
+local function isGrade(v) return isID(v) and v <= LUNKER end
 local function gradeBit(grade) return 2 ^ (grade - 1) end
 local function has(mask, bit) return floor(mask / bit) % 2 == 1 end
 
@@ -150,7 +152,9 @@ end
 local function pays(species) return not species.seasonal or ns.K.K12.seasonalPays end
 
 function Codex.record(codex, unit, where, live)
-  if live and not unit.grade then error("Codex.record: a live fish needs its grade", 2) end
+  if not isGrade(unit.grade) and (live or unit.grade ~= nil) then
+    error(live and "Codex.record: a live fish needs its grade" or "Codex.record: no such grade", 2)
+  end
   local species, page = ns.Species.of(unit.item), ns.Pages.of(where.map)
   local id = species.id
   local record = codex.species[id]

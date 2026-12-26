@@ -139,8 +139,10 @@ These bind R1's slices: a later rung cannot add them to what R1 has already save
   makeUntil, acc or flags becomes 0; damaged flags also set origin.who to 0, because the lost Bloated flag decides which item
   was caught, so nobody can roll that fish again; `at` becomes "reserve" unless it is a non-empty string; a damaged origin becomes
   { map = 0, ts = 0, n = 0, who = 0 }; a damaged name or iq is dropped. A fish in a place R1 does not have keeps its record as
-  it is: R1 neither shows, feeds, counts nor moves it. No repair grants anything: a table lost from a schema 5 save comes back
-  empty, and `rested` with 0 hours, since the four starting hours are given once.
+  it is: R1 neither shows, feeds, counts nor moves it. No repair grants anything by itself, and none rebuilds what is gone
+  from a schema 5 save, be it a table, a record or a mark: it reads as never there, so what nothing else in the save remembers
+  can be earned again (the client writes the save whole, so such a gap is a change by hand). A lost table comes back empty, but
+  `rested` with 0 hours, since the four starting hours are given once, and `counts.live` at the newest catch in the log.
 - **ns.Codex.repair** keeps a page's stars from 0 to 3 (R1 gives at most 2), and every field it does not know in the codex, a
   species and a page.
 - **ns.CatchRoll.roll(facts, pity, alter)**, facts = { character, item, time, n, slot, map }, item being the ID as caught.

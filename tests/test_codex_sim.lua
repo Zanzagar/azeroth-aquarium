@@ -239,14 +239,17 @@ T.describe("A live fish without a grade", function()
   T.it("is refused before anything is written, and the species is still paid at its next catch", function()
     for _, case in ipairs({ { ELWYNN, { 75, 80 } }, { NO_PAGE, { 50, 40 } }, { false, { 50, 40 } } }) do
       local map, pay = case[1], case[2]
-      local codex, unit, why = Codex.new(), fish(), "map " .. tostring(map)
-      unit.grade = nil
+      local codex = Codex.new()
       local function refused(before)
-        T.raises(function() Codex.record(codex, unit, at(map), true) end, "a live fish needs its grade", why)
-        T.deepEq(codex, before, why)
+        for _, bad in ipairs({ false, 0, 8, 2.5, -1, 0 / 0, "4" }) do -- false: none at all
+          local unit, why = fish(), "grade " .. tostring(bad) .. ", map " .. tostring(map)
+          unit.grade = bad or nil
+          T.raises(function() Codex.record(codex, unit, at(map), true) end, "a live fish needs its grade", why)
+          T.deepEq(codex, before, why)
+        end
       end
       refused(Codex.new())
-      T.deepEq(catch(codex, fish(), map), pay, why)
+      T.deepEq(catch(codex, fish(), map), pay, "map " .. tostring(map))
       refused(ns.Util.deepCopy(codex))
     end
   end)
@@ -282,6 +285,14 @@ T.describe("A fish seeded from the old captures", function()
     T.deepEq(firsts, { species = true, grade = false, sheen = false })
     T.deepEq(codex.species, { [SMALLFISH] = { n = 1, live = 0, best = { w = 0, grade = 0, q = 0 }, grades = 0, sheens = 0,
       first = { map = ELWYNN, ts = 1766000000, who = 0 }, paid = false } })
+  end)
+
+  T.it("is refused before anything is written when its grade is none of the seven", function()
+    local codex = Codex.new()
+    for _, bad in ipairs({ 0, 8, 2.5, false }) do
+      T.raises(function() seed(codex, fish({ grade = bad })) end, "no such grade", tostring(bad))
+      T.deepEq(codex, Codex.new(), tostring(bad))
+    end
   end)
 
   -- `old` keeps apart what history marked, so that R2's feats can pay no XP for it (feats.md K203).
