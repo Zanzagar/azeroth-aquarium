@@ -106,8 +106,9 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   If `AzerothAquarium.scr` is missing then, quit all copies, start `AzerothAquarium.exe` and press **Use as screensaver**.
 - **Remove screensaver** checks the local file and the Windows selection. [Follow the steps for your result](#removing-the-screensaver).
 - **While it runs**, the tank is at night on the display you picked (*Tank on*; else the primary one), and every other
-  display shows night water. It reads your save once, as it starts; when the save does not read, the last good copy
-  shows. It writes nothing but Chromium's own data.
+  display shows night water. It reads your save once, as it starts; when the save does not read, the copy
+  that the viewer last kept shows. It writes nothing but Chromium's own data, so that copy can be older than the tank
+  that the screensaver showed the time before.
 - **It ends** on a key, a click, the wheel, a touch, or a mouse that moved more than 12 pixels. After its first 2
   seconds it also ends, within about a second, when Windows tells of input that none of its windows saw, such as a key
   typed into a program that kept the focus. Windows reports idle time in whole seconds. If startup
