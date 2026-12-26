@@ -6,6 +6,7 @@
 --
 -- ns.Kit (call with a dot; what a piece can do itself, with a colon):
 --   HasTemplate(name), HasAtlas(name), HasFile(fileID)   whether the client has it; one that cannot say has it
+--   Make(ftype, name, parent, template)                  a frame of a Blizzard template, or nil without it
 --   Atlas(texture, name, fallbackFile, useSize)          -> whether it is the atlas, or else the file
 --   Sound(kit)                                           plays it, unless the Sounds setting is off
 --   QualityColor(q) -> r, g, b;  QualityWord(q)          q: 1 Common to 5 Legendary
@@ -80,6 +81,7 @@ local function make(ftype, name, parent, template)
   local ok, frame = pcall(CreateFrame, ftype, name, parent, template)
   return ok and frame or nil
 end
+Kit.Make = make
 
 -- The atlas (at its own size with useSize), or the older Blizzard file when the client lacks it. Returns whether it is the
 -- atlas: a file that holds more than the one picture still needs its corners set. Both start whole, as Blizzard's own icons
