@@ -1,0 +1,24 @@
+/* The tank page is one canvas filling its window. No colour here: every colour comes from palette.js. */
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* With ?night=1 the page is the screensaver's, which hides the pointer. */
+.night {
+  cursor: none;
+}
+
+/* With ?drag=1 the whole tank drags its window, as a title bar would. Only a host that has windows heeds this. */
+.drag canvas {
+  -webkit-app-region: drag;
+}

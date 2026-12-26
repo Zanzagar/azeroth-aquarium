@@ -2,6 +2,11 @@
 /dist/
 /.release/
 /build/
+# the Windows companion: its npm install, build outputs and build-time copy of the addon's Lua (companion/README.md)
+/companion/node_modules/
+/companion/out/
+/companion/dist/
+/companion/lua/
 # local tools built from source (see tools/README.md)
 /tools/lua51/
 /tools/.cache/

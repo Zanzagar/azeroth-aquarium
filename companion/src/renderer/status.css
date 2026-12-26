@@ -1,0 +1,90 @@
+/* The status panel. No colour is written here: status-panel.js sets each variable from palette.js. Fonts are the
+   system's own, because the game's font files are Blizzard's. */
+:root {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  padding: 16px 20px;
+  background: var(--water-bottom);
+  color: var(--text);
+  font: 14px/1.45 system-ui, sans-serif;
+}
+
+h1,
+h2,
+#settings-note,
+dt {
+  color: var(--gold);
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 20px;
+}
+
+h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+section {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--water-top);
+  border-radius: 4px;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  margin: 0 0 12px;
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+p {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+#screensaver-note {
+  white-space: pre-wrap;
+}
+
+#export[data-tone="warn"],
+#screensaver-note[data-tone="warn"] {
+  color: var(--gold);
+}
+
+#export[data-tone="error"],
+#screensaver-note[data-tone="error"] {
+  color: var(--red);
+}
+
+button,
+select {
+  padding: 5px 12px;
+  border: 1px solid var(--gold);
+  border-radius: 3px;
+  background: var(--water-top);
+  color: var(--text);
+  font: inherit;
+}
+
+button:disabled {
+  opacity: 0.5;
+}
+
+:focus-visible {
+  outline: 2px solid var(--text);
+}
+
+input {
+  accent-color: var(--gold);
+}
