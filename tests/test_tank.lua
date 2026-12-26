@@ -74,6 +74,221 @@ T.describe("Tank", function()
   end)
 end)
 
+-- Tank:Sync (docs/design/brief.md#decided-gdd-plan-2026-12-01): what swims is a picture of the saved residents.
+-- A row as ns.Living makes one of a resident. Its numbers are synthetic.
+local function row(id, over)
+  local r = { id = id, itemID = 990000 + id, name = "Fish " .. id, icon = 991000 + id, quality = 1, style = "midwater",
+    mood = "content", q = 1, grade = 3, lunker = false }
+  for k, v in pairs(over or {}) do r[k] = v end
+  return r
+end
+
+T.describe("Tank:Sync", function()
+  local ns = W.loadAddon((W.new()))
+  local function newTank(seed) return ns.Tank.new(ns.Motion.newRng(seed or 1)) end
+
+  T.it("draws the residents of the list in its order, each with its own facts, and leaves the list alone", function()
+    local tank = newTank()
+    local list = { row(3), row(7, { style = "bottom", mood = "peckish", quality = 2, q = 4, grade = 7, sheen = "Gleam", lunker = true }) }
+    tank:Sync(list, 4)
+    T.eq(tank:Count(), 2)
+    T.eq(tank.capacity, 4)
+    T.eq(tank.swimmers[1].id, 3)
+    local s = tank.swimmers[2]
+    T.deepEq({ s.id, s.itemID, s.name, s.icon, s.quality, s.styleName, s.mood, s.q, s.grade, s.sheen, s.lunker },
+      { 7, 990007, "Fish 7", 991007, 2, "bottom", "peckish", 4, 7, "Gleam", true })
+    tank:Step(1)
+    T.deepEq(list, { row(3), row(7, { style = "bottom", mood = "peckish", quality = 2, q = 4, grade = 7, sheen = "Gleam",
+      lunker = true }) }, "the list")
+  end)
+
+  -- Everything Motion keeps of where a swimmer is and where it is going.
+  local function course(s)
+    return { x = s.x, y = s.y, z = s.z, vx = s.vx, vy = s.vy, facing = s.facing, tx = s.tx, ty = s.ty, idle = s.idle }
+  end
+
+  T.it("keeps the place and course of a fish that stays, and copies what changed about it", function()
+    local tank = newTank()
+    tank:Sync({ row(1), row(2, { name = "Bubbles", sheen = "Ghost" }) }, 4)
+    for _ = 1, 90 do tank:Step(1 / 30) end
+    local first, second = course(tank.swimmers[1]), course(tank.swimmers[2])
+    local changed = row(2, { icon = 123, quality = 3, q = 5, grade = 6, lunker = true })
+    changed.name = nil
+    tank:Sync({ row(1), changed }, 4)
+    T.deepEq(course(tank.swimmers[1]), first)
+    T.deepEq(course(tank.swimmers[2]), second)
+    local s = tank.swimmers[2]
+    T.deepEq({ s.icon, s.quality, s.q, s.grade, s.lunker }, { 123, 3, 5, 6, true })
+    T.eq(s.name, nil, "a name taken away")
+    T.eq(s.sheen, nil)
+  end)
+
+  local function ids(tank)
+    local out = {}
+    for i, s in ipairs(tank.swimmers) do out[i] = s.id end
+    return out
+  end
+
+  T.it("drops a fish that is no longer on the list, and leaves the others in their places", function()
+    local tank = newTank()
+    tank:Sync({ row(1), row(2), row(3) }, 4)
+    tank:Step(1)
+    local first, third = course(tank.swimmers[1]), course(tank.swimmers[3])
+    tank:Sync({ row(1), row(3) }, 4)
+    T.deepEq(ids(tank), { 1, 3 })
+    T.deepEq(course(tank.swimmers[1]), first)
+    T.deepEq(course(tank.swimmers[2]), third)
+    tank:Sync({}, 4)
+    T.eq(tank:Count(), 0)
+  end)
+
+  T.it("places everyone at random at the first Sync, and a later arrival at the surface, from where it swims down", function()
+    local tank = newTank()
+    tank:Sync({ row(1), row(2), row(3), row(4, { style = "bottom" }) }, 6)
+    local heights = {}
+    for i = 1, 3 do
+      local y = tank.swimmers[i].y
+      T.truthy(y >= 0.25 and y <= 0.85, "in the band of a midwater fish: " .. y)
+      heights[y] = true
+    end
+    T.truthy(tank.swimmers[4].y <= 0.22, "in the band of a bottom dweller")
+    local places = 0
+    for _ in pairs(heights) do places = places + 1 end
+    T.eq(places, 3, "no two at one height")
+
+    tank:Sync({ row(1), row(2), row(3), row(4, { style = "bottom" }), row(5), row(6, { style = "bottom" }) }, 6)
+    local caught, bottom = tank.swimmers[5], tank.swimmers[6]
+    T.eq(caught.y, 0.95)
+    T.eq(bottom.y, 0.95)
+    T.truthy(caught.x ~= bottom.x, "each where chance puts it along the surface")
+    for _ = 1, 30 * 40 do tank:Step(1 / 30) end
+    T.truthy(caught.y <= 0.86, "in the band of a midwater fish: " .. caught.y)
+    T.truthy(bottom.y <= 0.23, "in the band of a bottom dweller: " .. bottom.y)
+  end)
+
+  T.it("the first catch into an aquarium that was empty at login comes from the surface too", function()
+    local tank = newTank()
+    tank:Sync({}, 4)
+    tank:Sync({ row(1) }, 4)
+    T.eq(tank.swimmers[1].y, 0.95)
+  end)
+
+  T.it("a fish whose style changed stays where it is and makes for its new depth", function()
+    local tank = newTank()
+    tank:Sync({ row(1) }, 4)
+    local s = tank.swimmers[1]
+    s.y, s.ty = 0.5, 0.85 -- halfway up, on its way higher
+    local x, z = s.x, s.z
+    tank:Sync({ row(1, { style = "bottom" }) }, 4)
+    s = tank.swimmers[1]
+    T.deepEq({ s.x, s.y, s.z }, { x, 0.5, z })
+    T.eq(s.styleName, "bottom")
+    for _ = 1, 60 do tank:Step(1 / 30) end
+    T.truthy(s.y < 0.5, "it dives: " .. s.y)
+    local top = 0
+    for i = 1, 30 * 60 do
+      tank:Step(1 / 30)
+      if i > 30 * 20 then top = math.max(top, s.y) end
+    end
+    T.truthy(top <= 0.23, "and stays in the band of a bottom dweller: " .. top)
+  end)
+
+  T.it("takes the capacity of each Sync, and draws every fish of the list even above it", function()
+    local tank = newTank()
+    local four = { row(1), row(2), row(3), row(4) }
+    tank:Sync(four, 4)
+    tank:Step(1)
+    local last = course(tank.swimmers[4])
+    tank:Sync(four, 6)
+    T.eq(tank.capacity, 6)
+    T.deepEq(ids(tank), { 1, 2, 3, 4 })
+    tank:Sync(four, 2)
+    T.eq(tank.capacity, 2)
+    T.deepEq(ids(tank), { 1, 2, 3, 4 }, "nothing leaves a tank by itself")
+    T.deepEq(course(tank.swimmers[4]), last)
+  end)
+
+  -- The window keeps a sprite and a model by the id of its fish, so an id may never mean two fish.
+  T.it("never takes a swimmer that Admit made for a resident, nor gives one a resident's id", function()
+    local tank = newTank()
+    tank:Admit(confirmed(21), "fish")
+    tank:Admit(confirmed(22), "fish")
+    local seen = {}
+    for _, id in ipairs(ids(tank)) do seen[id] = true end
+    tank:Sync({ row(1), row(2) }, 4)
+    T.deepEq(ids(tank), { 1, 2 }, "only the residents swim")
+    T.eq(tank.swimmers[1].itemID, 990001)
+    T.eq(tank.swimmers[1].kind, nil, "a new swimmer, not Admit's")
+    local _, added = tank:Admit(confirmed(23), "fish")
+    seen[added[1].id] = true
+    tank:Sync({ row(1), row(2), row(3) }, 4)
+    T.eq(tank.swimmers[3].itemID, 990003)
+    T.eq(tank.swimmers[3].y, 0.95, "a new swimmer, not Admit's")
+    for id = 1, 3 do T.eq(seen[id], nil, "id " .. id .. " meant another fish before") end
+  end)
+
+  -- docs/design/gdd.md:317-320.
+  T.it("a peckish fish swims at 0.6 of its own speed, however often it is told, and at its own again once fed", function()
+    for _, fed in ipairs({ "content", "making" }) do
+      local tank = newTank()
+      tank:Sync({ row(1), row(2) }, 4)
+      local own, other = tank.swimmers[1].speedScale, tank.swimmers[2].speedScale
+      for _ = 1, 3 do
+        tank:Sync({ row(1, { mood = "peckish" }), row(2) }, 4)
+        T.near(tank.swimmers[1].speedScale, own * 0.6)
+        T.eq(tank.swimmers[2].speedScale, other, "a content one keeps its own")
+      end
+      for _ = 1, 30 * 40 do tank:Step(1 / 30) end
+      T.truthy(tank.swimmers[1].y > 0.2, "it does not sink: " .. tank.swimmers[1].y)
+      tank:Sync({ row(1, { mood = fed }), row(2) }, 4)
+      T.eq(tank.swimmers[1].speedScale, own, fed)
+    end
+    local hungry = newTank() -- since before this login
+    hungry:Sync({ row(1, { mood = "peckish" }) }, 4)
+    local slow = hungry.swimmers[1].speedScale
+    hungry:Sync({ row(1) }, 4)
+    T.near(slow, hungry.swimmers[1].speedScale * 0.6)
+  end)
+
+  T.it("a sulking fish of any style drifts to the floor, slower than a peckish one swims, and lies there until fed", function()
+    for style, st in pairs(ns.Motion.STYLES) do
+      local tank = newTank()
+      tank:Sync({ row(1, { style = style }) }, 4)
+      for _ = 1, 60 do tank:Step(1 / 30) end -- under way
+      local s = tank.swimmers[1]
+      s.y = 0.9
+      local own, x, fastest = s.speedScale, s.x, 0
+      for i = 1, 30 * 150 do
+        if i % 30 == 1 then tank:Sync({ row(1, { style = style, mood = "sulking" }) }, 4) end -- as the ticker may, each second
+        tank:Step(1 / 30)
+        if i > 30 then fastest = math.max(fastest, math.sqrt(s.vx * s.vx + s.vy * s.vy)) end -- once it has slowed down
+        if i > 30 * 120 then T.truthy(s.y <= 0.06, style .. " on the floor: " .. s.y) end
+        T.near(s.x, x, 0.02, style .. " sinks where it is")
+      end
+      T.truthy(fastest > 0 and fastest < st.speed * own * 0.6, style .. " drifts: " .. fastest)
+
+      tank:Sync({ row(1, { style = style, mood = "making" }) }, 4)
+      T.eq(s.speedScale, own, style .. " at its own speed again")
+      local highest, widest = 0, 0
+      for _ = 1, 30 * 60 do
+        tank:Step(1 / 30)
+        highest, widest = math.max(highest, s.y), math.max(widest, math.abs(s.x - x))
+      end
+      T.truthy(widest > 0.1, style .. " swims about again: " .. widest)
+      T.truthy(highest > 0.06, style .. " leaves the floor: " .. highest)
+    end
+  end)
+
+  T.it("a fish that sulks at login starts anywhere, and sinks", function()
+    local tank = newTank()
+    tank:Sync({ row(1, { style = "surface", mood = "sulking" }) }, 4)
+    local s = tank.swimmers[1]
+    T.truthy(s.y >= 0.78 and s.y <= 0.95, "in its style's band: " .. s.y)
+    for _ = 1, 30 * 60 do tank:Step(1 / 30) end
+    T.truthy(s.y <= 0.06, "on the floor: " .. s.y)
+  end)
+end)
+
 T.describe("Tank window", function()
   local env, ctl = W.new()
   local ns = W.boot(env, { AzerothAquariumDB = { schema = 1, capture = { enabled = true,

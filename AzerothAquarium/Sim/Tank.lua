@@ -1,5 +1,7 @@
--- Pure tank population (first slice): swimmers made from classified fishing catches, capped capacity,
--- stepped by Motion. Rendering lives in UI/; persistence comes with the progression design.
+-- What swims: a pure list of swimmers, stepped by Motion and drawn by UI/. Two ways fill it.
+-- Tank:Sync draws the saved residents (docs/design/brief.md#decided-gdd-plan-2026-12-01, docs/design/gdd.md:311-320). A
+-- swimmer is a picture of a resident: it copies a few facts, and nothing here owns, keeps or saves a fish.
+-- Tank:Admit is the first slice's own population, made from classified catches, with a capped capacity.
 -- Classification is passed in (Main.lua runs Sim/Classify with Data/Catalog), so this file needs
 -- neither at load time. docs/design/owner-forks.md#decided-catch-types-2026-12-01: fish live in the
 -- tank; every other catch is kept as a find until its own home (decor, collections, trophy wall) exists.
@@ -13,6 +15,16 @@ ns.Tank = Tank
 
 Tank.DEFAULT_CAPACITY = 12
 Tank.MAX_FINDS = 50 -- finds kept in memory (not saved); the oldest goes first
+
+-- TUNABLE: how the drawn fish behave, where no document gives a number. Provisional defaults.
+Tank.TUNABLE = {
+  provisional = true,
+  surface = 0.95, -- where a new fish starts: the top of the surface dwellers' band in ns.Motion
+  floor = 0.04, -- where a sulking fish lies: as deep as a bottom dweller goes in ns.Motion
+  -- Parts of a fish's own speed. peckish: slower, yet still going about. sulking: a fish that seeks swims 2.2 times as
+  -- fast (Motion.step), so 0.25 comes to 0.55, just below a peckish one.
+  speed = { peckish = 0.6, sulking = 0.25 },
+}
 
 -- Movement style per item subclass is a placeholder until species data exists; default midwater.
 local STYLE_BY_QUALITY = { [0] = "bottom", [1] = "midwater", [2] = "darter", [3] = "surface", [4] = "lurker", [5] = "drifter" }
@@ -30,7 +42,7 @@ function Tank.IsResident(kind, details)
 end
 
 function Tank.new(rng, capacity)
-  return setmetatable({ rng = rng, capacity = capacity or Tank.DEFAULT_CAPACITY, swimmers = {}, nextId = 0,
+  return setmetatable({ rng = rng, capacity = capacity or Tank.DEFAULT_CAPACITY, swimmers = {}, nextId = 0, synced = false,
     finds = {}, maxFinds = Tank.MAX_FINDS }, Tank)
 end
 
@@ -43,7 +55,7 @@ function Tank:AddFromCatch(catch, kind, details)
   local icon = (type(catch.item) == "table" and catch.item.icon) or catch.icon or catch.texture
   self.nextId = self.nextId + 1
   local s = Motion.newSwimmer(self.rng, STYLE_BY_QUALITY[catch.quality or 1] or "midwater")
-  s.id = self.nextId
+  s.id = -self.nextId -- below 0: a resident's id is above 0, and one id must never mean two fish
   s.itemID, s.name, s.quality, s.icon = catch.itemID, catch.name, catch.quality, icon
   s.kind, s.details = kind, details
   self.swimmers[#self.swimmers + 1] = s
@@ -73,6 +85,35 @@ function Tank:Admit(catch, kind, details)
   find.kind, find.details = kind, details
   Util.pushCapped(self.finds, find, self.maxFinds)
   return "find", find
+end
+
+-- What a swimmer copies of its row.
+local COPIED = { "itemID", "name", "icon", "quality", "mood", "q", "grade", "sheen", "lunker" }
+
+-- Sync(list, capacity): from now on exactly the fish of the list swim, in its order.
+-- list = { { id, itemID, name, icon, quality, style, mood, q, grade, sheen, lunker }, ... }, one row for each resident on
+-- display. id: the resident's own, above 0. style: a key of Motion.STYLES. mood: as ns.Care.mood gives it.
+-- A fish that was here keeps its place. A new one comes down from the surface, but at the first Sync after a login nobody
+-- was just caught, so everyone starts somewhere at random. capacity is only what the tank says it holds: no fish leaves
+-- because of it (docs/design/gdd.md:313).
+function Tank:Sync(list, capacity)
+  local tunable, present, swimmers = Tank.TUNABLE, {}, {}
+  for _, s in ipairs(self.swimmers) do present[s.id] = s end
+  for i, row in ipairs(list) do
+    local s = present[row.id]
+    if not s then
+      s = Motion.newSwimmer(self.rng, row.style, { y = self.synced and tunable.surface or nil })
+      s.id, s.ownSpeed = row.id, s.speedScale
+    elseif s.styleName ~= row.style then
+      s.style, s.styleName = Motion.STYLES[row.style] or Motion.STYLES.midwater, row.style
+      Motion.pickTarget(s, self.rng) -- the old target may lie outside the new style's band
+    end
+    for _, field in ipairs(COPIED) do s[field] = row[field] end
+    s.speedScale = s.ownSpeed * (tunable.speed[s.mood] or 1)
+    if s.mood == "sulking" then Motion.seek(s, s.x, tunable.floor) else Motion.seek(s, nil) end
+    swimmers[i] = s
+  end
+  self.swimmers, self.capacity, self.synced = swimmers, capacity, true
 end
 
 function Tank:Step(dt)
