@@ -348,21 +348,26 @@ for _, mode in ipairs({ "scene", "models" }) do
       T.eq(shown, 12, "an endless cap restores the default")
     end)
 
-    -- AddFromCatch drops the oldest swimmer once the tank is full, so each catch is one add and
-    -- one remove. A departing fish's widget returns to the pool at the end of the frame in which
-    -- the newcomer took one, so the pool holds at most the tank's capacity plus one.
-    T.it("reuses pooled widgets: 100 catches through a full tank stay within its capacity plus one", function()
+    -- Every Sync here takes the oldest fish out and brings a new one in. A departing fish's widget returns to the pool at
+    -- the end of the frame in which the newcomer took one, so the pool holds at most the tank's capacity plus one.
+    T.it("reuses pooled widgets: 100 fish through a tank of four stay within its capacity plus one", function()
       local c = newClient()
       local r = c.ns.Renderer3D.new(c.layer, { mode = mode })
       local tank = c.ns.Tank.new(c.ns.Motion.newRng(5), 4)
+      local rows, left = {}, {}
       for i = 1, 100 do
-        tank:AddFromCatch({ itemID = 6000 + i, quality = (i % 5 == 0) and 3 or 1, name = "Fish" }, "fish")
+        rows[#rows + 1] = { id = i, itemID = 6000 + i, quality = (i % 5 == 0) and 3 or 1, name = "Fish", style = "midwater",
+          mood = "content" }
+        if #rows > 4 then left[#left + 1] = table.remove(rows, 1).id end
+        tank:Sync(rows, 4)
         tank:Step(1 / 30)
         frame(r, tank.swimmers)
       end
+      T.eq(#left, 96)
+      T.eq(r:WidgetFor(96), nil, "the last to leave has none")
       local st = r:Stats()
       T.eq(st.active, 4, "one model per swimmer")
-      T.truthy(st.created <= 5, "created " .. st.created)
+      T.eq(st.created, 5, "all of them made and used again")
       T.eq(st.created, st.active + st.free, "every widget is either in use or pooled")
       T.eq((c.created.actor or 0) + (c.created.PlayerModel or 0), st.created, "the client handed out no others")
       T.truthy((c.created.ModelScene or 0) <= 1, "at most one scene")

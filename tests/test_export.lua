@@ -10,7 +10,8 @@ local function catch(itemID, quality)
     item = { icon = 990000, classID = 7, subClassID = 8 } }
 end
 
--- Saved data whose capture holds these catches: at login Main.lua admits the newest fish among them to the tank.
+-- Saved data of account schema 4 whose capture holds these catches: at login the oldest four fish among them become the
+-- tank's first residents (Sim/Seed.lua).
 local function saved(catches, seq)
   return { schema = 4, export = { seq = seq or 0 },
     capture = { enabled = true, catches = catches, events = {}, meta = {}, apiPresence = {}, errors = {} } }
@@ -40,9 +41,24 @@ local function jsonOf(line)
   return table.concat(out)
 end
 
+-- Every fish swims in this style. Which one it has is rolled (Sim/Resident.lua), and most tests here are not about that.
+local function styled(ns, style)
+  for _, s in ipairs(ns.tank.swimmers) do s.styleName = style or "midwater" end
+end
+
+-- The fish of a line without their styles: "item/quality", in order.
+local function fishIn(line)
+  local out = {}
+  for item, q in jsonOf(line):gmatch('{"item":(%d+),"q":(%d),"style":"%a+"}') do out[#out + 1] = item .. "/" .. q end
+  return table.concat(out, " ")
+end
+
 T.describe("The export line", function()
   T.it("is the tank at logout: two fish give Appendix B's G2, byte for byte", function()
-    local env, ctl, ns = login(saved({ catch(6291, 1), catch(6358, 2) }, 6))
+    local env, ctl, ns = login(saved({ catch(6291, 1), catch(6358, 1) }, 6))
+    -- G2 is from W1: a tank for 12, and a second fish that no catalogue describes.
+    ns.tank.capacity = 12
+    ns.tank.swimmers[1].styleName, ns.tank.swimmers[2].styleName, ns.tank.swimmers[2].quality = "midwater", "darter", 2
     ns.VERSION = "v0.1.0-beta1"
     ctl.serverTime = 1795000123
     env.time = function() return 1795000126 end -- the PC's clock, 3 s ahead of the server's
@@ -62,18 +78,20 @@ T.describe("The export line", function()
   T.it("is written at the logout only, and counts its saves from one session to the next, 1 being the first", function()
     local old = saved({ catch(6291, 1) })
     old.schema, old.export = 3, nil -- saved by the last build that wrote no export line
-    local env, ctl = login(old)
+    local env, ctl, ns = login(old)
+    styled(ns)
     T.eq(env.AzerothAquariumExport, nil, "nothing is written before the logout")
     ctl.fire("PLAYER_LOGOUT")
     T.eq(jsonOf(env.AzerothAquariumExport), '{"addon":"dev","clockOffset":0,"residents":[{"item":6291,"q":1,"style":'
-      .. '"midwater"}],"savedAt":1795000000,"seq":1,"tank":{"capacity":12},"v":1}')
+      .. '"midwater"}],"savedAt":1795000000,"seq":1,"tank":{"capacity":4},"v":1}')
     T.eq(env.AzerothAquariumDB.export.seq, 1)
-    local env2, ctl2 = login(env.AzerothAquariumDB, env.AzerothAquariumExport)
+    local env2, ctl2, ns2 = login(env.AzerothAquariumDB, env.AzerothAquariumExport)
+    styled(ns2)
     T.eq(env2.AzerothAquariumExport, env.AzerothAquariumExport, "the last save's line stays until then")
     ctl2.serverTime = 1795003600
     ctl2.fire("PLAYER_LOGOUT")
     T.eq(jsonOf(env2.AzerothAquariumExport), '{"addon":"dev","clockOffset":0,"residents":[{"item":6291,"q":1,"style":'
-      .. '"midwater"}],"savedAt":1795003600,"seq":2,"tank":{"capacity":12},"v":1}')
+      .. '"midwater"}],"savedAt":1795003600,"seq":2,"tank":{"capacity":4},"v":1}')
     T.eq(env2.AzerothAquariumDB.export.seq, 2)
   end)
 
@@ -83,8 +101,9 @@ T.describe("The export line", function()
       ns.bus:Emit("CATCH_CONFIRMED", { itemID = id, qty = 1, quality = 1 })
     end
     ctl.fire("PLAYER_LOGOUT")
+    local first, second = unpack(ns.Living.View().display)
     T.eq(jsonOf(env.AzerothAquariumExport):match('"residents":(%b[])'),
-      '[{"item":6291,"q":1,"style":"midwater"},{"item":6358,"q":1,"style":"midwater"}]')
+      ('[{"item":6291,"q":1,"style":"%s"},{"item":6358,"q":1,"style":"%s"}]'):format(first.style, second.style))
   end)
 
   T.it("is written with the capture switched off too: the companion's tank is not evidence", function()
@@ -137,6 +156,9 @@ T.describe("The export line and a newer addon's saved data", function()
     T.eq(env.AzerothAquariumDB.export.seq, 41)
   end)
 end)
+
+-- What the player reads while the history of catches is damaged.
+local DAMAGED = "Saved catches are damaged. Your aquarium is safe. Export is paused."
 
 T.describe("The export line when the export fails", function()
   local BROKEN = {
@@ -208,13 +230,13 @@ T.describe("The export line when the export fails", function()
     local data = saved({ catch(6291, 1), "broken" }, 41)
     local env, ctl, ns = login(data, GOLDEN.G2.line, { schema = 999 })
     T.eq(ns.tank:Count(), 0)
-    T.truthy(table.concat(ctl.printed, " "):find("session only", 1, true))
+    T.truthy(table.concat(ctl.printed, " "):find(DAMAGED, 1, true))
     -- Clearing a temporary log cannot repair the saved history.
     for _, cmd in ipairs({ "capture", "capture clear", "capture" }) do
       local first = #ctl.printed + 1
       ctl.slash(cmd)
       local out = table.concat(ctl.printed, " ", first)
-      T.truthy(out:find("session only", 1, true), cmd)
+      T.truthy(out:find(DAMAGED, 1, true), cmd)
       T.truthy(out:find("cannot save", 1, true), cmd)
     end
     ctl.fire("PLAYER_LOGOUT")
@@ -234,7 +256,7 @@ T.describe("The export line when the export fails", function()
       T.eq(env.AzerothAquariumDB.capture.catches[2].itemID, missing)
       ctl.fire("PLAYER_LOGOUT")
       T.eq(env.AzerothAquariumDB.export.seq, 42)
-      T.eq(jsonOf(env.AzerothAquariumExport):match('"residents":(%b[])'), '[{"item":6291,"q":1,"style":"midwater"}]')
+      T.eq(fishIn(env.AzerothAquariumExport), "6291/1")
       T.deepEq(env.AzerothAquariumDB.capture.errors, {})
     end)
   end
@@ -249,37 +271,38 @@ T.describe("The export line when the export fails", function()
     T.eq(env.AzerothAquariumDB.export.seq, 42)
   end)
 
-  -- Stopping at the damaged save loses the live window and bus listener. Treating a
-  -- partial tank as ready for export replaces the good line with just the live catch.
-  T.it("keeps live catches in the tank for this session only after damage", function()
-    local damaged = { [2] = catch(6291, 1) }
-    local env, ctl, ns = login(saved(damaged, 41), GOLDEN.G2.line)
-    T.truthy(ns.TankWindow.frame)
-    T.eq(ns.tank:Count(), 0)
-    ns.capture:Catch(catch(6358, 1))
-    ns.bus:Emit("CATCH_CONFIRMED", catch(6358, 1))
-    T.eq(ns.tank:Count(), 1)
-    T.eq(ns.tank.swimmers[1].itemID, 6358)
-    ctl.fire("PLAYER_LOGOUT")
-    T.deepEq(env.AzerothAquariumDB.capture.catches, { [2] = catch(6291, 1) })
-    T.eq(env.AzerothAquariumExport, GOLDEN.G2.line)
-    T.eq(env.AzerothAquariumDB.export.seq, 41)
+  -- docs/design/owner-forks.md#decided-small-answers-2026-12-25: "from Living Barrel on, new fish are saved, and only the
+  -- export pauses". Stopping at the damaged save loses the live window and bus listener.
+  T.it("saves a new fish though the history is damaged, and leaves the history and the export as they were", function()
+    local db, line = saved({ [2] = catch(6291, 1) }, 41), GOLDEN.G2.line
+    for session = 1, 2 do
+      local env, ctl, ns = login(db, line)
+      T.truthy(ns.TankWindow.frame)
+      T.eq(ns.tank:Count(), session - 1)
+      ns.capture:Catch(catch(6358, 1))
+      ns.bus:Emit("CATCH_CONFIRMED", catch(6358, 1))
+      T.eq(ns.tank:Count(), session)
+      T.eq(ns.tank.swimmers[session].itemID, 6358)
+      ctl.fire("PLAYER_LOGOUT")
+      db, line = env.AzerothAquariumDB, env.AzerothAquariumExport
+      T.deepEq(db.capture.catches, { [2] = catch(6291, 1) })
+      T.eq(db.aquarium.residents[session].item, 6358)
+      T.eq(line, GOLDEN.G2.line)
+      T.eq(db.export.seq, 41)
+    end
   end)
 
   -- Capture can still record AFK evidence. Its ON/OFF switch says nothing about
   -- whether this session can save catches or replace the last good export.
-  T.it("repeats the session-only and export warning alongside capture status", function()
+  T.it("repeats the damage and export warning alongside capture status", function()
     local _, ctl = login(saved({ [2] = catch(6291, 1) }, 41), GOLDEN.G2.line)
-    local start = table.concat(ctl.printed, " ")
-    T.truthy(start:find("session only", 1, true))
-    T.truthy(start:find("Export is paused", 1, true))
+    T.truthy(table.concat(ctl.printed, " "):find(DAMAGED, 1, true))
     for _, cmd in ipairs({ "capture", "capture off", "capture on" }) do
       local first = #ctl.printed + 1
       ctl.slash(cmd)
       local out = table.concat(ctl.printed, " ", first)
       T.truthy(out:find(cmd == "capture off" and "capture OFF" or "capture ON", 1, true), cmd)
-      T.truthy(out:find("session only", 1, true), cmd)
-      T.truthy(out:find("Export is paused", 1, true), cmd)
+      T.truthy(out:find(DAMAGED, 1, true), cmd)
     end
   end)
 
@@ -292,7 +315,7 @@ T.describe("The export line when the export fails", function()
       ctl.slash(cmd)
       local out = table.concat(ctl.printed, " ", first)
       T.truthy(out:find("Export is paused", 1, true), cmd)
-      T.eq(out:find("session only", 1, true), nil, cmd)
+      T.eq(out:find("damaged", 1, true), nil, cmd)
     end
     ctl.fire("PLAYER_LOGOUT")
     T.eq(env.AzerothAquariumExport, GOLDEN.G2.line)
@@ -303,7 +326,7 @@ T.describe("The export line when the export fails", function()
     local _, ctl = login(saved({ catch(6291, 1) }, 41), GOLDEN.G2.line)
     ctl.slash("capture")
     local out = table.concat(ctl.printed, " ")
-    T.eq(out:find("session only", 1, true), nil)
+    T.eq(out:find("damaged", 1, true), nil)
     T.eq(out:find("Export is paused", 1, true), nil)
   end)
 
@@ -338,11 +361,11 @@ T.describe("The export line when the export fails", function()
     T.it("keeps missing catches missing across logins with a " .. case[1], function()
       local db, line = saved(nil, case[2]), case[3]
       if case[4] then db.schema = nil end
-      for _ = 1, 2 do
+      for session = 1, 2 do
         local env, ctl, ns = login(db, line)
         ns.capture:Catch(catch(6358, 1))
         ns.bus:Emit("CATCH_CONFIRMED", catch(6358, 1))
-        T.eq(ns.tank:Count(), 1)
+        T.eq(ns.tank:Count(), session, "the fish are saved all the same")
         ctl.fire("PLAYER_LOGOUT")
         db, line = env.AzerothAquariumDB, env.AzerothAquariumExport
         T.eq(db.export.seq, case[2])
@@ -436,7 +459,7 @@ T.describe("The export line when the export fails", function()
     ctl.fire("ADDON_LOADED", "AzerothAquarium")
     ctl.fire("PLAYER_LOGIN")
     ctl.fire("PLAYER_LOGOUT")
-    T.eq(jsonOf(env.AzerothAquariumExport):match('"residents":(%b[])'), '[{"item":6291,"q":1,"style":"midwater"}]')
+    T.eq(fishIn(env.AzerothAquariumExport), "6291/1")
     T.eq(env.AzerothAquariumDB.export.seq, 42)
   end)
 
@@ -465,6 +488,7 @@ T.describe("The export line and an odd swimmer", function()
   -- Logs out with three fish after change(swimmers); returns the residents' JSON, the capture's errors and the count.
   local function exportWith(change)
     local env, ctl, ns = login(saved({ catch(6291, 1), catch(6303, 1), catch(6358, 1) }, 41), GOLDEN.G2.line)
+    styled(ns)
     change(ns.tank.swimmers)
     ctl.fire("PLAYER_LOGOUT")
     return jsonOf(env.AzerothAquariumExport):match('"residents":(%b[])'), env.AzerothAquariumDB.capture.errors,
@@ -495,9 +519,12 @@ T.describe("The export line and an odd swimmer", function()
   -- The capture keeps 50 distinct errors (Capture/Probe.lua), and an odd fish stays in the tank from login to login.
   T.it("counts the same odd swimmer's later exports on one record, however full the tank is by then", function()
     local env, ctl, ns = login(saved({ catch(6291, 1), catch(6303, 1) }))
-    ns.tank.swimmers[2].itemID = "<secret>" -- damage after restoration still tests the export guard
+    -- No saved fish can be as odd as this, and each catch draws the tank anew. So it is damaged after the login and the catch.
+    ns.tank.swimmers[2].itemID = "<secret>"
     ctl.fire("PLAYER_LOGOUT")
     ns.bus:Emit("CATCH_CONFIRMED", { itemID = 6358, qty = 1, quality = 1 })
+    T.eq(ns.tank:Count(), 3)
+    ns.tank.swimmers[2].itemID = "<secret>"
     ctl.fire("PLAYER_LOGOUT")
     T.eq(env.AzerothAquariumDB.export.seq, 2)
     T.eq(#env.AzerothAquariumDB.capture.errors, 1)
@@ -519,7 +546,7 @@ T.describe("The export line and an odd swimmer", function()
   T.it("exports a fish whose quality was secret when it was caught, as it swims at the next login", function()
     local env, ctl = login(saved({ catch(6291, "<secret>") }))
     ctl.fire("PLAYER_LOGOUT")
-    T.eq(jsonOf(env.AzerothAquariumExport):match('"residents":(%b[])'), '[{"item":6291,"q":1,"style":"midwater"}]')
+    T.eq(fishIn(env.AzerothAquariumExport), "6291/1")
   end)
 
   T.it("writes a style that is not a string as midwater", function()

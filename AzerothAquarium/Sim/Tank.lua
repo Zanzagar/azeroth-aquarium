@@ -1,10 +1,10 @@
 -- What swims: a pure list of swimmers, stepped by Motion and drawn by UI/. Two ways fill it.
 -- Tank:Sync draws the saved residents (docs/design/brief.md#decided-gdd-plan-2026-12-01, docs/design/gdd.md:311-320). A
 -- swimmer is a picture of a resident: it copies a few facts, and nothing here owns, keeps or saves a fish.
--- Tank:Admit is the first slice's own population, made from classified catches, with a capped capacity.
--- Classification is passed in (Main.lua runs Sim/Classify with Data/Catalog), so this file needs
--- neither at load time. docs/design/owner-forks.md#decided-catch-types-2026-12-01: fish live in the
--- tank; every other catch is kept as a find until its own home (decor, collections, trophy wall) exists.
+-- Tank:Admit takes classified catches: fish to swim, as far as there is room, for a tank without saved residents, and finds.
+-- ns.Living brings it only the finds. Classification is passed in, so this file needs neither Sim/Classify nor Data/Catalog
+-- at load time. docs/design/owner-forks.md#decided-catch-types-2026-12-01: fish live in the tank; every other catch is kept
+-- as a find until its own home (decor, collections, trophy wall) exists.
 local _, ns = ...
 local Motion = ns.Motion
 local Util = ns.Util
@@ -48,10 +48,11 @@ end
 
 -- catch: Catch's CATCH_CONFIRMED event (flat icon) or a capture record { itemID, name, quality,
 -- item = { icon, ... } }; kind and details: Classify.catch's answer for it.
--- Returns one new swimmer carrying kind and details, or nil when the catch has no item or its kind
--- does not live in the tank (Tank.IsResident). The oldest swimmer leaves once the tank is full.
+-- Returns one new swimmer carrying kind and details, or nil when the catch has no item, its kind does not live in the tank
+-- (Tank.IsResident), or the tank is full: nobody leaves for a newcomer (docs/design/gdd.md:313).
 function Tank:AddFromCatch(catch, kind, details)
   if type(catch) ~= "table" or not catch.itemID or not Tank.IsResident(kind, details) then return nil end
+  if #self.swimmers >= self.capacity then return nil end
   local icon = (type(catch.item) == "table" and catch.item.icon) or catch.icon or catch.texture
   self.nextId = self.nextId + 1
   local s = Motion.newSwimmer(self.rng, STYLE_BY_QUALITY[catch.quality or 1] or "midwater")
@@ -59,7 +60,6 @@ function Tank:AddFromCatch(catch, kind, details)
   s.itemID, s.name, s.quality, s.icon = catch.itemID, catch.name, catch.quality, icon
   s.kind, s.details = kind, details
   self.swimmers[#self.swimmers + 1] = s
-  while #self.swimmers > self.capacity do table.remove(self.swimmers, 1) end
   return s
 end
 
@@ -72,7 +72,7 @@ function Tank:UnitsOf(catch)
 end
 
 -- Admit(catch, kind, details) -> "swim", { swimmer, ... } | "find", find | nil (no item).
--- A resident adds one swimmer per unit; anything else is kept in the capped finds list, which the
+-- A resident adds one swimmer per unit while there is room, so the list can be empty; anything else is kept in the capped finds list, which the
 -- tank window does not draw. A find is a copy of the catch plus its kind and details.
 function Tank:Admit(catch, kind, details)
   if type(catch) ~= "table" or not catch.itemID then return nil end

@@ -342,6 +342,21 @@ T.describe("A damaged save of schema 5", function()
     end
   end)
 
+  -- Any table of the tank proves that there was one, not only the aquarium.
+  T.it("keeps the Glimmer of an account that lost all but its wallet, gives it no rested hours and starts no new tank", function()
+    for _, number in ipairs({ false, 4, 5 }) do
+      local save = emptySave()
+      save.schema, save.wallet, save.capture.catches = number or nil, { glimmer = 55 }, { caught(SNAPPER, 1) }
+      local db, report = load(save)
+      T.deepEq(report.applied, {}, "at schema " .. tostring(number))
+      T.eq(report.seed, nil)
+      T.deepEq(db.wallet, { glimmer = 55 })
+      T.deepEq(db.rested, { centiHours = 0, sec = 0 })
+      T.eq(swimming(db), "")
+      T.deepEq(db.codex, Game.newState().codex)
+    end
+  end)
+
   -- Migrations 2 and 4 would replace both, and Main could no longer see that the history is damaged.
   T.it("keeps a damaged capture and export beside such a tank as they were found", function()
     for _, number in ipairs({ false, "x", 0, 4, 4.5, -1 }) do
@@ -383,12 +398,33 @@ T.describe("The addon at login", function()
     T.eq(first.rested.centiHours, 400)
   end)
 
+  -- owner-forks.md#decided-keep-rule-2026-12-01: a release is the player's own act. No login may bring the fish back from the
+  -- old catches.
+  T.it("leaves the tank empty for a player who let his only old fish go, and the fish can still come back", function()
+    local save = emptySave()
+    save.capture.catches[1] = caught(SNAPPER, 1)
+    local first, own = login(save)
+    T.eq(swimming(first), "6289")
+    T.eq(own.Living.Release(1), true)
+    local saved = copy(own.db)
+    for _ = 1, 2 do saved, own = login(saved) end
+    T.eq(swimming(saved), "")
+    T.eq(own.tank:Count(), 0)
+    T.eq(#saved.aquarium.released, 1)
+    T.eq(saved.aquarium.released[1].id, 1)
+    T.eq(own.Living.Undo(1), true)
+    T.eq(own.tank.swimmers[1].itemID, SNAPPER)
+  end)
+
   -- Seed.living calls a list that is not there damaged too. Only Main's check of the history tells the player of damage.
   T.it("says nothing of damage for an old save that never had a list of catches", function()
     local env, ctl = W.new()
     local own = W.boot(env, { AzerothAquariumDB = { schema = 1, capture = { enabled = true, sessions = 2 } } })
     T.eq(own.dbReport.seed.damaged, true)
-    T.deepEq(living(env.AzerothAquariumDB), Game.newState())
+    local new = Game.newState()
+    new.seed = env.AzerothAquariumDB.seed -- the one thing that a first login writes
+    T.truthy(new.seed > 0)
+    T.deepEq(living(env.AzerothAquariumDB), new)
     T.deepEq(env.AzerothAquariumDB.capture.catches, {})
     T.falsy(table.concat(ctl.printed, "\n"):find("damaged", 1, true))
     T.deepEq(env.AzerothAquariumDB.capture.errors, {})

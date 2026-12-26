@@ -63,59 +63,28 @@ local function onAddonLoaded()
   ns.capture = ns.Capture.new(store, { isSecret = Env.isSecret, now = Env.now,
     missingCatches = not report.future and invalid })
   if not ns.readOnly then store.sessions = (tonumber(store.sessions) or 0) + 1 end
-  ns.tank = ns.Tank.new(ns.Motion.newRng(math.floor(Env.call("time") or 1)))
+  -- What Load mended in the saved tank, and why the old catches could not start one. The notes never repeat what was found.
+  for _, note in ipairs(report.notes) do recordError("boot:repair", note) end
+  if report.seed and report.seed.failed then
+    recordError("boot:repair", "the old catches could not start the tank: " .. report.seed.failed)
+  end
 end
 
--- Sim/Classify's answer for a catch of either shape: Catch's CATCH_CONFIRMED event (flat classID
--- and subclassID) or a capture record from Capture/Probe.lua (item.classID and item.subClassID, or
--- itemInfo.classID and itemInfo.subclassID once the client loaded the item).
-local function classify(rec)
-  local item = type(rec.item) == "table" and rec.item or {}
-  local info = type(rec.itemInfo) == "table" and rec.itemInfo or {}
-  return ns.Classify.catch({
-    itemID = rec.itemID,
-    -- tonumber: Capture stores a secret as the string "<secret>", which must not mask the real quality.
-    quality = tonumber(rec.quality) or tonumber(info.quality),
-    classID = rec.classID or item.classID or info.classID,
-    subclassID = rec.subclassID or item.subClassID or info.subclassID,
-  }, ns.Catalog)
-end
+local DAMAGED_CATCHES = "Saved catches are damaged. Your aquarium is safe. Export is paused."
 
-local DAMAGED_CATCHES = "Saved catches are damaged. New fish will appear for this session only. Export is paused."
-
--- The tank (docs/design/owner-forks.md#decided-catch-types-2026-12-01): residents come from Catch's
--- CATCH_CONFIRMED (the item reached the bags), never from the Probe's CATCH, which only records
--- evidence. Only fish swim; junk, coins, treasure and the rest go to the tank's in-memory finds.
--- At login the tank shows the newest capture records that are fish, reclassified, so junk never swims.
+-- The tank (docs/design/owner-forks.md#decided-catch-types-2026-12-01): what swims are the saved residents. ns.Living brings
+-- them, and every fish that Catch's CATCH_CONFIRMED says reached the bags. The Probe's CATCH only records evidence.
+-- A damaged history of catches pauses the export and nothing else: the aquarium is saved apart from it, new fish included
+-- (docs/design/owner-forks.md#decided-small-answers-2026-12-25).
 local function startTank()
-  local tank = ns.tank
-  local catches = type(ns.db.capture) == "table" and ns.db.capture.catches
   if ns.capture.damagedCatches then
     recordError("boot:tank", "invalid capture.catches list")
     Env.print(DAMAGED_CATCHES)
-    catches = {}
-  elseif ns.dbReport.future and not ns.Capture.ValidCatches(catches) then
-    -- The read-only capture has a temporary empty store. Check the real list separately.
-    catches = {}
   end
-  local picked = {}
-  for i = #catches, 1, -1 do
-    if #picked >= tank.capacity then break end -- each record is at least one fish
-    local rec = catches[i]
-    -- A zero or redacted identifier can be valid evidence without identifying a swimmer.
-    if type(rec) == "table" and type(rec.itemID) == "number" and rec.itemID > 0 then
-      local kind, details = classify(rec)
-      if ns.Tank.IsResident(kind, details) then table.insert(picked, 1, { rec = rec, kind = kind, details = details }) end
-    end
-  end
-  for _, p in ipairs(picked) do tank:Admit(p.rec, p.kind, p.details) end
-  ns.tankFilled = not ns.capture.damagedCatches -- never replace a good export with a partial tank
-  ns.bus:On("CATCH_CONFIRMED", function(catch)
-    if type(catch) ~= "table" then return end
-    local kind, details = classify(catch)
-    tank:Admit(catch, kind, details)
-  end)
-  ns.TankWindow:Create(tank)
+  ns.tank = ns.Tank.new(ns.Motion.newRng(math.floor(Env.call("time") or 1)), 4) -- 4: until Living says what the frame holds
+  local drawn = ns.Living.Start()
+  ns.tankFilled = drawn and not ns.capture.damagedCatches -- else the export keeps its last good line
+  ns.TankWindow:Create(ns.tank)
 end
 
 -- What loaded and how each boot step and module hook went (capture meta.modules): "ok", "error", or
@@ -134,6 +103,9 @@ local function saveStatus()
   for i, name in ipairs(ns.moduleOrder) do order[i] = name end
   status.order, status.loaded = order, loaded
   ns.capture:SetMeta("modules", status)
+  -- The sanitizer keeps 64 entries of a table (Core/Capture.lua), and we have more files. These are our own names, so the
+  -- whole list goes in as it is.
+  ns.capture.store.meta.modules.loaded = loaded
 end
 
 local function step(name, fn)
@@ -341,9 +313,48 @@ function commands.render(arg)
   end
 end
 
+-- The tank's own actions (ns.Living), as its buttons will do them.
+function commands.feed()
+  local ok, fed = ns.Living.FeedAll()
+  Env.print(ok and fed .. " fish fed." or "No fish is hungry.")
+end
+
+function commands.sweep()
+  local ok, glimmer = ns.Living.Sweep()
+  Env.print(ok and glimmer .. " Glimmer taken from the floor." or "There is no Glimmer on the floor.")
+end
+
+function commands.buy()
+  local offer = ns.Living.View().nextFrame
+  local ok, why = ns.Living.Buy()
+  if ok then Env.print(("The %s is yours. It holds %d fish."):format(offer.name, offer.capacity))
+  elseif why == "keeper" then Env.print(("The %s needs Keeper level %d."):format(offer.name, offer.keeper))
+  elseif why == "glimmer" then
+    Env.print(("The %s costs %d Glimmer. You have %d."):format(offer.name, offer.cost, ns.Living.View().glimmer))
+  else Env.print("Brookwater has its last frame.") end
+end
+
+-- Debug time controls (docs/design/gdd.md:790, :902). A release answers them like any word it does not know.
+local function isDev() return ns.VERSION == "dev" end
+
+function commands.fast()
+  if not isDev() then return commands.help() end
+  local on = not ns.Living.View().fast
+  ns.Living.SetFast(on)
+  Env.print(on and "The care clock runs 20 times as fast. /aquarium fast again for its own speed."
+    or "The care clock runs at its own speed.")
+end
+
+function commands.day()
+  if not isDev() then return commands.help() end
+  local _, day = ns.Living.NextDay()
+  Env.print(("It is day %d in the tank."):format(day))
+end
+
 function commands.help()
-  Env.print("/aquarium (toggle the tank) | watch (the Watch view) | version | capture [on|off|clear] | render [2d|scene|models] |"
-    .. " models [displayID ...] | bench | commtest | reloadtest | selftest | checklist")
+  Env.print("/aquarium (toggle the tank) | watch (the Watch view) | feed | sweep | buy | version | capture [on|off|clear] |"
+    .. " render [2d|scene|models] | models [displayID ...] | bench | commtest | reloadtest | selftest | checklist"
+    .. (isDev() and " | fast | day" or ""))
 end
 
 function commands.tank() ns.TankWindow:Toggle() end

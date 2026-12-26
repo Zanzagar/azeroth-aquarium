@@ -1,7 +1,7 @@
 -- Main.lua's wiring of the integrated modules, driven through the stub client (stub-verified only):
 --   (a) the tank takes residents from Catch's CATCH_CONFIRMED, classified by Sim/Classify with the
 --       real Data/Catalog; only fish swim, every other catch is kept as an in-memory find, and login
---       reclassifies the capture records so junk never swims
+--       shows the saved residents, never the capture records
 --       (docs/design/owner-forks.md#decided-catch-types-2026-12-01);
 --   (b) /aquarium render picks the tank's look (#decided-fish-look-2026-12-01);
 --   (c) Comm registers its prefix and receives, but sends nothing by itself (#decided-social-2026-12-01).
@@ -34,17 +34,15 @@ end
 local SMALLFISH, SKULL, COIN, CLAM, TROPHY, SUNFISH = 6291, 6301, 286263, 5523, 6292, 1467
 
 T.describe("Wiring (a): confirmed catches and the tank", function()
-  T.it("a confirmed fish swims, carrying its kind and the classifier's details", function()
+  T.it("a confirmed fish becomes a resident, and swims", function()
     local ns = boot()
     ns.bus:Emit("CATCH_CONFIRMED", confirmed(ns, SMALLFISH))
     T.eq(ns.tank:Count(), 1)
     local s = ns.tank.swimmers[1]
     T.eq(s.itemID, SMALLFISH)
-    T.eq(s.kind, "fish")
-    T.eq(s.details.source, "catalog")
-    T.deepEq(s.details.destinations, { "tank" })
-    T.eq(s.details.entry, ns.Catalog.byID[SMALLFISH])
-    T.eq(s.icon, 133894, "the event's own icon")
+    T.eq(s.icon, 133894, "the catalogue's icon")
+    T.eq(s.id, 1)
+    T.eq(ns.db.aquarium.residents[1].item, SMALLFISH, "the resident it is a picture of")
     T.eq(#ns.tank.finds, 0)
   end)
 
@@ -61,7 +59,7 @@ T.describe("Wiring (a): confirmed catches and the tank", function()
     win.layer:SetSize(400, 300)
     win.frame:Show()
     win.frame:GetScript("OnUpdate")(win.frame, 1 / 30)
-    T.eq(win.countText:GetText(), "0 / 12 fish")
+    T.eq(win.countText:GetText(), "0 / 4 fish")
     T.eq(next(win.sprites), nil, "no sprite for a find")
     T.eq(env.AzerothAquariumDB.finds, nil, "finds are not saved")
     T.eq(#ctl.errors, 0)
@@ -115,30 +113,34 @@ T.describe("Wiring (a): confirmed catches and the tank", function()
 end)
 
 T.describe("Wiring (a): the tank at login", function()
-  T.it("reclassifies the capture records: junk never swims, and the newest fish fill the tank", function()
-    local catches = {}
+  -- docs/design/milestone-readiness.md:26: "the first four eligible fish in recorded order".
+  T.it("shows the residents that the old catches started: the four oldest fish, and no junk", function()
+    local catches = { record(SKULL, 0, 15, 0), record(COIN, 0, 15, 0), record(TROPHY, 1, 15, 0), record(CLAM, 1, 7, 11) }
+    catches[#catches + 1] = { itemID = 990300, name = "Early Fish", quality = 1, -- class known only from itemInfo
+      itemInfo = { classID = 7, subclassID = 8, quality = 1 } }
     for i = 1, 14 do
       catches[#catches + 1] = record(990100 + i, 1, 7, 8)          -- an uncatalogued raw fish (7/8)
       catches[#catches + 1] = record(990200 + i, 0, 7, 8)          -- Poor quality: junk by the fallback
     end
-    catches[#catches + 1] = record(SKULL, 0, 15, 0)                -- catalog junk
-    catches[#catches + 1] = record(COIN, 0, 15, 0)                 -- catalog coin
-    catches[#catches + 1] = record(TROPHY, 1, 15, 0)               -- catalog trophy
-    catches[#catches + 1] = record(CLAM, 1, 7, 11)                 -- catalog treasure (a fallback fish)
-    catches[#catches + 1] = { itemID = 990300, name = "Late Fish", quality = 1, -- class known only from itemInfo
-      itemInfo = { classID = 7, subclassID = 8, quality = 1 } }
     local ns, ctl = boot(catches)
-    T.eq(ns.tank:Count(), 12)
     local ids = {}
-    for i, s in ipairs(ns.tank.swimmers) do
-      T.eq(s.kind, "fish", "swimmer " .. i)
-      ids[i] = s.itemID
-    end
-    T.deepEq(ids, { 990104, 990105, 990106, 990107, 990108, 990109, 990110, 990111, 990112, 990113, 990114, 990300 },
-      "the 12 newest fish, oldest first")
+    for i, s in ipairs(ns.tank.swimmers) do ids[i] = s.itemID end
+    T.deepEq(ids, { 990300, 990101, 990102, 990103 }, "oldest first")
     T.eq(#ns.tank.finds, 0, "finds come from live confirmed catches only")
     T.eq(#ns.db.capture.catches, #catches, "the capture records are untouched")
     T.eq(#ctl.errors, 0)
+  end)
+
+  -- The capture goes on recording what is fished. What swims comes from the saved aquarium alone.
+  T.it("never fills the tank from the capture records again", function()
+    local env = W.new()
+    local db = W.boot(env, { AzerothAquariumDB = { schema = 4, capture = { enabled = true, catches = { record(SMALLFISH, 1, 7, 8) } } } }).db
+    db.capture.catches[2] = record(990101, 1, 7, 8)
+    local ns = W.boot(W.new(), { AzerothAquariumDB = db })
+    T.eq(ns.tank:Count(), 1)
+    T.eq(ns.tank.swimmers[1].itemID, SMALLFISH)
+    ns.db.capture.catches = {}
+    T.eq(W.boot(W.new(), { AzerothAquariumDB = ns.db }).tank:Count(), 1)
   end)
 end)
 

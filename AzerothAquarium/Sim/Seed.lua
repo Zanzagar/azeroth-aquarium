@@ -30,7 +30,8 @@ end
 local function number(a, b, c) return finite(a) or finite(b) or finite(c) end
 
 -- A row with a sound value in every field, or nil when it names no item. What the client did not give is unknown, as in
--- game:Catch. The class comes from the same places as in Main.lua.
+-- game:Catch. The class stands in the row itself, in `item` from the loot window (subClassID), or in `itemInfo`, which came
+-- later (subclassID): Capture/Probe.lua.
 local function read(rec)
   if not isID(rec.itemID) then return nil end
   local item, info = fieldsOf(rec.item), fieldsOf(rec.itemInfo)

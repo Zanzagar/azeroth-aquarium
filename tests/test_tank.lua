@@ -17,12 +17,16 @@ T.describe("Tank", function()
   local env = W.new()
   local ns = W.loadAddon(env)
   local FISH = { kind = "fish", destinations = { "tank" } }
-  T.it("adds swimmers from catches and enforces capacity (oldest leaves)", function()
+  -- docs/design/gdd.md:313: "There is no eviction".
+  T.it("adds swimmers from catches up to its capacity, and a full tank refuses the next one", function()
     local tank = ns.Tank.new(ns.Motion.newRng(1), 3)
-    for i = 1, 5 do tank:AddFromCatch(catch(i), "fish", FISH) end
+    for i = 1, 3 do T.eq(tank:AddFromCatch(catch(i), "fish", FISH), tank.swimmers[i]) end
+    local first, second, third = unpack(tank.swimmers)
+    for i = 4, 5 do T.eq(tank:AddFromCatch(catch(i), "fish", FISH), nil) end
     T.eq(tank:Count(), 3)
-    T.eq(tank.swimmers[1].itemID, 3)
-    T.eq(tank.swimmers[3].icon, 990005)
+    T.truthy(tank.swimmers[1] == first and tank.swimmers[2] == second and tank.swimmers[3] == third, "nobody left")
+    T.eq(tank.swimmers[1].itemID, 1)
+    T.eq(tank.swimmers[3].icon, 990003)
     T.eq(tank.swimmers[3].kind, "fish")
     T.eq(tank.swimmers[3].details, FISH)
   end)
@@ -44,7 +48,7 @@ T.describe("Tank", function()
     T.eq(ns.Tank.IsResident("trophy", { destinations = { "trophyWall", "tank" } }), true, "a trophy marked living")
     T.eq(ns.Tank.IsResident("junk", { destinations = { "tank" } }), false, "junk never swims")
   end)
-  T.it("admits a fish as one swimmer per unit (a Luremaster stack of 2 is two fish), at most a tankful", function()
+  T.it("admits a fish as one swimmer per unit (a Luremaster stack of 2 is two fish), as many as there is room for", function()
     local tank = ns.Tank.new(ns.Motion.newRng(1), 3)
     local stack = confirmed(7)
     stack.qty = 2
@@ -54,9 +58,14 @@ T.describe("Tank", function()
     T.eq(tank:Count(), 2)
     T.eq(tank.swimmers[2].icon, 990007, "the event's flat icon")
     stack.qty = 40
-    tank:Admit(stack, "fish", FISH)
+    where, added = tank:Admit(stack, "fish", FISH)
+    T.eq(where, "swim")
+    T.eq(#added, 1, "the one place left")
     T.eq(tank:Count(), 3)
-    T.eq(tank.nextId, 5, "a huge stack adds at most a tankful")
+    where, added = tank:Admit(stack, "fish", FISH)
+    T.eq(where, "swim")
+    T.eq(#added, 0, "none for a full tank")
+    T.eq(tank:Count(), 3)
     T.eq(#tank.finds, 0)
   end)
   T.it("keeps every other catch in a capped list of finds, oldest first out", function()
@@ -104,7 +113,8 @@ T.describe("Tank:Sync", function()
 
   -- Everything Motion keeps of where a swimmer is and where it is going.
   local function course(s)
-    return { x = s.x, y = s.y, z = s.z, vx = s.vx, vy = s.vy, facing = s.facing, tx = s.tx, ty = s.ty, idle = s.idle }
+    return { x = s.x, y = s.y, z = s.z, vx = s.vx, vy = s.vy, facing = s.facing, tx = s.tx, ty = s.ty, tz = s.tz, idle = s.idle,
+      darting = s.darting }
   end
 
   T.it("keeps the place and course of a fish that stays, and copies what changed about it", function()
@@ -233,13 +243,19 @@ T.describe("Tank:Sync", function()
       local tank = newTank()
       tank:Sync({ row(1), row(2) }, 4)
       local own, other = tank.swimmers[1].speedScale, tank.swimmers[2].speedScale
+      T.truthy(own ~= other, "each has a speed of its own")
       for _ = 1, 3 do
         tank:Sync({ row(1, { mood = "peckish" }), row(2) }, 4)
         T.near(tank.swimmers[1].speedScale, own * 0.6)
         T.eq(tank.swimmers[2].speedScale, other, "a content one keeps its own")
       end
-      for _ = 1, 30 * 40 do tank:Step(1 / 30) end
+      local lowest, highest = 1, 0 -- of where it is from side to side
+      for _ = 1, 30 * 40 do
+        tank:Step(1 / 30)
+        lowest, highest = math.min(lowest, tank.swimmers[1].x), math.max(highest, tank.swimmers[1].x)
+      end
       T.truthy(tank.swimmers[1].y > 0.2, "it does not sink: " .. tank.swimmers[1].y)
+      T.truthy(highest - lowest > 0.1, "it swims about: " .. highest - lowest)
       tank:Sync({ row(1, { mood = fed }), row(2) }, 4)
       T.eq(tank.swimmers[1].speedScale, own, fed)
     end
@@ -281,9 +297,10 @@ T.describe("Tank:Sync", function()
 
   T.it("a fish that sulks at login starts anywhere, and sinks", function()
     local tank = newTank()
-    tank:Sync({ row(1, { style = "surface", mood = "sulking" }) }, 4)
+    tank:Sync({ row(1, { style = "surface", mood = "sulking" }), row(2, { style = "surface", mood = "sulking" }) }, 4)
     local s = tank.swimmers[1]
     T.truthy(s.y >= 0.78 and s.y <= 0.95, "in its style's band: " .. s.y)
+    T.truthy(s.y ~= tank.swimmers[2].y, "not all at one height")
     for _ = 1, 30 * 60 do tank:Step(1 / 30) end
     T.truthy(s.y <= 0.06, "on the floor: " .. s.y)
   end)
@@ -293,7 +310,7 @@ T.describe("Tank window", function()
   local env, ctl = W.new()
   local ns = W.boot(env, { AzerothAquariumDB = { schema = 1, capture = { enabled = true,
     catches = { catch(1), catch(2, 4), catch(3, 2) }, events = {}, meta = {}, apiPresence = {} } } })
-  T.it("loads recent catches into the tank at login and registers for Escape", function()
+  T.it("shows the residents at login, here three from the old catches, and registers for Escape", function()
     T.eq(ns.tank:Count(), 3)
     T.truthy(env.tContains(env.UISpecialFrames, "AzerothAquariumTankFrame"))
     T.eq(env.AzerothAquariumTankFrame:IsShown(), false)
@@ -315,15 +332,26 @@ T.describe("Tank window", function()
       T.truthy(#sprite.__points == 1, "anchored once per frame")
     end
     T.eq(shown, 3)
-    T.truthy(win.countText:GetText():find("3 / 12"))
+    T.eq(win.countText:GetText(), "3 / 4 fish")
     -- A new confirmed catch arrives through the bus and swims in.
     ns.bus:Emit("CATCH_CONFIRMED", confirmed(4))
     win.frame:GetScript("OnUpdate")(win.frame, 1 / 30)
     T.eq(ns.tank:Count(), 4)
+    -- One goes to the Reserve, and the next fish wears its sprite.
+    local sprite = win.sprites[4]
+    T.eq(ns.Living.Move(4, "reserve"), true)
+    win.frame:GetScript("OnUpdate")(win.frame, 1 / 30)
+    T.eq(sprite:IsShown(), false)
+    T.eq(win.countText:GetText(), "3 / 4 fish")
+    ns.bus:Emit("CATCH_CONFIRMED", confirmed(5))
+    win.frame:GetScript("OnUpdate")(win.frame, 1 / 30)
+    T.eq(win.sprites[5], sprite)
+    T.eq(sprite:IsShown(), true)
     T.eq(#ctl.errors, 0)
   end)
   T.it("a live fishing catch swims in once Catch confirms it, not on the Probe's record alone", function()
     ctl.items[990009] = { instant = { 990009, "Trade Goods", "Cooking", "", 991009, 7, 8 } }
+    T.eq(ns.Living.Move(5, "reserve"), true, "room for it")
     local before, records = ns.tank:Count(), #ns.db.capture.catches
     ctl.loot = { isFishing = true, slots = { { link = "|Hitem:990009::|h[x]|h", name = "x", qty = 1, quality = 1, texture = 1 } } }
     ctl.fire("LOOT_READY", true)
@@ -334,9 +362,7 @@ T.describe("Tank window", function()
     ctl.fire("LOOT_CLOSED")
     ctl.fire("CHAT_MSG_LOOT", "You receive loot: |Hitem:990009::|h[x]|h.", "", "", "", "", "", 0, 0, "", 0, 1, ctl.playerGUID)
     local s = ns.tank.swimmers[#ns.tank.swimmers]
-    T.eq(s.itemID, 990009)
-    T.eq(s.kind, "fish")
-    T.eq(s.details.source, "fallback", "classified from its client class (7/8)")
+    T.eq(s.itemID, 990009, "a fish by its client class (7/8)")
     T.eq(s.icon, 991009)
     T.eq(#ctl.errors, 0)
   end)
@@ -515,15 +541,16 @@ T.describe("Tank window render modes", function()
     T.eq(env.AzerothAquariumCharDB.ui, nil, "no layout table created")
   end)
 
-  T.it("a fish that leaves a full tank gives its model back to the next catch", function()
+  T.it("a fish that leaves the tank gives its model back to the next catch", function()
     local c = boot()
     c.win:SetRenderMode("scene")
-    c.ns.tank.capacity = 3
     c.step(2)
     for i = 4, 23 do
+      T.eq(c.ns.Living.Release(i - 3), true) -- the oldest
       c.ns.bus:Emit("CATCH_CONFIRMED", confirmed(i))
       c.step(1)
     end
+    T.eq(c.ns.tank.swimmers[3].id, 23)
     local st = c.win.renderer:Stats()
     T.eq(c.ns.tank:Count(), 3)
     T.eq(st.active, 3, "one model per fish in the tank")
