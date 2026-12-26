@@ -754,6 +754,23 @@ T.describe("What a fish in the water shows of itself", function()
   end)
 
   -- K68: Ghost 0.55, Opaline 0.8. gdd.md:683, :692: what shines has a glint, Gleam and Opaline.
+  -- A layer has the sublevels -8 to 7 (UI/Blizzard_SharedXML/UI.xsd:901-908), and no chamber holds more than 12 fish (K26).
+  T.it("how near to the glass it is, in what it covers: each fish the ones behind it, and a glint all of them", function()
+    local c, made, rows = shared, regions, {}
+    for id = 1, 12 do rows[id] = { id = id, sheen = id == 1 and "Gleam" or nil } end
+    draw(c, rows)
+    for i, s in ipairs(c.ns.tank.swimmers) do s.z = (i * 5 % 12) / 12 end
+    c.frame:GetScript("OnUpdate")(c.frame, 0)
+    local levels = {}
+    for i, s in ipairs(c.ns.tank.swimmers) do
+      local layer, level = unpack(lastCall(c.win.sprites[i], "SetDrawLayer"))
+      T.eq(layer, "ARTWORK")
+      T.truthy(level >= -8 and level < stars(made)[1].sublevel and stars(made)[1].sublevel <= 7, "under the glint: " .. level)
+      levels[s.z * 12] = level
+    end
+    for z = 1, 11 do T.truthy(levels[z] < levels[z - 1], "farther, so lower") end
+  end)
+
   T.it("its sheen in how much shows through it, and in a glint", function()
     local c, made = shared, regions
     for _, want in ipairs({ { nil, 1, 0 }, { "Opaline", 0.8, 1 }, { "Ghost", 0.55, 0 }, { "Gleam", 1, 1 } }) do
@@ -811,8 +828,8 @@ T.describe("What a fish in the water shows of itself", function()
       genome.mark, genome.sheen = mark, { "Plain", "Plain" }
       residents[id].traits = Genetics.serialize(defs, genome)
     end
-    -- Its own login: these three are the save's. Without the bar, which asks for the view on its own account.
-    local c = client({ account = saved.ns.db, loaded = function(ns) ns.TankBar = nil end })
+    -- Its own login: these three are the save's. Without the bar and the motes, which ask for the view on their own account.
+    local c = client({ account = saved.ns.db, loaded = function(ns) ns.TankBar, ns.MoteView = nil, nil end })
     local made, asked, view = watchTheWater(c), 0, c.ns.Living.View
     c.ns.Living.View = function() asked = asked + 1; return view() end
     c.win.layer:SetSize(1000, 1000)

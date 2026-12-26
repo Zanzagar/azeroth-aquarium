@@ -12,12 +12,13 @@
 --   QualityColor(q) -> r, g, b;  QualityWord(q)          q: 1 Common to 5 Legendary
 --   Weight(w, plain) -> "1.24 lb (rolled)", or without the badge;  Ago(seconds) -> "12 min";  Number(n) -> "12,340"
 --   Tooltip(owner, fill)                                 our tooltip while the mouse is over owner
+--   Tip(owner, fill or nil)                              the same at once, for what no frame of its own stands for
 --   FavorLines(tooltip, rows)                            Tide's Favor in a tooltip, the one place it shows
 --   Button(parent, text, onClick)                        :SetReason(text or nil)
 --   CoinBox(parent)                                      :SetAmount(n)
 --   Bar(parent, "Green" or "Blue")                       :Set(fraction, text), :Update(elapsed)
 --   Icon(parent, size)                                   :Set(itemID, q)
---   Mood(parent)                                         :Set(mood, seconds)
+--   Mood(parent)                                         :Set(mood, seconds);  MoodWord(mood) -> "Making up"
 --   Panel(name, title, w, h);  Window(name, title, portrait, w, h)
 --   DragBand(frame, title, mayMove, moved)               the title band of a window made elsewhere
 local _, ns = ...
@@ -205,6 +206,14 @@ function Kit.Tooltip(owner, fill)
   owner:HookScript("OnEnter", showTip)
   owner:HookScript("OnLeave", hideTip)
   owner:HookScript("OnHide", hideTip)
+end
+
+-- For what the mouse can be over without a frame of its own under it, such as a fish: shows what fill writes beside owner, now,
+-- or without a fill takes it away. The caller watches the mouse, and hides it with its window.
+function Kit.Tip(owner, fill)
+  if not fill then return hideTip(owner) end
+  tips[owner] = { fill = fill }
+  if hovered == owner then refreshTip(owner) else showTip(owner) end
 end
 
 -- Tide's Favor: the rows of ns.Pity.view in a tooltip, and nowhere else (docs/design/brief.md#decided-lean-ups-2026-12-01).
@@ -467,6 +476,8 @@ local FACES = {
   sulking = { atlas = "UI-PetMad", left = 0.375 },
 }
 FACES.making = FACES[TUNABLE.makingUpFace]
+
+function Kit.MoodWord(mood) return L.MOOD[mood] end
 
 --   face:Set(mood, seconds or nil)   a mood of ns.Care, and how long it lasts, for the tooltip. nil hides the face: a fish in
 --       the Reserve has none

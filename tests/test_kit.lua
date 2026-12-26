@@ -432,6 +432,44 @@ T.describe("Kit.Tooltip", function()
   end)
 end)
 
+-- For what the mouse can be over without a frame of its own under it, such as a fish.
+T.describe("Kit.Tip", function()
+  T.it("shows what it is given beside its owner at once, says it anew, and takes it away, all without the mouse's scripts", function()
+    local c = client()
+    local spot = c.env.CreateFrame("Frame", nil, c.parent)
+    c.Kit.Tip(spot, function(tip) c.env.GameTooltip_SetTitle(tip, "Bream") end)
+    showsTip(c, spot, { "title: Bream" })
+    c.Kit.Tip(spot, function(tip) c.env.GameTooltip_SetTitle(tip, "Eel") end)
+    showsTip(c, spot, { "title: Eel" })
+    c.Kit.Tip(spot)
+    noTip(c)
+    T.eq(spot:GetScript("OnEnter"), nil, "the owner feels no mouse")
+    T.eq(last(spot, "EnableMouse"), nil)
+  end)
+
+  T.it("leaves the tooltip to whoever has it since", function()
+    local c = client()
+    local spot, owner = c.env.CreateFrame("Frame", nil, c.parent), c.env.CreateFrame("Frame", nil, c.parent)
+    c.Kit.Tooltip(owner, function(tip) c.env.GameTooltip_SetTitle(tip, "Reserve") end)
+    c.Kit.Tip(spot, function(tip) c.env.GameTooltip_SetTitle(tip, "Bream") end)
+    enter(owner)
+    c.Kit.Tip(spot)
+    showsTip(c, owner, { "title: Reserve" })
+    -- The game's own tooltip, which Blizzard or another addon has taken.
+    c = client({ lacks = { "GameTooltipTemplate" } })
+    local game = c.env.CreateFrame("GameTooltip", "GameTooltip", c.env.UIParent)
+    rawset(game, "IsOwned", function(self, frame) return last(self, "SetOwner")[1] == frame end)
+    game:Hide()
+    local function bream(tip) c.env.GameTooltip_SetTitle(tip, "Bream") end
+    c.Kit.Tip(c.parent, bream)
+    game:SetOwner(c.env.UIParent, "ANCHOR_RIGHT")
+    c.Kit.Tip(c.parent, bream)
+    T.eq(last(game, "SetOwner")[1], c.env.UIParent, "saying it anew does not take it back")
+    c.Kit.Tip(c.parent)
+    T.eq(game:IsShown(), true)
+  end)
+end)
+
 T.describe("Kit.FavorLines (Tide's Favor, on hover only)", function()
   local function says(c, rows)
     local owner = c.env.CreateFrame("Frame", nil, c.parent)
@@ -946,6 +984,13 @@ T.describe("Kit.Mood (ui-style.md row 30)", function()
       T.eq(face:IsShown(), true)
       enter(face)
       showsTip(c, face, { "title: " .. look[2] })
+    end
+  end)
+
+  T.it("has its words for a tooltip without the face too", function()
+    local Kit = client().Kit
+    for mood, word in pairs({ content = "Content", making = "Making up", peckish = "Peckish", sulking = "Sulking" }) do
+      T.eq(Kit.MoodWord(mood), word)
     end
   end)
 

@@ -473,18 +473,19 @@ function TankWindow:Create(tank)
 
   -- Over the fish: Blizzard's shadow on the well's edges, then the Inset's own border (ui-style.md section 4, item
   -- 5.6), as Forever's stable lays them over its model (UI/Blizzard_StableUI/Camelot/Blizzard_StableUI.xml:160-171).
-  -- The renderers' ModelScene and PlayerModels are the layer's children, a level above it, so the shadow goes two
-  -- levels above the layer, as Blizzard's ScrollBox lifts its shadows over its content
+  -- The renderers' ModelScene and PlayerModels are the layer's children, a level above it. The next two levels are
+  -- UI/MoteView.lua's: the water that feels the mouse, and the motes on it (item 5.5). So the shadow goes four levels above
+  -- the layer, as Blizzard's ScrollBox lifts its shadows over its content
   -- (UI/Blizzard_SharedXML/Shared/Scroll/ScrollBox.lua:46), and the border one more.
   local shadow = Kit.Make("Frame", nil, well, "ShadowOverlayTemplate") -- SharedUIPanelTemplates.xml:163
   if shadow then
     shadow:SetAllPoints(well)
-    shadow:SetFrameLevel(layer:GetFrameLevel() + 2)
+    shadow:SetFrameLevel(layer:GetFrameLevel() + 4)
   end
-  if border then border:SetFrameLevel(layer:GetFrameLevel() + 3) end
+  if border then border:SetFrameLevel(layer:GetFrameLevel() + 5) end
 
   local grip = CreateFrame("Button", nil, f)
-  grip:SetFrameLevel(layer:GetFrameLevel() + 4) -- in compact mode the well reaches under it, border and all
+  grip:SetFrameLevel(layer:GetFrameLevel() + 6) -- in compact mode the well reaches under it, border and all
   grip:SetSize(16, 16)
   grip:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -4, 4)
   grip:SetNormalTexture(GRABBER)
@@ -677,13 +678,22 @@ function TankWindow:SpriteFor(swimmer)
   return sprite
 end
 
+-- How wide a fish is drawn, for the mouse and for what is put on it: its sprite, or the body of its model, which spans its slot
+-- (Renderer3D.ActorScale). The renderer keeps the body that a fish had first, so it is asked and not ns.Visuals.
+function TankWindow:DrawnSize(swimmer)
+  local sprite = self.sprites[swimmer.id]
+  if sprite then return sprite:GetWidth() end
+  local slot = self.renderer and self.renderer.slots[swimmer.id]
+  return math.min(self.layer:GetSize()) * ns.Renderer3D.SlotFraction(swimmer.z) * (slot and slot.look.scale or 1)
+end
+
 -- A fish that shines wears a glint: Blizzard's star, steady, for nothing of ours pulses (docs/design/ui-style.md section 5).
 -- White, because the gold ones are motes. x, y: the middle of the sprite's upper edge in the water. A fish near the surface has
 -- that edge above the glass, so there the star stays just below it.
 local function showGlint(self, sprite, x, y, size, waterHeight)
   local glint = self.glints[sprite]
   if not glint then
-    glint = self.layer:CreateTexture(nil, "ARTWORK", nil, 1) -- over every fish, below OVERLAY
+    glint = self.layer:CreateTexture(nil, "ARTWORK", nil, 7) -- over every fish (sublevelOf), below OVERLAY
     glint:SetTexture(GLINT)
     glint:SetBlendMode("ADD")
     local white = ns.Env.resolve("HIGHLIGHT_FONT_COLOR")
@@ -698,6 +708,14 @@ end
 
 local function hideGlint(self, sprite)
   if self.glints[sprite] then self.glints[sprite]:Hide() end
+end
+
+-- Where a fish lies in its draw layer, whose sublevels go from -8 to 7 (UI/Blizzard_SharedXML/UI.xsd:901-908): one higher for
+-- each fish that is farther from the glass. No chamber holds more than 12 (K26).
+local function sublevelOf(swimmer, swimmers)
+  local behind = 0
+  for _, s in ipairs(swimmers) do if s.z > swimmer.z then behind = behind + 1 end end
+  return math.min(6, behind - 8)
 end
 
 function TankWindow:OnUpdate(elapsed)
@@ -723,6 +741,7 @@ function TankWindow:OnUpdate(elapsed)
       sprite:ClearAllPoints()
       sprite:SetPoint("CENTER", self.layer, "BOTTOMLEFT", s.x * w, s.y * h)
       if s.facing < 0 then sprite:SetTexCoord(1, 0, 0, 1) else sprite:SetTexCoord(0, 1, 0, 1) end
+      sprite:SetDrawLayer("ARTWORK", sublevelOf(s, tank.swimmers))
       -- Each with every frame, so that nothing stays of the fish that wore this sprite before.
       sprite:SetDesaturation(ns.K.K50[COLOUR[s.mood] or "Content"])
       sprite:SetAlpha(ns.K.K68.alpha[s.sheen] or 1)
