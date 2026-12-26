@@ -1,7 +1,9 @@
--- The running game: it owns the living part of the save, turns one confirmed catch into one complete, saved result, and
--- shows the windows a copy of all there is. Its actions and the passing of a second are the slice game-tick's.
+-- The running game: it owns the living part of the save, turns one confirmed catch into one complete, saved result, moves the
+-- tank on by a second of played time, carries out what the player does, and shows the windows a copy of all there is.
 -- Implements docs/design/owner-forks.md#decided-catch-types-2026-12-01: fish live in the tank, and everything else that was
--- fished is counted until R2 gives it a home. Shapes: docs/design/living-barrel.md sections 1 to 3 and 7.
+-- fished is counted until R2 gives it a home. And #decided-afk-choice-2026-12-07: time passes through game:Tick alone, so a tank
+-- that nobody ticks (AFK, an instance, a logout) stands still, and nothing ever catches up on the time between.
+-- Shapes: docs/design/living-barrel.md sections 1 to 7.
 -- Pure: no WoW API and no clock. The client reaches it only through ns.Living, which answers for ns.readOnly: it gives a
 -- read-only session's game a copy to play on.
 --   Game.newState()     -> the tables of a new account
@@ -13,6 +15,19 @@
 --   game:View(serverTime) -> what the windows show (section 3). serverTime: the server's, for `released` alone, which is
 --       empty without it.
 --   game:Favor(speciesID) -> ns.Pity.view's rows for a tooltip
+--   game:Tick(sec, opts) -> { motes, fishing, reminder, changed }: sec whole seconds of played time, one after the other.
+--       opts.fast: a whole number of times that the played clock runs (/aquarium fast), or nil.
+--       motes: { { id, from = resident id, value }, ... }, shed in them. fishing: true or false when "while fishing" began or
+--       lapsed since the last Tick, else nil. A new game does not tell what its save already says: View().fishing does.
+--       reminder: the first fish turned hungry. changed: the view shows something new, beyond the seconds left of each mood.
+--   game:Cast()          a Fishing cast, now
+--   game:FeedAll()       -> how many fish ate, XP, levels as in a catch result
+--   game:Click(moteID)   -> Glimmer, or nil when that mote is out of the water
+--   game:Sweep()         -> Glimmer
+--   game:Buy(), Move(id, "brook" or "reserve"), Swap(inID, outID), Rename(id, text), Release(id, serverTime), Undo(id, serverTime),
+--   Expire(serverTime)   -> true, or nil and ns.Aquarium's reason, and then nothing has changed. serverTime: 0 when unknown.
+--       Release and Expire write logs.pedigree for the fish whose 24 hours are over. Call Expire at each login.
+--   game:SetDay(day), NextDay(), SetPaused(reason or nil)   -> true. The reason is only shown: a paused caller does not Tick.
 local _, ns = ...
 
 local Game = {}
@@ -42,7 +57,10 @@ end
 
 function Game.new(db)
   -- facts: what each fish is, by its record. It never changes, and the entry goes when the record does.
-  return setmetatable({ db = db, facts = setmetatable({}, { __mode = "k" }), fast = false }, Game)
+  -- flight: the motes that can be clicked, one list for the whole session (ns.Motes). It is never saved.
+  -- fishing: what the last Tick left it at (K46), so that the next one can tell of a cast, a catch or a lapse since.
+  return setmetatable({ db = db, facts = setmetatable({}, { __mode = "k" }), flight = {},
+    fishing = ns.Clock.isFishing(db.clock), fast = false }, Game)
 end
 
 -- A number a save may hold (living-barrel.md section 1).
@@ -281,44 +299,199 @@ local function courting(rows, residents)
   end
 end
 
+local function isHungry(mood) return mood == "peckish" or mood == "sulking" end
+
+-- The fish on display in the present second: their moods, and what they make in it. rested: the bonus ns.Rested.spend gives.
+-- Returns { fish = { { id, r, facts, mood, moodLeft, output, own, perHour, units }, ... }, ascending, hungry = how many, cap =
+-- what the floor holds }.
+local function look(game, fishing, rested)
+  local db = game.db
+  local now, fish, hungry, owns = db.clock.played, {}, 0, {}
+  for i, id in ipairs(ns.Aquarium.ids(db.aquarium, "brook")) do
+    local r = db.aquarium.residents[id]
+    local mood, left = ns.Care.mood(r, now)
+    if isHungry(mood) then hungry = hungry + 1 end
+    fish[i] = { id = id, r = r, facts = factsOf(game, r), mood = mood, moodLeft = left, output = ns.Care.output(mood) }
+  end
+  local rates = ns.Production.rates(fish, { kinship = db.kinship, now = now, fishing = fishing, rested = rested })
+  for i, one in ipairs(fish) do
+    local rate = rates[one.id]
+    one.own, one.perHour, one.units, owns[i] = rate.own, rate.perHour, rate.units, rate.own
+  end
+  return { fish = fish, hungry = hungry, cap = ns.Motes.cap(owns) }
+end
+
+-- Shedding also pauses for a finished mote that has no room (K9). With motes above 1 that can be short of the limit.
+local function isFull(tank, lying)
+  if tank.cap > 0 and lying >= tank.cap then return true end
+  for _, one in ipairs(tank.fish) do
+    local value = ns.Motes.value(one.own)
+    if one.units > 0 and one.r.acc >= value * GLIMMER and lying + value > tank.cap then return true end
+  end
+  return false
+end
+
 function Game:View(serverTime)
   local db = self.db
   local aq, clock, rested = db.aquarium, db.clock, db.rested
-  local residents, now, fishing = aq.residents, clock.played, ns.Clock.isFishing(clock)
+  local residents, lying, fishing = aq.residents, aq.chambers.brook.floor, ns.Clock.isFishing(clock)
   local active = fishing and rested.centiHours > 0
 
-  local display, makers, hungry = {}, {}, 0
-  for i, id in ipairs(ns.Aquarium.ids(aq, "brook")) do
-    local facts = factsOf(self, residents[id])
-    local row = rowOf(id, residents[id], facts)
-    row.mood, row.moodLeft = ns.Care.mood(residents[id], now)
-    if row.mood == "peckish" or row.mood == "sulking" then hungry = hungry + 1 end
-    display[i], makers[i] = row, { id = id, facts = facts, output = ns.Care.output(row.mood) }
+  local tank, display = look(self, fishing, active and ns.K.K32.production or 1), {}
+  for i, one in ipairs(tank.fish) do
+    local row = rowOf(one.id, one.r, one.facts)
+    row.mood, row.moodLeft, row.perHour = one.mood, one.moodLeft, one.perHour
+    display[i] = row
   end
   local kept = {}
   for i, id in ipairs(ns.Aquarium.ids(aq, "reserve")) do kept[i] = rowOf(id, residents[id], factsOf(self, residents[id])) end
-
-  local rates = ns.Production.rates(makers, { kinship = db.kinship, now = now, fishing = fishing,
-    rested = active and ns.K.K32.production or 1 })
-  local owns = {}
-  for i, row in ipairs(display) do row.perHour, owns[i] = rates[row.id].perHour, rates[row.id].own end
-
-  -- Shedding also pauses for a finished mote that has no room (K9). With motes above 1 that can be short of the limit.
-  local lying, cap = aq.chambers.brook.floor, ns.Motes.cap(owns)
-  local full = cap > 0 and lying >= cap
-  for _, row in ipairs(display) do
-    local value = ns.Motes.value(rates[row.id].own)
-    if rates[row.id].units > 0 and residents[row.id].acc >= value * GLIMMER and lying + value > cap then full = true end
-  end
 
   local frame, level = ns.Aquarium.frame(aq)
   return {
     chamber = { id = "brook", name = ns.K.K26.chambers[1].name, frame = frame, level = level, capacity = ns.Aquarium.capacity(aq) },
     display = display, reserve = { slots = aq.reserve.slots, rows = kept },
     released = serverTime and releasedRows(self, serverTime) or {},
-    glimmer = db.wallet.glimmer, floor = { glimmer = lying, cap = cap, full = full }, keeper = ns.Keeper.view(db.keeper),
+    glimmer = db.wallet.glimmer, floor = { glimmer = lying, cap = tank.cap, full = isFull(tank, lying) }, keeper = ns.Keeper.view(db.keeper),
     rested = { centiHours = rested.centiHours, max = ns.K.K31.cap * 100, active = active }, fishing = fishing,
-    paused = self.paused, hungry = hungry, nextFrame = ns.Aquarium.nextFrame(aq, db.wallet, db.keeper.level),
+    paused = self.paused, hungry = tank.hungry, nextFrame = ns.Aquarium.nextFrame(aq, db.wallet, db.keeper.level),
     courting = courting(display, residents), live = db.counts.live, fast = self.fast,
   }
+end
+
+-- Whether a catch stops counting for Kinship (K10) between these two played seconds.
+local function ranOut(kinship, before, after)
+  for _, catch in ipairs(kinship) do
+    local last = catch.at + ns.K.K10.minutes * 60
+    if before < last and after >= last then return true end
+  end
+  return false
+end
+
+-- One second. The moods, the rates and "while fishing" are those of its beginning. factor: how far the played clock goes on
+-- in it (/aquarium fast). Hours of care go with it, for they are played hours (K5). Production, rested hours and motes in
+-- flight do not (living-barrel.md section 6), so nobody gets rich by it.
+local function step(game, factor, out)
+  local db = game.db
+  local clock, chamber, rested = db.clock, db.aquarium.chambers.brook, db.rested
+  local now, hours, fishing = clock.played, rested.centiHours, ns.Clock.isFishing(clock)
+  local tank = look(game, fishing, ns.Rested.spend(rested, 1, fishing))
+  local full = isFull(tank, chamber.floor)
+
+  local motes = ns.Motes.shed(chamber, tank.fish, 1, tank.cap)
+  ns.Motes.fly(game.flight, motes, 1)
+  for _, mote in ipairs(motes) do out.motes[#out.motes + 1] = mote end
+  for _, one in ipairs(tank.fish) do ns.Care.step(one.r, one.mood, factor) end
+  ns.Clock.advance(clock, 1, factor)
+
+  -- From here on it is the next second, and what can be seen in it is what the caller is told of.
+  local still = ns.Clock.isFishing(clock)
+  if still ~= game.fishing then game.fishing, out.fishing, out.changed = still, still, true end
+  if #motes > 0 or rested.centiHours ~= hours or isFull(tank, chamber.floor) ~= full
+    or fishing and ranOut(db.kinship, now, clock.played) then out.changed = true end
+  for _, one in ipairs(tank.fish) do
+    local mood = ns.Care.mood(one.r, clock.played)
+    if mood ~= one.mood then out.changed = true end
+    if tank.hungry == 0 and isHungry(mood) then out.reminder = true end
+  end
+end
+
+function Game:Tick(sec, opts)
+  local factor = opts and opts.fast or 1
+  local fast = factor > 1
+  local out = { motes = {}, reminder = false, changed = fast ~= self.fast }
+  self.fast = fast
+  for _ = 1, sec do step(self, factor, out) end
+  return out
+end
+
+function Game:Cast() ns.Clock.fished(self.db.clock) end
+
+local function earn(game, glimmer)
+  game.db.wallet.glimmer = game.db.wallet.glimmer + glimmer
+  return glimmer
+end
+
+function Game:FeedAll()
+  local db, list = self.db, {}
+  for i, id in ipairs(ns.Aquarium.ids(db.aquarium, "brook")) do
+    local r = db.aquarium.residents[id]
+    list[i] = { r = r, hardy = factsOf(self, r).hardy }
+  end
+  local meal = ns.Care.feedAll(list, db.clock.played, db.counts)
+  local levels, purses = ns.Keeper.add(db.keeper, meal.xp)
+  earn(self, purses)
+  return meal.fed, meal.xp, levels
+end
+
+function Game:Click(moteID)
+  local paid = ns.Motes.click(self.db.aquarium.chambers.brook, self.flight, moteID)
+  return paid and earn(self, paid) or nil
+end
+
+function Game:Sweep() return earn(self, ns.Motes.sweep(self.db.aquarium.chambers.brook, self.flight)) end
+
+-- A fish that comes into the tank from the Reserve is a new arrival (living-barrel.md section 6). What it had made before
+-- stays with it, in the Reserve as well.
+local function enter(game, id) ns.Care.arrive(game.db.aquarium.residents[id], game.db.clock.played) end
+
+function Game:Move(id, where)
+  local ok, why = ns.Aquarium.move(self.db.aquarium, id, where)
+  if not ok then return nil, why end
+  if where == "brook" then enter(self, id) end
+  return true
+end
+
+function Game:Swap(inID, outID)
+  local ok, why = ns.Aquarium.swap(self.db.aquarium, inID, outID)
+  if not ok then return nil, why end
+  enter(self, inID)
+  return true
+end
+
+-- Every released fish whose 24 hours are over (K60) leaves its row of the pedigree, and is gone.
+function Game:Expire(serverTime)
+  for _, stub in ipairs(ns.Aquarium.expire(self.db.aquarium, known(serverTime))) do
+    local values = {} -- one by one, because ns.Log.add takes a ";" out of a value
+    for value in stub:gmatch("[^;]+") do values[#values + 1] = value end
+    ns.Log.add(self.db.logs, "pedigree", unpack(values))
+  end
+  return true
+end
+
+-- It lets go of the older ones as well, so none waits for the next login, but only once this one is released: a refused
+-- action changes nothing.
+function Game:Release(id, serverTime)
+  local ok, why = ns.Aquarium.release(self.db.aquarium, id, known(serverTime))
+  if not ok then return nil, why end
+  return self:Expire(serverTime)
+end
+
+function Game:Undo(id, serverTime)
+  local aq, left = self.db.aquarium, nil
+  for _, row in ipairs(aq.released) do
+    if row.id == id then left = row.r.at end
+  end
+  local ok, why = ns.Aquarium.undo(aq, id, known(serverTime))
+  if not ok then return nil, why end
+  if left == "reserve" and aq.residents[id].at == "brook" then enter(self, id) end
+  return true
+end
+
+function Game:Buy() return ns.Aquarium.buy(self.db.aquarium, self.db.wallet, self.db.keeper.level) end
+
+function Game:Rename(id, text) return ns.Aquarium.rename(self.db.aquarium, id, text, self.db.keeper.level) end
+
+function Game:SetDay(day)
+  ns.Clock.setDay(self.db.clock, day)
+  return true
+end
+
+function Game:NextDay()
+  self.db.clock.dayOffset = self.db.clock.dayOffset + 1
+  return true
+end
+
+function Game:SetPaused(reason)
+  self.paused = reason
+  return true
 end
