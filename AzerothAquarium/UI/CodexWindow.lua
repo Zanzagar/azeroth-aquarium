@@ -24,11 +24,12 @@ local L = {
   STARTER = "Starter waters", ALL = "All species",
   SEASONS = "Seasons: returns every year",
   STARS = "%d of %d stars",
-  STAR = { "1 star: Charted", "2 stars: Surveyed, each fish at Hefty or better", "3 stars: its Legend, arrives with R7" },
+  STAR = { "1 star: Charted", "2 stars: Surveyed, %s at Hefty or better", "3 stars: its Legend, arrives with R7" },
+  AND = " and ",
   REWARD = { "1 star: %d Glimmer, %d XP", "2 stars: %d Glimmer, %d XP" }, -- none for the third before its rung
   NEXT = "Next missing: %s, %s",
   UNKNOWN = "?", NOT_YET = "Not caught yet",
-  CAUGHT = "Caught so far: %d", CAUGHT_BEFORE = "Caught so far: %d, all before the Living Barrel",
+  CAUGHT = "Caught so far: %d", NONE_SINCE = "Caught so far: %d, none on record since the Living Barrel",
   WEIGHT = "Best weight: %s", GRADE = "Best grade: %s", GRADES = "Grades seen: %s", SHEENS = "Sheens seen: %s",
   FIRST = "First caught in %s, %s", FIRST_IN = "First caught in %s", FIRST_ON = "First caught on %s",
   FAVOR = "Tide's Favor",
@@ -67,21 +68,6 @@ local OLD_SLOT = "Interface\\Buttons\\UI-Quickslot2" -- 130841, 64 wide on a but
 local frame, count, lines, pageView, allView -- made at the first Show
 local shown -- the id of the page in view, or nil for all species
 
--- A frame of one of Blizzard's templates, or nil when the client lacks it. A client that could not say may still refuse it.
-local function make(parent, template)
-  if not Kit.HasTemplate(template) then return nil end
-  local ok, made = pcall(CreateFrame, "Frame", nil, parent, template)
-  return ok and made or nil
-end
-
--- A zone in the client's words, else in those of its page, or nil. 0 is a map that nobody knew.
-local function zoneOf(map)
-  local info = map > 0 and Env.call("C_Map.GetMapInfo", map)
-  if info and info.name and info.name ~= "" then return info.name end
-  local page = ns.Pages.of(map)
-  return page and page.name
-end
-
 -- Text that starts at the left of its width and ends in dots where that is too short.
 local function oneLine(parent, font, width)
   local text = parent:CreateFontString(nil, "ARTWORK", font)
@@ -99,7 +85,7 @@ local FAINT = 0.18 -- how strong the uncollected things of Blizzard's collection
 -- many stand in one column, so it stays 1 (UI/Blizzard_SharedXML/LayoutFrame.lua:553-559, GridLayoutUtil.lua:104-108).
 local function buildStars(parent)
   local hasArt = Kit.HasAtlas(STAR) and Kit.HasAtlas(NO_STAR)
-  local row = hasArt and make(parent, "TalentFrameStarGridTemplate")
+  local row = hasArt and Kit.Make("Frame", nil, parent, "TalentFrameStarGridTemplate")
   if row then return row end
   row = CreateFrame("Frame", nil, parent)
   row:SetSize(64, 18) -- as that grid's: each star is 20 x 18, and 2 lie between two of them
@@ -124,11 +110,18 @@ local function buildStars(parent)
   return row
 end
 
--- While the mouse is over owner: the stars of a page in words, since a font may have no star (ui-style.md section 6).
-local function tellStars(owner, stars)
+-- While the mouse is over owner: the stars of this page in words, since a font may have no star (ui-style.md section 6). The second
+-- names the fish that it asks for, because others may live on the page as well.
+local function tellStars(owner, view)
   Kit.Tooltip(owner, function(tooltip)
-    Env.call("GameTooltip_SetTitle", tooltip, L.STARS:format(stars, #L.STAR))
-    for _, words in ipairs(L.STAR) do Env.call("GameTooltip_AddNormalLine", tooltip, words) end
+    local asked = {}
+    for _, row in ipairs(view.rows) do
+      if row.required then asked[#asked + 1] = Env.itemName(row.item) end
+    end
+    Env.call("GameTooltip_SetTitle", tooltip, L.STARS:format(view.stars, #L.STAR))
+    for _, words in ipairs(L.STAR) do
+      Env.call("GameTooltip_AddNormalLine", tooltip, words:format(table.concat(asked, L.AND)))
+    end
   end)
 end
 
@@ -169,7 +162,7 @@ local function buildLine(parent, index, id, words)
 end
 
 local function buildList(f)
-  local ground = make(f, "InsetFrameTemplate") or CreateFrame("Frame", nil, f)
+  local ground = Kit.Make("Frame", nil, f, "InsetFrameTemplate") or CreateFrame("Frame", nil, f)
   ground:SetPoint("TOPLEFT", 4, -60) -- beside the page, whose place is Blizzard's (buildGround)
   ground:SetPoint("BOTTOMLEFT", 4, 5)
   ground:SetWidth(LINE_WIDTH + 2 * TUNABLE.listPad)
@@ -177,7 +170,7 @@ local function buildList(f)
   head:SetPoint("TOPLEFT", TUNABLE.textLeft, -TUNABLE.nameTop)
   head:SetText(L.STARTER)
   lines = {}
-  for i, page in ipairs(ns.Pages.list) do lines[i] = buildLine(ground, i, page.id, zoneOf(page.maps[1])) end
+  for i, page in ipairs(ns.Pages.list) do lines[i] = buildLine(ground, i, page.id, Kit.Zone(page.maps[1])) end
   lines[#lines + 1] = buildLine(ground, #lines + 1, nil, L.ALL)
   return ground
 end
@@ -194,15 +187,9 @@ local function marked(mask, names)
   return table.concat(seen, ", ")
 end
 
--- The day of a server time in the player's own way of writing it, or nil: 0 is a time that nobody knew.
-local function dayOf(ts)
-  local t = ts > 0 and Env.call("date", "*t", ts)
-  return t and Env.call("FormatShortDate", t.day, t.month, t.year % 100) or nil
-end
-
 -- Where and when the first one was caught, as far as that is known.
 local function firstOf(first)
-  local zone, day = zoneOf(first.map), dayOf(first.ts)
+  local zone, day = Kit.Zone(first.map), Kit.Day(first.ts)
   if zone and day then return L.FIRST:format(zone, day) end
   return zone and L.FIRST_IN:format(zone) or day and L.FIRST_ON:format(day) or ""
 end
@@ -221,7 +208,7 @@ local function tellSpecies(tooltip, row)
   local best, GRADES = row.best, ns.Resident.GRADES
   local grades, sheens = marked(row.grades, GRADES), marked(row.sheens, SHEENS)
   Env.call("GameTooltip_SetTitle", tooltip, Env.itemName(row.item))
-  add((row.live > 0 and L.CAUGHT or L.CAUGHT_BEFORE):format(row.caught)) -- a star asks for a live catch (K70)
+  add((row.live > 0 and L.CAUGHT or L.NONE_SINCE):format(row.caught)) -- a star asks for a live catch (K70)
   add(best.w > 0 and L.WEIGHT:format(Kit.Weight(best.w)) or "")
   add(best.grade > 0 and L.GRADE:format(GRADES[best.grade]) or "")
   add(grades ~= "" and L.GRADES:format(grades) or "")
@@ -280,7 +267,7 @@ local function buildCell(parent, x, y)
 end
 
 local function drawCell(cell, row)
-  local caught, icon = row.caught > 0, Env.itemIcon(row.item)
+  local caught, icon = row.caught > 0, Kit.Picture(Env.itemIcon(row.item))
   cell.icon:SetTexture(icon)
   cell.silhouette:SetTexture(icon)
   for _, picture in ipairs(cell.caught) do picture:SetShown(caught) end
@@ -337,10 +324,10 @@ local function buildPage(ground)
   missing:SetPoint("TOPLEFT", card, "BOTTOMLEFT", 0, -TUNABLE.margin)
   local setFish = buildGrid(f, TUNABLE.pageColumns, 2 * TUNABLE.margin + CARD_WIDTH, TUNABLE.margin)
   function f:Draw(view)
-    local zone = zoneOf(ns.Pages.byID[view.id].maps[1])
+    local zone = Kit.Zone(ns.Pages.byID[view.id].maps[1])
     name:SetText(zone)
     stars:SetStars(view.stars, #L.STAR)
-    tellStars(stars, view.stars)
+    tellStars(stars, view)
     reward:SetText(rewardOf(view))
     setFish(view.rows)
     missing:SetText(view.missing and L.NEXT:format(Env.itemName(view.missing), zone) or "")
@@ -371,7 +358,7 @@ end
 
 -- The place on the window's edges is the template's own (UI/Blizzard_SharedXML/Mainline/SharedCollectionTemplates.xml:56-60).
 local function buildGround(f, list)
-  local ground = make(f, "CollectionsBackgroundTemplate")
+  local ground = Kit.Make("Frame", nil, f, "CollectionsBackgroundTemplate")
   if not ground then
     ground = CreateFrame("Frame", nil, f)
     local marble = ground:CreateTexture(nil, "BACKGROUND")
@@ -388,7 +375,7 @@ end
 
 -- "Species 12/27", as CollectionsCountTemplate has it (UI/Blizzard_Collections/Shared/Blizzard_CollectionTemplates.xml:38-60).
 local function buildCount(f)
-  local well = make(f, "InsetFrameTemplate3") or CreateFrame("Frame", nil, f)
+  local well = Kit.Make("Frame", nil, f, "InsetFrameTemplate3") or CreateFrame("Frame", nil, f)
   well:SetSize(130, 20)
   well:SetPoint("TOPLEFT", 70, -35)
   local label = well:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
@@ -412,9 +399,9 @@ function draw()
   for _, line in ipairs(lines) do
     line.chosen:SetShown(line.id == shown)
     if line.id then
-      local stars = ns.Living.CodexPage(line.id).stars
-      line.stars:SetStars(stars, #L.STAR)
-      tellStars(line.button, stars)
+      local view = ns.Living.CodexPage(line.id)
+      line.stars:SetStars(view.stars, #L.STAR)
+      tellStars(line.button, view)
     end
   end
   pageView:SetShown(shown ~= nil)

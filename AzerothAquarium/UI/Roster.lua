@@ -37,7 +37,6 @@ local L = {
 local TUNABLE = {
   provisional = true,
   width = 330, height = 424, -- as wide as the trip summary (ui-style.md section 3), as high as Blizzard's own panels come
-  gap = 8, -- between the panel and the tank window: clear of the tank's portrait, which hangs over its left edge
   besideCard = 200, -- left of the middle of the screen: half of the card's 384, and the gap
   left = 10, right = 20, top = 26, bottom = 6, -- the list's distance from the panel's edges: the title above, the bar beside
   headHeight = 26,
@@ -76,12 +75,12 @@ local function drawHead(head, shows)
   end)
 end
 
--- A released fish comes back (K60), or the player hears on Blizzard's red error line why it cannot (UI/Blizzard_UIErrorsFrame/
--- Mainline/UIErrorsFrame.lua:166-168). A refused act changes nothing, and the list shows what is true now.
+-- A released fish comes back (K60), or the player hears why it cannot. A refused act changes nothing, and the list shows what is
+-- true now.
 local function bringBack(id)
   local ok, why = ns.Living.Undo(id)
   if ok then return end
-  Env.call("UIErrorsFrame.AddExternalErrorMessage", Env.resolve("UIErrorsFrame"), L.REFUSED[why] or why)
+  Kit.Refuse(L.REFUSED[why] or why)
   draw()
 end
 
@@ -205,25 +204,11 @@ local function place(ground)
 end
 
 -- Blizzard's own (ui-style.md row 9). The bar stands as the loot window's does (UI/Blizzard_UIPanels_Game/Mainline/
--- ScrollingFlatPanel.xml:26-31). Two things about it are ours:
---   its arrows and its thumb play their sounds past our mute (UI/Blizzard_SharedXML/Shared/Frame/EventButton.lua:14-34), so we play
---     them instead (ui-style.md Rule 5);
---   while one is held it scrolls by itself until the left button is let go over it (UI/Blizzard_SharedXML/Shared/Scroll/
---     ScrollBar.lua:35-40, 296-428). That never comes for a right click on an arrow, or when the panel closes or the list gets too
---     short for a thumb in the meantime, so it stops then as well.
+-- ScrollingFlatPanel.xml:26-31).
 local function scrolling(f, box, bar)
   place(box)
   bar:SetPoint("TOPLEFT", f, "TOPRIGHT", -16, -28)
   bar:SetPoint("BOTTOMLEFT", f, "BOTTOMRIGHT", -16, 6)
-  local function stop() bar:UnregisterUpdate() end
-  for _, button in ipairs({ bar.Back, bar.Forward, bar.Track.Thumb }) do
-    local kit = button.mouseDownSoundKitID
-    button.mouseDownSoundKitID = nil
-    button:RegisterCallback("OnMouseDown", function() Kit.Sound(kit) end, Roster)
-    button:RegisterCallback("OnMouseUp", stop, Roster)
-  end
-  bar:HookScript("OnHide", stop)
-  bar.Track.Thumb:HookScript("OnHide", stop)
   local view = CreateScrollBoxListLinearView()
   view:SetElementInitializer("Frame", drawLine)
   view:SetElementExtentCalculator(function(_, element) return heightOf(element) end)
@@ -283,16 +268,9 @@ local function paging(f)
   }
 end
 
--- A frame of one of Blizzard's templates, or nil when the client lacks it. A client that could not say may still refuse it.
-local function make(ftype, f, template)
-  if not Kit.HasTemplate(template) then return nil end
-  local ok, made = pcall(CreateFrame, ftype, nil, f, template)
-  return ok and made or nil
-end
-
 local function makeList(f)
-  local box = make("Frame", f, "WowScrollBoxList")
-  local bar = box and make("EventFrame", f, "MinimalScrollBar")
+  local box = Kit.Make("Frame", nil, f, "WowScrollBoxList")
+  local bar = box and Kit.ScrollBar(f)
   if bar then return scrolling(f, box, bar) end
   if box then box:Hide() end
   return paging(f)
@@ -337,13 +315,7 @@ end
 -- At the tank's left edge, since the card docks at its right one. Without a tank to stand beside, the card opens in the middle of
 -- the screen, and the list stands left of that.
 local function dock()
-  local tank = ns.TankWindow.frame
-  frame:ClearAllPoints()
-  if tank and tank:IsShown() and not ns.TankWindow:IsWatching() then
-    frame:SetPoint("TOPRIGHT", tank, "TOPLEFT", -TUNABLE.gap, 0)
-  else
-    frame:SetPoint("RIGHT", UIParent, "CENTER", -TUNABLE.besideCard, 0)
-  end
+  if not Kit.Dock(frame, "LEFT") then frame:SetPoint("RIGHT", UIParent, "CENTER", -TUNABLE.besideCard, 0) end
 end
 
 -- Escape and the red X hide the frame itself, so the frame is what knows.

@@ -216,6 +216,15 @@ T.describe("What a toast says and wears (ui-style.md row 18)", function()
     T.deepEq(c.sounds, { 51402 })
   end)
 
+  T.it("the TOC's fish for an item whose icon the client lacks", function()
+    local c = client()
+    c.ctl.api("C_Texture.GetFilenameFromFileDataID", function(file) if file ~= 134300 then return "Interface/File.blp" end end)
+    c.ctl.items[990001] = { instant = { [5] = 134300 } }
+    catch(c, { q = 3 })
+    pass(c, 0.3)
+    T.deepEq({ art(c)[134300], art(c)[133888] ~= nil }, { nil, true })
+  end)
+
   T.it("a Bloated fish: its own icon and name, not its parent's", function()
     local c = client()
     c.ctl.items[990001] = { info = { "Test Snapper" }, instant = { [5] = 134300 } }

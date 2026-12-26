@@ -41,11 +41,13 @@ local L = {
   NURSERY = "Nursery slot %d: spawning arrives with R5", -- docs/design/gdd.md:202
   NEED = "You need %s Glimmer",
   OPENS = "Opens at Keeper %d",
+  ASK_BUY = "Buy the %s for %s Glimmer?", YES = "Buy", NO = "Cancel",
   FEED = "Feed all", HUNGRY = "%d fish are hungry", HUNGRY_ONE = "1 fish is hungry", FREE = "Food is free",
   FED = "The tank is fed",
   SWEEP = "Sweep", FLOOR = "%s Glimmer on the floor", FALLING = "%s Glimmer on the floor, %s still falling",
   FULL = "The floor is full: sweep to go on",
   EMPTY = "The floor is empty", WAIT = "The motes are still falling",
+  UNKNOWN = "The tank does not answer yet",
 }
 
 -- TUNABLE: numbers and small rules that no document gives. Provisional defaults.
@@ -60,13 +62,13 @@ local TUNABLE = {
   full = { well = 130, coins = 90, trip = 52, codex = 62, buy = 164, feed = 74, sweep = 62 },
   -- 24 is the least for a picture (docs/design/ui-style.md section 6); the well keeps "10/12".
   small = { well = 48, trip = 24, codex = 24, buy = 24, feed = 24, sweep = 24 },
-  -- What shrinks first when the bar is too short for all. The last step is for windows narrower than 400.
-  steps = { { "trip", "codex" }, { "buy" }, { "well" }, { "feed", "sweep" } },
+  -- What shrinks first when the bar is too short for all. Buy last, under 452: its price goes with its words.
+  steps = { { "trip", "codex" }, { "well" }, { "feed", "sweep" }, { "buy" } },
   -- A small button's picture: INV_Misc_Note_01, INV_Misc_Book_09 (the journal's portrait: ui-style.md section 3), INV_Cask_01,
   -- INV_Misc_Food_11 (a loaf) and the Glimmer shard, by the client's file manifest (ui-style.md Sources [S3]).
   pictures = { trip = 134327, codex = 133741, buy = 132620, feed = 133964, sweep = GLIMMER },
   countUp = 0.5, -- seconds the coin box takes to count up: long enough to see, over before the next click
-  buyRest = 1, -- seconds after a purchase in which the button buys nothing: a double click is one purchase
+  buyRest = 1, -- seconds after a purchase in which a click buys nothing: a double click is one purchase
   refreshEvery = 1, -- seconds between two looks at the view when nothing says that it has changed
 }
 TankBar.TUNABLE = TUNABLE
@@ -74,7 +76,9 @@ TankBar.TUNABLE = TUNABLE
 -- Where things stand in the subheader, counted from the window's own sides. The lantern takes the left up to 94.
 local LEFT, RIGHT = 100, 10
 local NAME_ROW = 32 -- the middle of the water's name; the paused line has the row below it (TankWindow:PlacePausedLine)
-local WIDE_ROWS, NARROW_ROW = { keeper = 36.5, rested = 59.5 }, 61.5 -- the middle of each bar. Half ones, for an odd height
+-- The middle of each bar, below where the title ends: that is lower in the classic box, and so are the buttons in its corner. Half
+-- ones, for an odd height.
+local WIDE_ROWS, NARROW_ROW = { keeper = 16.5, rested = 39.5 }, 41.5
 
 local window
 local view -- the last one, which the numbers and the tooltips show
@@ -244,19 +248,52 @@ local function makeButton(name, text, onClick)
   TankBar[name] = button
 end
 
+-- What the Buy button offers: the frame on sale, once its picture or its words stand on the button. From the first change to the
+-- last it offers nothing, so one that was not drawn to its end neither sells nor asks (arrangeButtons).
+local onSale
+
+local function isOnSale(level) return view ~= nil and view.nextFrame ~= nil and view.nextFrame.level == level end
+
+-- Buys the frame of this level and no other: what is on sale may have changed since the player read its price.
+local refresh
+local bought -- when the last frame was
+local function buy(level)
+  if stale and not pcall(refresh) then return Kit.Refuse("later") end
+  if not isOnSale(level) or not ns.Living.Buy() then return end
+  bought = Env.now()
+  Kit.Sound(COINS)
+end
+
+-- With the price in sight on the button one click buys. A picture has the price in its tooltip alone, so it asks first, in one of
+-- Blizzard's own dialogs (ui-style.md row 3), as the card does before a release. Enter answers nothing there: Blizzard's popup
+-- presses its first button only for one with enterClicksFirstButton (UI/Blizzard_StaticPopup/StaticPopup.lua:833).
+-- The question goes with the button that asked it, with the frame that it is about, and when a fight begins.
+local ASK = "AZEROTHAQUARIUM_BUY"
+local asked -- the level of the frame that the open question is about, or nil
+-- .luacheckrc names the dialogs that the addon may add. This one belongs in that list, and then the note to luacheck can go.
+StaticPopupDialogs.AZEROTHAQUARIUM_BUY = { -- luacheck: ignore 142
+  text = L.ASK_BUY, button1 = L.YES, button2 = L.NO,
+  timeout = 0, whileDead = true, hideOnEscape = true,
+  OnAccept = function(_, level) buy(level) end,
+  OnHide = function() asked = nil end,
+}
+local function withdraw() StaticPopup_Hide(ASK) end
+
+local function onBuy()
+  local offer = onSale
+  if not offer then return Kit.Refuse("later") end
+  if TankBar.buy.Picture:IsShown() then
+    if not asked and Kit.Ask(ASK, offer.name, Kit.Number(offer.cost), offer.level) then asked = offer.level end
+  elseif not bought or Env.now() - bought >= TUNABLE.buyRest then
+    buy(offer.level)
+  end
+end
+
 local function makeButtons()
   for name, panel in pairs({ trip = "TripSummary", codex = "CodexWindow" }) do
     if toggleOf(panel) then makeButton(name, L[name:upper()], function() toggleOf(panel)() end) end
   end
-  local bought -- when the last frame was
-  makeButton("buy", "", function()
-    local now = Env.now()
-    if stale or bought and now - bought < TUNABLE.buyRest then return end -- never a frame other than the one it shows
-    if ns.Living.Buy() then
-      bought = now
-      Kit.Sound(COINS)
-    end
-  end)
+  makeButton("buy", "", onBuy)
   makeButton("feed", L.FEED, function() ns.Living.FeedAll() end)
   makeButton("sweep", L.SWEEP, function() if ns.Living.Sweep() then Kit.Sound(COINS) end end)
 end
@@ -267,12 +304,13 @@ local function allow(button, reason)
   button.Picture:SetDesaturated(reason ~= nil)
 end
 
+local wordsFor -- the level of the frame that the Buy button's words are about
 local function drawBuy(offer)
   TankBar.buy:SetShown(offer ~= nil)
   if not offer then return end
   local price, color = Kit.Number(offer.cost), Env.resolve("RED_FONT_COLOR")
   if not offer.can and color then price = color:WrapTextInColorCode(price) end
-  TankBar.buy.words = L.BUY:format(offer.name, price, GLIMMER)
+  TankBar.buy.words, wordsFor = L.BUY:format(offer.name, price, GLIMMER), offer.level
   allow(TankBar.buy, not offer.can and (offer.why == "keeper" and L.OPENS:format(offer.keeper)
     or L.NEED:format(Kit.Number(offer.cost))) or nil)
 end
@@ -300,14 +338,14 @@ end
 -- Places -----------------------------------------------------------------------------------------------------------------
 
 local function arrangeSubheader()
-  local width = window.frame:GetWidth()
+  local width, top = window.frame:GetWidth(), window.parts.titleEnds
   local wide = width >= TUNABLE.narrow
   TankBar.frameName:SetShown(wide)
   TankBar.rested:SetShown(wide)
   TankBar.rested:SetWidth(TUNABLE.barWidth)
-  TankBar.rested:SetPoint("RIGHT", window.frame, "TOPRIGHT", -RIGHT, -WIDE_ROWS.rested)
+  TankBar.rested:SetPoint("RIGHT", window.frame, "TOPRIGHT", -RIGHT, -top - WIDE_ROWS.rested)
   TankBar.keeper:SetWidth(wide and TUNABLE.barWidth or width - LEFT - RIGHT)
-  TankBar.keeper:SetPoint("RIGHT", window.frame, "TOPRIGHT", -RIGHT, wide and -WIDE_ROWS.keeper or -NARROW_ROW)
+  TankBar.keeper:SetPoint("RIGHT", window.frame, "TOPRIGHT", -RIGHT, -top - (wide and WIDE_ROWS.keeper or NARROW_ROW))
   window:PlacePausedLine(wide and RIGHT + TUNABLE.barWidth + TUNABLE.groupGap or RIGHT)
 end
 
@@ -328,6 +366,13 @@ local function needed(small)
   return width
 end
 
+-- A button as a picture, or with its words.
+local function wear(button, isSmall)
+  button:SetHeight(isSmall and 24 or 22)
+  button.Picture:SetShown(isSmall)
+  button:SetText(isSmall and "" or button.words)
+end
+
 local function place(group, point, direction, small)
   local x = 0
   for _, name in ipairs(group) do
@@ -336,11 +381,7 @@ local function place(group, point, direction, small)
       control:SetWidth(width)
       -- A picture is 2 higher than the bar (docs/design/ui-style.md section 6). It hangs below it, clear of the water.
       control:SetPoint(point, window.buttonBar, point, direction * x, TUNABLE.pictures[name] and small[name] and -1 or 0)
-      if TUNABLE.pictures[name] then -- a button
-        control:SetHeight(small[name] and 24 or 22)
-        control.Picture:SetShown(small[name] == true)
-        control:SetText(small[name] and "" or control.words)
-      end
+      if TUNABLE.pictures[name] then wear(control, small[name] == true) end
       x = x + width + TUNABLE.gap
     end
   end
@@ -353,9 +394,21 @@ local function arrangeButtons()
     if needed(small) <= room then break end
     for _, name in ipairs(step) do small[name] = true end
   end
+  onSale = nil
+  if asked and not small.buy then withdraw() end -- the price comes in sight
   place(FROM_LEFT, "LEFT", 1, small)
   place(FROM_RIGHT, "RIGHT", -1, small)
   TankBar.well.Label:SetShown(not small.well)
+  if isOnSale(wordsFor) then onSale = view.nextFrame end -- they may be older than the view
+end
+
+function refresh()
+  view = ns.Living.View()
+  onSale = nil
+  if asked and not isOnSale(asked) then withdraw() end
+  draw()
+  arrangeButtons() -- the frame on sale, and so the button's words, may be another
+  stale = false
 end
 
 -- Called once by UI/TankWindow.lua, when the window's own parts are there. A failure in a frame is the window's to tell: once,
@@ -367,6 +420,12 @@ function TankBar.Attach(tankWindow)
   makeWell()
   makeCoins()
   makeButtons()
+  TankBar.buy:Hide() -- until the first view says what is on sale, and what there is to do
+  allow(TankBar.feed, L.UNKNOWN)
+  allow(TankBar.sweep, L.UNKNOWN)
+  window.buttonBar:HookScript("OnHide", withdraw)
+  window.buttonBar:RegisterEvent("PLAYER_REGEN_DISABLED")
+  window.buttonBar:SetScript("OnEvent", withdraw)
   local width
   local due = 0 -- seconds until the next look at the view
   ns.bus:On("LIVING_CHANGED", function() stale, due = true, 0 end)
@@ -383,9 +442,6 @@ function TankBar.Attach(tankWindow)
     due = due - elapsed
     if due > 0 then return end
     due = TUNABLE.refreshEvery
-    view = ns.Living.View()
-    draw()
-    arrangeButtons() -- the frame on sale, and so the button's words, may be another
-    stale = false
+    refresh()
   end)
 end

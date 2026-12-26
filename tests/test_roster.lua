@@ -929,6 +929,17 @@ T.describe("Blizzard's bar", function()
     end
   end)
 
+  -- Codex pass 1 (minor, reproduced red first). The thumb asks which button it is (ScrollBar.lua:392-395).
+  T.it("goes on with a thumb that the left button holds while the right one clicks", function()
+    local c, buttons = middle()
+    buttons[3]:OnMouseDown_Intrinsic("LeftButton")
+    buttons[3]:OnMouseDown_Intrinsic("RightButton")
+    buttons[3]:OnMouseUp_Intrinsic("RightButton")
+    T.eq(moves(c), true)
+    buttons[3]:OnMouseUp_Intrinsic("LeftButton")
+    T.eq(moves(c), false)
+  end)
+
   -- Escape with one held: a hidden button never hears that the mouse let go.
   T.it("lets go of the list when the panel closes", function()
     for i = 1, 3 do

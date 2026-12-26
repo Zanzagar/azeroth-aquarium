@@ -28,7 +28,7 @@ local function drawn(row)
   local iq = ns.game.db.aquarium.residents[row.id].iq
   return { id = row.id, itemID = row.item, name = row.name or Env.itemName(row.item), icon = Env.itemIcon(row.item),
     quality = iq or Env.itemQuality(row.item), style = row.style, mood = row.mood, q = row.q, grade = row.grade, sheen = row.sheen,
-    lunker = row.lunker }
+    mark = row.mark, lunker = row.lunker }
 end
 
 local function sync()

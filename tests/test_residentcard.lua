@@ -302,9 +302,10 @@ T.describe("The card of a fish", function()
 
   T.it("tells where and when it was caught, as far as that is known", function()
     local c = client({ {}, { origin = { map = 0, ts = CAUGHT, n = 5, who = 0 } }, { origin = { map = ELWYNN, ts = 0, n = 5, who = 0 } },
-      { origin = { map = 5, ts = 0, n = 5, who = 0 } }, { origin = { map = 0, ts = 0, n = 0, who = 0 } } })
+      { origin = { map = 5, ts = 0, n = 5, who = 0 } }, { origin = { map = 0, ts = 0, n = 0, who = 0 } },
+      { origin = { map = 1426, ts = CAUGHT, n = 5, who = 0 } } }) -- which this client has no name for, and the Codex's page has
     for id, says in ipairs({ "Caught in Elwynn Forest, 11/14/26", "Caught on 11/14/26", "Caught in Elwynn Forest",
-      "Caught in unknown waters", "Caught in unknown waters" }) do
+      "Caught in unknown waters", "Caught in unknown waters", "Caught in Dun Morogh, 11/14/26" }) do
       c.card.Open(id)
       shows(c, says)
     end

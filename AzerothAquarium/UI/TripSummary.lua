@@ -9,7 +9,7 @@
 -- Evidence: stub-verified only (tests/test_tripsummary.lua). How it looks is for ui-style.md section 9's probes.
 --
 -- ns.TripSummary (call with a dot):
---   Show()     opens it at its first row, in front. An open one is brought up to date
+--   Show()     opens it beside the tank, at its first row and in front. An open one is brought up to date where it stands
 --   Hide()
 --   Toggle()   the one or the other
 local _, ns = ...
@@ -131,6 +131,7 @@ end
 -- The list -------------------------------------------------------------------------------------------------------------
 -- list:Draw(rows, added) shows these rows. added: how many there are above the ones it had, or nil to begin at the first. One
 -- who stands at the top, or less than half a row below it, stays there. One who reads further down keeps the rows he reads.
+-- list:Repaint() draws the rows in sight again, where and as they stand.
 
 -- Blizzard's own list and scroll bar (ui-style.md row 9): UI/Blizzard_SharedXML/Shared/Scroll/ScrollUtil.lua:137-139.
 local function newList(list, bar)
@@ -139,20 +140,14 @@ local function newList(list, bar)
   view:SetElementInitializer("Frame", drawRow)
   ScrollUtil.InitScrollBoxListWithScrollBar(list, bar, view)
   bar:SetHideIfUnscrollable(true)
-  -- Its buttons play their sounds by themselves (UI/Blizzard_SharedXML/Shared/Frame/EventButton.lua:15-35), so those go
-  -- through our mute instead (ui-style.md Rule 5).
-  for _, part in ipairs({ bar.Back, bar.Forward, bar.Track.Thumb }) do
-    local kit = part.mouseDownSoundKitID
-    part.mouseDownSoundKitID = nil
-    part:HookScript("OnMouseDown", function(self)
-      if self:IsEnabled() then Kit.Sound(kit) end
-    end)
-  end
   function list:Draw(rows, added)
     local before = self:GetDerivedScrollOffset()
     local keep = added ~= nil and before >= STEP / 2 -- a wheel that came back up can leave a tiny part of a pixel
     self:SetDataProvider(CreateDataProvider(rows), keep)
     if keep then self:ScrollToOffset(before + added * STEP) end
+  end
+  function list:Repaint()
+    self:ForEachFrame(function(row, data) drawRow(row, data) end) -- without an answer: a true one would end it
   end
 end
 
@@ -194,11 +189,12 @@ local function olderList(list, bar)
     place(at)
     bar:SetValue(offset)
   end
+  function list:Repaint() place(offset) end
 end
 
 local function buildList(f)
   local list = Kit.Make("Frame", nil, f, "WowScrollBoxList")
-  local bar = list and Kit.Make("EventFrame", nil, f, "MinimalScrollBar")
+  local bar = list and Kit.ScrollBar(f)
   if bar then
     newList(list, bar)
   else
@@ -260,8 +256,14 @@ local function redraw()
   if panel and panel:IsShown() then draw() end
 end
 
+-- TUNABLE, no document says it: beside the tank, whose button opens it, and not on it; without one in the middle of the screen.
+local function dock()
+  if not Kit.Dock(panel, "LEFT") then panel:SetPoint("CENTER") end
+end
+
 function TripSummary.Show()
   panel = panel or build()
+  if not panel:IsShown() then dock() end
   toTop = true
   draw()
   panel:Show()
@@ -294,4 +296,9 @@ function TripSummary:OnAddonLoaded()
     redraw()
   end)
   ns.bus:On("LIVING_LEVELS", redraw)
+  -- A quality's colour may have changed (UI/Kit.lua). No more than that: it comes after each catch too, and with the motes, and the
+  -- trip is told every tenth catch.
+  ns.bus:On("LIVING_CHANGED", function()
+    if panel and panel:IsShown() then panel.List:Repaint() end
+  end)
 end

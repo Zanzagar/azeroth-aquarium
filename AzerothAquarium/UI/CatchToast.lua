@@ -110,7 +110,7 @@ local function draw(toast, data)
   if not Kit.Atlas(toast.Ground, shown.greater and "LootToast-MoreAwesome" or "LootToast-LessAwesome", LOOT_TOAST) then
     toast.Ground:SetTexCoord(0.28222656, 0.55175781, 0.578125, 0.953125)
   end
-  toast.Icon:SetTexture(Env.itemIcon(shown.item))
+  toast.Icon:SetTexture(Kit.Picture(Env.itemIcon(shown.item)))
   if not Kit.Atlas(toast.IconBorder, "loottoast-itemborder-" .. BORDERS[shown.q], LOOT_TOAST) then
     toast.IconBorder:SetTexCoord(0.73242188, 0.7890625, 0.57421875, 0.80078125)
   end

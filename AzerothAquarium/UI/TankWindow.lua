@@ -39,7 +39,6 @@ local LANTERN_ICON = 134249
 local GRABBER = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up"
 local GRABBER_DOWN = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down"
 local GRABBER_HL = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight"
-local FALLBACK_ICON = "Interface\\Icons\\INV_Misc_Fish_02"
 local GLINT = 131010 -- Interface\Cooldown\star4, a star of four points (docs/research/wow-assets.md:213)
 
 -- TUNABLE: numbers and small rules that no document gives. Provisional defaults.
@@ -166,6 +165,16 @@ local function wearChrome(self, whole)
   title:SetPoint("TOPLEFT", f, "TOPLEFT", whole and 58 or 0, -1)
   title:SetPoint("TOPRIGHT", f, "TOPRIGHT", whole and -24 or 0, -1)
   self.whole = whole
+end
+
+-- The border whose corner has room for two buttons, which ButtonFrameTemplateMinimizable wears (SharedUIPanelTemplates.xml:
+-- 731-735). When it fails the window lacks nothing else, and the next open tries again. Returns whether it is there, and why not.
+local function roomForTwo(self)
+  local wear = self.parts.portrait and ns.Env.resolve("ButtonFrameTemplateMinimizable_ShowPortrait")
+  local ok, err = true, nil
+  if wear then ok, err = pcall(wear, self.frame) end
+  self.cornerPending = not ok
+  return ok, err
 end
 
 -- The lantern's tooltip, in Blizzard's tooltip helpers (ui-style.md row 13: UI/Blizzard_SharedXML/
@@ -338,8 +347,8 @@ function TankWindow:IsCompact() return self.compact == true end
 function TankWindow:SetCompact(compact)
   local button = self.compactButton
   if not button then return end
+  if compact then button:Minimize() else button:Maximize() end -- first: one that fails leaves the window as it was
   self.compact = compact == true
-  if compact then button:Minimize() else button:Maximize() end
   if self.watching then return end -- the view has its own look, and leaving it brings this one
   local ok, err = restoreAppearance(self)
   if not ok then error(err, 0) end
@@ -406,7 +415,6 @@ function TankWindow:Create(tank)
   self.sprites = {}  -- swimmer id -> texture
   self.free = {}     -- hidden textures for reuse (WoW never frees textures)
   self.glints = {}   -- sprite -> the star that is pooled with it, once it has had one
-  self.marked = {}   -- fish id -> whether it shows a matched mark, once it was asked for
 
   -- Keep the controls usable even if the probe failed to load.
   local guard = ns.Probe and ns.Probe.Guard or function(_, fn) return fn end
@@ -538,9 +546,8 @@ function TankWindow:Create(tank)
         self:SetCompact(compact)
       end))
     end
-    -- The border whose corner has room for two buttons, which ButtonFrameTemplateMinimizable wears (SharedUIPanelTemplates.xml:
-    -- 731-735). Without the compact button the window keeps the one it came with.
-    if parts.portrait then ns.Env.call("ButtonFrameTemplateMinimizable_ShowPortrait", f) end
+    local ok, err = roomForTwo(self) -- without the compact button the window keeps the border it came with
+    if not ok then report("Tank:chrome", err) end
   end
   self.compactButton = compactButton
   placeWell(self, TUNABLE.wellTop, INSET_BOTTOM)
@@ -656,24 +663,14 @@ local function gradeScale(grade)
 end
 
 -- What shines: a Gleam, an Opaline or a matched mark (docs/design/gdd.md:683). A Ghost only lets the water through.
--- What swims carries no mark (Sim/Tank.lua copies none), so the view is asked for it, once for each fish: a mark never changes,
--- and play gives no id twice (takeId, Sim/Aquarium.lua).
 local SHINES = { Gleam = true, Opaline = true }
-local function shines(self, swimmer)
-  if SHINES[swimmer.sheen] then return true end
-  local marked, id = self.marked, swimmer.id
-  if marked[id] == nil then
-    marked[id] = false
-    for _, row in ipairs(ns.Living.View().display) do marked[row.id] = row.mark ~= nil end
-  end
-  return marked[id]
-end
+local function shines(swimmer) return SHINES[swimmer.sheen] or swimmer.mark ~= nil end
 
 function TankWindow:SpriteFor(swimmer)
   local sprite = self.sprites[swimmer.id]
   if sprite then return sprite end
   sprite = table.remove(self.free) or self.layer:CreateTexture(nil, "ARTWORK")
-  sprite:SetTexture(swimmer.icon or FALLBACK_ICON)
+  sprite:SetTexture(Kit.Picture(swimmer.icon))
   self.sprites[swimmer.id] = sprite
   return sprite
 end
@@ -745,7 +742,7 @@ function TankWindow:OnUpdate(elapsed)
       -- Each with every frame, so that nothing stays of the fish that wore this sprite before.
       sprite:SetDesaturation(ns.K.K50[COLOUR[s.mood] or "Content"])
       sprite:SetAlpha(ns.K.K68.alpha[s.sheen] or 1)
-      if shines(self, s) then
+      if shines(s) then
         showGlint(self, sprite, s.x * w, s.y * h + size / 2, size * TUNABLE.glint, h)
       else
         hideGlint(self, sprite)
@@ -1010,6 +1007,7 @@ function TankWindow:Show()
   elseif self.appearancePending and not self.watching then
     restoreAppearance(self) -- a previously reported cosmetic error cannot block the window
   end
+  if self.cornerPending and not self:IsCompact() then roomForTwo(self) end -- it brings the portrait, which compact mode hides
   self.restoreShown = nil
   self.frame:Show()
   Kit.Sound(SOUND_OPEN)

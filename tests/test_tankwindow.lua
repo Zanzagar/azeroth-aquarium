@@ -743,6 +743,17 @@ T.describe("What a fish in the water shows of itself", function()
     T.eq(desaturation(c.win.sprites[1]), 0, "a catch that is no resident has no mood")
   end)
 
+  T.it("its picture, or the TOC's fish where the client lacks that", function()
+    local c = client({ stubs = function(ctl)
+      ctl.api("C_Texture.GetFilenameFromFileDataID", function(file) if file ~= 991001 then return "Interface/File.blp" end end)
+    end })
+    draw(c, { { id = 1 }, { id = 2 } })
+    T.deepEq({ c.win.sprites[1]:GetTexture(), c.win.sprites[2]:GetTexture() }, { TOC_ICON, 991002 })
+    c.ns.tank.swimmers[1].id, c.ns.tank.swimmers[1].icon = 3, nil
+    step(c)
+    T.eq(c.win.sprites[3]:GetTexture(), TOC_ICON, "or where nobody knows which")
+  end)
+
   -- K68 (gdd.md:247): Runt 0.85 to Colossal 1.35, here in even steps, and a Lunker 1.5.
   T.it("its grade in its size", function()
     local c = shared
@@ -831,20 +842,27 @@ T.describe("What a fish in the water shows of itself", function()
     end
     -- Its own login: these three are the save's. Without the bar and the motes, which ask for the view on their own account.
     local c = client({ account = saved.ns.db, loaded = function(ns) ns.TankBar, ns.MoteView = nil, nil end })
-    local made, asked, view = watchTheWater(c), 0, c.ns.Living.View
-    c.ns.Living.View = function() asked = asked + 1; return view() end
+    local made, view = watchTheWater(c), c.ns.Living.View
     c.win.layer:SetSize(1000, 1000)
     for _, s in ipairs(c.ns.tank.swimmers) do s.x = s.id / 4 end
+    c.ns.Living.View = function() error("no view today", 0) end -- a frame draws what swims, and asks for nothing
     c.frame:GetScript("OnUpdate")(c.frame, 0)
     T.eq(#stars(made), 1)
     T.eq(stars(made)[1].region.__points[1][4], 500, "the second fish")
+    T.truthy(c.ns.tank:AddFromCatch({ itemID = 990004 }, "fish"), "a catch that is no resident")
     step(c, 30)
-    T.eq(asked, 1, "a mark never changes, so the view is asked once for them all")
-    T.truthy(c.ns.tank:AddFromCatch({ itemID = 990004 }, "fish"), "a catch that is no resident, which the view does not know")
-    step(c, 30)
-    T.eq(asked, 2)
     T.eq(#stars(made), 1)
     T.eq(#c.ctl.errors, 0)
+    -- One that comes while there is no view is drawn once there is one again, star and all.
+    local now = c.ns.db.aquarium.residents
+    now[2], now[4] = nil, now[2]
+    c.ns.Living.SetFast(false) -- as every change does, it has the tank drawn anew
+    T.deepEq(c.ctl.errors, { "no view today" })
+    c.ns.Living.View = view
+    c.ns.Living.SetFast(false)
+    c.frame:GetScript("OnUpdate")(c.frame, 0)
+    T.eq(#stars(made), 1)
+    T.eq(c.win.glints[c.win.sprites[4]], stars(made)[1].region)
   end)
 
   -- UI/Renderer3D.lua has a look of its own, by the species. Until a model has loaded, the fish wears its sprite, star and all.
@@ -1189,6 +1207,70 @@ T.describe("Compact mode", function()
       T.raises(function() minimize(c) end)
       maximize(c)
       T.deepEq(look(c), FULL, name)
+    end
+  end)
+
+  -- Before this, nobody heard of it, and the red X stood in a corner made for one button until compact mode had been used.
+  local function cornerFails() -- the client, and what mends it
+    local broken = true
+    local c = client({ stubs = function(ctl)
+      blizzard(ctl)
+      ctl.api("ButtonFrameTemplateMinimizable_ShowPortrait", function(frame)
+        if broken then error("not now", 0) end
+        ctl.chrome.portrait, ctl.chrome.frame = true, frame
+      end)
+    end })
+    return c, function() broken = false end
+  end
+  T.it("tells of a failure as the window is made too, which costs it nothing else, and mends it with the next open", function()
+    local c, mend = cornerFails()
+    T.eq(bootStep(c, "tank"), "ok")
+    local errors = c.ns.db.capture.errors
+    T.deepEq({ #errors, errors[1].where, errors[1].msg }, { 1, "Tank:chrome", "not now" })
+    T.deepEq(c.ctl.errors, { "not now" })
+    T.truthy(c.ns.TankBar.well, "the parts that come after it are there")
+    c.ctl.slash("")
+    T.eq(look(c).portrait, nil, "still broken")
+    for _ = 1, 2 do
+      c.ctl.slash("watch")
+      T.eq(c.win:IsWatching(), true)
+      c.ctl.slash("watch")
+    end
+    mend()
+    c.ctl.slash("")
+    c.ctl.slash("")
+    T.deepEq(look(c), FULL)
+    T.eq(#c.ctl.errors, 1, "told once")
+    c.ctl.chrome.portrait = nil
+    c.ctl.slash("")
+    c.ctl.slash("")
+    T.eq(c.ctl.chrome.portrait, nil, "and done once")
+  end)
+
+  T.it("mends it without giving compact mode the portrait", function()
+    local c, mend = cornerFails()
+    mend()
+    c.win:SetCompact(true)
+    c.ctl.slash("")
+    T.deepEq(look(c), COMPACT)
+    maximize(c)
+    T.deepEq(look(c), FULL)
+  end)
+
+  -- Before this, the window turned compact after the next Watch view, with the wrong button showing.
+  T.it("stays as it was when Blizzard's button fails", function()
+    for _, way in ipairs({ { "Minimize", minimize, FULL }, { "Maximize", maximize, COMPACT } }) do
+      local method, press, before = unpack(way)
+      local c = client({ stubs = blizzard })
+      c.ctl.slash("")
+      if before == COMPACT then minimize(c) end
+      rawset(c.win.compactButton, method, function() error("no button", 0) end)
+      T.eq(T.raises(function() press(c) end), "no button")
+      T.eq(c.win:IsCompact(), before == COMPACT, method)
+      T.deepEq(look(c), before)
+      c.ctl.slash("watch")
+      c.ctl.slash("watch")
+      T.deepEq(look(c), before, "after the Watch view")
     end
   end)
 

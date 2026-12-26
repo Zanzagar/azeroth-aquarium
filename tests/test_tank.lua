@@ -98,17 +98,19 @@ T.describe("Tank:Sync", function()
 
   T.it("draws the residents of the list in its order, each with its own facts, and leaves the list alone", function()
     local tank = newTank()
-    local list = { row(3), row(7, { style = "bottom", mood = "peckish", quality = 2, q = 4, grade = 7, sheen = "Gleam", lunker = true }) }
+    local list = { row(3), row(7, { style = "bottom", mood = "peckish", quality = 2, q = 4, grade = 7, sheen = "Gleam", lunker = true,
+      mark = "Starlit" }) }
     tank:Sync(list, 4)
     T.eq(tank:Count(), 2)
     T.eq(tank.capacity, 4)
     T.eq(tank.swimmers[1].id, 3)
     local s = tank.swimmers[2]
-    T.deepEq({ s.id, s.itemID, s.name, s.icon, s.quality, s.styleName, s.mood, s.q, s.grade, s.sheen, s.lunker },
-      { 7, 990007, "Fish 7", 991007, 2, "bottom", "peckish", 4, 7, "Gleam", true })
+    T.deepEq({ s.id, s.itemID, s.name, s.icon, s.quality, s.styleName, s.mood, s.q, s.grade, s.sheen, s.lunker, s.mark },
+      { 7, 990007, "Fish 7", 991007, 2, "bottom", "peckish", 4, 7, "Gleam", true, "Starlit" })
+    T.eq(tank.swimmers[1].mark, nil)
     tank:Step(1)
     T.deepEq(list, { row(3), row(7, { style = "bottom", mood = "peckish", quality = 2, q = 4, grade = 7, sheen = "Gleam",
-      lunker = true }) }, "the list")
+      lunker = true, mark = "Starlit" }) }, "the list")
   end)
 
   -- Everything Motion keeps of where a swimmer is and where it is going.

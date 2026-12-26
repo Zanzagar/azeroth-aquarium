@@ -86,6 +86,10 @@ local function client(opts)
   c.ns, c.win, c.frame, c.bar = ns, ns.TankWindow, ns.TankWindow.frame, ns.TankBar
   c.win.layer:SetSize(400, 300) -- the stub computes no layout
   c.win.lantern:SetSize(32, 32) -- nor does its template bring its size (IconButtonTemplate.xml:44)
+  if rawget(c.frame, "CloseButton") then -- nor its red X a place (UI/Blizzard_SharedXML/Camelot/SharedUIPanelTemplates.lua:1-5)
+    c.frame.CloseButton:SetSize(28, 28)
+    c.frame.CloseButton:SetPoint("TOPRIGHT", 0, 3)
+  end
   c.win:Show()
   c.sounds = {}
   return c
@@ -136,6 +140,7 @@ end
 -- without the list and the trip panel. Each says first what the view holds.
 local shared = client()
 local classic, unfinished = client({ lacks = { "ButtonFrameTemplate" } }), client({ panels = { "CodexWindow" } })
+local bare = client({ lacks = { "ButtonFrameTemplate", "UIPanelCloseButtonNoScripts" } }) -- the classic box without a red X
 
 T.describe("The subheader (ui-style.md section 4, item 6)", function()
   T.it("names the water and its frame, on Blizzard's stable band", function()
@@ -341,9 +346,17 @@ local function apart(a, b) return a.right <= b.left or b.right <= a.left or a.bo
 
 local function click(control) control:GetScript("OnClick")(control, "LeftButton", false) end
 
+local WIDE, NARROW = 1000, 320
+
+local function resize(c, w)
+  c.frame:SetSize(w, 340)
+  frame(c, 0)
+end
+
 T.describe("The count well and the coin box (ui-style.md section 4, item 7)", function()
   T.it("counts the fish in Blizzard's own count well, and opens the list of them", function()
     local c = shared
+    resize(c, WIDE)
     shows(c)
     local well = c.bar.well
     local made
@@ -420,12 +433,6 @@ end)
 local CANNOT, CAN = view().nextFrame, { level = 2, name = "Banded Cask", cost = 300, keeper = 1, capacity = 6, can = true }
 local GLASS = { level = 3, name = "Glass Tank", cost = 900, keeper = 4, capacity = 8, can = false, why = "keeper" }
 local GLIMMER = "|T132877:14:14|t" -- the icon of the coin box (docs/design/owner-forks.md#decided-glimmer-icon-2026-12-07)
-local WIDE, NARROW = 1000, 320
-
-local function resize(c, w)
-  c.frame:SetSize(w, 340)
-  frame(c, 0)
-end
 
 T.describe("Trip and Codex", function()
   T.it("open their panels, with a button's sound and as presence", function()
@@ -535,6 +542,315 @@ T.describe("Buy (gdd.md:702, 922)", function()
     c.ctl.advance(1)
     c.bar.buy:Click()
     T.deepEq(c.done, { "Buy", "Buy" })
+  end)
+end)
+
+-- The brief buys with one click because the price is on the button. On a picture it is not, so that one asks, in Blizzard's own
+-- dialog (ui-style.md row 3), as the card does before a release.
+T.describe("Buy as a picture", function()
+  local ASK = "AZEROTHAQUARIUM_BUY"
+  local function popup(c) return rawget(c.env, "StaticPopup1") end
+  local function asks(c) return c.env.StaticPopup_IsAnyDialogShown() end
+  -- A client whose window is so narrow that Buy is a picture, with the Cask on sale. c.refused lists the texts of Blizzard's red
+  -- error line.
+  local function narrow(opts)
+    local c = client(opts)
+    c.refused = {}
+    c.env.UIErrorsFrame = { AddExternalErrorMessage = function(_, text) c.refused[#c.refused + 1] = text end }
+    resize(c, NARROW)
+    if not (opts and opts.real) then shows(c, { glimmer = 5000, nextFrame = CAN }) end
+    c.sounds = {}
+    return c
+  end
+  local shop = narrow()
+
+  T.it("asks first, by the frame's name and its price, and a No changes nothing", function()
+    local c = shop
+    c.bar.buy:Click()
+    T.deepEq(c.done, {})
+    T.eq(popup(c).which, ASK)
+    T.eq(popup(c).Text:GetText(), "Buy the Banded Cask for 300 Glimmer?")
+    T.deepEq({ popup(c):GetButton1():GetText(), popup(c):GetButton2():GetText() }, { "Buy", "Cancel" })
+    c.ctl.popup(2)
+    T.deepEq({ asks(c), c.done }, { false, {} })
+    shows(c, { glimmer = 5000, nextFrame = { level = 5, name = "Grand Basin", cost = 11200, capacity = 12, can = true } })
+    c.bar.buy:Click()
+    T.eq(popup(c).Text:GetText(), "Buy the Grand Basin for 11,200 Glimmer?")
+    c.ctl.popup(2)
+    shows(c, { glimmer = 5000, nextFrame = CAN })
+  end)
+
+  T.it("buys it once at a Yes, with sound 120", function()
+    local c = shop
+    c.bar.buy:Click()
+    c.sounds, c.done = {}, {}
+    c.ctl.popup(1)
+    T.deepEq(c.done, { "Buy" })
+    T.deepEq(c.sounds, { COINS, 851 }, "the coins, and Blizzard's own as the dialog goes")
+    T.eq(asks(c), false)
+    c.bar.buy:Click()
+    c.done = {}
+    c.ctl.popup(1)
+    T.deepEq(c.done, { "Buy" }, "an answer is no double click, however soon it comes")
+  end)
+
+  -- A wrong key must not spend anything (UI/Blizzard_StaticPopup/StaticPopup.lua:411, 833).
+  T.it("has no answer on Enter, goes at Escape, and waits for the player, a dead one too", function()
+    local dialog = shop.env.StaticPopupDialogs[ASK]
+    T.deepEq({ dialog.enterClicksFirstButton, dialog.hideOnEscape, dialog.timeout, dialog.whileDead }, { nil, true, 0, true })
+  end)
+
+  T.it("asks once, however often it is clicked, and again after an answer", function()
+    local c = shop
+    c.done, c.sounds = {}, {}
+    c.bar.buy:Click()
+    c.bar.buy:Click()
+    T.eq(rawget(c.env, "StaticPopup2"), nil)
+    T.deepEq({ asks(c), c.done, c.refused }, { true, {}, {} })
+    T.deepEq(c.sounds, { CLICK, 850, CLICK }, "the dialog stays as it is")
+    c.ctl.popup(2)
+    c.bar.buy:Click()
+    T.eq(asks(c), true)
+    c.ctl.popup(2)
+  end)
+
+  T.it("buys with one click again as soon as the price is in sight", function()
+    local c = shop
+    c.ctl.advance(5)
+    resize(c, 520)
+    c.done = {}
+    c.bar.buy:Click()
+    T.deepEq({ asks(c), c.done }, { false, { "Buy" } })
+    resize(c, NARROW)
+  end)
+
+  -- docs/design/gdd.md:698: "Every popup waits out combat and game dialogs".
+  T.it("does not ask in a fight or over a question of the game, and the player hears why", function()
+    local c = narrow()
+    local fighting = true
+    c.ctl.api("InCombatLockdown", function() return fighting end)
+    c.bar.buy:Click()
+    T.eq(asks(c), false)
+    fighting = false
+    c.env.StaticPopupDialogs.TEST_EARLIER = { text = "Earlier", button1 = "OK" }
+    c.env.StaticPopup_Show("TEST_EARLIER")
+    c.bar.buy:Click()
+    T.eq(rawget(c.env, "StaticPopup2"), nil)
+    c.env.StaticPopup_Hide("TEST_EARLIER")
+    c.env.InCinematic = function() return true end
+    c.bar.buy:Click()
+    T.deepEq(c.refused, { "Not in a fight", "Answer the open question first", "Not now. Try again in a moment" })
+    T.deepEq(c.done, {})
+    c.env.InCinematic = nil
+    c.bar.buy:Click()
+    T.deepEq({ asks(c), #c.refused }, { true, 3 }, "and asks as soon as it may")
+  end)
+
+  T.it("takes its question back when a fight begins, and when the button goes", function()
+    local c = narrow()
+    for how, go in pairs({ fight = function() c.ctl.fire("PLAYER_REGEN_DISABLED") end,
+      compact = function() c.win:SetCompact(true) c.win:SetCompact(false) end,
+      ["a wider window, whose button has the price"] = function() resize(c, 520) resize(c, NARROW) end,
+      ["the Watch view"] = function() c.win:EnterWatch("slash") c.win:ExitWatch("slash") end,
+      -- The client hides with the window all that stands on it, and the stub the window alone.
+      close = function() c.win:Hide() c.win.buttonBar:GetScript("OnHide")(c.win.buttonBar) c.win:Show() end }) do
+      c.bar.buy:Click()
+      T.eq(asks(c), true, how)
+      go()
+      T.eq(asks(c), false, how)
+    end
+    T.deepEq(c.done, {})
+  end)
+
+  -- With the price in sight again one click buys, and the next frame of the ladder takes the button's place.
+  T.it("never sells a frame other than the one it asked about", function()
+    local c = narrow({ real = true })
+    local game = c.ns.game
+    local function owns() return { game.db.aquarium.chambers.brook.level, game.db.wallet.glimmer } end
+    game.db.keeper.level, game.db.wallet.glimmer = 4, 5000
+    c.ns.bus:Emit("LIVING_CHANGED")
+    frame(c)
+    c.bar.buy:Click()
+    T.eq(popup(c).Text:GetText(), "Buy the Banded Cask for 300 Glimmer?")
+    c.ns.bus:Emit("LIVING_CHANGED")
+    frame(c)
+    T.eq(asks(c), true, "the tank goes on")
+    T.eq(c.ns.Living.Buy(), true)
+    T.deepEq(owns(), { 2, 4700 })
+    c.ctl.popup(1) -- before the next frame is drawn
+    T.deepEq(owns(), { 2, 4700 })
+    c.bar.buy:Click()
+    T.eq(popup(c).Text:GetText(), "Buy the Glass Tank for 900 Glimmer?")
+    c.ns.Living.Buy()
+    frame(c)
+    T.eq(asks(c), false, "the question goes with its frame")
+    T.deepEq(owns(), { 3, 3800 })
+  end)
+
+  T.it("sells at a Yes that comes in the same frame as a change of the tank", function()
+    local c = narrow({ real = true })
+    c.ns.game.db.wallet.glimmer = 5000
+    c.ns.bus:Emit("LIVING_CHANGED")
+    frame(c)
+    c.bar.buy:Click()
+    c.ns.bus:Emit("LIVING_CHANGED")
+    c.ctl.popup(1)
+    T.eq(c.ns.game.db.aquarium.chambers.brook.level, 2)
+  end)
+
+  T.it("sells nothing at a Yes while the view fails, and says so", function()
+    local c = narrow({ real = true })
+    c.ns.game.db.wallet.glimmer = 5000
+    c.ns.bus:Emit("LIVING_CHANGED")
+    frame(c)
+    c.bar.buy:Click()
+    c.ns.Living.View = function() error("no view today", 0) end
+    c.ns.bus:Emit("LIVING_CHANGED")
+    c.ctl.popup(1)
+    T.eq(c.ns.game.db.aquarium.chambers.brook.level, 1)
+    T.deepEq(c.refused, { "Not now. Try again in a moment" })
+  end)
+end)
+
+T.describe("On a client whose very first view fails", function()
+  T.it("nothing can be pressed, and the two that show say why, until there is one", function()
+    local c = client()
+    local good = c.ns.Living.View
+    c.ns.Living.View = function() error("no view today", 0) end
+    for _ = 1, 5 do frame(c, 0.1) end
+    T.eq(c.bar.buy:IsShown(), false)
+    for _, name in ipairs({ "feed", "sweep" }) do
+      T.eq(c.bar[name]:IsEnabled(), false, name)
+      T.deepEq(tip(c, c.bar[name]), { "error: The tank does not answer yet" }, name)
+    end
+    T.eq(table.remove(c.ctl.errors), "no view today")
+    c.ns.Living.View = good
+    shows(c, { hungry = 1 })
+    T.deepEq({ c.bar.feed:IsEnabled(), c.bar.sweep:IsEnabled(), c.bar.buy:IsShown() }, { true, true, true })
+  end)
+end)
+
+T.describe("Buy on a client that fails to draw the button", function()
+  T.it("sells nothing before it was drawn once", function()
+    local c = client()
+    c.view = view({ glimmer = 5000, nextFrame = CAN })
+    local set = c.bar.buy.SetText
+    rawset(c.bar.buy, "SetText", function() error("not drawn", 0) end)
+    frame(c)
+    local refused = {}
+    c.env.UIErrorsFrame = { AddExternalErrorMessage = function(_, text) refused[#refused + 1] = text end }
+    c.bar.buy:Click()
+    T.deepEq({ c.done, c.env.StaticPopup_IsAnyDialogShown(), refused }, { {}, false, { "Not now. Try again in a moment" } })
+    rawset(c.bar.buy, "SetText", set)
+    frame(c, 1)
+    c.bar.buy:Click()
+    T.deepEq(c.done, { "Buy" })
+  end)
+
+  -- Codex pass 1 (major, reproduced red first): the button still said "Banded Cask 300", and the next click bought the Glass Tank.
+  -- A client whose method on this button fails once, from now on.
+  local function failsOnce(button, method)
+    local run, failed = button[method], false
+    rawset(button, method, function(...)
+      if failed then return run(...) end
+      failed = true
+      error("not drawn", 0)
+    end)
+  end
+
+  -- Codex passes 2 and 3 (major, reproduced red first): the picture was gone and the price not there yet, or the button too short
+  -- for it, and a click bought.
+  T.it("sells nothing half way between its words and its picture, and goes on once it is drawn", function()
+    local c = client()
+    local function asks() return c.env.StaticPopup_IsAnyDialogShown() end
+    for _, method in ipairs({ "SetWidth", "SetPoint", "SetHeight", "SetText" }) do
+      for from, to in pairs({ [NARROW] = 520, [520] = NARROW }) do
+        local way = method .. " to " .. to
+        c.env.StaticPopup_Hide("AZEROTHAQUARIUM_BUY")
+        c.ctl.advance(5)
+        resize(c, from)
+        c.view, c.done = view({ glimmer = 5000, nextFrame = CAN }), {}
+        frame(c, 1)
+        failsOnce(c.bar.buy, method)
+        resize(c, to)
+        c.bar.buy:Click()
+        T.deepEq({ c.done, asks() }, { {}, false }, way)
+        frame(c, 1)
+        c.bar.buy:Click()
+        T.deepEq({ #c.done, asks() }, { to == NARROW and 0 or 1, to == NARROW }, way)
+      end
+    end
+  end)
+
+  T.it("takes its question back before anything changes, whatever fails after that", function()
+    local c = client()
+    for _, name in ipairs({ "sweep", "buy", "codex" }) do
+      c.view = view({ glimmer = 5000, nextFrame = CAN })
+      resize(c, NARROW)
+      frame(c, 1)
+      c.bar.buy:Click()
+      T.eq(c.env.StaticPopup_IsAnyDialogShown(), true)
+      failsOnce(c.bar[name], "SetText")
+      resize(c, 520)
+      T.eq(c.env.StaticPopup_IsAnyDialogShown(), false, name)
+    end
+  end)
+
+  -- A real tank whose first frame has just been sold, before anything was drawn again: the button still offers it.
+  local function sold()
+    local c = client({ real = true })
+    local game = c.ns.game
+    game.db.keeper.level, game.db.wallet.glimmer = 4, 5000
+    resize(c, WIDE)
+    c.ns.bus:Emit("LIVING_CHANGED")
+    frame(c)
+    c.bar.buy:Click()
+    c.ctl.advance(5)
+    local function owns() return { game.db.aquarium.chambers.brook.level, game.db.wallet.glimmer } end
+    T.deepEq(owns(), { 2, 4700 })
+    return c, owns
+  end
+  local FIRST, SECOND = "Banded Cask  300 " .. GLIMMER, "Glass Tank  900 " .. GLIMMER
+
+  T.it("sells only what stands on it when it could not be drawn after a purchase", function()
+    local c, owns = sold()
+    failsOnce(c.bar.buy, "SetText")
+    frame(c)
+    T.eq(c.bar.buy:GetText(), FIRST)
+    c.bar.buy:Click()
+    T.deepEq(owns(), { 2, 4700 })
+    frame(c, 1)
+    T.eq(c.bar.buy:GetText(), SECOND)
+    c.bar.buy:Click()
+    T.deepEq(owns(), { 3, 3800 })
+  end)
+
+  T.it("sells nothing and asks nothing when a part before it could not be drawn, and it was laid out anew", function()
+    for _, width in ipairs({ WIDE + 10, NARROW }) do
+      local c, owns = sold()
+      failsOnce(c.bar.well.Count, "SetText")
+      frame(c)
+      resize(c, width)
+      c.bar.buy:Click()
+      T.deepEq({ owns(), c.env.StaticPopup_IsAnyDialogShown() }, { { 2, 4700 }, false }, "it was still about the Cask")
+      frame(c, 1)
+      c.bar.buy:Click()
+      if width == NARROW then c.ctl.popup(1) end
+      T.deepEq(owns(), { 3, 3800 })
+    end
+  end)
+
+  T.it("takes a question back that is about a frame sold meanwhile, though nothing else can be drawn", function()
+    local c = sold()
+    resize(c, NARROW)
+    frame(c, 1)
+    c.bar.buy:Click()
+    c.ns.Living.Buy()
+    failsOnce(c.bar.well.Count, "SetText")
+    frame(c)
+    T.eq(c.env.StaticPopup_IsAnyDialogShown(), false)
+    c.bar.buy:Click()
+    T.eq(c.env.StaticPopup_IsAnyDialogShown(), false, "nor does it ask about that one again")
   end)
 end)
 
@@ -683,7 +999,7 @@ T.describe("The button bar at every width the window can have", function()
     end)
   end
 
-  T.it("shrinks first Trip and Codex, then Buy, then the count, and the last two buttons only in the smallest", function()
+  T.it("shrinks first Trip and Codex, then the count, then Feed all and Sweep, and Buy last of all", function()
     local c = shared
     shows(c, { hungry = 2, nextFrame = CAN })
     local seen, before = {}, nil
@@ -693,10 +1009,9 @@ T.describe("The button bar at every width the window can have", function()
       if now ~= before then seen[#seen + 1] = now end
       before = now
     end
-    T.deepEq(seen, { "", "trip codex", "trip codex buy", "trip codex buy well", "trip codex buy feed sweep well" })
+    T.deepEq(seen, { "", "trip codex", "trip codex well", "trip codex feed sweep well", "trip codex buy feed sweep well" })
     resize(c, 520)
-    T.eq(small(c), "trip codex buy", "as the window first opens")
-    T.eq(c.bar.well.Label:IsShown(), true)
+    T.eq(small(c), "trip codex feed sweep well", "as the window first opens, with the price in sight")
   end)
 
   T.it("takes the room of a button that is not there", function()
@@ -708,10 +1023,10 @@ T.describe("The button bar at every width the window can have", function()
     resize(c, 520)
     T.eq(small(c), "", "without Buy the rest fits as it is")
     shows(c, { nextFrame = CAN })
-    T.eq(small(c), "trip codex buy")
+    T.eq(small(c), "trip codex feed sweep well")
   end)
 
-  T.it("draws a small button as a picture of 24 by 24, which says and does the same", function()
+  T.it("draws a small button as a picture of 24 by 24, which says the same and does it, but for Buy, which asks", function()
     local c = shared
     shows(c, { glimmer = 340, hungry = 2, nextFrame = CAN })
     local full = {}
@@ -740,7 +1055,9 @@ T.describe("The button bar at every width the window can have", function()
     c.ctl.advance(5)
     c.done, c.opened = {}, {}
     for _, name in ipairs(BUTTONS) do c.bar[name]:Click() end
-    T.deepEq({ c.opened, c.done }, { { "TripSummary", "CodexWindow" }, { "Buy", "FeedAll", "Sweep" } })
+    T.deepEq({ c.opened, c.done }, { { "TripSummary", "CodexWindow" }, { "FeedAll", "Sweep" } })
+    c.ctl.popup(1)
+    T.deepEq(c.done, { "FeedAll", "Sweep", "Buy" })
     resize(c, WIDE)
     for _, name in ipairs(BUTTONS) do
       T.deepEq({ c.bar[name]:GetText(), c.bar[name].Picture:IsShown() }, { full[name][1], false }, name)
@@ -773,7 +1090,7 @@ T.describe("The subheader at every width", function()
     if text == c.bar.name then text:SetWidth(83) end
     return rect(c, text)
   end
-  for what, c in pairs({ ["Blizzard's window"] = shared, ["the classic dialog box"] = classic }) do
+  for what, c in pairs({ ["Blizzard's window"] = shared, ["the classic dialog box"] = classic, ["a box without a red X"] = bare }) do
     T.it("in " .. what .. ": the lantern, the names, the bars and the paused line keep out of each other's way", function()
       shows(c)
       for _, w in ipairs({ 320, 439, 440, 520, 1000, 1600 }) do
@@ -789,6 +1106,7 @@ T.describe("The subheader at every width", function()
         T.truthy(keeperBox.right - keeperBox.left >= 150, "room for its text " .. at)
         T.truthy(keeperBox.left > lantern.right and keeperBox.right <= band.right, at)
         T.truthy(keeper.top >= band.top and keeper.bottom <= band.bottom, at)
+        T.truthy(apart(keeper, rect(c, c.win.compactButton)), "the button for compact mode has its own place " .. at)
         if wide then
           local rested, frameName = hit(c, c.bar.rested), line(c, c.bar.frameName, 12)
           T.truthy(apart(keeper, rested) and rested.top >= keeper.bottom, "the rested bar is under it " .. at)

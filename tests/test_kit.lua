@@ -868,7 +868,8 @@ T.describe("Kit.Bar (ui-style.md rows 14 and 16)", function()
       T.deepEq(last(b, "SetValue"), { 0 })
       T.eq(c.ctl.strings[b.Text], "GameFontHighlight")
       T.eq(c.ctl.layers[b.Text], "OVERLAY", "over the bar")
-      T.deepEq(b.Text.__points, { { "CENTER" } })
+      T.deepEq(b.Text.__points, { { "LEFT" }, { "RIGHT" } }, "as the template's, so a text too long for the bar ends in dots")
+      T.deepEq(last(b.Text, "SetWordWrap"), { false })
       b:Set(0.5, "Rested 4.0 h")
       T.eq(b.Text:GetText(), "Rested 4.0 h")
       b:Update(0.3)
@@ -906,6 +907,18 @@ T.describe("Kit.Icon (ui-style.md row 32)", function()
       inset[i] = { p[1], p[3], p[4], p[5] }
     end
     T.deepEq(inset, { { "TOPLEFT", "TOPLEFT", 1, -1 }, { "BOTTOMRIGHT", "BOTTOMRIGHT", -1, 1 } })
+  end)
+
+  T.it("shows the TOC's fish for a picture that the client lacks, as a window does for its portrait", function()
+    local c = client({ lacks = { 990123 } })
+    c.ctl.items[FISH] = { instant = { FISH, "", "", "", 990123 } }
+    c.ctl.items[FISH + 1] = { instant = { FISH + 1, "", "", "", 990124 } }
+    local icon = c.Kit.Icon(c.parent, 37)
+    icon:Set(FISH, 3)
+    T.eq(icon.Icon:GetTexture(), 133888)
+    T.eq(atlasOf(icon.IconBorder), BORDER .. "blue", "still in the item's own border")
+    icon:Set(FISH + 1, 3)
+    T.eq(icon.Icon:GetTexture(), 990124)
   end)
 
   T.it("wears the border of its quality, in the border's own colour", function()
@@ -1319,6 +1332,22 @@ T.describe("Kit.Panel and Kit.Window", function()
   end)
 end)
 
+-- From here on this client's frames answer GetPoint with point, relativeTo, relativePoint, offsetX and offsetY (ForeverAPI
+-- docs/widgets/Frame.md:83) as SetPoint was given them. Returns the title band of each window made after it.
+local function follow(env)
+  local create, bands = env.CreateFrame, {}
+  env.CreateFrame = function(ftype, name, parent, template)
+    local frame = create(ftype, name, parent, template)
+    if template == "PanelDragBarTemplate" then bands[parent] = frame end
+    rawset(frame, "GetPoint", function(self, i)
+      local p = self.__points[i]
+      if p then return p[1], p[2] or env.UIParent, p[3] or p[1], p[4] or 0, p[5] or 0 end
+    end)
+    return frame
+  end
+  return bands
+end
+
 -- docs/design/ui-style.md Rule 6: "Drag by the title band, clamp to the screen, save the position on drop".
 T.describe("Where the player left a window", function()
   local PANEL, WINDOW = "AzerothAquariumRoster", "AzerothAquariumCodex"
@@ -1327,22 +1356,6 @@ T.describe("Where the player left a window", function()
     [WINDOW] = function(c) return c.Kit.Window(WINDOW, "Codex", 133741, 800, 500) end,
   }
   local function each(run) for name, make in pairs(KINDS) do run(name, make) end end
-
-  -- From here on this client's frames answer GetPoint with point, relativeTo, relativePoint, offsetX and offsetY (ForeverAPI
-  -- docs/widgets/Frame.md:83) as SetPoint was given them. Returns the title band of each window made after it.
-  local function follow(env)
-    local create, bands = env.CreateFrame, {}
-    env.CreateFrame = function(ftype, name, parent, template)
-      local frame = create(ftype, name, parent, template)
-      if template == "PanelDragBarTemplate" then bands[parent] = frame end
-      rawset(frame, "GetPoint", function(self, i)
-        local p = self.__points[i]
-        if p then return p[1], p[2] or env.UIParent, p[3] or p[1], p[4] or 0, p[5] or 0 end
-      end)
-      return frame
-    end
-    return bands
-  end
 
   -- A client with Kit loaded, over these saved places.
   local function kit(places)
@@ -1559,6 +1572,92 @@ T.describe("Where the player left a window", function()
       end
     end
     toc:close()
+  end)
+end)
+
+-- The list of residents and the trip panel are both 330 wide and opened by the tank's own buttons. The card has the tank's other
+-- edge (ui-style.md section 3).
+T.describe("The windows that go with the tank", function()
+  local LIST, TRIP, CARD = "AzerothAquariumRoster", "AzerothAquariumTripFrame", "AzerothAquariumResidentCard"
+  -- A login with one fish in the open tank.
+  local function login()
+    local env, ctl = W.new()
+    ctl.api("IsInInstance", function() return false, "none" end)
+    ctl.api("InCombatLockdown", function() return false end)
+    follow(env)
+    -- The stub has none of Blizzard's lists, and of their older slider no knob.
+    ctl.api("C_XMLUtil.GetTemplateInfo", function(name) if name ~= "WowScrollBoxList" then return {} end end)
+    local create = env.CreateFrame
+    env.CreateFrame = function(...)
+      local frame = create(...)
+      if (...) == "Slider" then rawset(frame, "GetThumbTexture", function() return W.newWidget("Texture", nil, frame) end) end
+      return frame
+    end
+    local ns = W.boot(env)
+    ns.bus:Emit("CATCH_CONFIRMED", { itemID = 6291, qty = 1, mapID = 1429 })
+    ns.TankWindow:Show()
+    return { env = env, ctl = ctl, ns = ns, tank = ns.TankWindow.frame }
+  end
+  -- From where to where a window reaches, counted from the edge of the tank it stands at, or from the middle of the screen.
+  local function reach(c, name)
+    local f = c.env[name]
+    T.eq(f:IsShown(), true, name)
+    T.eq(f:GetNumPoints(), 1, name)
+    local point, to, toPoint, x = f:GetPoint(1)
+    x = x or 0
+    local w = f:GetWidth()
+    if to == c.tank then
+      T.eq(point .. " " .. toPoint, name == CARD and "TOPLEFT TOPRIGHT" or "TOPRIGHT TOPLEFT", name)
+    else
+      T.truthy(to == nil or to == c.env.UIParent and toPoint == "CENTER", name)
+    end
+    if point == "CENTER" then return { -w / 2, w / 2 } end
+    return point:find("RIGHT") and { x - w, x } or { x, x + w }
+  end
+  local EDGE, BESIDE = { -338, -8 }, { -676, -346 } -- 8 clear of the tank, and of the other
+
+  T.it("stand side by side at its left edge, in the order they open, and leave the right one to the card", function()
+    for _, order in ipairs({ { "Roster", "TripSummary", LIST, TRIP }, { "TripSummary", "Roster", TRIP, LIST } }) do
+      local c = login()
+      c.ns[order[1]].Toggle()
+      T.deepEq(reach(c, order[3]), EDGE)
+      c.ns[order[2]].Toggle()
+      T.deepEq({ reach(c, order[3]), reach(c, order[4]) }, { EDGE, BESIDE })
+      c.ns.ResidentCard.Open(1)
+      T.deepEq(reach(c, CARD), { 8, 392 })
+      -- The first closes and opens again while the other stands there.
+      c.ns[order[1]].Toggle()
+      c.ns[order[2]].Show()
+      T.deepEq(reach(c, order[4]), BESIDE, "an open one stays where it is")
+      c.ns[order[1]].Toggle()
+      T.deepEq({ reach(c, order[3]), reach(c, order[4]) }, { EDGE, BESIDE })
+      c.ns[order[1]].Toggle()
+      c.ns[order[2]].Toggle()
+      c.ns[order[2]].Toggle()
+      T.deepEq(reach(c, order[4]), EDGE, "alone it takes the edge")
+      T.deepEq(c.ctl.errors, {})
+    end
+  end)
+
+  T.it("have the edge to themselves once the player has dragged the other away", function()
+    local c = login()
+    c.ns.Roster.Toggle()
+    local list = c.env[LIST]
+    list:ClearAllPoints() -- as the client leaves one that was moved
+    list:SetPoint("TOPLEFT", c.env.UIParent, "TOPLEFT", 40, -60)
+    c.ns.TripSummary.Toggle()
+    T.deepEq(reach(c, TRIP), EDGE)
+  end)
+
+  T.it("open apart from each other too while there is no tank to stand beside, or it is the Watch view", function()
+    for _, watching in ipairs({ false, true }) do
+      local c = login()
+      if watching then c.ns.TankWindow:EnterWatch("slash") else c.ns.TankWindow:Hide() end
+      c.ns.TripSummary.Toggle()
+      c.ns.Roster.Toggle()
+      T.deepEq({ reach(c, LIST), reach(c, TRIP) }, { { -530, -200 }, { -165, 165 } })
+      T.eq(select(2, c.env[LIST]:GetPoint(1)), c.env.UIParent)
+    end
   end)
 end)
 

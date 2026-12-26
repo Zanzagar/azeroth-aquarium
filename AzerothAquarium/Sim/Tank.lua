@@ -88,11 +88,12 @@ function Tank:Admit(catch, kind, details)
 end
 
 -- What a swimmer copies of its row.
-local COPIED = { "itemID", "name", "icon", "quality", "mood", "q", "grade", "sheen", "lunker" }
+local COPIED = { "itemID", "name", "icon", "quality", "mood", "q", "grade", "sheen", "mark", "lunker" }
 
 -- Sync(list, capacity): from now on exactly the fish of the list swim, in its order.
--- list = { { id, itemID, name, icon, quality, style, mood, q, grade, sheen, lunker }, ... }, one row for each resident on
--- display. id: the resident's own, above 0. style: a key of Motion.STYLES. mood: as ns.Care.mood gives it.
+-- list = { { id, itemID, name, icon, quality, style, mood, q, grade, sheen, mark, lunker }, ... }, one row for each resident on
+-- display. id: the resident's own, above 0. style: a key of Motion.STYLES. mood: as ns.Care.mood gives it. mark: the name of a
+-- matched one, else nil.
 -- A fish that was here keeps its place. A new one comes down from the surface, but at the first Sync after a login nobody
 -- was just caught, so everyone starts somewhere at random. capacity is only what the tank says it holds: no fish leaves
 -- because of it (docs/design/gdd.md:313).

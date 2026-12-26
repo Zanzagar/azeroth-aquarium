@@ -584,6 +584,18 @@ T.describe("A fish in the grid (ui-style.md row 10)", function()
     T.deepEq(look(c, cells(c)[1]), CAUGHT_LOOK)
   end)
 
+  T.it("is the TOC's fish where the client lacks its picture, caught or not", function()
+    local c = client({ map = ELWYNN })
+    c.ctl.api("C_Texture.GetFilenameFromFileDataID", function(file) if file ~= 133894 then return "Interface/File.blp" end end)
+    c.codex.Show()
+    T.eq(look(c, cells(c)[1])[1]:match("^%S+"), "133888")
+    catch(c, SMALLFISH)
+    c.ns.bus:Emit("LIVING_CHANGED")
+    T.eq(look(c, cells(c)[1])[1]:match("^%S+"), "133888")
+    choose(c, "Durotar")
+    T.eq(look(c, cells(c)[1])[1]:match("^%S+"), "133910", "the Mackerel has its own")
+  end)
+
   T.it("takes nothing over from the one that stood there before", function()
     local c = client()
     catch(c, SMALLFISH)
@@ -621,18 +633,30 @@ T.describe("A fish in the grid (ui-style.md row 10)", function()
   end)
 
   -- What was not rolled has no weight, grade or sheen, and a star asks for a live catch (K70).
+  local NONE_SINCE = "Caught so far: 2, none on record since the Living Barrel"
   T.it("from the old captures says so, and nothing that is not known", function()
     local c = client({ map = ELWYNN })
     catch(c, SMALLFISH, { live = false })
     catch(c, SMALLFISH, { live = false })
     c.codex.Show()
-    T.deepEq(tip(c, cells(c)[1].cell), { "title: Raw Brilliant Smallfish", "normal: Caught so far: 2, all before the Living Barrel",
+    T.deepEq(tip(c, cells(c)[1].cell), { "title: Raw Brilliant Smallfish", "normal: " .. NONE_SINCE,
       "normal: First caught in Elwynn Forest, 11/14/26", "normal: Tide's Favor", "white: Prize or better within 30 more catches",
       "bar: 0 of 30" })
     catch(c, SMALLFISH)
-    T.eq(tip(c, cells(c)[1].cell)[2], "normal: Caught so far: 2, all before the Living Barrel", "until it is drawn again")
+    T.eq(tip(c, cells(c)[1].cell)[2], "normal: " .. NONE_SINCE, "until it is drawn again")
     c.ns.bus:Emit("LIVING_CHANGED")
     T.eq(told(c)[2], "normal: Caught so far: 3", "and then at once, under the mouse")
+  end)
+
+  -- A record whose live catches were lost is repaired to one catch, none of them live (ns.Codex.repair). It may well have been live, so
+  -- nothing may say that it was not.
+  T.it("whose record was damaged says no more than is still known", function()
+    local c = client({ map = ELWYNN })
+    catch(c, SMALLFISH, { map = 1 }) -- on no page, so none remembers it
+    c.db.codex.species[SMALLFISH] = "damaged"
+    c.ns.Codex.repair(c.db.codex)
+    c.codex.Show()
+    T.eq(tip(c, cells(c)[1].cell)[2], "normal: Caught so far: 1, none on record since the Living Barrel")
   end)
 
   T.it("tells where and when as far as it knows them", function()
@@ -669,7 +693,10 @@ T.describe("A fish in the grid (ui-style.md row 10)", function()
 end)
 
 T.describe("The stars in words (ui-style.md section 6)", function()
-  local WORDS = { "normal: 1 star: Charted", "normal: 2 stars: Surveyed, each fish at Hefty or better", "normal: 3 stars: its Legend, arrives with R7" }
+  local function words(fish)
+    return "normal: 1 star: Charted", "normal: 2 stars: Surveyed, " .. fish .. " at Hefty or better",
+      "normal: 3 stars: its Legend, arrives with R7"
+  end
   T.it("stand in the tooltip of the page's stars, and of each page in the list", function()
     local c = client({ map = ELWYNN })
     catch(c, SMALLFISH)
@@ -678,12 +705,18 @@ T.describe("The stars in words (ui-style.md section 6)", function()
     for _, frame in ipairs(c.frames) do
       if rawget(frame, "__template") == "TalentFrameStarGridTemplate" and frame:GetParent():GetObjectType() == "Frame" then stars = frame end
     end
-    T.deepEq(tip(c, stars), { "title: 1 of 3 stars", unpack(WORDS) })
-    T.deepEq(tip(c, button(c, "Elwynn Forest")), { "title: 1 of 3 stars", unpack(WORDS) })
-    T.deepEq(tip(c, button(c, "Durotar")), { "title: 0 of 3 stars", unpack(WORDS) })
+    T.deepEq(tip(c, stars), { "title: 1 of 3 stars", words("Raw Brilliant Smallfish") })
+    T.deepEq(tip(c, button(c, "Elwynn Forest")), { "title: 1 of 3 stars", words("Raw Brilliant Smallfish") })
+    -- The Smallfish lives there too, but no star of that page asks for it (gdd.md:464).
+    T.deepEq(tip(c, button(c, "Durotar")), { "title: 0 of 3 stars", words("Raw Slitherskin Mackerel") })
     catch(c, SMALLFISH, { grade = HEFTY })
     c.ns.bus:Emit("LIVING_CHANGED")
-    T.deepEq(tip(c, stars), { "title: 2 of 3 stars", unpack(WORDS) })
+    T.deepEq(tip(c, stars), { "title: 2 of 3 stars", words("Raw Brilliant Smallfish") })
+    choose(c, "Teldrassil")
+    T.deepEq(tip(c, stars), { "title: 0 of 3 stars", words("Raw Slitherskin Mackerel") }, "of the page in view")
+    c.ns.Pages.byID.teldrassil.required = { MACKEREL, SMALLFISH } -- as pages of a later rung will
+    c.ns.bus:Emit("LIVING_CHANGED")
+    T.deepEq(tip(c, stars), { "title: 0 of 3 stars", words("Raw Slitherskin Mackerel and Raw Brilliant Smallfish") })
     T.eq(button(c, "All species"):GetScript("OnEnter"), nil)
   end)
 end)

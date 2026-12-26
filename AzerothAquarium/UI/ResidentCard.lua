@@ -39,14 +39,11 @@ local L = {
   ASK_RELEASE = "Release %s? You can bring it back for %d hours from the Reserve list.",
   ASK_NAME = "Name your %s. Leave this empty for no name.",
   ACCEPT = "Accept", CANCEL = "Cancel",
-  REFUSED = { -- by the reasons of ns.Living (living-barrel.md section 4), and last by three of our own
+  REFUSED = { -- by the reasons of ns.Living (living-barrel.md section 4). Kit.Refuse has the others
     gone = "That fish is not here any more",
     there = "It is there already",
     full = "There is no room for it",
     bad = "That name is empty or too long",
-    fight = "Not in a fight",
-    busy = "Answer the open question first",
-    later = "Not now. Try again in a moment",
   },
 }
 
@@ -57,7 +54,6 @@ local TRAITS = { "Hardiness", "Temperament", "Sheen", "Mark", "Growth I", "Growt
 -- TUNABLE: numbers that no document gives. Provisional defaults.
 local TUNABLE = {
   provisional = true,
-  gap = 8, -- between the tank window and the card: clear of the portrait, which hangs over the card's left edge
   footer = 294, -- the height below the well: the stable's 150 holds a level and slots, ours a sum, twelve traits and buttons
   nameWidth = 260, -- in the middle, clear of the portrait. A longer name ends in dots
   icon = 96, -- the fish in the well, its border 121 across: the well is 156 high
@@ -72,8 +68,6 @@ local TUNABLE = {
 Card.TUNABLE = TUNABLE
 
 local WIDTH, HEIGHT = 384, 522 -- ui-style.md section 3, "Resident card"
-
-local FISH_ICON = 133888 -- INV_Misc_Fish_02, the TOC's icon: the portrait on a client without the item's, as in UI/Kit.lua
 
 local frame -- made at the first Open
 local shown -- the fish it shows: its row of the view, as last drawn
@@ -151,17 +145,12 @@ end
 
 local draw
 
--- Why something did not happen, on Blizzard's red error line (UI/Blizzard_UIErrorsFrame/Mainline/UIErrorsFrame.lua:166-168).
-local function refuse(why)
-  Env.call("UIErrorsFrame.AddExternalErrorMessage", Env.resolve("UIErrorsFrame"), L.REFUSED[why] or why)
-end
-
 -- What the player does goes through ns.Living, which saves it and tells every window. A refused act changes nothing: the player
 -- hears why, and the card shows what is true now. Returns why not, or nothing.
 local function act(name, ...)
   local ok, why = ns.Living[name](...)
   if ok then return end
-  refuse(why)
+  Kit.Refuse(L.REFUSED[why] or why)
   if Card.Shown() then draw() end
   return why
 end
@@ -220,17 +209,9 @@ local function withdraw()
   StaticPopup_Hide(RENAME)
 end
 
--- Whether it may ask now. "Every popup waits out combat and game dialogs" (docs/design/gdd.md:698), so the player hears why not.
-local function mayAsk()
+local function ask(...)
   withdraw()
-  local fighting = Env.call("InCombatLockdown")
-  local why = (Env.isSecret(fighting) or fighting) and "fight" or StaticPopup_IsAnyDialogShown() and "busy"
-  if why then refuse(why) end
-  return not why
-end
-
-local function ask(which, ...)
-  if mayAsk() and not StaticPopup_Show(which, ...) then refuse("later") end
+  Kit.Ask(...)
 end
 
 -- The fish of a list in words: name and kind, quality, grade and weight. Two that read alike get what else their cards show.
@@ -255,13 +236,14 @@ end
 -- TUNABLE, no document says it: the player picks who makes room, out of all on display in the tank's own order
 -- (docs/design/gdd.md:278 has the button alone). It is a trade of places, so a full Reserve does not stop it.
 local function askWhoStepsBack(button, inID)
-  if not mayAsk() then return end
+  withdraw()
+  if not Kit.MayAsk() then return end
   local rows, mine = ns.Living.View().display, questions
   MenuUtil.CreateContextMenu(button, function(_, root)
     root:CreateTitle(L.STEPS_BACK)
     for i, words in ipairs(choices(rows)) do
       root:CreateButton(words, function()
-        if questions ~= mine then return refuse("later") end
+        if questions ~= mine then return Kit.Refuse("later") end
         act("Swap", inID, rows[i].id)
       end)
     end
@@ -342,13 +324,7 @@ end
 
 -- Beside the tank, and with it when it moves, or in the middle of the screen while there is no tank to stand beside.
 local function dock()
-  local tank = ns.TankWindow.frame
-  frame:ClearAllPoints()
-  if tank and tank:IsShown() and not ns.TankWindow:IsWatching() then
-    frame:SetPoint("TOPLEFT", tank, "TOPRIGHT", TUNABLE.gap, 0)
-  else
-    frame:SetPoint("CENTER")
-  end
+  if not Kit.Dock(frame, "RIGHT") then frame:SetPoint("CENTER") end
 end
 
 local function drawTraits(row)
@@ -368,20 +344,9 @@ local function sumOf(row)
   return ns.Resident.sum(row.q, row.score, row.parts)
 end
 
--- The day of a server time in the player's own way of writing it, or nil: 0 is a time that nobody knew.
-local function dayOf(ts)
-  local t = ts > 0 and Env.call("date", "*t", ts)
-  return t and Env.call("FormatShortDate", t.day, t.month, t.year % 100) or nil
-end
-
-local function zoneOf(map)
-  local info = map > 0 and Env.call("C_Map.GetMapInfo", map)
-  return info and info.name or nil
-end
-
 local function originOf(row)
   if row.seeded then return L.SEEDED end
-  local zone, day = zoneOf(row.origin.map), dayOf(row.origin.ts)
+  local zone, day = Kit.Zone(row.origin.map), Kit.Day(row.origin.ts)
   if zone and day then return L.CAUGHT:format(zone, day) end
   return zone and L.CAUGHT_IN:format(zone) or day and L.CAUGHT_ON:format(day) or L.CAUGHT_SOMEWHERE
 end
@@ -392,7 +357,7 @@ function draw()
   if not row then return frame:Hide() end -- released
   shown = row
   local species, icon, resting = Env.itemName(row.item), Env.itemIcon(row.item), row.at == "reserve"
-  frame:SetPortraitToAsset(Kit.HasFile(icon) and icon or FISH_ICON)
+  frame:SetPortraitToAsset(Kit.Picture(icon))
   frame.Name:SetText(row.name or species)
   frame.Name:SetTextColor(Kit.QualityColor(row.q))
   frame.Size:SetText(L.DOT:format(ns.Resident.GRADES[row.grade], Kit.Weight(row.w, true)))

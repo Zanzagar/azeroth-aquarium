@@ -47,6 +47,11 @@ W.addTemplate("WowScrollBoxList", {
       self:Update()
       if not retainScrollPosition then self:SetScrollPercentage(0) end
     end,
+    ForEachFrame = function(self, func) -- a true answer ends it (ScrollBoxListView.lua:150-159)
+      for i, row in ipairs(self.shown) do
+        if func(row, self.data[self.first + i - 1]) then return end
+      end
+    end,
     Update = function(self) -- ScrollBox.lua:762-798: a frame for each row in sight, even in part
       local offset, step, n = self:GetDerivedScrollOffset(), stepOf(self.view), #self.data
       local at = math.floor(offset + 0.5)
@@ -112,13 +117,23 @@ W.addTemplate("MinimalScrollBar", {
     HasScrollableExtent = function(self)
       return self.visibleExtentPercentage > EPSILON and self.visibleExtentPercentage < 1 - EPSILON
     end,
+    UnregisterUpdate = function(self) self:SetScript("OnUpdate", nil) end, -- ScrollBar.lua:296-299
   },
   children = function(bar, _, make)
     bar:SetSize(8, 560)
     bar.scrollPercentage, bar.visibleExtentPercentage, bar.panExtentPercentage, bar.hideIfUnscrollable = 0, 0, 0.1, false
+    -- An EventButton (Frame/EventButton.lua). While it is held the bar scrolls at each OnUpdate, until the left button is let go over
+    -- it (ScrollBar.lua:35-40, 306-347, 392-428).
     local function part(kit, enabled)
-      local button = make("Button", nil, bar)
+      local button, told = make("Button", nil, bar), { OnMouseDown = {}, OnMouseUp = {} }
       button.mouseDownSoundKitID, button.IsEnabled = kit, function() return bar:HasScrollableExtent() and enabled() end
+      function button.RegisterCallback(_, event, func, owner) told[event][owner] = func end -- one for each owner
+      function button.Tell(_, event, mouse) for owner, func in pairs(told[event]) do func(owner, mouse) end end
+      button:RegisterCallback("OnMouseDown", function(_, mouse)
+        if mouse ~= "LeftButton" and button == bar.Track.Thumb then return end -- the thumb asks which button, the arrows do not
+        bar:SetScript("OnUpdate", function() end)
+      end, bar)
+      button:RegisterCallback("OnMouseUp", function(_, mouse) if mouse == "LeftButton" then bar:UnregisterUpdate() end end, bar)
       return button
     end
     bar.Back = part(229883, function() return bar.scrollPercentage > EPSILON end) -- SOUNDKIT.SCROLLBAR_STEP
@@ -152,11 +167,14 @@ local function giveLists(ctl)
 end
 
 -- A mouse press on a part of the bar: its own scripts first, then what every EventButton does (Frame/EventButton.xml:7,
--- EventButton.lua:15-35). It plays mouseDownSoundKitID by itself. The client runs the scripts of a disabled one too.
-local function press(c, part)
+-- EventButton.lua:15-35): it tells whoever asked, and plays mouseDownSoundKitID by itself. The client runs the scripts of a
+-- disabled one too.
+local function press(c, part, mouse)
+  mouse = mouse or "LeftButton"
   local bar, script = c.made.MinimalScrollBar, part:GetScript("OnMouseDown")
-  if script then script(part, "LeftButton") end
+  if script then script(part, mouse) end
   if not part:IsEnabled() then return end
+  part:Tell("OnMouseDown", mouse)
   if part ~= bar.Track.Thumb then
     bar:SetScrollPercentage(bar.scrollPercentage + bar.panExtentPercentage * (part == bar.Back and -1 or 1))
   end
@@ -217,7 +235,7 @@ local function client(opts)
     end)
     return frame
   end
-  local ns = { Catalog = { byID = {} }, Away = { Presence = function() end } }
+  local ns = { Catalog = { byID = {} }, Away = { Presence = function() end }, TankWindow = {} } -- no tank to stand beside
   for _, chunk in ipairs(FILES) do setfenv(chunk, env)("AzerothAquarium", ns) end
   ns.db = { settings = { sound = opts.sound ~= false } }
   ns.bus = ns.EventBus.new(function(err) error(err, 0) end)
@@ -244,6 +262,7 @@ local function catch(c, changes, times)
     end
     result.caught = result.caught or result.item
     c.ns.bus:Emit("LIVING_CATCH", result)
+    c.ns.bus:Emit("LIVING_CHANGED") -- as ns.Living tells it
   end
 end
 
@@ -636,6 +655,39 @@ T.describe("A row of the trip panel", function()
     end
   end)
 
+  -- UI/Kit.lua tells of another colour by LIVING_CHANGED, which also comes after each catch and with the motes. So it repaints the
+  -- rows as they stand: the trip itself is told every tenth catch (gdd.md:227), and the player goes on scrolling.
+  T.it("wears a new colour of its quality at once, in both lists, and nothing else changes", function()
+    for _, lacks in ipairs({ {}, { "WowScrollBoxList" } }) do
+      local c = client({ lacks = lacks })
+      groups(c, 1, 12)
+      c.Trip.Show()
+      wheel(c, -1)
+      local bar = c.made.MinimalScrollBar
+      if bar then bar:SetScrollPercentage((2 * 48 + 10) / (12 * 48 - 2 - 286)) end -- 10 pixels into a row
+      local before, place = reads(c), bar and bar:GetScrollPercentage()
+      c.ctl.api("ColorManager.GetColorDataForItemQuality", function() return { r = 0.25, g = 0.5, b = 0.75 } end)
+      catch(c, { item = 990010, name = "Fish 10" }) -- in sight. It is the thirteenth: the panel waits for the twentieth
+      T.deepEq(reads(c), before)
+      T.eq(#rowFrames(c), bar and 7 or 6)
+      for i = 1, #rowFrames(c) do
+        T.eq(color(row(c, i).name, "SetTextColor"), "25 50 75")
+        T.eq(color(row(c, i).art.Looting_ItemCard_BG, "SetVertexColor"), "25 50 75")
+      end
+      if bar then T.eq(bar:GetScrollPercentage(), place) end
+    end
+  end)
+
+  T.it("stays at the top, a little scrolled as it is, while the colours change", function()
+    local c = client()
+    groups(c, 1, 12)
+    c.Trip.Show()
+    local bar = c.made.MinimalScrollBar
+    bar:SetScrollPercentage(0.05)
+    c.ns.bus:Emit("LIVING_CHANGED")
+    T.eq(bar:GetScrollPercentage(), 0.05)
+  end)
+
   T.it("wears the item's own quality for a find, in the client's words", function()
     local c = client()
     c.env.ITEM_QUALITY0_DESC = "Schlecht"
@@ -1006,6 +1058,41 @@ T.describe("The trip panel's manners", function()
     T.eq(raised(), 1, "a refresh")
     c.Trip.Show()
     T.eq(raised(), 2, "a toast's click")
+  end)
+end)
+
+-- A hidden button never hears that the mouse let go, and a right button that lets go is not heard by Blizzard's bar.
+T.describe("The trip panel's scroll bar", function()
+  local function middle()
+    local c = client()
+    groups(c, 1, 18)
+    c.Trip.Show()
+    wheel(c, -1)
+    local bar = c.made.MinimalScrollBar
+    return c, bar, { bar.Back, bar.Forward, bar.Track.Thumb }
+  end
+
+  T.it("moves the rows while one of its parts is held, whichever button of the mouse it is", function()
+    local c, bar, parts = middle()
+    for i, part in ipairs(parts) do
+      for _, mouse in ipairs({ "LeftButton", "RightButton" }) do
+        press(c, part, mouse)
+        T.eq(bar:GetScript("OnUpdate") ~= nil, i < 3 or mouse == "LeftButton", "part " .. i .. " " .. mouse)
+        part:Tell("OnMouseUp", mouse)
+        T.eq(bar:GetScript("OnUpdate"), nil, mouse)
+      end
+    end
+  end)
+
+  T.it("lets go of them when the panel closes", function()
+    for i = 1, 3 do
+      local c, bar, parts = middle()
+      press(c, parts[i])
+      c.Trip.Hide()
+      if bar:GetScript("OnHide") then bar:GetScript("OnHide")(bar) end -- the client hides it with the panel, the stub does not
+      c.Trip.Show()
+      T.eq(bar:GetScript("OnUpdate"), nil, "part " .. i)
+    end
   end)
 end)
 

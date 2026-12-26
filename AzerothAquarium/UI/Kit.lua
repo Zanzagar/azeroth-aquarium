@@ -11,16 +11,23 @@
 --   Sound(kit)                                           plays it, unless the Sounds setting is off
 --   QualityColor(q) -> r, g, b;  QualityWord(q)          q: 1 Common to 5 Legendary
 --   Weight(w, plain) -> "1.24 lb (rolled)", or without the badge;  Ago(seconds) -> "12 min";  Number(n) -> "12,340"
+--   Day(time) -> "11/14/26";  Zone(map) -> "Elwynn Forest"   nil for what nobody knows
 --   Tooltip(owner, fill)                                 our tooltip while the mouse is over owner
 --   Tip(owner, fill or nil)                              the same at once, for what no frame of its own stands for
 --   FavorLines(tooltip, rows)                            Tide's Favor in a tooltip, the one place it shows
+--   Refuse(why)                                          why something did not happen, on Blizzard's red error line
+--   MayAsk() -> whether a question may come up now
+--   Ask(which, ...) -> whether it came up               one of StaticPopupDialogs
 --   Button(parent, text, onClick)                        :SetReason(text or nil)
 --   CoinBox(parent)                                      :SetAmount(n)
 --   Bar(parent, "Green" or "Blue")                       :Set(fraction, text), :Update(elapsed)
 --   Icon(parent, size)                                   :Set(itemID, q)
+--   Picture(file) -> file, or the TOC's fish
 --   Mood(parent)                                         :Set(mood, seconds);  MoodWord(mood) -> "Making up"
+--   ScrollBar(parent) -> Blizzard's bar for a list of ours, or nil when the client lacks it
 --   Panel(name, title, w, h);  Window(name, title, portrait, w, h)
 --   DragBand(frame, title, mayMove, moved)               the title band of a window made elsewhere
+--   Dock(frame, "LEFT" or "RIGHT")                       beside the tank window. false: there is none to stand beside
 local _, ns = ...
 
 local Kit = {}
@@ -41,6 +48,7 @@ local L = {
   OF = "%s / %s",
   LEFT = "%s left",
   MOOD = { content = "Content", making = "Making up", peckish = "Peckish", sulking = "Sulking" }, -- gdd.md:317-320
+  REFUSED = { fight = "Not in a fight", busy = "Answer the open question first", later = "Not now. Try again in a moment" },
 }
 
 -- TUNABLE: numbers and small rules that no document gives. Provisional defaults.
@@ -50,6 +58,7 @@ local TUNABLE = {
   coinBoxInset = 5, -- the icon's distance from the box's right end, clear of its rounded edge
   makingUpFace = "peckish", -- a fish that makes up after a sulk makes half, as a peckish one does (gdd.md:318-320)
   daysFrom = 48, -- hours from which a time reads in days: a released fish's last 24 hours stay in hours
+  dockGap = 8, -- between the tank window and one beside it: clear of a portrait, which hangs over its window's left edge
 }
 Kit.TUNABLE = TUNABLE
 
@@ -166,6 +175,20 @@ function Kit.Ago(seconds)
   return L.DAYS:format(math.floor(seconds / DAY))
 end
 
+-- The day of a server time in the player's own way of writing it, or nil: 0 is a time that nobody knew.
+function Kit.Day(time)
+  local t = time > 0 and Env.call("date", "*t", time)
+  return t and Env.call("FormatShortDate", t.day, t.month, t.year % 100) or nil
+end
+
+-- A zone in the client's words, else in those of its page (Data/Pages.lua), or nil. 0 is a map that nobody knew.
+function Kit.Zone(map)
+  local info = map > 0 and Env.call("C_Map.GetMapInfo", map)
+  if info and info.name and info.name ~= "" then return info.name end
+  local page = ns.Pages.of(map)
+  return page and page.name
+end
+
 -- Tooltips -----------------------------------------------------------------------------------------------------------
 -- One tooltip of our own for every window, made at its first use: Blizzard's GameTooltipTemplate (ui-style.md row 13;
 -- UI/Blizzard_GameTooltip/Mainline/GameTooltip.xml:4), or the game's GameTooltip on a client without the template.
@@ -254,6 +277,28 @@ function Kit.FavorLines(tooltip, rows)
     local count, within = rows[1].count, rows[1].within
     Env.call("GameTooltip_ShowProgressBar", tooltip, 0, within, count, L.OF:format(grouped(count), grouped(within)))
   end
+end
+
+-- Questions ----------------------------------------------------------------------------------------------------------
+-- why: its words, or "fight", "busy" or "later" (UI/Blizzard_UIErrorsFrame/Mainline/UIErrorsFrame.lua:166-168).
+function Kit.Refuse(why)
+  Env.call("UIErrorsFrame.AddExternalErrorMessage", Env.resolve("UIErrorsFrame"), L.REFUSED[why] or why)
+end
+
+-- "Every popup waits out combat and game dialogs" (docs/design/gdd.md:698), so the player hears why not.
+function Kit.MayAsk()
+  local fighting = Env.call("InCombatLockdown")
+  local why = (Env.isSecret(fighting) or fighting) and "fight" or StaticPopup_IsAnyDialogShown() and "busy"
+  if why then Kit.Refuse(why) end
+  return not why
+end
+
+-- Asks in one of Blizzard's own dialogs (ui-style.md row 3): StaticPopup_Show's arguments.
+function Kit.Ask(which, ...)
+  if not Kit.MayAsk() then return false end
+  local up = StaticPopup_Show(which, ...) ~= nil
+  if not up then Kit.Refuse("later") end
+  return up
 end
 
 -- Buttons ------------------------------------------------------------------------------------------------------------
@@ -392,7 +437,9 @@ local function makeBar(parent, color)
   if plain then bar:SetStatusBarColor(plain:GetRGB()) end
   bar:SetMinMaxValues(0, 1)
   bar.Text = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  bar.Text:SetPoint("CENTER")
+  bar.Text:SetPoint("LEFT") -- as the template's: a text too long for the bar ends in dots
+  bar.Text:SetPoint("RIGHT")
+  bar.Text:SetWordWrap(false)
   return bar, bar.SetValue
 end
 
@@ -422,6 +469,11 @@ function Kit.Bar(parent, color)
 end
 
 -- Icons --------------------------------------------------------------------------------------------------------------
+local FISH_ICON = 133888 -- INV_Misc_Fish_02, the TOC's icon
+
+-- The picture, or the TOC's fish for none and for one that the client lacks.
+function Kit.Picture(file) return Kit.HasFile(file) and file or FISH_ICON end
+
 -- Quality 0 Poor to 5 Legendary on an item icon (ui-style.md row 32), in the borders of Blizzard's round item button,
 -- CircularGiantItemButtonTemplate (UI/Blizzard_ItemButton/Mainline/ItemButtonTemplate.xml:21-49; their names: UI/
 -- Blizzard_Colors/Mainline/ColorConstants.lua:32-42), and "color" for one the player coloured himself.
@@ -481,7 +533,7 @@ function Kit.Icon(parent, size)
     icon.IconBorder:SetAllPoints(icon)
   end
   function icon:Set(itemID, q)
-    self.Icon:SetTexture(Env.itemIcon(itemID))
+    self.Icon:SetTexture(Kit.Picture(Env.itemIcon(itemID)))
     self.IconBorder:SetShown(BORDERS[q] ~= nil)
     if BORDERS[q] then (round and roundBorder or squareBorder)(self.IconBorder, q) end
   end
@@ -528,11 +580,31 @@ function Kit.Mood(parent)
   return face
 end
 
+-- Lists --------------------------------------------------------------------------------------------------------------
+-- Blizzard's bar for its scroll lists (ui-style.md row 9). Two things about it are ours:
+--   its arrows and its thumb play their sounds past our mute (UI/Blizzard_SharedXML/Shared/Frame/EventButton.lua:14-34), so we play
+--     them instead (ui-style.md Rule 5);
+--   while one is held it scrolls by itself until the left button is let go over it (UI/Blizzard_SharedXML/Shared/Scroll/
+--     ScrollBar.lua:35-40, 296-428). That never comes for a right click on an arrow, or when the panel closes or the list gets too
+--     short for a thumb in the meantime, so it stops then as well. The thumb takes no right click, so one ends no drag of the left.
+function Kit.ScrollBar(parent)
+  local bar = Kit.Make("EventFrame", nil, parent, "MinimalScrollBar")
+  if not bar then return nil end
+  local function stop() bar:UnregisterUpdate() end
+  for _, button in ipairs({ bar.Back, bar.Forward, bar.Track.Thumb }) do
+    local kit = button.mouseDownSoundKitID
+    button.mouseDownSoundKitID = nil
+    button:RegisterCallback("OnMouseDown", function() Kit.Sound(kit) end, Kit)
+  end
+  for _, arrow in ipairs({ bar.Back, bar.Forward }) do arrow:RegisterCallback("OnMouseUp", stop, Kit) end
+  bar:HookScript("OnHide", stop)
+  bar.Track.Thumb:HookScript("OnHide", stop)
+  return bar
+end
+
 -- Windows ------------------------------------------------------------------------------------------------------------
 -- Blizzard's frames, without its panel manager, which refuses addons in combat (ui-style.md Rules 1 and 6): a plain Show and
 -- Hide, Escape through UISpecialFrames, and the title band alone to drag them by.
-local FISH_ICON = 133888 -- INV_Misc_Fish_02, the TOC's icon: a portrait for a client without the one asked for
-
 -- For a client without a frame's template: the classic dialog box (its files as in TankWindow's makeWindow), with what our
 -- windows use of the two templates.
 local DIALOG_FILL = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark"
@@ -656,6 +728,31 @@ local function putBack(f, name)
   f:SetPoint(place.point, UIParent, place.relativePoint, place.x, place.y)
 end
 
+-- Where a window that goes with the tank opens, and moves with it: at that edge of the tank window, or beyond the one that stands
+-- there, so that neither hides the other. Two share the left edge, the list of residents and the trip panel. Where the screen has no
+-- room for both, the client pushes the second back over a part of the first, whose other part still shows. Returns false, and
+-- leaves f without a place, while the tank is closed or is the Watch view.
+local docked = {} -- window -> the edge of the tank it was given
+function Kit.Dock(f, side)
+  local tank, away = ns.TankWindow.frame, TUNABLE.dockGap
+  f:ClearAllPoints()
+  docked[f] = nil
+  if not tank or not tank:IsShown() or ns.TankWindow:IsWatching() then return false end
+  for other, edge in pairs(docked) do
+    -- Not one that the player has dragged away: its anchor is to the screen then (remember, above).
+    if edge == side and other:IsShown() and select(2, other:GetPoint(1)) == tank then
+      away = away + other:GetWidth() + TUNABLE.dockGap
+    end
+  end
+  if away == TUNABLE.dockGap then docked[f] = side end
+  if side == "LEFT" then
+    f:SetPoint("TOPRIGHT", tank, "TOPLEFT", -away, 0)
+  else
+    f:SetPoint("TOPLEFT", tank, "TOPRIGHT", away, 0)
+  end
+  return true
+end
+
 local function makeWindow(template, hasClose, opens, closes, name, title, w, h)
   local f = Kit.Make("Frame", name, UIParent, template)
   if not f then f, hasClose = classicFrame(name), false end
@@ -690,6 +787,6 @@ end
 
 function Kit.Window(name, title, portrait, w, h)
   local f = makeWindow("PortraitFrameTemplate", true, 839, 840, name, title, w, h)
-  f:SetPortraitToAsset(Kit.HasFile(portrait) and portrait or FISH_ICON)
+  f:SetPortraitToAsset(Kit.Picture(portrait))
   return f
 end
