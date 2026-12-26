@@ -228,6 +228,16 @@ T.describe("What a toast says and wears (ui-style.md row 18)", function()
     T.eq(says(c)[2], "Bloated Snapper")
   end)
 
+  T.it("a catch whose loot window gave an empty name: the client's own name for the item", function()
+    local c = client()
+    c.ctl.items[990001] = { info = { "Test Snapper" }, instant = { [5] = 134300 } }
+    local result = fish({ q = 3 })
+    result.name = ""
+    c.ns.bus:Emit("LIVING_CATCH", result)
+    pass(c, 0.3)
+    T.eq(says(c)[2], "Test Snapper")
+  end)
+
   T.it("a new species that is Uncommon: the same, with a green border", function()
     local c = client()
     catch(c, { q = 2, firsts = { species = true } })
@@ -699,13 +709,14 @@ T.describe("A popup waits (ui-style.md section 5; keepers-path.md section 5.2)",
     causes[#causes + 1] = { "under the addon restriction " .. name, "restricted",
       function(c, on) c.world.restricted = on and kind or nil end }
   end
-  -- The stub has the first six. The client makes some of the others only when they are first opened. The last
-  -- eight are its own questions that are no StaticPopup.
+  -- The stub has the first six. The client makes some of the others only when they are first opened. From
+  -- ReadyCheckFrame on they are its own questions that are no StaticPopup, and the last five its large windows at HIGH or above.
   for _, name in ipairs({ "QuestFrame", "GossipFrame", "MerchantFrame", "MailFrame", "BankFrame", "TradeFrame",
     "ItemTextFrame", "PetitionFrame", "GuildRegistrarFrame", "TabardFrame", "GuildBankFrame", "AuctionHouseFrame",
     "ClassTrainerFrame", "PetStableFrame", "TaxiFrame", "FlightMapFrame", "LootFrame", "GameMenuFrame",
     "GuildRenameFrame", "ReadyCheckFrame", "GroupLootFrame1", "GroupLootFrame2", "GroupLootFrame3", "GroupLootFrame4",
-    "GamepadGroupLootRollFrame", "BonusRollFrame", "PlayerChoiceFrame" }) do
+    "GamepadGroupLootRollFrame", "BonusRollFrame", "PlayerChoiceFrame", "ReportFrame", "SettingsPanel", "HelpFrame",
+    "SplashFrame", "SubscriptionInterstitialFrame" }) do
     causes[#causes + 1] = { "while the client's " .. name .. " is open", "window", function(c, on)
       if not rawget(c.env, name) then c.env.CreateFrame("Frame", name, c.env.UIParent) end
       c.env[name]:SetShown(on)

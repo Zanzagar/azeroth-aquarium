@@ -41,13 +41,17 @@ local TUNABLE = {
   -- itself in a frame of its own: ready checks, loot rolls and a choice (UI/Blizzard_FrameXML/Mainline/ReadyCheck.xml:15;
   -- UI/Blizzard_UIPanels_Game/Mainline/GroupLootFrame.xml:599, 641-645; UI/Blizzard_PlayerChoice/Blizzard_PlayerChoice.xml:4).
   -- Its other questions are StaticPopups or count as one (UI/Blizzard_StaticPopup/StaticPopup.lua:897-957): Blocked's
-  -- "dialog". A window that the client does not have, or has not made yet, is passed over. Windows he only looks at, such as
-  -- the character's or the map, are not here: a popup may stand beside them.
+  -- "dialog". The last five are large windows at strata HIGH or above, where a popup would lie under or over them: a report,
+  -- the options, help, news and the trial's offer (UI/Blizzard_ReportFrame/ReportFrame.xml:3;
+  -- UI/Blizzard_Settings_Shared/Blizzard_SettingsPanel.xml:4-8; UI/Blizzard_SplashFrame/Mainline/SplashFrame.xml:23-26). A
+  -- window that the client does not have, or has not made yet, is passed over. Windows he only looks at, such as the
+  -- character's or the map, and small tools he opens, such as the colour picker, are not here: a popup may stand beside them.
   gameWindows = { "QuestFrame", "GossipFrame", "ItemTextFrame", "PetitionFrame", "GuildRegistrarFrame", "TabardFrame",
     "GuildRenameFrame", "MerchantFrame", "MailFrame", "BankFrame", "GuildBankFrame", "TradeFrame", "AuctionHouseFrame",
     "ClassTrainerFrame", "PetStableFrame", "TaxiFrame", "FlightMapFrame", "LootFrame", "GameMenuFrame",
     "ReadyCheckFrame", "GroupLootFrame1", "GroupLootFrame2", "GroupLootFrame3", "GroupLootFrame4",
-    "GamepadGroupLootRollFrame", "BonusRollFrame", "PlayerChoiceFrame" },
+    "GamepadGroupLootRollFrame", "BonusRollFrame", "PlayerChoiceFrame",
+    "ReportFrame", "SettingsPanel", "HelpFrame", "SplashFrame", "SubscriptionInterstitialFrame" },
   lookEvery = 0.25, -- seconds between two looks at the way while popups wait: soon enough for the eye, and next to no work
   longestFrame = 0.5, -- seconds that one frame can count for, so that a hitch or a loading screen swallows no popup
 }
