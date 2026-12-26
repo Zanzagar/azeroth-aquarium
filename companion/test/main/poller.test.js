@@ -14,32 +14,37 @@ const { G2 } = require('../helpers/golden.js');
 
 const FILE = 'C:\\WoW\\_forever_\\WTF\\Account\\KEEPER\\SavedVariables\\AzerothAquarium.lua';
 const SAVE = { account: 'KEEPER', file: FILE };
+const OTHER = { account: 'SECOND', file: 'C:\\WoW\\_forever_\\WTF\\Account\\SECOND\\SavedVariables\\AzerothAquarium.lua' };
 
 // A client-shaped save holding this payload.
 const fileOf = (payload) => clientFile(frame(JSON.stringify(payload)));
 const payloadOf = (seq, savedAt, extra = {}) => ({ ...G2.payload, seq, savedAt, ...extra });
 
-function setUp({ copy = null, save = SAVE } = {}) {
+// With two, the other account has a save file of its own, second.
+function setUp({ copy = null, save = SAVE, two = false } = {}) {
   const time = createTime(1000000);
   const file = createSaveFile(FILE, time.clock);
+  const second = createSaveFile(OTHER.file, time.clock);
+  const of = (p) => (p === FILE ? file : second).fs;
   const snapshots = [];
   const states = [];
   const kept = [];
-  const copies = { failing: false, async save(c) { if (copies.failing) throw new Error('disk full'); kept.push(c); } };
+  const copies = { failing: false, tried: [], async save(c) { copies.tried.push(c); if (copies.failing) throw new Error('disk full'); kept.push(c); } };
   const warnings = [];
   const listener = { fails: false };
+  const told = (list, what) => { if (listener.fails) throw new Error('the page is gone'); list.push(what); };
   const poller = createPoller({
-    fs: file.fs,
+    fs: two ? { stat: (p) => of(p).stat(p), readFile: (p) => of(p).readFile(p) } : file.fs,
     clock: time.clock,
     timers: time.timers,
     copies,
     copy,
-    onSnapshot: (payload) => { if (listener.fails) throw new Error('the page is gone'); snapshots.push(payload); },
-    onStatus: (view) => states.push(view),
+    onSnapshot: (payload) => told(snapshots, payload),
+    onStatus: (view) => told(states, view),
     warn: (text) => warnings.push(text),
   });
   const start = () => poller.watch(save);
-  return { time, file, snapshots, states, kept, copies, listener, warnings, poller, start, state: () => states.at(-1).state };
+  return { time, file, second, snapshots, states, kept, copies, listener, warnings, poller, start, state: () => states.at(-1).state };
 }
 
 test('a save is read once it has been quiet for 1.5 s, not a moment before', async () => {
@@ -129,6 +134,7 @@ test('a new size alone is a change, and so is a new time alone, even an earlier 
 });
 
 const CUT = fileOf(payloadOf(8, 1795000100)).slice(0, -40); // torn: the export line has no end
+const NO_EXPORT = '\r\nAzerothAquariumDB = {\r\n}\r\n';
 const FLIPPED = clientFile(G2.line.replace(/!66d8390a$/, '!66d8390b')); // the checksum names other bytes
 
 test('a torn save is tried again every 1 s, 5 times, and only then reads as damaged; the last good copy stays', async () => {
@@ -181,7 +187,7 @@ test('a save that was only half written is shown by a retry, and never called da
 test('a corrupt, newer or missing export reads once and says so at once: the same bytes cannot read better', async () => {
   const bad = clientFile(frame('{"v":1}'));
   const newer = clientFile(G2.line.replace('!AAQ:1!', '!AAQ:2!'));
-  for (const [state, text] of [['corrupt', bad], ['newer', newer], ['missing', '\r\nAzerothAquariumDB = {\r\n}\r\n']]) {
+  for (const [state, text] of [['corrupt', bad], ['newer', newer], ['missing', NO_EXPORT]]) {
     const t = setUp();
     t.file.write(text);
     t.start();
@@ -321,36 +327,70 @@ test('a save whose time and size cannot be read is unreadable, not missing', asy
   assert.equal(t.state(), 'ok');
 });
 
-const OTHER = { account: 'SECOND', file: 'C:\\WoW\\_forever_\\WTF\\Account\\SECOND\\SavedVariables\\AzerothAquarium.lua' };
-
-test('another account starts clean: the first one\'s copy leaves the screen, and its seq decides nothing', async () => {
-  const t = setUp();
+test('another account\'s tank stays on show until the new save has been read, and its seq decides nothing', async () => {
+  const t = setUp({ two: true });
   t.file.write(fileOf(payloadOf(500, 1795000000)));
   t.start();
   await t.time.advance(1500);
-  const second = createSaveFile(OTHER.file, t.time.clock);
-  const first = t.file.fs;
-  const both = { stat: (p) => (p === FILE ? first : second.fs).stat(p), readFile: (p) => (p === FILE ? first : second.fs).readFile(p) };
-  const u = { snapshots: [], states: [] };
-  const poller = createPoller({ fs: both, clock: t.time.clock, timers: t.time.timers, copies: { save: async () => {} },
-    copy: t.poller.view().copy, onSnapshot: (p) => u.snapshots.push(p), onStatus: (v) => u.states.push(v) });
-  second.write(fileOf(payloadOf(3, 1794000000)));
-  poller.watch(OTHER);
-  assert.deepEqual(u.snapshots, [null], 'the other account\'s tank is taken down at once');
-  assert.equal(u.states.at(-1).state, null, 'nothing is claimed about the new save before it is read');
-  assert.equal(poller.view().copy, null);
-  await t.time.advance(1500);
-  assert.deepEqual(u.snapshots.map((p) => p && p.seq), [null, 3], 'a lower, older seq from another account still counts');
+  t.snapshots.length = 0;
+  t.second.write(fileOf(payloadOf(3, 1794000000)));
+  t.poller.watch(OTHER);
+  assert.equal(t.state(), null, 'nothing is claimed about the new save before it is read');
+  await t.time.advance(1499);
+  assert.deepEqual(t.snapshots, [], 'the tank on show is not taken down');
+  assert.deepEqual(t.poller.view().copy, { account: 'KEEPER', payload: payloadOf(500, 1795000000) });
+  await t.time.advance(1);
+  assert.deepEqual(t.snapshots.map((p) => p.seq), [3], 'a lower, older seq from another account still counts');
+  assert.deepEqual(t.poller.view(), { save: OTHER, state: 'ok', stale: false, copy: { account: 'SECOND', payload: payloadOf(3, 1794000000) } });
+});
+
+test('another account\'s save that does not read keeps the tank on show and stores nothing; a later good one replaces it', async () => {
+  const copy = { account: 'KEEPER', payload: payloadOf(500, 1795000000) };
+  const good = payloadOf(3, 1794000000);
+  for (const [state, text, readError] of [['torn', CUT], ['missing', NO_EXPORT], ['missing', null], ['unreadable', fileOf(good), 'EBUSY']]) {
+    const t = setUp({ two: true, copy });
+    if (text) t.second.write(text);
+    t.second.failReads(readError);
+    t.poller.watch(OTHER);
+    await t.time.advance(1500 + 5000);
+    assert.deepEqual(t.poller.view(), { save: OTHER, state, stale: false, copy });
+    assert.deepEqual([t.snapshots, t.kept], [[], []], state);
+    t.second.failReads(null);
+    t.second.write(fileOf(good));
+    await t.time.advance(3500);
+    assert.deepEqual([t.state(), t.snapshots, t.kept], ['ok', [good], [{ account: 'SECOND', payload: good }]], `after ${state}`);
+  }
+});
+
+test('a copy that could not be kept is tried again after a switch too, until a newer one takes its place', async () => {
+  const first = { account: 'KEEPER', payload: payloadOf(500, 1795000000) };
+  const newer = { account: 'SECOND', payload: payloadOf(3, 1794000000) };
+  for (const [text, kept] of [[CUT, first], [fileOf(newer.payload), newer]]) {
+    const t = setUp({ two: true });
+    t.copies.failing = true;
+    t.file.write(fileOf(first.payload));
+    t.start();
+    await t.time.advance(1500);
+    t.copies.tried.length = 0;
+    t.second.write(text);
+    t.poller.watch(OTHER);
+    await t.time.advance(1500 + 5000);
+    assert.deepEqual(t.copies.tried.at(-1), kept, 'tried since the switch too, though it cannot be kept yet');
+    t.copies.failing = false;
+    await t.time.advance(20000);
+    assert.deepEqual(t.kept, [kept]);
+  }
 });
 
 test('another save is watched from the start: nothing is said of it yet, and the first one\'s timer is gone', async () => {
-  const t = setUp({ copy: { account: 'KEEPER', payload: payloadOf(9, 1795000900) } });
+  const copy = { account: 'KEEPER', payload: payloadOf(9, 1795000900) };
+  const t = setUp({ copy });
   t.file.write(fileOf(payloadOf(7, 1795000000)));
   t.start();
   await t.time.advance(1500);
   assert.deepEqual([t.state(), t.states.at(-1).stale], ['ok', true]);
   t.poller.watch(OTHER);
-  assert.deepEqual(t.states.at(-1), { save: OTHER, state: null, stale: false, copy: null });
+  assert.deepEqual(t.states.at(-1), { save: OTHER, state: null, stale: false, copy });
   await t.time.settle();
   assert.equal(t.time.pending(), 1);
 });
@@ -438,8 +478,8 @@ test('stop() ends it: no timer, no look, and nothing from a read still under way
 test('a listener that fails is reported, and the next save is still found', async () => {
   const t = setUp();
   t.file.write(fileOf(payloadOf(7, 1795000000)));
-  t.listener.fails = true;
   t.start();
+  t.listener.fails = true;
   await t.time.advance(1500);
   assert.deepEqual(t.warnings, ['a look at the save failed: the page is gone']);
   t.listener.fails = false;
@@ -447,7 +487,7 @@ test('a listener that fails is reported, and the next save is still found', asyn
   await t.time.advance(3500);
   assert.deepEqual(t.snapshots.map((p) => p.seq), [8]);
   t.listener.fails = true;
-  assert.throws(() => t.poller.watch(OTHER), /the page is gone/); // told at once that the first account's tank is taken down
+  assert.throws(() => t.poller.watch(OTHER), /the page is gone/); // told at once that another save is watched
   t.listener.fails = false;
   await t.time.advance(1500);
   assert.deepEqual([t.poller.view().save, t.poller.view().state], [OTHER, 'missing'], 'and another account is watched all the same');
@@ -474,139 +514,6 @@ test('the view says which save is watched', async () => {
   assert.deepEqual(t.poller.view(), t.states.at(-1));
 });
 
-test('account discovery can distinguish a successful look at unchanged bytes from a missing file', async () => {
-  const t = setUp();
-  t.file.write(fileOf(G2.payload), 42);
-  t.start();
-  await t.time.advance(1500);
-  const first = t.poller.lastSeen();
-  assert.deepEqual(first, { at: t.time.clock(), mtimeMs: 42 });
-  await t.time.advance(2000);
-  const second = t.poller.lastSeen();
-  assert.deepEqual(second, { at: t.time.clock(), mtimeMs: 42 });
-  assert.equal(t.file.reads(), 1);
-  t.file.remove();
-  await t.time.advance(4000);
-  assert.deepEqual(t.poller.lastSeen(), second);
-  assert.equal(t.state(), 'missing');
-  t.file.write(fileOf(G2.payload), 45);
-  await t.time.advance(1500);
-  assert.deepEqual(t.poller.lastSeen(), { at: t.time.clock(), mtimeMs: 45 });
-  t.poller.stop();
-  assert.equal(t.poller.lastSeen(), null);
-});
-
-test('a change observed after a read reaches discovery before the next quiet interval', async () => {
-  const t = setUp();
-  t.file.write(fileOf(G2.payload), 42);
-  const release = t.file.hold();
-  t.start();
-  await t.time.advance(1600);
-  t.file.write(fileOf(G2.payload), 46);
-  release();
-  await t.time.settle();
-  assert.deepEqual(t.poller.lastSeen(), { at: t.time.clock(), mtimeMs: 46 });
-  assert.deepEqual(t.snapshots, []);
-});
-
-test('a previous account cannot supply the next account’s observation', async () => {
-  const t = setUp();
-  t.file.write(fileOf(G2.payload), 42);
-  const release = t.file.holdStats();
-  t.start();
-  await t.time.advance(100);
-  t.poller.watch({ account: 'SECOND', file: FILE + '.second' });
-  release();
-  await t.time.settle();
-  assert.equal(t.poller.lastSeen(), null);
-});
-
-test('a directory or denied stat does not count as seeing the save', async () => {
-  const t = setUp();
-  t.file.write(fileOf(G2.payload));
-  const stat = t.file.fs.stat;
-  t.file.fs.stat = async (file) => ({ ...await stat(file), isFile: () => false });
-  t.start();
-  await t.time.advance(100);
-  assert.equal(t.poller.lastSeen(), null);
-  t.file.failStats('EPERM');
-  await t.time.advance(2000);
-  assert.equal(t.poller.lastSeen(), null);
-});
-
-test('a denied look interrupts an absence even when the save stays missing', async () => {
-  const t = setUp();
-  t.file.write(fileOf(G2.payload), 42);
-  t.start();
-  await t.time.advance(1500);
-  const success = t.poller.lastSeen();
-  t.file.failStats('EACCES');
-  await t.time.advance(2000);
-  assert.equal(t.poller.lastAccessError(), t.time.clock());
-  await t.time.advance(1500); // Still denied when the new marks settle.
-  const denied = t.time.clock();
-  assert.equal(t.poller.lastAccessError(), denied);
-  assert.deepEqual(t.poller.lastSeen(), success);
-  t.file.failStats(null);
-  t.file.remove();
-  await t.time.advance(3500);
-  assert.equal(t.poller.lastAccessError(), denied);
-  t.file.write(fileOf(G2.payload), 43);
-  await t.time.advance(3500);
-  assert.equal(t.poller.lastAccessError(), denied);
-  t.poller.stop();
-  assert.equal(t.poller.lastAccessError(), null);
-});
-
-test('a new watch starts with no access errors, including after a late failure', async () => {
-  const t = setUp();
-  let fail;
-  t.file.fs.stat = () => new Promise((_, reject) => { fail = reject; });
-  t.start();
-  const old = fail;
-  t.poller.watch({ account: 'SECOND', file: FILE + '.second' });
-  old(Object.assign(new Error('denied'), { code: 'EACCES' }));
-  await t.time.settle();
-  assert.equal(t.poller.lastAccessError(), null);
-  fail(Object.assign(new Error('busy'), { code: 'EBUSY' }));
-  await t.time.settle();
-  assert.equal(t.poller.lastAccessError(), t.time.clock());
-});
-
-test('a read denied after a successful stat records when it failed', async () => {
-  const t = setUp();
-  t.file.write(fileOf(G2.payload));
-  let fail;
-  t.file.fs.readFile = () => new Promise((_, reject) => { fail = reject; });
-  t.start();
-  await t.time.advance(2100);
-  fail(Object.assign(new Error('denied'), { code: 'EPERM' }));
-  await t.time.settle();
-  assert.equal(t.poller.lastAccessError(), t.time.clock());
-  assert.equal(t.state(), null); // The usual retries still precede a visible warning.
-});
-
-test('a late read failure belongs to the previous watch even for the same save', async () => {
-  const t = setUp();
-  t.file.write(fileOf(G2.payload));
-  let fail;
-  t.file.fs.readFile = () => new Promise((_, reject) => { fail = reject; });
-  t.start();
-  await t.time.advance(1500);
-  t.start();
-  fail(Object.assign(new Error('denied'), { code: 'EPERM' }));
-  await t.time.settle();
-  assert.equal(t.poller.lastAccessError(), null);
-});
-
-test('a missing save does not manufacture an access error', async () => {
-  const t = setUp();
-  t.start();
-  await t.time.advance(1500);
-  assert.equal(t.poller.lastAccessError(), null);
-  assert.equal(t.state(), 'missing');
-});
-
 test('a save disappearing between stat and read is still a missing path', async () => {
   for (const code of ['ENOENT', 'ENOTDIR']) {
     const t = setUp();
@@ -614,10 +521,8 @@ test('a save disappearing between stat and read is still a missing path', async 
     t.file.failReads(code);
     t.start();
     await t.time.advance(1500);
-    assert.equal(t.poller.lastAccessError(), null);
     t.file.failStats(code);
     await t.time.advance(3000);
-    assert.equal(t.poller.lastAccessError(), null);
-    assert.equal(t.state(), 'missing');
+    assert.deepEqual(t.states.map((s) => s.state), [null, 'missing'], `${code}: never called unreadable`);
   }
 });

@@ -14,7 +14,7 @@ const load = () => import(path.join(RENDERER, 'status-panel.js'));
 
 const FILE = 'C:\\WoW\\WTF\\Account\\KEEPER\\SavedVariables\\AzerothAquarium.lua';
 const SECOND = FILE.replace('KEEPER', 'SECOND');
-const STATUS = { state: 'ok', stale: false, copy: { savedAt: 1795010703, clockOffset: 3, seq: 12 }, save: { account: 'KEEPER', file: FILE },
+const STATUS = { state: 'ok', stale: false, copy: { account: 'KEEPER', savedAt: 1795010703, clockOffset: 3, seq: 12 }, save: { account: 'KEEPER', file: FILE },
   saves: [{ account: 'KEEPER', file: FILE }], wowFolder: 'C:\\WoW', settingsFile: 'C:\\settings.json', wow: false, addon: 'dev',
   options: { alwaysOnTop: true, borderless: false, noFocus: false },
   screensaver: { displays: [{ id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }], folder: 'C:\\Apps', outcome: null } };

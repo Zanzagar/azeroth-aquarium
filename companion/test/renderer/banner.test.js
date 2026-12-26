@@ -70,7 +70,7 @@ test('the tank\'s banner tells the save\'s time as the PC\'s clock showed it, th
   assert.deepEqual(tankView({ ...READY, state: 'ok', payload }), { waterOnly: false, banner: { text: 'As of 14:05', tone: 'info' } });
   assert.deepEqual(tankView({ ...READY, state: 'torn', payload }).banner, { text: 'Damaged: keeping the copy from 14:05', tone: 'error' });
   assert.deepEqual(tankView({ ...READY, state: null, payload }).banner, { text: 'As of 14:05', tone: 'info' }, 'the last good copy, before the save is read');
-  const status = { state: 'ok', stale: false, copy: payload, save: null, saves: [], wowFolder: '', settingsFile: '', wow: null, addon: null,
+  const status = { state: 'ok', stale: false, copy: { account: 'KEEPER', ...payload }, save: { account: 'KEEPER', file: '' }, saves: [], wowFolder: '', settingsFile: '', wow: null, addon: null,
     screensaver: { displays: [], folder: '', outcome: null } };
   assert.equal(panelText(status).asOf, 'As of 14:05 (save 12)');
 });

@@ -256,7 +256,7 @@ async function startShell(electron, {
     return {
       state,
       stale,
-      copy: copy && { savedAt: copy.payload.savedAt, clockOffset: copy.payload.clockOffset, seq: copy.payload.seq },
+      copy: copy && { account: copy.account, savedAt: copy.payload.savedAt, clockOffset: copy.payload.clockOffset, seq: copy.payload.seq },
       save,
       saves: saves.map(({ account, file }) => ({ account, file })),
       wowFolder: folder,

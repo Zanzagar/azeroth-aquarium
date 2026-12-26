@@ -7,10 +7,12 @@ const DAMAGED = new Set(['torn', 'checksum', 'corrupt']);
 // "HH:MM" of the copy's save, or null when there is no copy or no clock could show it.
 const timeOf = (copy) => (copy ? localTime(savedOnPc(copy)) : null);
 
-function asOf(copy) {
+// Another account's copy may be on show until the save watched now has been read well once (main/poller.js). Then it says whose.
+function asOf(copy, save) {
   if (!copy) return 'No save read yet';
   const time = timeOf(copy);
-  return time ? `As of ${time} (save ${copy.seq})` : `Save ${copy.seq}`;
+  const from = copy.account === save?.account ? '' : `, from account ${copy.account}`;
+  return (time ? `As of ${time} (save ${copy.seq})` : `Save ${copy.seq}`) + from;
 }
 
 // How the export reads, and the tone that colours it: info, warn or error.
@@ -18,7 +20,9 @@ function exportText({ state, stale, copy }) {
   const time = timeOf(copy);
   const keeping = copy ? `: keeping the copy${time ? ` from ${time}` : ''}.` : '';
   if (state === null) return ['Reading the save...', 'info'];
-  if (state === 'missing') return ['No export yet: log out or /reload once with the new addon.', 'warn'];
+  if (state === 'missing') {
+    return [copy ? `No export there now${keeping} Log out or /reload with the new addon to save again.` : 'No export yet: log out or /reload once with the new addon.', 'warn'];
+  }
   if (state === 'newer') return ['Made by a newer addon: update the companion.', 'warn'];
   if (DAMAGED.has(state)) {
     return [copy ? `Damaged${keeping}` : 'Damaged, and there is no earlier copy to show. Log out or /reload to save again.', 'error'];
@@ -186,7 +190,7 @@ export function panelText(status) {
         : '',
     save: saveText(status),
     accounts: accountsOf(status),
-    asOf: asOf(status.copy),
+    asOf: asOf(status.copy, status.save),
     export: words,
     tone,
     wow: status.wow === null ? 'Unknown' : status.wow ? 'Running' : 'Not running',

@@ -958,6 +958,9 @@ test('a torn save never blanks the tank, in this run or the next', async () => {
   assert.deepEqual(again.sentTo(again.tank(), 'aaq:status').at(-1), { state: 'torn', battery: false });
 });
 
+// The seq of every tank the page was told to show; null where it was told that there is none.
+const seqsOf = (t) => t.sentTo(t.tank(), 'aaq:snapshot').map((payload) => payload && payload.seq);
+
 test('with several accounts the newest save shows, until the player picks one; the pick is kept', async () => {
   const t = setUp({ args: ['--status'], saves: { FIRST: payloadOf(500) } });
   await t.time.advance(1000);
@@ -967,7 +970,7 @@ test('with several accounts the newest save shows, until the player picks one; t
   await t.time.advance(1500);
   assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 3);
   assert.equal(await t.ask(t.panel(), 'chooseSave', saveOf('FIRST')), true);
-  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1), null, 'the other account\'s tank is taken down');
+  assert.deepEqual(seqsOf(t), [null, 3], 'the tank on show stays until the picked save has been read');
   await t.time.advance(1500);
   assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 500);
   assert.equal(t.settingsNow().account, 'FIRST');
@@ -994,10 +997,70 @@ test('without a pick, the tank follows the account that saved last', async () =>
   await t.time.advance(1500);
   t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
   await t.time.advance(60000 + 1500);
-  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 3);
+  assert.deepEqual(seqsOf(t), [null, 500, 3], 'the first tank stays until the second save has been read');
 });
 
-test('a picked account whose save is not there yet is waited for; another\'s is never shown in its place', async () => {
+test('a newer save of another account that does not read leaves the last good tank on show, after a restart too; Status names its account', async () => {
+  const t = setUp({ args: ['--status'], saves: { FIRST: payloadOf(500) } });
+  const sees = (app, seqs, status) => {
+    assert.deepEqual(seqsOf(app), seqs);
+    const { copy, save, state } = app.sentTo(app.panel(), 'aaq:status').at(-1);
+    assert.deepEqual([copy.account, copy.seq, save.account, state], status);
+    assert.deepEqual(JSON.parse(t.memory.text(`${HOME}\\last-good.json`)), { v: 1, account: 'FIRST', payload: payloadOf(status[1]) });
+  };
+  await t.start();
+  await t.load(t.tank());
+  await t.load(t.panel());
+  await t.time.advance(1500);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)).slice(0, -40));
+  await t.time.advance(60000 + 1500 + 5000);
+  sees(t, [null, 500], ['FIRST', 500, 'SECOND', 'torn']);
+  t.trays[0].pick('Quit');
+
+  const again = setUp({ args: ['--status'], time: t.time, memory: t.memory });
+  await again.start();
+  await again.load(again.tank());
+  await again.load(again.panel());
+  await again.time.advance(1500 + 5000);
+  sees(again, [500], ['FIRST', 500, 'SECOND', 'torn']);
+  t.memory.put(saveOf('FIRST'), fileOf(payloadOf(501)));
+  await again.time.advance(60000 + 1500);
+  sees(again, [500, 501], ['FIRST', 501, 'FIRST', 'ok']);
+});
+
+test('a start shows the last good tank at once, whoever\'s it is, and the save to show 1.5 s later', async () => {
+  for (const account of [null, 'SECOND']) {
+    const t = setUp({ settings: { account }, saves: { FIRST: payloadOf(500) }, lastGood: { v: 1, account: 'FIRST', payload: payloadOf(500) } });
+    await t.time.advance(1000);
+    t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+    await t.start();
+    await t.load(t.tank());
+    await t.time.advance(1499);
+    assert.deepEqual(seqsOf(t), [500]);
+    await t.time.advance(1);
+    assert.deepEqual(seqsOf(t), [500, 3]);
+    assert.deepEqual(JSON.parse(t.memory.text(`${HOME}\\last-good.json`)), { v: 1, account: 'SECOND', payload: payloadOf(3) });
+  }
+});
+
+test('in Newest save the tank stays when the only save goes away: then nothing is watched, and Status says whose tank it is', async () => {
+  const { panelText } = await import('../../src/renderer/status-text.js');
+  const t = setUp({ args: ['--status'], saves: { FIRST: payloadOf(500) } });
+  await t.start();
+  await t.load(t.tank());
+  await t.load(t.panel());
+  await t.time.advance(1500);
+  t.memory.remove(saveOf('FIRST'));
+  await t.time.advance(60000);
+  assert.deepEqual(seqsOf(t), [null, 500]);
+  const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+  assert.deepEqual([status.save, status.saves, status.state, status.copy.account], [null, [], 'missing', 'FIRST']);
+  const words = panelText(status);
+  assert.match(words.asOf, /^As of \d\d:\d\d \(save 500\), from account FIRST$/);
+  assert.match(words.export, /^No export there now: keeping the copy from \d\d:\d\d\. Log out or \/reload with the new addon to save again\.$/);
+});
+
+test('a picked account whose save is not there yet is waited for: with no earlier copy the tank stays empty, and no other save is read instead', async () => {
   const t = setUp({ settings: { account: 'SECOND' }, saves: { FIRST: payloadOf(500) } });
   await t.start();
   await t.load(t.tank());
@@ -1058,7 +1121,7 @@ test('the status panel is told all it shows when it loads', async () => {
   assert.deepEqual(t.sentTo(t.panel(), 'aaq:status').at(-1), {
     state: 'ok',
     stale: false,
-    copy: { savedAt: 1795000007, clockOffset: -3, seq: 7 },
+    copy: { account: 'KEEPER', savedAt: 1795000007, clockOffset: -3, seq: 7 },
     save: { account: 'KEEPER', file: saveOf('KEEPER') },
     saves: [{ account: 'KEEPER', file: saveOf('KEEPER') }],
     wowFolder: WOW,
