@@ -299,7 +299,7 @@ with `export` (§5).
 - **Its own files** (`settings.json` and `last-good.json`) are replaced in one step, and Spyglass deletes none of them. Two
   copies that change either one take turns through `settings.lock`, an empty file that Windows frees when a copy ends, also
   after a crash ([the lock](owner-forks.md#decided-spyglass-lock-2026-12-25)). A backup never takes the place of one of the
-  same account that is as new or newer, by the rules above.
+  same account that was saved as late or later: `savedAt` decides there, not `seq`, which starts again after a reset.
 - **Freshness**, honestly labelled:
   - exact with WoW closed;
   - with WoW running, "as of" the last logout or `/reload`.

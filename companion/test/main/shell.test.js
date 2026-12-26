@@ -1040,12 +1040,14 @@ test('two copies on one account: the one that could not store save 8 does not pu
   assert.equal(backupIn(memory).payload.seq, 9);
 });
 
-// What another copy left meanwhile, and whether a backup of KEEPER's save 8 that is stored late replaces it (shared/snapshot.js).
+// What another copy left meanwhile, and whether a backup of KEEPER's save 8 that is stored late replaces it: the one that was saved later stays.
 for (const [what, left, replaced] of [
   ['an older one', { v: 1, account: 'KEEPER', payload: payloadOf(7) }, true],
   ['the same one', { v: 1, account: 'KEEPER', payload: payloadOf(8), by: 'another copy' }, false],
   ['a newer one', { v: 1, account: 'KEEPER', payload: payloadOf(9) }, false],
   ['one from before a reset', { v: 1, account: 'KEEPER', payload: payloadOf(500, 1794000000) }, true],
+  ['one from after a reset, whose number is lower', { v: 1, account: 'KEEPER', payload: payloadOf(1, 1796000000) }, false],
+  ['one with the same number from before a reset', { v: 1, account: 'KEEPER', payload: payloadOf(8, 1794000000) }, true],
   ['a newer one under the same name in small letters, which is the same folder', { v: 1, account: 'keeper', payload: payloadOf(9) }, false],
   ['one of another account', { v: 1, account: 'SECOND', payload: payloadOf(9) }, true],
   ['a damaged one', '{"v":1,"account":"KEEPER","payl', true],

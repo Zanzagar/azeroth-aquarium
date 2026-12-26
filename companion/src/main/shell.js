@@ -4,7 +4,6 @@
 // the panel shows. launch.js starts it once Electron is ready.
 //
 // No balloons, no notifications and no starting with Windows (brief.md#decided-lean-progression-2026-12-01).
-const { judge, accepts } = require('../shared/snapshot.js');
 const { createCalls, registerBridge } = require('./bridge.js');
 const { readAddonVersion } = require('./addon-version.js');
 const { displayChoices } = require('./displays.js');
@@ -151,13 +150,15 @@ async function startShell(electron, {
   }
 
   // Another copy of the app may have stored a newer tank of this account since. So the backup is changed as the settings are:
-  // under the lock, by what the file holds at that moment. A copy that is as new or newer stays (shared/snapshot.js).
+  // under the lock, by what the file holds at that moment. The one that was saved later stays, by the server's time: a number
+  // alone cannot tell, for they start again at 1 with a wiped or reinstalled WTF folder, and a late try may hold an old high one.
   function keepBackup(copy) {
     const stored = store.change(LAST_GOOD, (text) => {
       const there = parseCopy(text);
       // An account is a folder, and Windows tells those apart without case.
       const own = there && path.relative(there.account, copy.account) === '' ? there.payload : null;
-      return accepts(judge(own, copy.payload)) ? formatCopy(copy) : null;
+      const { seq, savedAt } = copy.payload;
+      return !own || savedAt > own.savedAt || (savedAt === own.savedAt && seq > own.seq) ? formatCopy(copy) : null;
     });
     if (!stored) throw new Error(`${LAST_GOOD} changed during the save`);
   }
