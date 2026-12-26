@@ -376,14 +376,18 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
 - **Screensaver windows:** one frameless, full-screen, always-on-top window per display, including negative x
   (screensaver-tech.md §2.2). It quits on a key, a click, the wheel, a mouse move over 12 px, or a drop in
   `powerMonitor.getSystemIdleTime()` after a 2 s grace (GetLastInputInfo [L]).
-- **The look** ([owner, 2026-12-25](owner-forks.md#decided-moonbell-standard-2026-12-25)): the window and the
-  screensaver's tank display show the Moonbell reef, unless the player picked 2D in Status.
+- **The look** ([owner, 2026-12-25](owner-forks.md#decided-moonbell-standard-2026-12-25)): the window and every display
+  of the screensaver show the Moonbell reef, unless the player picked 2D in Status.
   - `settings.json` names a look only once the player picked one. Everybody else gets the standard look.
   - 2D (section 3.3) is the choice for a slow PC. The page also draws in 2D by itself while the reef loads, and where the
     PC cannot draw the reef, lost its graphics or is too slow for it. For the window, Status then says why. None of that
     is stored, so the next start tries the reef again.
-  - The other displays keep 2D's night water until
-    [the reef without fish](owner-forks.md#decided-both-monitors-2026-12-25) is built.
+  - Only one display has the tank. The others show
+    [the reef without fish](owner-forks.md#decided-both-monitors-2026-12-25), or 2D's night water where 2D was picked. This
+    replaces the night water that section 3.1 names for all of them. Main tells their pages nothing of the save, and the
+    pages know from their own address (`?water=1`) that they show scenery only: no fish, no text, and no jellyfish, which
+    could be taken for a fish of the player's. Such a page closes its WebGL surface as soon as its reef is drawn. A display
+    whose reef gives up goes to 2D alone.
 - **Power and frame rate:** no `powerSaveBlocker`, so the power plan wins. The page draws 30 fps (K401), 10 fps on
   battery, and nothing while hidden.
 - **Hardening:**

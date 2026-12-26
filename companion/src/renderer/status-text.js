@@ -201,7 +201,7 @@ export function panelText(status) {
     settingsWarning: status.settingsReadOnly
       ? `Settings unavailable at ${status.settingsFile}. Settings changes apply only to this session. Choose Quit in the viewer tray menu. Close all screensaver settings and tank windows. With no tray, close every Status and tank window. For a newer settings file, update Spyglass instead of changing its version. For a link, check the target. Repair the file or restore access. Then show file name extensions in File Explorer and restart with AzerothAquarium.exe. Use a UTF-8 JSON object with at most one leading byte-order mark. In a new file, omit "v" or use the number 1, without quotes.`
       : status.settingsPending
-        ? 'Settings are not saved yet. Spyglass will retry within a minute. Until then the screensaver uses the last saved account and the last saved display, or the primary display.'
+        ? 'Settings are not saved yet. Spyglass will retry within a minute. Until then the screensaver uses the last saved account, the last saved look or else the Moonbell reef, and the last saved display or else the primary display.'
         : '',
     save: saveText(status),
     accounts: accountsOf(status),

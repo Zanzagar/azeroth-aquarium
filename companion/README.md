@@ -41,7 +41,7 @@ Not affiliated with or endorsed by Blizzard Entertainment.
     use the tray icon to bring it back.
 
   Your fish swim in the Moonbell reef, unless you choose *2D* under *Look* in Status. That goes for this window and for
-  the screensaver's tank display. 2D is the choice for a slow PC. When this PC cannot draw the reef or is too slow for
+  the screensaver. 2D is the choice for a slow PC. When this PC cannot draw the reef or is too slow for
   it, the tank goes back to 2D by itself. For the window, Status says why. It tries the reef again at the next start,
   unless you choose 2D. A crowded tank gets simpler shapes, and so does one whose frames come too late for some seconds,
   step by step, before it goes back to 2D.
@@ -57,7 +57,8 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   checking one also leaves a copy of a small helper in Windows' temporary folder, which Electron makes to load it.
 - **If a settings save is pending**, Status shows a warning. Spyglass retries within a minute,
   on your next edit and when you quit. Until the save succeeds, the separate screensaver uses
-  the last saved account and the last saved display, or the primary display.
+  the last saved account, the last saved look or else the Moonbell reef, and the last saved
+  display or else the primary display.
 - **Before editing `settings.json`**, select **Quit** in each viewer’s tray menu.
   Close all Status and tank windows, including any opened from screensaver settings.
   Close screensaver settings too.
@@ -111,9 +112,10 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   stays and the other can try again. An interruption can leave the older file there, and Status says what to do.
   If `AzerothAquarium.scr` is missing then, quit all copies, start `AzerothAquarium.exe` and press **Use as screensaver**.
 - **Remove screensaver** checks the local file and the Windows selection. [Follow the steps for your result](#removing-the-screensaver).
-- **While it runs**, the tank is at night on the display you picked (*Tank on*; else the primary one), and every other
-  display shows night water. It reads your save once, as it starts; when the save does not read, the last good copy
-  shows. It writes nothing but Chromium's own data.
+- **While it runs**, the tank is at night on the display you picked (*Tank on*; else the primary one). Every other
+  display shows the reef without fish and without its jellyfish, or plain water if you chose *2D*. A display that cannot
+  draw the reef or is too slow for it goes back to 2D by itself. The others keep it. It reads your save once, as it
+  starts; when the save does not read, the last good copy shows. It writes nothing but Chromium's own data.
 - **It ends** on a key, a click, the wheel, a touch, or a mouse that moved more than 12 pixels. After its first 2
   seconds it also ends, within about a second, when Windows tells of input that none of its windows saw, such as a key
   typed into a program that kept the focus. Windows reports idle time in whole seconds. If startup

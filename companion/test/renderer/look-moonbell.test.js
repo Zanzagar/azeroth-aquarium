@@ -614,3 +614,137 @@ test('the reef is the same behind an empty tank and behind fish', async () => {
   const count = (residents) => drawn(look, viewOf({ residents })).marks.length;
   assert.equal(count([]), count([{ item: 6291, q: 1 }]));
 });
+
+// --- The look for a page that never has fish, as the screensaver's other displays are (docs/design/owner-forks.md, "One tank
+// across both monitors, as an option"): the same reef, without the one creature in it.
+
+// A frame in short, for a comparison: pictures by the piece they show, where it stands and in what light.
+const inShort = (marks) => marks.map(({ image, shown, ...mark }) => (image ? { ...mark, ...placementOf({ image, shown, ...mark }) } : mark));
+
+test('for a page of scenery only, the reef is the same but for the jellyfish, which could be taken for a fish of the player\'s', async () => {
+  for (const [width, height, ratio, night, time] of [[960, 600, 1, true, 0], [2560, 1440, 1.25, true, 7.3], [1340, 650, 2, false, 4000]]) {
+    const view = viewOf({ width: width / ratio, height: height / ratio, ratio, night, time, waterOnly: true });
+    const where = `${width}x${height} at ${ratio}, night ${night}`;
+    const [whole, quiet] = [await openLook(), await openLook({ sceneryOnly: true })];
+    for (const { look } of [whole, quiet]) finish(look, view);
+    for (let i = 0; i < 3; i++) quiet.look.step(view); // however long it runs
+    const [{ marks }, { ctx, marks: ours }] = [drawn(whole.look, view), drawn(quiet.look, view)];
+    assert.deepEqual(marks.slice(1, 7).filter((m) => m.op === 'image').map((m) => placementOf(m).piece), [6, 6, 6], 'the jellyfish come after the backdrop');
+    const [backdrop, theirs] = [ours, marks].map(([{ image, ...mark }]) => [mark, inShort(image.marks)]);
+    assert.deepEqual(backdrop, theirs, `${where}: the backdrop`);
+    assert.deepEqual(inShort(ours.slice(1)), inShort(marks.slice(7)), where);
+    assert.deepEqual([ctx.depth, ctx.globalAlpha, ctx.filter], [0, 1, 'none']);
+  }
+});
+
+// The WebGL contexts that are still open, and the canvases that hold pixels.
+const surfacesOf = ({ all }) => all.filter((c) => c.contexts.webgl2 && !c.contexts.webgl2.isContextLost()).length;
+const heldBy = ({ all }) => all.filter((c) => c.width * c.height > 0);
+
+test('for a page of scenery only, the reef gives its graphics surface back once its pictures are done, and takes one again for new ones', async () => {
+  const { look, canvases, built } = await openLook({ sceneryOnly: true });
+  const view = viewOf({ width: 2560, height: 1440, night: true, waterOnly: true });
+  finish(look, view);
+  assert.deepEqual([surfacesOf(canvases), heldBy(canvases).length], [0, 7], 'in the same step, for a page that is hidden now has no next one: the backdrop and six ornaments');
+  assert.ok(canvases.pixels() * 4 <= 20e6, `${canvases.pixels() * 4} bytes`);
+  assert.equal(built.includes(6), false, 'no jellyfish is built');
+  const { marks } = drawn(look, view);
+  for (let i = 0; i < 9; i++) look.step(view);
+  assert.ok(look.ready() && look.settled());
+  assert.equal(canvases.all.length, 8, 'and nothing is opened again');
+
+  // The window gets another size, as one may that opens on a display with another scale.
+  const other = { ...view, width: 2048, height: 1152 };
+  built.length = 0;
+  let steps = 0;
+  do {
+    look.step(other);
+    assert.ok(look.ready(), 'the old reef stays meanwhile');
+    drawn(look, other);
+    steps += 1;
+    assert.ok(steps < 100);
+  } while (!look.settled());
+  assert.equal(surfacesOf(canvases), 0);
+  assert.deepEqual(built.toSorted((a, b) => a - b), [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11]);
+  assert.deepEqual([heldBy(canvases).length, marks[0].image.width, drawn(look, other).marks[0].image.width], [7, 0, 2048]);
+
+  // A size that changes back before the new pictures are done leaves nothing open either.
+  for (let i = 0; surfacesOf(canvases) === 0; i++) {
+    look.step(view);
+    assert.ok(i < 100);
+  }
+  look.step(view);
+  look.step(other);
+  assert.deepEqual([surfacesOf(canvases), heldBy(canvases).length, look.settled()], [0, 7, true]);
+  drawn(look, other);
+});
+
+test('for a page of scenery only, the step that draws the last of the reef also gives the surface back, at any size', async () => {
+  // At 2560x1080 the last square of all is the eighth in its step. The largest is no display's: there the last ornament alone
+  // has more than eight.
+  for (const [width, height] of [[2560, 1080], [2560, 1440], [1920, 1080], [960, 600], [20000, 20000]]) {
+    const { look, canvases } = await openLook({ sceneryOnly: true });
+    const view = viewOf({ width, height, night: true, waterOnly: true });
+    const squares = () => canvases.all.reduce((sum, c) => sum + c.marks.filter((m) => m.op === 'image').length, 0);
+    const perStep = [];
+    while (!look.ready()) {
+      const before = squares();
+      look.step(view);
+      perStep.push(squares() - before);
+      assert.ok(perStep.length < 1000);
+    }
+    assert.ok(perStep.at(-1) > 0 && perStep.every((n) => n <= 8), `${width}x${height}: ${perStep}`);
+    assert.equal(surfacesOf(canvases), 0);
+  }
+});
+
+test('for a page of scenery only, a card that is lost while the reef is drawn, or refused for the next one, throws; one lost in between does not matter', async () => {
+  const view = viewOf({ night: true, waterOnly: true });
+  const other = { ...view, width: 1280, height: 720 };
+  const options = {}; // of the graphics card, from now on
+  const open = async () => {
+    Object.assign(options, { caveat: false });
+    const { look, canvases, gl } = await openLook({ sceneryOnly: true }, { gl: options });
+    return { look, canvases, gl, finished: () => finish(look, view) };
+  };
+  const nothingLeft = ({ look, canvases }) => { look.close(); look.close(); return [canvases.pixels(), surfacesOf(canvases)]; };
+
+  const building = await open();
+  for (let i = 0; i < 5; i++) building.look.step(view);
+  building.gl.lose();
+  assert.throws(() => building.look.step(view), (error) => /dropped/.test(error.message) && !error.unsupported);
+  assert.deepEqual(nothingLeft(building), [0, 0]);
+
+  const between = await open();
+  between.finished();
+  between.gl.lose(); // it was given back
+  between.look.step(view);
+  assert.equal(drawn(between.look, view).marks[0].op, 'image');
+  assert.deepEqual(nothingLeft(between), [0, 0]);
+
+  const refused = await open();
+  refused.finished();
+  options.caveat = true;
+  assert.throws(() => { for (let i = 0; i < 100; i++) refused.look.step(other); }, (error) => error.unsupported === true);
+  assert.deepEqual(nothingLeft(refused), [0, 0]);
+
+  const again = await open();
+  again.finished();
+  for (let i = 0; surfacesOf(again.canvases) === 0; i++) {
+    again.look.step(other);
+    assert.ok(i < 100, 'no new pictures are begun');
+  }
+  again.look.step(other);
+  again.canvases.all.findLast((c) => c.contexts.webgl2).getContext('webgl2').lose();
+  assert.throws(() => again.look.step(other), /dropped/);
+  assert.deepEqual(nothingLeft(again), [0, 0]);
+
+  for (const which of [0, -1]) {
+    const taken = await open();
+    taken.finished();
+    drawn(taken.look, view).marks.filter((m) => m.op === 'image').at(which).image.lose();
+    assert.throws(() => drawn(taken.look, view), /dropped/, 'a picture whose memory was taken back');
+    assert.throws(() => taken.look.step(view), /dropped/);
+    assert.deepEqual(nothingLeft(taken), [0, 0]);
+  }
+});

@@ -9,7 +9,7 @@ function tankDisplay({ displays, primaryId, saved }) {
 }
 
 // planWindows({ displays, primaryId, saved }) -> [{ bounds, tank }], one window per display, all of it covered. tank says
-// which one shows the tank; the others show water.
+// which one shows the tank; the others show its scenery without fish.
 function planWindows({ displays, primaryId, saved }) {
   const chosen = tankDisplay({ displays, primaryId, saved });
   return displays.map((d) => ({ bounds: d.bounds, tank: d === chosen }));

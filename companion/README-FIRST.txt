@@ -72,6 +72,11 @@ With AzerothAquarium chosen, set how long to wait and press OK. A key, a click o
 ends the screensaver. The small preview in the Windows dialog stays blank in this version.
 If it does not start by itself, see the end of "To install it".
 
+While it runs, the tank is at night on the display you picked under "Tank on" in Status, or else on
+the primary one. Every other display shows the reef without fish and without its jellyfish, or plain
+water if you chose "2D". A display that cannot draw the reef or is too slow for it goes back to 2D
+by itself. The others keep it.
+
 Spyglass makes "AzerothAquarium.scr" as a second name for AzerothAquarium.exe in the same
 folder. That takes no extra space. Spyglass does this only on an NTFS drive of this PC. Windows may
 refuse it in a folder that OneDrive or a similar service keeps in sync. The default location works.

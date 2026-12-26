@@ -62,10 +62,12 @@ const VIEWER = { mode: 'viewer', width: 960, height: 600, size: [960, 600], qual
   notes: ['The reef is still loading.', '', 'The reef stopped with an error.', 'The reef is still loading.', '', 'The reef is still loading.', ''] };
 const SLOW = { ...VIEWER, stage: 'slow', held: [true, false], notes: ['The reef is still loading.', '', 'This PC is too slow for the reef.'] };
 const SAVER = { mode: 'screensaver', width: 480, height: 300, size: [480, 300], qualities: [], fish: 0, stage: 'reef', input: 'key', reef: true, water: false, lost: false, askedMs: 12, endedMs: 800 };
+const BESIDE = { ...SAVER, qualities: [1, 2], fish: 2, other: 'reef', beside: { size: [480, 300], reef: true, water: false, refused: false, open: false } };
+const ALONE = { ...BESIDE, other: '2D', beside: { ...BESIDE.beside, reef: false, water: true, refused: true } };
 
 test('a good run of the app passes, and every way it can be wrong is a problem of its own', async () => {
   const { judgeApp } = await load();
-  for (const good of [VIEWER, SLOW, SAVER, { ...SAVER, stage: 'loading', reef: false, water: true }, { ...SAVER, stage: 'failed', reef: false, water: true, lost: true }]) assert.deepEqual(judgeApp(good), []);
+  for (const good of [VIEWER, SLOW, SAVER, { ...SAVER, stage: 'loading', reef: false, water: true }, { ...SAVER, stage: 'failed', reef: false, water: true, lost: true }, BESIDE, ALONE]) assert.deepEqual(judgeApp(good), []);
   const wrong = [
     [{ ...VIEWER, problem: 'it took too long' }, /^it took too long$/],
     [{ ...VIEWER, size: [1, 1] }, /the tank is 1,1, not 960,600/],
@@ -85,6 +87,14 @@ test('a good run of the app passes, and every way it can be wrong is a problem o
     [{ ...SAVER, endedMs: undefined }, /ended after undefined/],
     [{ ...SAVER, askedMs: -6640 }, /-6640 ms to ask/], // measured by a clock that was set back: nobody knows how long it took
     [{ ...SAVER, endedMs: -5113 }, /ended after -5113/],
+    [{ ...BESIDE, beside: undefined }, /the other display was not looked at/],
+    [{ ...BESIDE, beside: { ...BESIDE.beside, size: [1, 1] } }, /the other display is 1,1, not 480,300/],
+    [{ ...BESIDE, beside: { ...ALONE.beside, refused: false } }, /the other display does not show the reef/],
+    [{ ...ALONE, beside: { ...BESIDE.beside, refused: true } }, /the other display does not show 2D/],
+    [{ ...ALONE, beside: { ...ALONE.beside, refused: false } }, /its page never asked for a graphics card/], // 2D, as every page starts
+    [{ ...BESIDE, beside: { ...BESIDE.beside, reef: false } }, /the other display does not show the reef/], // nothing at all on the canvas
+    [{ ...ALONE, beside: { ...ALONE.beside, water: false } }, /the other display does not show 2D/],
+    [{ ...BESIDE, beside: { ...BESIDE.beside, open: true } }, /the other display's page still holds a graphics surface/],
     [{ ...SLOW, notes: SLOW.notes.with(2, 'The reef stopped with an error.') }, /Status said/],
     [{ ...SLOW, notes: SLOW.notes.slice(0, 2) }, /Status said/],
     [{ ...SLOW, held: [true, true] }, /held canvases/],
@@ -96,11 +106,15 @@ test('a good run of the app passes, and every way it can be wrong is a problem o
   }
 });
 
-test('the whole app is run with both saves, by day and by night at both sizes, and on every input at every stage', async () => {
+test('the whole app is run with both saves, by day and by night at both sizes, on every input at every stage, and with a second display', async () => {
   const { APP_RUNS } = await load();
   const named = APP_RUNS.filter(({ name }) => name);
   assert.deepEqual(named.map(({ name }) => name).toSorted(), ['960x600', '2560x1440'].flatMap((size) => ['day', 'night']
-    .flatMap((light) => ['empty', 'two-fish'].map((save) => `tank-${size}-${light}-${save}`))).toSorted());
+    .flatMap((light) => ['empty', 'two-fish'].map((save) => `tank-${size}-${light}-${save}`)).concat(`displays-${size}`)).toSorted());
+  const beside = APP_RUNS.filter(({ other }) => other);
+  assert.deepEqual(beside.map(({ mode, stage, width, save, other }) => [mode, stage, width, save, other]), [['screensaver', 'reef', 960, 'two-fish', 'reef'],
+    ['screensaver', 'reef', 2560, 'empty', 'reef'], ['screensaver', 'reef', 480, 'two-fish', '2D']]);
+  assert.deepEqual(beside.map(({ input }) => input).toSorted(), ['click', 'key', 'move'], 'each input goes to the other display once');
   const inputs = new Set(APP_RUNS.filter(({ mode }) => mode === 'screensaver').map(({ stage, input }) => `${stage} ${input}`));
   assert.deepEqual(APP_RUNS.filter(({ mode, stage }) => mode === 'viewer' && stage).map(({ save, stage }) => [save, stage]), [['two-fish', 'slow']]);
   assert.deepEqual([...inputs].toSorted(), ['loading', 'reef', 'failed'].flatMap((stage) => ['key', 'click', 'move'].map((input) => `${stage} ${input}`)).toSorted());

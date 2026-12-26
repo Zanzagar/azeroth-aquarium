@@ -124,10 +124,10 @@ test('a lone picked account keeps the picker, its file there or not; without a p
     [{ file: '', name: 'Newest save', chosen: false }, { file: FILE, name: 'KEEPER', chosen: false }]);
 });
 
-test('while a settings save is pending, Status says what the separate screensaver goes by: the last saved account and display', async () => {
+test('while a settings save is pending, Status says what the separate screensaver goes by: the last saved account, look and display', async () => {
   const { panelText } = await load();
   assert.equal(panelText({ ...STATUS, settingsPending: true }).settingsWarning, 'Settings are not saved yet. Spyglass will retry within a minute. '
-    + 'Until then the screensaver uses the last saved account and the last saved display, or the primary display.');
+    + 'Until then the screensaver uses the last saved account, the last saved look or else the Moonbell reef, and the last saved display or else the primary display.');
   assert.equal(panelText({ ...STATUS, settingsPending: false }).settingsWarning, '');
 });
 

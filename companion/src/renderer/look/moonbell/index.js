@@ -9,6 +9,7 @@
 //   backdrop(ctx, view)  draws everything behind the fish, over the whole tank;
 //   fish(ctx, view)      draws the fish, in place of the tank's own sprites. A look without it leaves those in front;
 //   close()         releases everything. It may come at any time, and more than once.
+// It is opened with { sceneryOnly }: true for a page that never has fish, on which it draws nothing that could be taken for one.
 // Opening a look, a step and drawing throw when it cannot go on (painter.js then draws the 2D tank). The error has
 // unsupported: true when trying again cannot help on this computer, and slow: true when the frames stayed late.
 // view holds width and height in the page's pixels, ratio (screen pixels to one of them), time in seconds, night, waterOnly
@@ -26,7 +27,8 @@ import { drawLight, drawOrnamentLight } from './light.js';
 // tank. bottom ends just above the coral, which only the text of a smaller tank would reach, and width just short of the arch.
 const MESSAGE = Object.freeze({ at: 0.617, bottom: 0.703, width: 0.52 });
 
-// openMoonbell({ createCanvas, buildPiece, meshesAt, allowSoftware }) -> the look. The options are for tests (reef.js, fish.js).
+// openMoonbell({ sceneryOnly, createCanvas, buildPiece, meshesAt, allowSoftware }) -> the look. All options but the first are
+// for tests (reef.js, fish.js).
 export function openMoonbell(options) {
   const reef = openReef(options);
   const fish = openFish(options);

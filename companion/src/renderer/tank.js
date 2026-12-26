@@ -7,8 +7,9 @@
 //                   draw with, none for 2D, and a number that changes when the player picks one again; and, with a look,
 //                   whether the PC sleeps;
 //   reportLook(word): what the page draws now, where a look was chosen (src/main/bridge.js, DRAWN), at every change.
-// URL flags: ?night=1 draws the screensaver's night water and hides the pointer; ?water=1 draws water only (its other
-// monitors); ?drag=1 lets the water drag the window, for a host window with no title bar.
+// URL flags: ?night=1 draws the screensaver's night water and hides the pointer; ?water=1 is for its other displays, which
+// show scenery only: 2D's water, or the look without anything that could be taken for a fish of the player's, and never a
+// word, whatever the host says; ?drag=1 lets the water drag the window, for a host window with no title bar.
 // The addon's six Lua files arrive inside the bundle as text (scripts/bundle.mjs), so the page reads no file itself.
 
 import { Lua } from 'wasmoon-lua5.1';
@@ -48,7 +49,7 @@ const canvas = document.getElementById('tank');
 const ctx = canvas.getContext('2d');
 const flags = new URLSearchParams(location.search);
 const night = flags.get('night') === '1';
-const waterOnly = flags.get('water') === '1';
+const sceneryOnly = flags.get('water') === '1';
 const host = window.aaq || null;
 document.documentElement.classList.toggle('drag', flags.get('drag') === '1');
 document.documentElement.classList.toggle('night', night);
@@ -76,7 +77,7 @@ const painter = createPainter({
   openLook() {
     // A page that ends gives back the graphics card's memory at once. The same function is never added twice.
     window.addEventListener('pagehide', painter.close);
-    return LOOKS.get(look)();
+    return LOOKS.get(look)({ sceneryOnly });
   },
   drawFrame: drawTank,
 });
@@ -95,14 +96,14 @@ function measure() {
 
 // Whether the fish are still to come: the Lua does not run yet, or the host has not read the save, though it may already show
 // the last good copy.
-const waiting = () => !waterOnly && failure === null && (sim === null || (host !== null && (state === null || withdrawn)));
+const waiting = () => !sceneryOnly && failure === null && (sim === null || (host !== null && (state === null || withdrawn)));
 
 function frame(dt, passed, due) {
   time += dt;
   if (sim && residents.length > 0) positions = sim.step(dt);
   measure();
   ctx.setTransform(size.ratio, 0, 0, size.ratio, 0, 0);
-  const view = tankView({ water: waterOnly, hosted: host !== null, ready: sim !== null, failed: failure !== null, state, payload });
+  const view = tankView({ water: sceneryOnly, hosted: host !== null, ready: sim !== null, failed: failure !== null, state, payload });
   if (messageShown) messageTime += passed; // passed is how long that last frame was on the screen
   messageShown = !view.waterOnly && residents.length === 0;
   const messageAlpha = night && look !== null ? messageAlphaAt(messageTime) : 1;
@@ -175,8 +176,8 @@ if (host && typeof host.onStatus === 'function') {
   });
 }
 
-// Water alone needs no Lua. scripts/bundle.mjs puts liblua5.1.wasm beside index.html.
-if (!waterOnly) {
+// Scenery needs no Lua. scripts/bundle.mjs puts liblua5.1.wasm beside index.html.
+if (!sceneryOnly) {
   createSim({
     Lua,
     wasmUri: new URL('liblua5.1.wasm', document.baseURI).href,

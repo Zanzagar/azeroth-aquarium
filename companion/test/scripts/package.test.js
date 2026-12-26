@@ -397,7 +397,20 @@ test('both guides explain how the account is chosen, and the README what the scr
   const readme = plain(read(COMPANION, 'README.md'));
   assert.ok(plain(section(texts().get('README-FIRST.txt'), 'The tank, and its status')).includes(choice));
   assert.ok(readme.includes(choice));
-  assert.ok(readme.includes('Until the save succeeds, the separate screensaver uses the last saved account and the last saved display, or the primary display.'));
+  assert.ok(readme.includes('Until the save succeeds, the separate screensaver uses the last saved account, the last saved look or else the Moonbell reef, '
+    + 'and the last saved display or else the primary display.'));
+});
+
+test('both guides say what the screensaver shows on each display', async () => {
+  const { texts } = await load();
+  const plain = (text) => text.replace(/[*`"]/g, '').replace(/\s+/g, ' ');
+  const download = plain(section(texts().get('README-FIRST.txt'), 'The screensaver'));
+  const readme = plain(read(COMPANION, 'README.md').split('## The screensaver')[1].split('## ')[0]);
+  for (const guide of [download, readme]) {
+    inOrder(guide, ['the tank is at night on the display you picked', 'the primary one', 'Every other display shows the reef without fish and without its jellyfish, or plain water if you chose 2D.']);
+    assert.ok(guide.includes('A display that cannot draw the reef or is too slow for it goes back to 2D by itself. The others keep it.'));
+    assert.doesNotMatch(guide, /night water/);
+  }
 });
 
 test('both guides show the reef as the standard look, and 2D as the choice for a slow PC and what Spyglass falls back to by itself', async () => {

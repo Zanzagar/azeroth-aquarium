@@ -7,8 +7,10 @@
 //
 // Usage: electron <built app> <plan as JSON>
 //   mode: viewer or screensaver; width, height: the display's size; qualities: those of the fish in the save; data,
-//   picture, statusPicture: a folder and two files;
+//   picture, otherPicture, statusPicture: a folder and three files;
 //   stage: loading, reef or failed, how far the screensaver's tank is when the input comes; input: key, click or move;
+//   other: what a second display shows beside the screensaver's tank, reef or 2D. With 2D its page gets no graphics card. The
+//   input goes to that display;
 //   frameMs: how long each frame takes by the page's clock, since the processor's own pace here means nothing. A viewer with
 //   the stage slow only waits for Status to say that the PC is too slow.
 const { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } = require('electron');
@@ -36,12 +38,16 @@ setTimeout(() => finish(2, { problem: 'it took too long' }), LONGEST_MS);
 
 const bounds = { x: 0, y: 0, width: plan.width, height: plan.height };
 const display = { id: 1, label: '', scaleFactor: 1, bounds, workArea: bounds, size: { width: plan.width, height: plan.height } };
+// To the left of the first and a little lower: two displays are seldom level.
+const displays = [display, ...(plan.other ? [{ ...display, id: 2, bounds: { ...bounds, x: -plan.width, y: Math.round(plan.height * 0.2) } }] : [])];
 let menu = [];
 const electron = { app, BrowserWindow, dialog, ipcMain, protocol, session, shell,
-  screen: { on() {}, getAllDisplays: () => [display], getPrimaryDisplay: () => display, getDisplayMatching: () => display },
+  screen: { on() {}, getAllDisplays: () => displays, getPrimaryDisplay: () => display, getDisplayMatching: () => display },
   powerMonitor: { on() {}, getSystemIdleTime: () => 3600, isOnBatteryPower: () => false },
   Menu: { setApplicationMenu() {}, buildFromTemplate: (items) => items },
   Tray: class { setToolTip() {} setContextMenu(items) { menu = items; } on() {} } };
+
+const OTHER = 'water=1'; // in the address of the other display's page
 
 // Run in the page before it opens the look: WebGL by the processor passes for a graphics card, the page's canvases are kept
 // where questions can find them, and its frames come at an even pace by the clock they are given.
@@ -53,10 +59,14 @@ const PREPARE = `(() => {
     draw(clock);
   });
   const { getContext } = HTMLCanvasElement.prototype;
-  const kept = window.kept = { canvases: new Set(), gl: null };
+  const kept = window.kept = { canvases: new Set(), gl: null, refused: false };
   HTMLCanvasElement.prototype.getContext = function (kind, attributes) {
     if (this.id !== 'tank') kept.canvases.add(this);
     if (kind !== 'webgl2') return getContext.call(this, kind, attributes);
+    if (${plan.other === '2D'} && location.search.includes('${OTHER}')) {
+      kept.refused = true;
+      return null;
+    }
     const gl = getContext.call(this, kind, { ...attributes, failIfMajorPerformanceCaveat: false });
     const { getParameter } = gl;
     gl.getParameter = (name) => (name === 0x9246 ? 'A graphics card' : getParameter.call(gl, name));
@@ -76,7 +86,7 @@ const LOOK = `(() => {
   }
   const reef = colours.size > tank.width / 8;
   return { size: [tank.width, tank.height], reef: solid && reef, water: solid && !reef,
-    opened: window.kept.gl !== null, lost: Boolean(window.kept.gl?.isContextLost()),
+    refused: window.kept.refused, opened: window.kept.gl !== null, lost: Boolean(window.kept.gl?.isContextLost()),
     kept: [...window.kept.canvases].reduce((sum, c) => sum + c.width * c.height, 0) };
 })()`;
 // The fish in the reef: how many separate patches they make on the surface that holds nothing else, made small, for the
@@ -136,16 +146,19 @@ const spriteQuestion = (bodies) => `(() => {
 })()`;
 const LOSE = `window.kept.gl.getExtension('WEBGL_lose_context').loseContext()`;
 
-const pageOf = (name) => BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes(name));
+const pageOf = (name) => BrowserWindow.getAllWindows().find((win) => {
+  const url = win.webContents.getURL();
+  return url.includes(name) && url.includes(OTHER) === (name === OTHER);
+});
 const ask = (win, question) => win.webContents.executeJavaScript(question);
 app.on('web-contents-created', (_event, contents) => {
   contents.on('dom-ready', () => { if (contents.getURL().includes('index.html')) contents.executeJavaScript(PREPARE); });
 });
 
-// Looks at the tank until it is as asked.
-async function tankIs(good) {
+// Looks at the tank, or at the other display, until it is as asked.
+async function tankIs(good, name = 'index.html') {
   for (;;) {
-    const win = pageOf('index.html');
+    const win = pageOf(name);
     const seen = win && !win.webContents.isLoading() ? await ask(win, LOOK) : null;
     if (seen && good(seen)) return seen;
     await wait(50);
@@ -237,12 +250,21 @@ async function screensaver() {
     await ask(pageOf('index.html'), LOSE);
     seen = await flatWithFish(true);
   }
+  if (plan.other) {
+    await tankIs((it) => (plan.other === 'reef' ? it.reef && it.lost : it.water && it.refused), OTHER);
+    await wait(300);
+    // Both as they are now, for either may have given up since it was seen.
+    seen = await ask(pageOf('index.html'), LOOK);
+    const { size, reef, water, refused, opened, lost } = await ask(pageOf(OTHER), LOOK);
+    report.beside = { size, reef, water, refused, open: opened && !lost };
+  }
   Object.assign(report, { size: seen.size, reef: seen.reef, water: seen.water, lost: seen.lost });
   if (plan.picture) {
     await wait(300);
     await save(pageOf('index.html'), plan.picture);
   }
-  const { webContents } = pageOf('index.html');
+  if (plan.otherPicture) await save(pageOf(OTHER), plan.otherPicture);
+  const { webContents } = pageOf(plan.other ? OTHER : 'index.html');
   sentAt = now();
   if (plan.input === 'key') webContents.sendInputEvent({ type: 'keyDown', keyCode: 'A' });
   else if (plan.input === 'click') webContents.sendInputEvent({ type: 'mouseDown', x: 9, y: 9, button: 'left', clickCount: 1 });

@@ -1,8 +1,9 @@
 'use strict';
 // The running screensaver, the .scr with /s (asap-plan.md sections 3.1 and 3.5): a window over the whole of every display,
-// with the tank at night on the chosen one and night water on the others, until somebody is back (exitpolicy.js). It reads
-// the save once, and shows the last good copy when the save does not read. It writes nothing, and its pages can ask for
-// nothing: no bridge answers them here. The power plan decides when the displays go off, for nothing here keeps them on.
+// with the tank at night on the chosen one and the same scenery without fish on the others, until somebody is back
+// (exitpolicy.js). It reads the save once, and shows the last good copy when the save does not read. It writes nothing, and
+// its pages can ask for nothing: no bridge answers them here. The power plan decides when the displays go off, for nothing
+// here keeps them on.
 const { decode } = require('../shared/aaq1.js');
 const { judge, accepts } = require('../shared/snapshot.js');
 const { planWindows } = require('./displays.js');
@@ -58,21 +59,23 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
     app.exit(0);
   }
 
-  // The look each display's page gets: for the one with the tank Moonbell, unless the player picked 2D, and for the others
-  // 2D's plain night water. The reef without fish is still to come there (owner-forks.md#decided-both-monitors-2026-12-25).
-  function lookFor(tank) {
+  // The look that every display's page draws with: Moonbell, unless the player picked 2D. Each page goes back to 2D by itself
+  // where the look cannot be (renderer/look/painter.js), so one display's trouble is not another's.
+  function lookNow() {
     const look = lookOf(settings);
-    return tank && look !== '2d' ? { look, ...(asleep && { asleep }) } : {};
+    return look === '2d' ? {} : { look, ...(asleep && { asleep }) };
   }
 
+  // Only the tank's page hears of the save. The others show scenery alone (owner-forks.md#decided-both-monitors-2026-12-25),
+  // which their address says from the start.
   const tellTank = ({ win, tank }) => { if (tank && shown) tell(win, 'aaq:snapshot', shown.payload); };
-  const tellStatus = ({ win, tank }) => tell(win, 'aaq:status', { state: tank && shown ? shown.state : null, battery, ...lookFor(tank) });
+  const tellStatus = ({ win, tank }) => tell(win, 'aaq:status', { state: tank && shown ? shown.state : null, battery, ...lookNow() });
 
-  // The page with the look has to know why it had no frame for a while (shell.js).
+  // A page with a look has to know why it had no frame for a while (shell.js).
   for (const [event, sleeps] of [['suspend', true], ['resume', false]]) {
     powerMonitor.on(event, () => {
       asleep = sleeps;
-      pages.filter(({ tank }) => lookFor(tank).look).forEach(tellStatus);
+      if (lookNow().look) pages.forEach(tellStatus);
     });
   }
 

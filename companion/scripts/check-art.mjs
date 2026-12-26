@@ -10,7 +10,9 @@
 //      fish, in the viewer by day and in the screensaver by night, at 960x600 and at 2560x1440. Each has to show the reef,
 //      the standard look. In the viewer the reef is lost once, picked again in Status, closed to the tray and shown again. In
 //      one more viewer every frame is late, and Status has to say that the PC is too slow. The screensaver has to end at once
-//      on a key, a click and a mouse that moves, while the reef is loading, drawn, and after it failed.
+//      on a key, a click and a mouse that moves, while the reef is loading, drawn, and after it failed. With a second
+//      display, that one has to show the reef too, for a picture of its own, or 2D where only it has no graphics card; then
+//      the input goes to that display.
 //
 // It needs companion/out/electron/ (npm run smoke unpacks it), or --electron with another unpacked Electron. The pictures go
 // to companion/out/art/, or to --out. It takes about seven minutes, and longer beside other work.
@@ -60,7 +62,11 @@ function pictureRuns(mode) {
 const inputRuns = (stage) => INPUTS.map((input) => ({ mode: 'screensaver', width: 480, height: 300, save: 'empty', stage, input }));
 // Every frame takes three times as long as it should, by the page's own clock, so the look has to give up.
 const SLOW_RUN = { mode: 'viewer', width: 480, height: 300, save: 'two-fish', stage: 'slow', frameMs: 100 };
-export const APP_RUNS = [...pictureRuns('viewer'), SLOW_RUN, ...pictureRuns('screensaver'), ...inputRuns('loading'), ...inputRuns('failed')];
+// The tank, and beside it a display that shows the reef without fish, or 2D. With the empty save its text may be on the tank only.
+const besideRun = (other, [width, height], save, input) => ({ mode: 'screensaver', width, height, save, stage: 'reef', input, other,
+  ...(other === 'reef' && { name: `displays-${width}x${height}` }) });
+const DISPLAY_RUNS = [besideRun('reef', SIZES[0], 'two-fish', 'key'), besideRun('reef', SIZES[1], 'empty', 'click'), besideRun('2D', [480, 300], 'two-fish', 'move')];
+export const APP_RUNS = [...pictureRuns('viewer'), SLOW_RUN, ...pictureRuns('screensaver'), ...inputRuns('loading'), ...inputRuns('failed'), ...DISPLAY_RUNS];
 
 const lookout = () => {
   const problems = [];
@@ -101,6 +107,17 @@ export function judge(report) {
 const NOTES = [/still loading/, /^$/, /stopped with an error/, /still loading/, /^$/, /still loading/, /^$/];
 const SLOW_NOTES = [/still loading/, /^$/, /too slow/];
 
+// What the display beside the tank's showed. Nothing in its picture may be alive, so its page has given back the surface that
+// living things are drawn with.
+function judgeBeside({ other, width, height, beside }, { check }) {
+  check(beside, 'the other display was not looked at');
+  if (!beside) return;
+  check(String(beside.size) === `${width},${height}`, `the other display is ${beside.size}, not ${width},${height}`);
+  check(beside.reef === (other === 'reef') && beside.water === (other === '2D'), `the other display does not show ${other === 'reef' ? 'the reef' : other}`);
+  check(other === 'reef' || beside.refused, 'its page never asked for a graphics card, so nothing gave up there');
+  check(!beside.open, 'the other display\'s page still holds a graphics surface');
+}
+
 // judgeApp(report) -> what is wrong with one run of app.main.js, nothing for a good one.
 export function judgeApp(report) {
   const { problems, check } = lookout();
@@ -117,6 +134,7 @@ export function judgeApp(report) {
     check(report.reef === (report.stage === 'reef') && report.water === (report.stage !== 'reef') && report.lost === (report.stage === 'failed'),
       `it was not ${report.stage} when the input came`);
     const within = (ms, most) => ms >= 0 && ms <= most;
+    if (report.other) judgeBeside(report, { check });
     check(within(report.askedMs, ASKS_MS) && within(report.endedMs, ENDS_MS), `it took ${report.askedMs} ms to ask for its end, and ended after ${report.endedMs}`);
   }
   return problems;
@@ -167,11 +185,12 @@ async function checkApp({ electron, out, say, runs }, work, home) {
     const { width, height } = plan;
     fs.writeFileSync(path.join(own, 'settings.json'), JSON.stringify({ v: 1, wowFolder: wow, borderless: true,
       window: { display: '1', bounds: { 1: { x: 0, y: 0, width, height } } } }));
-    const pictures = { ...(name && { picture: path.join(out, `${name}.png`) }), ...(withStatus && { statusPicture: path.join(out, 'status.png') }) };
+    const pictures = { ...(name && { picture: path.join(out, `${name}.png`) }), ...(withStatus && { statusPicture: path.join(out, 'status.png') }),
+      ...(name && plan.other && { otherPicture: path.join(out, `${name}-other.png`) }) };
     const { status, stderr, reports, ended } = run(electron, home,
       [`--ozone-override-screen-size=${width},${height}`, app, JSON.stringify({ ...plan, qualities: SAVES[save].payload.residents.map(({ q }) => q), ...pictures, data })]);
     const what = name ?? [plan.mode, plan.stage, plan.input].filter(Boolean).join(', ');
-    for (const { data: _, picture, statusPicture, sentAt, ...seen } of reports) {
+    for (const { data: _, picture, otherPicture, statusPicture, sentAt, ...seen } of reports) {
       const report = { ...seen, ...(sentAt && { endedMs: ended - sentAt }) };
       say(JSON.stringify(report));
       problems.push(...judgeApp(report).map((problem) => `${what}: ${problem}`));

@@ -4,8 +4,8 @@
 //
 // It works in steps, one a frame, so that no frame waits for the whole reef. A step makes at most one piece, and draws at
 // most SQUARES_PER_STEP squares of the pictures. What stays afterwards is the finished backdrop, one picture per ornament and the
-// jellyfish, which is drawn live. A piece is never enlarged: a rock wider than the surface is drawn square by square
-// straight into the backdrop, and only where it is behind the glass.
+// jellyfish, which is drawn live, or without jellyfish not even the surface. A piece is never enlarged: a rock wider than the
+// surface is drawn square by square straight into the backdrop, and only where it is behind the glass.
 
 import { FLOATS_PER_VERTEX, MATERIAL, buildPiece as buildMesh } from './reef-mesh.js';
 import { ORNAMENTS, PIECE, backdropPlan, ornamentPlace } from './layout.js';
@@ -230,13 +230,16 @@ function* squaresOf(area) {
   }
 }
 
-// openReef({ createCanvas, buildPiece, allowSoftware }) -> { step, ready, settled, drawBackdrop, drawJellies, drawOrnaments,
-// asBuilt, close }.
+// openReef({ createCanvas, buildPiece, allowSoftware, sceneryOnly }) -> { step, ready, settled, drawBackdrop, drawJellies,
+// drawOrnaments, asBuilt, close }.
 // Every view holds width and height in the page's pixels, ratio (screen pixels to one of them), time in seconds, and night.
 // It throws when it cannot go on. The error has unsupported: true when this computer has no graphics card for it.
 export function openReef({ createCanvas = () => document.createElement('canvas'), buildPiece = buildMesh,
-  allowSoftware = false } = {}) {
-  const surface = openPieces(createCanvas, allowSoftware);
+  allowSoftware = false, sceneryOnly = false } = {}) {
+  // Whether it has its jellyfish. They are the only creatures in it, so on a page that never has fish they would be taken for
+  // the player's.
+  const jellies = !sceneryOnly;
+  let surface = openPieces(createCanvas, allowSoftware); // null where nothing needs it at present
   let shown = null; // the finished pictures
   let building = null; // { key, work, pictures } while there is work to do
   let night = false; // what the last step asked for
@@ -275,14 +278,16 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
   }
 
   // Draws a placed piece, square by square, on a picture whose top left corner is at origin on the screen. It counts over the
-  // whole build, so that no step draws more than its share, whatever it draws.
-  function* stamp(ctx, { placed, area }, pictures, origin = { x: 0, y: 0 }) {
-    for (const square of squaresOf(area)) {
+  // whole build, so that no step draws more than its share, whatever it draws. isLast says that no other square comes after
+  // these: then it does not pause once they are drawn.
+  function* stamp(ctx, { placed, area }, pictures, { origin = { x: 0, y: 0 }, isLast = false } = {}) {
+    const squares = [...squaresOf(area)];
+    for (const square of squares) {
       const { x, y, width, height } = square;
       const image = surface.draw(placed, square, pictures.view.night);
       ctx.drawImage(image, 0, 0, width, height, x - origin.x, y - origin.y, width, height);
       pictures.squares += 1;
-      if (pictures.squares % SQUARES_PER_STEP === 0) yield;
+      if (pictures.squares % SQUARES_PER_STEP === 0 && !(isLast && square === squares.at(-1))) yield;
     }
   }
 
@@ -309,7 +314,7 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
       tilt: ORNAMENT_TILT };
     const spot = onScreen(placement, view, pictures.size);
     const ctx = newPicture(pictures, spot.area.width, spot.area.height); // never empty: each stands behind the glass
-    yield* stamp(ctx, spot, pictures, spot.area);
+    yield* stamp(ctx, spot, pictures, { origin: spot.area, isLast: ornament === FARTHEST_FIRST.at(-1) });
     pictures.ornaments.push({ canvas: ctx.canvas, area: spot.area, foot: { x, y, unit } });
   }
 
@@ -327,7 +332,7 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
       yield* paintOrnament(ornament, view, pictures);
       surface.release(ornament.piece);
     }
-    yield* load(PIECE.JELLY);
+    if (jellies) yield* load(PIECE.JELLY);
   }
 
   const ready = () => shown !== null && shown.view.night === night;
@@ -341,12 +346,22 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
     if (building) drop(building.pictures);
     building = null;
   }
+  function closeSurface() {
+    surface?.close();
+    surface = null;
+  }
+  // Between two builds only the jellyfish are drawn with the surface.
+  function keepWhatIsLive() {
+    if (jellies) surface.releaseAllBut(PIECE.JELLY);
+    else closeSurface();
+  }
   // Gives up a build that nothing goes on from, with the pieces it had made.
   function abandonBuild() {
     discardBuild();
-    surface.releaseAllBut(PIECE.JELLY);
+    keepWhatIsLive();
   }
   function begin(key, { width, height, ratio }) {
+    surface ??= openPieces(createCanvas, allowSoftware);
     const view = { width, height, ratio, night };
     const pictures = { key, view, size: sizeOf(view), contexts: [], lost: false, squares: 0, backdrop: null, ornaments: [] };
     building = { key, pictures, work: build(view, pictures) };
@@ -359,7 +374,7 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
   }
 
   function step(view) {
-    surface.alive();
+    surface?.alive();
     if (shown) requireIntact(shown);
     night = Boolean(view.night);
     const key = keyOf(view);
@@ -384,6 +399,7 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
     if (shown) drop(shown);
     shown = building.pictures;
     building = null;
+    keepWhatIsLive(); // now, for a page that is hidden has no next step
   }
 
   // Draws what belongs to the finished pictures: draw gets the view with the size they were made for, and what it draws is
@@ -405,6 +421,7 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
 
   // Three jellyfish that beat and drift. They are part of the scenery: no fish of the player's is ever one of them.
   function drawJellies(ctx, { width, height, ratio, time }) {
+    if (!jellies) return;
     const unit = min(width, height) / 610;
     const sideOf = (size) => min(SURFACE_SIDE, ceil(JELLY.frame * size * unit * ratio));
     const largest = max(...JELLIES.map(({ size }) => sideOf(size)));
@@ -454,7 +471,7 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
     discardBuild();
     if (shown) drop(shown);
     shown = null;
-    surface.close();
+    closeSurface();
   }
 
   return { step, ready, settled, drawBackdrop, drawJellies, drawOrnaments, asBuilt, close };

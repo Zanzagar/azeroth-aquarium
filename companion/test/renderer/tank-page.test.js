@@ -402,3 +402,26 @@ test('in the viewer the text stays, and so it does in a screensaver without the 
   const flat = await asSaver(t, G1.payload, OK);
   assert.deepEqual(messageOf(flat.run(90).texts), [1, 1]);
 });
+
+test('a page of scenery only shows no fish and no word, by day or by night, with the look or in 2D, even if its host told it of a save', async (t) => {
+  const out = await buildTankPage(t);
+  const pages = [];
+  for (const search of ['?night=1&water=1', '?water=1']) {
+    for (const told of [MOONBELL, OK]) {
+      for (const payload of [G2.payload, G1.payload, null]) {
+        const page = await openTankPage(t, out, { search });
+        for (const next of [null, payload]) page.snapshot(next);
+        for (const state of ['missing', 'torn', null]) {
+          page.status({ ...told, state });
+          assert.deepEqual(page.frame().texts, [], `${state}`);
+        }
+        page.status(told);
+        const { reef, water, texts, marks } = page.run(1.5); // the reef takes about a second
+        assert.deepEqual([reef, water, texts, marks.filter((m) => m.shown).length], [told === MOONBELL, told === OK, [], 0], `${search}, ${told.look}, ${payload?.seq}`);
+        pages.push(page);
+      }
+    }
+  }
+  await new Promise((resolve) => { setTimeout(resolve, 500); }); // the Lua takes a moment to start, and each page would say so
+  assert.deepEqual(pages.map(({ tank, errors }) => [tank.dataset.residents, errors]), pages.map(() => [undefined, []]), 'it needs no Lua');
+});
