@@ -244,6 +244,6 @@ async function screensaver() {
 }
 
 const saver = plan.mode === 'screensaver';
-launch(electron, { env: { LOCALAPPDATA: plan.data }, platform: 'linux', execPath: saver ? '/Azeroth Aquarium.scr' : '/AzerothAquarium.exe',
+launch(electron, { env: { LOCALAPPDATA: plan.data }, platform: 'linux', execPath: saver ? '/AzerothAquarium.scr' : '/AzerothAquarium.exe',
   argv: ['electron', 'app', saver ? '/s' : '--status'], programs: { run: async () => ({ stdout: '' }), start: async () => {} } });
 app.whenReady().then(saver ? screensaver : viewer).catch((error) => finish(1, { problem: error.stack }));
