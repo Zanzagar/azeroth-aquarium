@@ -316,7 +316,7 @@ T.describe("Options: the Azeroth Aquarium settings category (ui-style.md row 27;
     T.truthy(afk.variable ~= sound.variable, "each setting has its own variable")
     T.truthy(afk.variable:find("^AzerothAquarium") and sound.variable:find("^AzerothAquarium"),
       "variables carry the addon's name (Blizzard_Setting.lua:391-392)")
-    T.eq(#category.controls, 2)
+    T.eq(#category.controls, 3, "with Toasts and banners: this fake has no RegisterProxySetting (tests/test_options.lua)")
     T.eq(category.controls[1], afk.control, "When AFK first")
     T.eq(afk.control.kind, "dropdown")
     T.eq(category.controls[2], sound.control, "then Sounds")
