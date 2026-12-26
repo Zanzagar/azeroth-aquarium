@@ -422,6 +422,47 @@ test('a backup that cannot be stored is said once, stays true through newer save
   assert.deepEqual([t.kept.map((c) => c.payload.seq), pending().slice(before), t.poller.view().backupPending, t.warnings.length], [[8], [false], false, 1]);
 });
 
+test('a backup that another copy of the app is in the way of is said when it is the second time in a row, and never takes back what was said', async () => {
+  const busy = () => Promise.reject(Object.assign(new Error('another copy'), { busy: true }));
+  const full = () => Promise.reject(new Error('disk full'));
+  // What each look at the save meets, and whether Status says after it that the backup is still to be stored.
+  for (const [meets, says] of [
+    [[busy, null], [false, false]],
+    [[busy, busy, null], [false, true, false]],
+    [[busy, full, null], [false, true, false]],
+    [[full, busy, busy, null], [true, true, true, false]],
+  ]) {
+    const t = setUp();
+    const { save } = t.copies;
+    t.file.write(fileOf(G2.payload));
+    t.start();
+    await t.time.advance(1499);
+    for (const [at, meet] of meets.entries()) {
+      t.copies.save = meet ?? save;
+      await t.time.advance(at === 0 ? 1 : 2000);
+      assert.equal(t.poller.view().backupPending, says[at], `${at + 1} of ${meets.length}`);
+    }
+    assert.deepEqual([t.kept.length, t.warnings.filter((text) => /could not be stored yet/.test(text)).length], [1, says.includes(true) ? 1 : 0]);
+  }
+});
+
+test('a newer save is excused once too when another copy of the app is in the way', async () => {
+  const t = setUp();
+  const { save } = t.copies;
+  const busy = async () => { throw Object.assign(new Error('another copy'), { busy: true }); };
+  for (const seq of [7, 8]) {
+    t.copies.save = busy;
+    t.file.write(fileOf(payloadOf(seq, 1795000000 + seq)));
+    if (seq === 7) t.start();
+    await t.time.advance(seq === 7 ? 1500 : 3500);
+    assert.deepEqual([t.poller.view().copy.payload.seq, t.poller.view().backupPending], [seq, false]);
+    t.copies.save = save;
+    await t.time.advance(2000);
+    assert.equal(t.kept.at(-1).payload.seq, seq);
+  }
+  assert.equal(t.states.some((s) => s.backupPending), false);
+});
+
 test('a copy refused without a reason is still a copy that could not be stored: tried again, and the warning stays', async () => {
   const t = setUp();
   const { save } = t.copies;
@@ -474,7 +515,7 @@ test('a page that cannot be told of a new save costs no backup, and Status can s
     await t.time.advance(1500);
     t.listener.fails = false;
     t.poller.watch(null);
-    assert.deepEqual([t.copies.tried.length, t.kept.length, t.poller.view().backupPending], failing ? [1, 0, true] : [1, 1, false]);
+    assert.deepEqual([t.copies.tried.length, t.kept.length, t.poller.view().backupPending], failing ? [2, 0, true] : [1, 1, false]); // watch() tries at once
   }
 });
 
@@ -558,6 +599,90 @@ test('with no save to watch, it says missing, keeps the last good copy and looks
   assert.equal(t.time.pending(), 0);
 });
 
+test('with no save to watch any more, a backup that could not be stored is tried again every 2 s by one timer, until it is stored', async () => {
+  const t = setUp();
+  t.copies.failing = true;
+  t.file.write(fileOf(G2.payload));
+  t.start();
+  await t.time.advance(1500);
+  t.poller.watch(null);
+  await t.time.settle();
+  const [looks, tried] = [t.file.log.length, t.copies.tried.length];
+  await t.time.advance(20000);
+  assert.deepEqual([t.copies.tried.length - tried, t.file.log.length, t.time.pending(), t.poller.view().backupPending], [10, looks, 1, true]);
+  t.copies.failing = false;
+  await t.time.advance(2000);
+  assert.deepEqual([t.kept, t.time.pending(), t.states.at(-1)], [[{ account: 'KEEPER', payload: G2.payload }], 0,
+    { save: null, state: 'missing', stale: false, copy: { account: 'KEEPER', payload: G2.payload }, backupPending: false }]);
+});
+
+test('the next save to watch takes over from the retries without one: one timer again, and the backup is still stored', async () => {
+  const t = setUp();
+  t.copies.failing = true;
+  t.file.write(fileOf(G2.payload));
+  t.start();
+  await t.time.advance(1500);
+  t.poller.watch(null);
+  await t.time.advance(3000);
+  t.poller.watch(OTHER);
+  for (const wait of [0, 3000]) {
+    await t.time.advance(wait);
+    assert.equal(t.time.pending(), 1);
+  }
+  t.copies.failing = false;
+  await t.time.advance(2000);
+  assert.deepEqual([t.kept.length, t.time.pending(), t.poller.view().backupPending], [1, 1, false]);
+});
+
+test('an attempt still under way when the save goes is not made twice, and one that fails then is tried again', async () => {
+  for (const fails of [false, true]) {
+    const t = setUp();
+    const { save } = t.copies;
+    const attempts = [];
+    t.copies.save = (copy) => new Promise((resolve, reject) => { attempts.push({ copy, resolve, reject }); });
+    t.file.write(fileOf(G2.payload));
+    t.start();
+    await t.time.advance(1500);
+    t.poller.watch(null);
+    await t.time.advance(3000);
+    assert.equal(attempts.length, 1);
+    if (fails) attempts[0].reject(new Error('disk full')); else attempts[0].resolve();
+    t.copies.save = save;
+    await t.time.advance(2000);
+    assert.deepEqual([t.kept.length, t.time.pending(), t.poller.view().backupPending], [fails ? 1 : 0, 0, false]);
+  }
+});
+
+test('stop() tries a backup that is not stored yet once more, with a save to watch or without, and then never again', async () => {
+  for (const [save, failing] of [[SAVE, false], [SAVE, true], [null, false], [null, true]]) {
+    const t = setUp();
+    t.copies.failing = true;
+    t.file.write(fileOf(G2.payload));
+    t.start();
+    await t.time.advance(1500);
+    if (!save) t.poller.watch(null);
+    await t.time.settle();
+    t.copies.failing = failing;
+    const [tried, told] = [t.copies.tried.length, t.states.length];
+    t.poller.stop();
+    assert.equal(t.copies.tried.length, tried + 1, 'at once, because the app is on its way out');
+    await t.time.advance(60000);
+    assert.deepEqual([t.copies.tried.length, t.kept.length, t.time.pending(), t.states.length], [tried + 1, failing ? 0 : 1, 0, told]);
+  }
+});
+
+test('a backup that another copy of the app was in the way of, on Quit too, is not lost without a word: the log says it', async () => {
+  const t = setUp();
+  t.copies.save = () => Promise.reject(Object.assign(new Error('another copy'), { busy: true }));
+  t.file.write(fileOf(G2.payload));
+  t.start();
+  await t.time.advance(1500);
+  assert.deepEqual([t.poller.view().copy.payload, t.warnings], [G2.payload, []]);
+  t.poller.stop();
+  await t.time.settle();
+  assert.deepEqual(t.warnings, ['the last good copy could not be stored yet: another copy']);
+});
+
 test('stop() between two looks leaves no timer', async () => {
   const t = setUp();
   t.file.write(fileOf(G2.payload));
@@ -583,7 +708,7 @@ test('stop() ends it: no timer, no look, and nothing from a read still under way
   assert.deepEqual(t.snapshots, []);
 });
 
-test('after stop() a look still under way tries no backup and tells nobody', async () => {
+test('after stop() a look still under way tries no backup of its own and tells nobody', async () => {
   const t = setUp();
   t.copies.failing = true;
   t.file.write(fileOf(G2.payload));
@@ -591,9 +716,9 @@ test('after stop() a look still under way tries no backup and tells nobody', asy
   await t.time.advance(1500);
   const release = t.file.holdStats();
   await t.time.advance(2000);
-  const before = [t.copies.tried.length, t.states.length];
-  t.copies.failing = false;
+  const before = [t.copies.tried.length + 1, t.states.length]; // the last try is stop()'s
   t.poller.stop();
+  t.copies.failing = false;
   release();
   await t.time.settle();
   assert.deepEqual([t.copies.tried.length, t.states.length], before);

@@ -12,7 +12,7 @@ const nodeFs = require('node:fs');
 const nodePath = require('node:path');
 const { checkRemoval } = require('./removal.js');
 const { observeHome, observeInstallation, unchanged } = require('./screensaver-files.js');
-const { leadsInside } = require('./inside.js');
+const { wowFolderAround } = require('./inside.js');
 
 const EXE = 'AzerothAquarium.exe';
 // No space in this name. When the player presses Apply, Windows puts a path with a space in quotes, and then it does not start
@@ -92,6 +92,7 @@ const fileMarks = (file) => [...folderMarks(file), file.size, file.mtimeNs, file
 // A standalone installer observes its installation at creation. An explicit null
 // always means verification failed. Do not take a fresh reference on a later click.
 // Only install() and repair() write. Removal reports its result in Status.
+// wowFolder() -> the WoW folder, or a list of all that are known, or null while nobody can say which it is. Then neither writes.
 function createInstaller({
   execPath, wowFolder, programs, tell: report, begin, warn, fs = nodeFs, path = nodePath,
   observed = observeInstallation({ ...installation(execPath, path), fs, path }),
@@ -211,9 +212,11 @@ function createInstaller({
 
   // The helper writes in the physical folder of the launch. The path it was started by may lead elsewhere by now.
   function checkFolder() {
+    const wow = wowFolder();
+    if (wow === null) throw stop('installation', 'The settings do not say where WoW is, so this folder could be its own');
     try {
       for (const place of [home.location, folder]) {
-        if (leadsInside(wowFolder(), place, { fs, path })) throw new Error(`${place} is inside the WoW folder, where the companion never writes`);
+        if (wowFolderAround(wow, place, { fs, path })) throw new Error(`${place} is inside the WoW folder, where the companion never writes`);
       }
     } catch (cause) {
       throw stop('folder', cause.message, cause);
@@ -260,12 +263,12 @@ function createInstaller({
       installed();
       checkFolder();
       if (!place()) await check();
+      if (id !== request) throw new Error('Screensaver request cancelled');
       if (mayBeReplaced()) throw stop('held', 'Another copy may be replacing the screensaver');
       // The check takes a while, and the WoW folder can lead here by now. Nothing from here to the dialog waits.
       checkFolder();
       // snapshot requires both files and the folder to match the retained reference.
       const { file } = observed.snapshot();
-      if (id !== request) throw new Error('Screensaver request cancelled');
       found = file;
     } catch (err) {
       tell(err.outcome ?? 'installation');

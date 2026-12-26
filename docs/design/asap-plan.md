@@ -297,8 +297,9 @@ with `export` (§5).
 
   The last good snapshot lives in `%LOCALAPPDATA%\AzerothAquarium\last-good.json`, so the screensaver has a fallback.
 - **Its own files** (`settings.json` and `last-good.json`) are replaced in one step, and Spyglass deletes none of them. Two
-  copies that change the settings take turns through `settings.lock`, an empty file that Windows frees when a copy ends, also
-  after a crash ([the lock](owner-forks.md#decided-spyglass-lock-2026-12-25)).
+  copies that change either one take turns through `settings.lock`, an empty file that Windows frees when a copy ends, also
+  after a crash ([the lock](owner-forks.md#decided-spyglass-lock-2026-12-25)). A backup never takes the place of one of the
+  same account that is as new or newer, by the rules above.
 - **Freshness**, honestly labelled:
   - exact with WoW closed;
   - with WoW running, "as of" the last logout or `/reload`.

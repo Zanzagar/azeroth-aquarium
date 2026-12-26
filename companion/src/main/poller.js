@@ -22,7 +22,9 @@ const GONE = 'gone';
 //   fs          { stat, readFile }, as fs.promises;
 //   clock       () -> milliseconds, never going back (performance.now);
 //   timers      { setTimeout, clearTimeout };
-//   copies      { save(copy) } -> a promise. A copy that could not be kept is tried again at every look;
+//   copies      { save(copy) } -> a promise. A copy that could not be kept is tried again at every look, every 2 s with no
+//               save to watch, and once more by stop(). An error with busy = true says that another copy of the app was in
+//               the way: then backupPending waits for the next try, and becomes true when that one fails too;
 //   copy        the last good copy from an earlier run, { account, payload }, or null;
 //   onSnapshot  (payload) called when the tank to show changes, with its AAQ 1 payload. No tank is ever taken down here;
 //   onStatus    (view) called after every read, whenever another save is watched, and when backupPending changes;
@@ -30,14 +32,19 @@ const GONE = 'gone';
 //               becomes true.
 // watch(save) watches { account, file }, or nothing when null. The copy stays, whichever account it is of, until the save
 // watched now has been read well once. seq counts saves within one account, so only that account's copy is compared with it.
+// stop() ends it all, for Quit: a copies.save that does not wait has made its last try by the time it returns.
 // view() -> { save, state, stale, copy, backupPending }: state is aaq1.js's status for the save as last read, plus
 // 'unreadable', or null before the first read. stale says the save on disk is older than the copy shown (snapshot.js).
 // backupPending says that copies.save could not store the copy shown yet, whichever save is watched since.
 function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSnapshot, onStatus, warn }) {
-  let run = null; // the watch under way. Each watch() makes a new one, and work still in flight for an old one is dropped.
+  // The watch under way, with save = null when there is none to watch. Each watch() makes a new one, and work still in
+  // flight for an old one is dropped.
+  let run = null;
   let copy = firstCopy;
   let toKeep = null; // the accepted copy that copies.save has not stored yet
+  let saving = null; // the copy that copies.save is at now
   let backupPending = false;
+  let excused = null; // the backup whose last try met another copy of the app at work, once and without a word
   let state = null;
   let stale = false;
 
@@ -78,21 +85,28 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
 
   async function keep() {
     const mine = toKeep;
-    if (mine === null) return;
-    toKeep = null;
-    let why;
+    if (mine === null || mine === saving) return;
+    saving = mine;
+    let problem;
     try {
       await copies.save(mine);
+      if (mine === toKeep) toKeep = null;
     } catch (err) {
-      why = err?.message;
-      if (mine === copy) toKeep = mine;
+      problem = err;
     }
+    if (mine === saving) saving = null;
     if (mine !== copy) return; // a newer one came meanwhile, and its own attempt decides
+    // Another copy of the app needs the files for a few milliseconds. Only when the next try fails too is there
+    // something to say.
+    if (problem?.busy && excused !== mine && !backupPending) {
+      excused = mine;
+      return;
+    }
     const pending = toKeep !== null;
     if (pending === backupPending) return;
     backupPending = pending;
-    if (pending) warn(`the last good copy could not be stored yet: ${why}`);
-    onStatus(view());
+    if (pending) warn(`the last good copy could not be stored yet: ${problem?.message}`);
+    if (run) onStatus(view()); // after stop() nobody is told any more
   }
 
   // One look at the file. Returns how long to wait before the next.
@@ -123,27 +137,33 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
     let wait = POLL_MS;
     try {
       try {
-        wait = await look(mine);
+        if (mine.save) wait = await look(mine);
       } finally {
         if (mine === run) await keep(); // also when a listener threw: the copy it was told of is still to be stored
       }
     } catch (err) {
       warn(`a look at the save failed: ${err.message}`);
     }
-    if (mine === run) mine.timer = timers.setTimeout(() => step(mine), wait);
+    // With no save to watch, only a copy that is still to be stored needs a next step.
+    if (mine === run && (mine.save || toKeep)) mine.timer = timers.setTimeout(() => step(mine), wait);
   }
 
-  function stop() {
+  function leave() {
     if (run) timers.clearTimeout(run.timer);
     run = null;
   }
 
+  function stop() {
+    leave();
+    keep();
+  }
+
   function watch(save) {
-    stop();
+    leave();
     state = save ? null : 'missing';
     stale = false;
-    if (save) run = { save };
-    if (run) step(run); // its first look is under way before anyone is told, so no listener can stop it
+    run = { save };
+    step(run); // its first look is under way before anyone is told, so no listener can stop it
     onStatus(view());
   }
 

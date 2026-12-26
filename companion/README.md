@@ -59,9 +59,11 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   the file between the final read and the rename, Spyglass can overwrite that change or
   recreate the file.
 - **If settings become unreadable**, disappear after launch, or use an unsupported
-  version, Status warns on the next attempted save. Startup checks the file too. Options, account
+  version, Status warns on the next attempted save, or when you press **Use as screensaver**.
+  Startup checks the file too. Options, account
   selection and window placement apply to this run only. The screensaver display picker is
   disabled. After detecting the problem, Spyglass leaves the file alone for the rest of this run.
+  It does not make or update the screensaver either, because it cannot tell which WoW folder to stay out of.
   Select **Quit** in the viewer’s tray menu. Close every screensaver settings and tank window.
   If there is no tray icon, close every Status and tank window.
   For a newer settings file, update Spyglass instead of changing its version.

@@ -4,12 +4,13 @@
 // the panel shows. launch.js starts it once Electron is ready.
 //
 // No balloons, no notifications and no starting with Windows (brief.md#decided-lean-progression-2026-12-01).
+const { judge, accepts } = require('../shared/snapshot.js');
 const { createCalls, registerBridge } = require('./bridge.js');
 const { readAddonVersion } = require('./addon-version.js');
 const { displayChoices } = require('./displays.js');
 const { createInstaller } = require('./install.js');
 const { parseCopy, formatCopy } = require('./last-good.js');
-const { saveFile, findSaves, scanSaves } = require('./paths.js');
+const { wowFolder, saveFile, findSaves, scanSaves } = require('./paths.js');
 const { POLL_MS, createPoller } = require('./poller.js');
 const { parseSettings, formatSettings, withOption, withAccount, withWindow, optionsOf } = require('./settings.js');
 const { SETTINGS, LAST_GOOD } = require('./store.js');
@@ -21,12 +22,13 @@ const { wowRunning } = require('./wow.js');
 // and tries again to store a change.
 const SLOW_MS = 60000;
 
-// startShell(electron, { ... }) -> { tank, panel, copy }, which give the two windows and the copy on show now. execPath is
-// the running .exe or .scr. firstRun says that there is no settings.json yet. smoke is the one save file the headless
+// startShell(electron, { ... }) -> { tank, panel, copy }, which give the two windows and the copy on show now. folder is the
+// WoW folder of this session. wowFolders lists those that nothing may be written in, and grows here. execPath is the running
+// .exe or .scr. firstRun says that there is no settings.json yet. smoke is the one save file the headless
 // smoke watches (smoke.js), else null: then there is no tray, and the WoW folder is left alone. onRequest hears of every
-// address a page asks for.
+// address a page asks for. onSecondStart(listener) is told what each second start of the viewer wants, those before now too.
 async function startShell(electron, {
-  screensaverLaunch, loadHelper, mode, showStatus, firstRun, settingsReadOnly, settings: firstSettings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn, smoke, onRequest,
+  screensaverLaunch, loadHelper, mode, showStatus, firstRun, settingsReadOnly, settings: firstSettings, folder, wowFolders, dir, store, platform, execPath, fs, path, clock, timers, programs, warn, smoke, onSecondStart, onRequest,
 }) {
   const { app, Menu, powerMonitor, Tray, screen } = electron;
   const appPath = app.getAppPath();
@@ -70,6 +72,16 @@ async function startShell(electron, {
     storeChanges();
   }
 
+  // What a text of settings.json says, or null when this version can use none of it. The WoW folder it names may be another one
+  // than this copy started with. Then nothing is written in either from now on. The file is looked at when the settings are saved
+  // and when the screensaver is made or updated, by the same rules each time.
+  function parseStored(text) {
+    const stored = parseSettings(text, path, null);
+    const named = stored && wowFolder(stored.wowFolder);
+    if (stored && !wowFolders.includes(named)) wowFolders.push(named);
+    return stored;
+  }
+
   // At startup and after a failed write, keep edits in memory if a
   // settings file we have already seen is no longer readable.
   function canSaveSettings() {
@@ -77,7 +89,7 @@ async function startShell(electron, {
       const text = store.read(SETTINGS, firstRun);
       if (text === null) return firstRun;
       firstRun = false; // This lookup may be our first sight of the file.
-      return parseSettings(text, path, null) !== null;
+      return parseStored(text) !== null;
     } catch {
       return false;
     }
@@ -93,14 +105,14 @@ async function startShell(electron, {
         // Another copy may have created it while Electron started.
         // Once seen, it stays protected even if this write fails.
         if (text !== null) firstRun = false;
-        const current = firstRun && text === null ? settings : parseSettings(text, path, null);
+        const current = firstRun && text === null ? settings : parseStored(text);
         if (!current) {
           settingsReadOnly = true;
           return null;
         }
         if (text !== null && !unsaved.length) return null;
         return formatSettings(unsaved.reduce((all, edit) => edit(all), current));
-      }, firstRun, (text) => parseSettings(text, path, null) !== null);
+      }, firstRun, (text) => parseStored(text) !== null);
       if (!readable) settingsReadOnly = true;
       nextStore = null;
     } catch (err) {
@@ -122,8 +134,11 @@ async function startShell(electron, {
   // Electron may have waited since launch read the file. Check before
   // opening a window. Keep this copy's options even if another copy
   // has since saved a valid change.
-  if (firstRun) storeChanges();
-  else if (!settingsReadOnly && !canSaveSettings()) settingsReadOnly = true;
+  function checkSettings() {
+    if (firstRun) storeChanges();
+    else if (!settingsReadOnly && !canSaveSettings()) settingsReadOnly = true;
+  }
+  checkSettings();
 
   // --- The save and its snapshots.
   function lastGood() {
@@ -135,11 +150,23 @@ async function startShell(electron, {
     }
   }
 
+  // Another copy of the app may have stored a newer tank of this account since. So the backup is changed as the settings are:
+  // under the lock, by what the file holds at that moment. A copy that is as new or newer stays (shared/snapshot.js).
+  function keepBackup(copy) {
+    const stored = store.change(LAST_GOOD, (text) => {
+      const there = parseCopy(text);
+      // An account is a folder, and Windows tells those apart without case.
+      const own = there && path.relative(there.account, copy.account) === '' ? there.payload : null;
+      return accepts(judge(own, copy.payload)) ? formatCopy(copy) : null;
+    });
+    if (!stored) throw new Error(`${LAST_GOOD} changed during the save`);
+  }
+
   const poller = createPoller({
     fs: fs.promises,
     clock,
     timers,
-    copies: { save: (copy) => store.write(LAST_GOOD, formatCopy(copy)) },
+    copies: { save: async (copy) => keepBackup(copy) },
     copy: lastGood(),
     onSnapshot: (payload) => tell(tank.win(), 'aaq:snapshot', payload),
     onStatus: () => {
@@ -252,12 +279,19 @@ async function startShell(electron, {
     throw new Error('only the Windows app can be a screensaver');
   }
 
+  // The WoW folders to keep the screensaver out of, or null when settings.json cannot tell, now or earlier in this session. It
+  // is looked at each time, for the player may have changed it since this copy started.
+  function foldersToAvoid() {
+    checkSettings();
+    return settingsReadOnly ? null : wowFolders;
+  }
+
   // A click crosses IPC. If the initial search finishes before the click
   // arrives, synchronous repair could replace a file after the click.
   // Offer removal only after this instance can no longer start repair.
   let repairPending = Boolean(screensaverLaunch?.repair);
   const screensaver = platform === 'win32' && app.isPackaged
-    ? createInstaller({ ...screensaverLaunch, loadHelper, execPath, wowFolder: () => folder, programs, tell: screensaverWent, warn, fs, path,
+    ? createInstaller({ ...screensaverLaunch, loadHelper, execPath, wowFolder: foldersToAvoid, programs, tell: screensaverWent, warn, fs, path,
       begin: () => screensaverWent(null, true) })
     : { install: windowsOnly, remove: windowsOnly, repair: () => {}, earlier: () => null, isOutdated: () => false };
 
@@ -277,7 +311,7 @@ async function startShell(electron, {
       wowFolder: folder,
       settingsFile: path.join(dir, SETTINGS),
       settingsReadOnly,
-      settingsPending: nextStore !== null,
+      settingsPending: !settingsReadOnly && nextStore !== null,
       wow,
       addon,
       options: optionsOf(settings),
@@ -379,13 +413,13 @@ async function startShell(electron, {
 
   if (mode === 'viewer') {
     if (!smoke) makeTray();
-    app.on('second-instance', (_event, _argv, _cwd, data) => {
-      tank.show();
-      if (data && data.showStatus === true) openStatus();
-    });
     tank.show();
   }
   if (showStatus || smoke) openStatus();
+  onSecondStart((data) => {
+    tank.show();
+    if (data && data.showStatus === true) openStatus();
+  });
   if (smoke) poller.watch({ account: 'smoke', file: smoke });
   else {
     // A directory read can stall while the tank is still animating.

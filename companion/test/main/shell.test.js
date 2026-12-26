@@ -294,6 +294,40 @@ test('starting the viewer again shows the first one\'s tank, and its status when
   assert.equal(t.windows.length, 2);
 });
 
+for (const when of ['right after the lock is held', 'once Electron is ready, before the windows are there']) {
+  test(`a second start ${when} is answered when they are: the tank once, and Status in front when one asked for it`, async () => {
+    for (const asked of [[false], [true], [true, false], [false, true]]) {
+      const t = setUp();
+      const ask = () => { for (const showStatus of asked) t.app.emit('second-instance', {}, [], 'C:\\', { showStatus }); };
+      const { whenReady } = t.app;
+      t.app.whenReady = async () => {
+        if (when.startsWith('right after')) ask();
+        await whenReady();
+        if (!when.startsWith('right after')) ask();
+      };
+      await t.start();
+      const status = asked.includes(true);
+      assert.deepEqual([Boolean(t.panel()), t.windows.length, t.tank().isVisible()], [status, status ? 2 : 1, true]);
+      if (status) assert.equal(t.inFront(t.panel(), t.tank()), asked.at(-1), 'the last one decides');
+      t.tank().close();
+      t.app.emit('second-instance', {}, [], 'C:\\', { showStatus: false });
+      assert.deepEqual([t.tank().isVisible(), t.windows.length], [true, status ? 2 : 1], 'and later ones as before');
+    }
+  });
+}
+
+test('a plain second start during a start with --status brings the tank to the front, as it does later', async () => {
+  const t = setUp({ args: ['--status'] });
+  const again = () => t.app.emit('second-instance', {}, [], 'C:\\', { showStatus: false });
+  const starting = t.start();
+  again();
+  await starting;
+  assert.deepEqual([t.windows.length, t.inFront(t.tank(), t.panel())], [2, true]);
+  t.panel().focus();
+  again();
+  assert.ok(t.inFront(t.tank(), t.panel()));
+});
+
 test('--status is told to the first viewer through the lock', async () => {
   for (const [args, showStatus] of [[[], false], [['--status'], true]]) {
     const t = setUp({ args });
@@ -683,6 +717,25 @@ test('a window gone before it came to rest is nothing to keep, and no error', as
   assert.deepEqual(t.settingsNow().window, DEFAULTS.window);
 });
 
+for (const mode of ['viewer', 'settings']) {
+  test('a tank without a tray that is moved and closed within half a second keeps its new place, in ' + mode, async () => {
+    const t = setUp(mode === 'settings' ? { execPath: SCR, args: ['/c'] } : {});
+    if (mode === 'viewer') t.electron.Tray = class { constructor() { throw new Error('unavailable'); } };
+    await t.start();
+    if (mode === 'settings') await t.ask(t.panel(), 'showTank');
+    await t.time.advance(1000);
+    const place = { x: 40, y: 60, width: 700, height: 500 };
+    t.tank().setBounds(place);
+    await t.time.advance(100);
+    t.tank().close();
+    assert.deepEqual([t.tank(), t.settingsNow().window], [undefined, { display: '5', bounds: { 5: place } }]);
+    assert.equal(t.app.hasQuit, mode === 'viewer');
+    if (mode === 'settings') t.panel().close();
+    await t.time.settle();
+    assert.equal(t.time.pending(), 0);
+  });
+}
+
 test('a window moved just before quitting is kept too', async () => {
   const t = setUp();
   await t.start();
@@ -962,6 +1015,111 @@ test('Status says that the backup of the tank on show could not be stored, until
   t.memory.fail('renameSync', null);
   await t.time.advance(2000);
   assert.deepEqual([now(), drafts()], [[9, 9, 'info', false], 0]);
+});
+
+const backupIn = (memory) => JSON.parse(memory.text(`${HOME}\\last-good.json`));
+
+test('two copies on one account: the one that could not store save 8 does not put it over the save 9 that the other stored', async () => {
+  const time = createTime(1000000);
+  const viewer = setUp({ time, saves: { KEEPER: payloadOf(8) }, lastGood: { v: 1, account: 'KEEPER', payload: payloadOf(7) } });
+  const { memory } = viewer;
+  memory.fail('renameSync', 'EPERM');
+  await viewer.start(); // looks at 1.5 s, 3.5 s, 5.5 s, 7.5 s and 9 s
+  await time.advance(300);
+  const settings = setUp({ time, memory, execPath: SCR, args: ['/c'] });
+  await settings.start(); // looks at 1.8 s, 3.8 s, 5.8 s and 7.3 s
+  await time.advance(5400);
+  memory.put(saveOf('KEEPER'), fileOf(payloadOf(9)));
+  await time.advance(200);
+  memory.fail('renameSync', null);
+  await time.advance(1500);
+  assert.equal(backupIn(memory).payload.seq, 9, 'stored by the settings window');
+  await time.advance(200);
+  assert.equal(backupIn(memory).payload.seq, 9, 'after the viewer, which has not read save 9 yet, tried again');
+  viewer.trays[0].pick('Quit');
+  assert.equal(backupIn(memory).payload.seq, 9);
+});
+
+// What another copy left meanwhile, and whether a backup of KEEPER's save 8 that is stored late replaces it (shared/snapshot.js).
+for (const [what, left, replaced] of [
+  ['an older one', { v: 1, account: 'KEEPER', payload: payloadOf(7) }, true],
+  ['the same one', { v: 1, account: 'KEEPER', payload: payloadOf(8), by: 'another copy' }, false],
+  ['a newer one', { v: 1, account: 'KEEPER', payload: payloadOf(9) }, false],
+  ['one from before a reset', { v: 1, account: 'KEEPER', payload: payloadOf(500, 1794000000) }, true],
+  ['a newer one under the same name in small letters, which is the same folder', { v: 1, account: 'keeper', payload: payloadOf(9) }, false],
+  ['one of another account', { v: 1, account: 'SECOND', payload: payloadOf(9) }, true],
+  ['a damaged one', '{"v":1,"account":"KEEPER","payl', true],
+  ['none', null, true],
+]) {
+  test(`a backup that is stored late ${replaced ? 'takes the place of' : 'leaves'} ${what}, and Status takes its warning back`, async () => {
+    const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(8) }, settings: {} });
+    const file = `${HOME}\\last-good.json`;
+    t.memory.fail('renameSync', 'EPERM');
+    await t.start();
+    await t.load(t.panel());
+    await t.time.advance(1500);
+    const pending = () => t.sentTo(t.panel(), 'aaq:status').at(-1).backupPending;
+    assert.equal(pending(), true);
+    const text = typeof left === 'string' ? left : left && JSON.stringify(left);
+    if (left) t.memory.put(file, text);
+    t.memory.fail('renameSync', null);
+    await t.time.advance(2000);
+    const stored = JSON.stringify({ v: 1, account: 'KEEPER', payload: payloadOf(8) });
+    assert.deepEqual([t.memory.text(file).trim(), pending()], [replaced ? stored : text, false]);
+  });
+}
+
+test('a backup that is not stored, because the older one went away while it was written, is not taken for stored', async () => {
+  const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(8) }, lastGood: { v: 1, account: 'KEEPER', payload: payloadOf(7) }, settings: {} });
+  await t.start();
+  await t.load(t.panel());
+  const file = `${HOME}\\last-good.json`;
+  const { fsyncSync } = t.memory.fs;
+  t.memory.fs.fsyncSync = (fd) => { fsyncSync(fd); t.memory.remove(file); };
+  await t.time.advance(1500);
+  t.memory.fs.fsyncSync = fsyncSync;
+  const pending = () => t.sentTo(t.panel(), 'aaq:status').at(-1).backupPending;
+  assert.deepEqual([t.memory.text(file), pending()], [null, true]);
+  await t.time.advance(2000);
+  assert.deepEqual([backupIn(t.memory).payload.seq, pending()], [8, false]);
+});
+
+test('in Newest save a backup that could not be stored is stored later, though its save has gone, and else on Quit', async () => {
+  for (const quit of [false, true]) {
+    const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(8) }, settings: {} });
+    await t.start();
+    await t.load(t.panel());
+    t.memory.fail('renameSync', 'EPERM');
+    await t.time.advance(1500);
+    t.memory.remove(saveOf('KEEPER'));
+    await t.time.advance(120000);
+    const status = () => t.sentTo(t.panel(), 'aaq:status').at(-1);
+    assert.deepEqual([status().save, status().copy.seq, status().backupPending, t.memory.text(`${HOME}\\last-good.json`)], [null, 8, true, null]);
+    t.memory.fail('renameSync', null);
+    if (quit) t.trays[0].pick('Quit');
+    else await t.time.advance(2000);
+    assert.equal(backupIn(t.memory).payload.seq, 8);
+    if (!quit) assert.equal(status().backupPending, false);
+    if (!quit) t.trays[0].pick('Quit');
+    await t.time.settle();
+    assert.equal(t.time.pending(), 0);
+  }
+});
+
+test('a backup that finds another copy at the files waits for the next look, and Status speaks of it only when that fails too', async () => {
+  for (const looks of [1, 2]) {
+    const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(8) }, settings: {} });
+    await t.start();
+    await t.load(t.panel());
+    t.memory.fail('openSync', 'EBUSY', LOCK); // as Windows answers while the other one has it
+    await t.time.advance(1500 + 2000 * (looks - 1));
+    assert.equal(t.memory.text(`${HOME}\\last-good.json`), null);
+    const said = () => t.sentTo(t.panel(), 'aaq:status').some((status) => status.backupPending);
+    assert.equal(said(), looks === 2);
+    t.memory.fail('openSync', null);
+    await t.time.advance(2000);
+    assert.deepEqual([backupIn(t.memory).payload.seq, said(), t.sentTo(t.panel(), 'aaq:status').at(-1).backupPending], [8, looks === 2, false]);
+  }
 });
 
 test('a last-good.json that is damaged, or not a tank, is ignored', async () => {
@@ -1841,6 +1999,162 @@ test('an app inside the WoW folder that settings.json names makes no .scr there,
   await t.load(t.panel());
   assert.equal(await t.ask(t.panel(), 'installScreensaver'), false);
   assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome, t.ran], [null, 'folder', []]);
+});
+
+// The app lies in C:\Apps\AzerothAquarium in these, and its .scr is of an older build, so a start would replace that one.
+const withOldSaver = (options) => {
+  const t = setUp({ args: ['--status'], ...options });
+  t.memory.put(EXE, 'the app, updated');
+  t.memory.put(SCR, 'the old app');
+  return t;
+};
+const settingsWarningOf = async (t) => (await import('../../src/renderer/status-text.js')).panelText(t.sentTo(t.panel(), 'aaq:status').at(-1)).settingsWarning;
+
+for (const [when, act] of [
+  ['before the first window opens', async (t, put) => { const starting = t.start(); put(); await starting; }],
+  ['while the accounts are looked for', async (t, put) => {
+    const { readdir } = t.memory.fs.promises;
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    t.memory.fs.promises.readdir = async (...args) => { await held; return readdir(...args); };
+    await t.start();
+    put();
+    release();
+    await t.time.settle();
+  }],
+]) {
+  test(`a WoW folder that settings.json names only ${when} keeps an automatic update and the button out of it`, async () => {
+    const t = withOldSaver();
+    await act(t, () => t.memory.put(`${HOME}\\settings.json`, '{"wowFolder":"C:/Apps"}'));
+    await t.load(t.panel());
+    assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome], ['the old app', 'folder']);
+    assert.equal(await t.ask(t.panel(), 'installScreensaver'), false);
+    assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome, t.ran], ['the old app', 'folder', []]);
+  });
+}
+
+test('a WoW folder that settings.json names later counts beside the one this copy started with', async () => {
+  const t = setUp({ args: ['--status'], settings: { wowFolder: 'C:/Apps' } });
+  t.memory.put(EXE, 'the app');
+  await t.start();
+  await t.load(t.panel());
+  t.memory.put(`${HOME}\\settings.json`, '{"wowFolder":"D:/Elsewhere"}');
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  assert.equal(await t.ask(t.panel(), 'installScreensaver'), false);
+  assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome, t.ran], [null, 'folder', []]);
+});
+
+test('once this copy has seen settings.json name a WoW folder around the companion\'s own files, neither settings nor backup is written there', async () => {
+  const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(8) }, settings: {} });
+  await t.start();
+  const text = '{"wowFolder":"C:/Users"}';
+  t.memory.put(`${HOME}\\settings.json`, text);
+  const files = t.memory.list();
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true); // looks at the file once it has the lock, which is an empty file
+  await t.time.advance(120000);
+  t.trays[0].pick('Quit');
+  assert.deepEqual([t.memory.list(), t.memory.text(`${HOME}\\settings.json`)], [[...files, LOCK].sort(), text]);
+});
+
+for (const [problem, put] of [
+  ['cannot be read', (t) => t.memory.fail('readFileSync', 'EACCES', `${HOME}\\settings.json`)],
+  ['is of a newer version', (t, file) => t.memory.put(file, '{"v":2,"wowFolder":"C:/Apps"}')],
+  ['is damaged', (t, file) => t.memory.put(file, '{"wowFolder":"C:/Apps"')],
+]) {
+  test(`while settings.json ${problem}, no start updates the screensaver, and the button refuses for as long as the app runs`, async () => {
+    const t = withOldSaver({ settings: { wowFolder: 'C:/Apps' } });
+    const file = `${HOME}\\settings.json`;
+    put(t, file);
+    await t.start();
+    await t.load(t.panel());
+    assert.equal(t.memory.text(SCR), 'the old app');
+    t.memory.fail('readFileSync', null);
+    t.memory.put(file, '{}'); // mended, but this copy goes on without it
+    assert.equal(await t.ask(t.panel(), 'installScreensaver'), false);
+    assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome, t.ran], ['the old app', 'installation', []]);
+    assert.match(await settingsWarningOf(t), /^Settings unavailable at /);
+  });
+
+  test(`once settings.json ${problem}, the button refuses and Status says why, though the start was good`, async () => {
+    const t = setUp({ args: ['--status'], settings: {} });
+    t.memory.put(EXE, 'the app');
+    await t.start();
+    await t.load(t.panel());
+    assert.equal(await settingsWarningOf(t), '');
+    put(t, `${HOME}\\settings.json`);
+    assert.equal(await t.ask(t.panel(), 'installScreensaver'), false);
+    assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome, t.ran], [null, 'installation', []]);
+    assert.match(await settingsWarningOf(t), /^Settings unavailable at /);
+  });
+}
+
+test('a click that finds settings.json gone while a save of it waits: nothing is pending any more, and the file is not made again', async () => {
+  const t = setUp({ args: ['--status'], settings: {} });
+  t.memory.put(EXE, 'the app');
+  await t.start();
+  await t.load(t.panel());
+  t.memory.fail('renameSync', 'EPERM');
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  const status = () => t.sentTo(t.panel(), 'aaq:status').at(-1);
+  assert.deepEqual([status().settingsPending, status().settingsReadOnly], [true, false]);
+  t.memory.fail('renameSync', null);
+  t.memory.remove(`${HOME}\\settings.json`);
+  assert.equal(await t.ask(t.panel(), 'installScreensaver'), false);
+  assert.deepEqual([status().settingsPending, status().settingsReadOnly], [false, true]);
+  await t.time.advance(120000);
+  t.trays[0].pick('Quit');
+  assert.equal(t.memory.text(`${HOME}\\settings.json`), null);
+});
+
+test('with no settings.json yet, also when it could not be made, the screensaver is updated and the button works', async () => {
+  for (const refused of [false, true]) {
+    const t = withOldSaver();
+    if (refused) t.memory.fail('openSync', 'EPERM', LOCK);
+    await t.start();
+    await t.load(t.panel());
+    assert.deepEqual([t.memory.text(SCR), t.memory.text(`${HOME}\\settings.json`) === null], ['the app, updated', refused]);
+    assert.equal(await t.ask(t.panel(), 'installScreensaver'), true);
+  }
+});
+
+test('a click that is the first to see the settings of another copy ends the retry of our own first save, and Status with it', async () => {
+  const t = setUp({ args: ['--status'] });
+  t.memory.put(EXE, 'the app');
+  t.memory.fail('renameSync', 'EPERM');
+  await t.start();
+  await t.load(t.panel());
+  assert.match(await settingsWarningOf(t), /^Settings are not saved yet\. /);
+  t.memory.fail('renameSync', null);
+  t.memory.put(`${HOME}\\settings.json`, '{"noFocus":true}');
+  assert.equal(await t.ask(t.panel(), 'installScreensaver'), true);
+  for (const wait of [0, 60000]) {
+    await t.time.advance(wait);
+    assert.deepEqual([await settingsWarningOf(t), t.settingsNow()], ['', { noFocus: true }], `${wait} ms after it`);
+  }
+});
+
+test('Quit while the button still compares the files leaves no timer, also when the first save of the settings waits', async () => {
+  const t = setUp({ args: ['--status'] });
+  t.memory.put(EXE, 'the app');
+  t.memory.put(SCR, 'the app'); // another file of the same build, so its bytes are read
+  t.memory.fail('renameSync', 'EPERM');
+  await t.start();
+  await t.load(t.panel());
+  const answer = t.ask(t.panel(), 'installScreensaver');
+  t.trays[0].pick('Quit');
+  assert.equal(await answer, false);
+  await t.time.settle();
+  assert.deepEqual([t.time.pending(), t.ran], [0, []]);
+});
+
+test('an app that really lies in one of Blizzard\'s client folders gets no screensaver there, whatever settings.json says', async () => {
+  const time = createTime(1000000);
+  const memory = createMemoryFs(time.clock, (name) => name.replace(/^C:\\Apps/i, 'D:\\Games\\_classic_era_\\Interface'));
+  const t = withOldSaver({ time, memory, settings: { wowFolder: 'E:/WoW/_forever_' } });
+  await t.start();
+  await t.load(t.panel());
+  assert.equal(await t.ask(t.panel(), 'installScreensaver'), false);
+  assert.deepEqual([memory.text(SCR), saverOf(t).outcome, t.ran], ['the old app', 'folder', []]);
 });
 
 test('each start of the viewer makes a .scr that is there follow a new .exe; the older .scr itself, or its settings, touches nothing', async () => {

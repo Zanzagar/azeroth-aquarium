@@ -38,8 +38,8 @@ function launch(electron, {
       ? captureLaunch({ execPath, fs, path, warn }) : null;
     const requests = [];
     const dir = smoke ? path.join(path.dirname(app.getAppPath()), 'data') : dataDir({ env, fallback: () => app.getPath('appData'), path });
-    let folder = wowFolder();
-    const store = createStore({ dir, wowFolder: () => folder, warn, fs, path });
+    let wowFolders = [wowFolder()]; // nothing is ever written in these. The shell adds those that settings.json names later
+    const store = createStore({ dir, wowFolder: () => wowFolders, warn, fs, path });
     let text = null;
     let firstRun = false;
     try {
@@ -53,7 +53,8 @@ function launch(electron, {
     const parsed = parseSettings(text, path, null);
     const settingsReadOnly = !firstRun && parsed === null;
     const settings = parsed ?? parseSettings(null, path);
-    folder = wowFolder(settings.wowFolder);
+    const folder = wowFolder(settings.wowFolder);
+    wowFolders = [folder];
 
     // Everything down to whenReady() happens at once, while Electron still takes it. Its folder must exist first
     // (Electron's documentation of setPath).
@@ -67,14 +68,20 @@ function launch(electron, {
       app.quit();
       return;
     }
+    // A second start says what it wants to the first one and ends. The first one hears it from here on, and answers once its
+    // windows are there.
+    const early = [];
+    let answer = (data) => { early.push(data); };
+    const onSecondStart = (listener) => { answer = listener; early.forEach(listener); };
+    if (mode === 'viewer') app.on('second-instance', (_event, _argv, _cwd, data) => answer(data));
 
     await app.whenReady();
     if (saver) {
       await startScreensaver(electron, { settings, folder, store, fs, path, clock, timers, warn });
       return;
     }
-    const shell = await startShell(electron, { screensaverLaunch, loadHelper, mode, showStatus, firstRun, settingsReadOnly, settings, folder, dir, store, platform, execPath, fs, path, clock, timers, programs, warn,
-      smoke, onRequest: smoke ? (url) => requests.push(url) : () => {} });
+    const shell = await startShell(electron, { screensaverLaunch, loadHelper, mode, showStatus, firstRun, settingsReadOnly, settings, folder, wowFolders, dir, store, platform, execPath, fs, path, clock, timers, programs, warn,
+      smoke, onSecondStart, onRequest: smoke ? (url) => requests.push(url) : () => {} });
     if (smoke) await runSmoke({ app, shell, requests, clock, timers, out });
   }
 

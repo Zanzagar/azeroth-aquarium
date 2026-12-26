@@ -55,6 +55,7 @@ Before editing settings.json, use Quit in each viewer's tray menu. Close all Sta
 windows, including any opened from screensaver settings. Close screensaver settings too.
 For a newer settings file, update Spyglass instead of changing its version.
 In a new file, omit "v" or use the number 1, without quotes.
+As long as Spyglass cannot use that file, it does not make or update the screensaver.
 Spyglass replaces the complete file in one step. If an external editor changes or deletes it
 between the final read and the rename, Spyglass can overwrite the change or recreate the file.
 

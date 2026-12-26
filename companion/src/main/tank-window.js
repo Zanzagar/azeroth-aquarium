@@ -47,7 +47,10 @@ function createTankWindow({ openPage, screen, timers, settings, keepWindow, hide
       });
     }
     win.on('close', (event) => {
-      if (!hides()) return;
+      if (!hides()) {
+        rest(); // the last moment in which the window can still say where it is
+        return;
+      }
       event.preventDefault();
       win.hide();
     });
