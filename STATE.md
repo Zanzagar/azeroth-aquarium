@@ -9,17 +9,14 @@ One page, current truth. Correct a line where it stands; history lives in git.
   Keep watch is display-only. The full-screen view still needs client verification.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
-  1. **DC1 Spyglass**, the Windows viewer and screensaver, is on `side/dc1-spyglass` at `8397c38`. A
-     [full run on the owner's PC](docs/handoffs/2026-12-25-windows-run.md#the-full-run-with-the-new-file-name)
-     passed at `4174403`: tank, saved settings, the start by itself, an update and Remove.
-     - Its last slices are approved: account selection, the backup warning and
-       [the settings lock that Windows holds](docs/design/owner-forks.md#decided-spyglass-lock-2026-12-25). Left: independent checks.
-     - Then both merge reviews, the full gate and the merge. Before a beta tag run the manual workflow on main and
-       the client smoke steps in `docs/release.md`, including one real catch and persistence after `/reload`.
+  1. **DC1 Spyglass**, the Windows viewer and screensaver, **merged on December 26** (`24e7791`). Both reviews of the whole
+     branch approved that tree. It ran on Windows in full at `4174403`, and its settings lock at `480c511`.
+     - Before a beta tag: a manual run of the release workflow on main, and the client smoke steps in `docs/release.md`,
+       including one real catch and persistence after `/reload`. No tag without the owner's word.
      - The screensaver needs an NTFS drive ([owner](docs/design/owner-forks.md#decided-spyglass-windows-run-2026-12-25)).
        Remove only checks and explains: [Windows owns the selection](docs/design/owner-forks.md#decided-spyglass-windows-selection-2026-12-18)
        and [the player deletes the file](docs/design/owner-forks.md#decided-spyglass-explorer-2026-12-18).
-     - Work in the worktree `dc1-winfix`. The worktree `spyglass` is behind and keeps four earlier unstaged drafts.
+     - The worktree `spyglass` is behind and keeps four earlier unstaged drafts. Nothing in them is needed any more.
      - **DC2:** Moonbell is on `side/dc2-moonbell` at `480c511` and [ran on the owner's PC](docs/handoffs/2026-12-25-windows-run.md#moonbell-december-26-at-0512)
        on December 26 without a failure, at 2 % of the processor and 6 to 8 % of the graphics card. Being built: Moonbell as
        [the standard look](docs/design/owner-forks.md#decided-moonbell-standard-2026-12-25), the reef on the other displays and
