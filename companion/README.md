@@ -38,7 +38,8 @@ Not affiliated with or endorsed by Blizzard Entertainment.
     use the tray icon to bring it back.
 
   *Look*, beside them, can show your fish in the Moonbell reef instead of the 2D tank, as a preview, here and on the
-  screensaver's tank display.
+  screensaver's tank display. A crowded tank gets simpler shapes. When the frames still come too late for some seconds,
+  the shapes get simpler step by step, and then the tank goes back to 2D and Status says that this PC is too slow for it.
 - **Without a tray icon**, the tank keeps its close button and can take focus. This also applies
   to a tank opened from the screensaver settings. You can still save *Borderless* and *Do not
   take focus* for the next viewer with a tray icon.
@@ -163,8 +164,9 @@ holds no image, sound or font file.
 - `src/renderer/`: the two pages, as ES modules. They use no Electron API, so another host could load them unchanged.
   - The tank page: `sim.js` (the addon's Lua in wasmoon), `draw.js` and `palette.js` (the art), `loop.js` (at most 30
     frames a second, 10 on battery, none while hidden), `banner.js` (the status line), and `tank.js`, which wires them
-    to the canvas. `look/painter.js` draws with the chosen look, or in 2D whenever that look cannot, and
-    `look/moonbell/` is the Moonbell reef.
+    to the canvas. `look/painter.js` draws with the chosen look, or in 2D whenever that look cannot, `look/guard.js`
+    notices frames that stay late, and `look/moonbell/` is the Moonbell reef and its fish. The simulation places the
+    fish for every look, so a fish stays where it is when the look changes.
   - The status panel: `status-text.js` (its words), `status-panel.js` (its controls) and `status.js`.
 - `src/cli/read-export.js`: decodes a save file's export line from the command line.
 - `scripts/`: build steps. `copy-lua.mjs` copies the addon's six Lua files into `lua/`; `bundle.mjs` bundles the

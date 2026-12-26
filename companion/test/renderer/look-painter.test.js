@@ -130,6 +130,15 @@ test('a computer that cannot run the look is told apart from one where it failed
   assert.deepEqual(paint(), [false, 'unsupported', 'water', 'sprites', 'banner']);
 });
 
+test('a look that gives up because it is too slow is told apart too, and stays away until it is chosen again', async () => {
+  const { paint, painter, look } = await paintWith({ step() { throw Object.assign(new Error('late'), { slow: true }); } });
+  assert.deepEqual(paint(), [false, 'slow', 'open', 'step', 'close', 'water', 'sprites', 'banner']);
+  assert.deepEqual(paint(), [false, 'slow', 'water', 'sprites', 'banner']);
+  look.step = undefined;
+  painter.retry();
+  assert.equal(paint()[0], true);
+});
+
 test('an error while closing changes nothing: 2D goes on', async () => {
   const { paint, painter } = await paintWith({ close() { throw new Error('already gone'); }, backdrop() { throw new Error('lost'); } });
   assert.deepEqual(paint().slice(0, 2), [false, 'failed']);
@@ -240,16 +249,24 @@ test('with the Moonbell look and the real drawing: 2D while it loads, then the r
   assert.equal(canvases.pixels(), 0, 'nothing of the reef is kept');
 });
 
-test('the player\'s fish swim in front of the reef: today\'s sprites, after everything the look draws, under the banner', async () => {
-  const { painter, paint } = await moonbellTank();
-  const fish = { residents: [{ archetype: 'smallfish', q: 1 }, { archetype: 'shark', q: 4 }], positions: Float64Array.of(0.3, 0.5, 0.2, 1, 0.7, 0.4, 0.6, -1) };
-  for (let frames = 0; !paint(fish).shown; frames++) assert.ok(painter.fallback() === 'loading' && frames < 60, painter.fallback());
-  const { marks, texts } = paint(fish);
+test('the player\'s fish: as sprites in the 2D tank until all of them are ready, then in one picture in front of the reef, under the banner', async () => {
+  const { painter, paint, canvases } = await moonbellTank();
+  const fish = { residents: [{ item: 6291, archetype: 'smallfish', q: 1 }, { item: 6358, archetype: 'shark', q: 4 }], positions: Float64Array.of(0.3, 0.5, 0.2, 1, 0.7, 0.4, 0.6, -1) };
   const { fishColors } = await import(path.resolve(__dirname, '../../src/renderer/palette.js'));
   const bodies = [fishColors(4, false).body, fishColors(1, false).body];
-  const drawn = marks.map((m, i) => [m.style, i]).filter(([style]) => bodies.includes(style));
-  assert.deepEqual([...new Set(drawn.map(([style]) => style))], bodies, 'the far one first');
-  assert.ok(drawn[0][1] > marks.findLastIndex((m) => m.op === 'image'));
-  assert.deepEqual(texts, ['Saved']);
-  assert.equal(marks.at(-1).op, 'text');
+  const sprites = (marks) => [...new Set(marks.map((m) => m.style).filter((style) => bodies.includes(style)))];
+  let now = paint(fish);
+  for (let frames = 0; !now.shown; now = paint(fish)) {
+    assert.deepEqual([now.water, now.reef, sprites(now.marks)], [true, false, bodies], 'the whole tank in 2D');
+    frames += 1;
+    assert.ok(painter.fallback() === 'loading' && frames < 60, painter.fallback());
+  }
+  assert.deepEqual([now.water, now.reef, sprites(now.marks), now.texts], [false, true, [], ['Saved']]);
+  const [picture, banner] = now.marks.slice(-2);
+  assert.equal(banner.op, 'text');
+  assert.deepEqual([picture.op, picture.image.width, picture.shown.draws.length], ['image', 960, 3], 'two fish, and the rim of the better one');
+  // A card that drops only the fish takes the reef with it.
+  canvases.all.findLast((c) => c.contexts.webgl2).getContext('webgl2').lose();
+  const lost = paint(fish);
+  assert.deepEqual([lost.shown, painter.fallback(), lost.water, sprites(lost.marks), canvases.pixels()], [false, 'failed', true, bodies, 0]);
 });

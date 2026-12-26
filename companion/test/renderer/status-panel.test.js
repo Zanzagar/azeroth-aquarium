@@ -317,6 +317,7 @@ test('when the chosen reef is not on the screen, Status says why in plain words,
   for (const [problem, words] of [
     ['loading', /^The reef is still loading\. The tank is in 2D until then\.$/],
     ['unsupported', /^This PC's graphics cannot draw the reef, so the tank is in 2D\.$/],
+    ['slow', /^This PC is too slow for the reef, so the tank is in 2D\. To try again, choose Moonbell reef once more\.$/],
     ['failed', /^The reef stopped with an error, so the tank is in 2D\. To try again, choose Moonbell reef once more\.$/],
   ]) {
     show({ ...STATUS, look: { chosen: 'moonbell', problem } });

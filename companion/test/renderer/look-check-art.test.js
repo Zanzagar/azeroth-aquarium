@@ -10,7 +10,7 @@ const path = require('node:path');
 const load = () => import(path.resolve(__dirname, '../../scripts/check-art.mjs'));
 
 // As a good run printed it on 2026-12-25.
-const GOOD = { width: 2560, height: 1440, night: false, refused: 'unsupported', times: '7 23 12', fallback: null,
+const GOOD = { what: 'reef', width: 2560, height: 1440, night: false, refused: 'unsupported', times: '7 23 12', fallback: null,
   near: { mean: 1.51, far: 0.0102 }, lost: [false, 'failed', 0], open: 0 };
 
 test('a good picture passes', async () => {
@@ -37,14 +37,35 @@ test('every way a picture can be wrong is a problem of its own', async () => {
   }
 });
 
+test('the fish and the catalogue are judged too', async () => {
+  const { judge } = await load();
+  const near = Array.from({ length: 12 }, (_, i) => [6000 + i, 1.4, 0.02]);
+  const fish = { what: 'fish', width: 1340, height: 650, night: true, near, rim: { shows: 900, without: 4, fish: 6000 } };
+  const seen = Array.from({ length: 42 }, (_, i) => [6000 + i, 900]);
+  for (const [good, wrong] of [[fish, [[{ near: near.with(3, [6003, 3.1, 0.02]) }, /fish 6003 is not the study's: mean 3.1, 2.00% far away/],
+    [{ near: near.with(11, [6011, 1.4, 0.05]) }, /fish 6011 is not the study's: mean 1.4, 5.00% far away/],
+    [{ near: near.with(0, [6000, null, null]) }, /fish 6000 is not the study's/], [{ near: near.slice(1) }, /11 fish compared, not 12/],
+    [{ rim: { ...fish.rim, shows: 40 } }, /an Uncommon fish of 6000 pixels has a rim of 40, and 4 without one/],
+    [{ rim: { ...fish.rim, without: 890 } }, /a rim of 900, and 890 without one/], [{ rim: { ...fish.rim, shows: 5900 } }, /a rim of 5900/]]],
+  [{ what: 'catalogue', seen }, [[{ seen: seen.with(7, [6007, 12]) }, /item 6007 shows 12 pixels/], [{ seen: seen.slice(1) }, /41 fish, not 42/]]]]) {
+    assert.deepEqual(judge(good), []);
+    for (const [change, message] of wrong) {
+      const problems = judge({ ...good, ...change });
+      assert.equal(problems.length, 1, `${problems}`);
+      assert.match(problems[0], message);
+    }
+  }
+});
+
 // As a good run of the viewer and one of the screensaver print them.
 const VIEWER = { mode: 'viewer', width: 960, height: 600, size: [960, 600], qualities: [1, 2], fish: 2, held: [true, false, true, false, true],
   notes: ['The reef is still loading.', '', 'The reef stopped with an error.', 'The reef is still loading.', '', 'The reef is still loading.', ''] };
-const SAVER = { mode: 'screensaver', width: 480, height: 300, size: [480, 300], qualities: [], fish: 0, stage: 'reef', input: 'key', reef: true, lost: false, endedMs: 12 };
+const SLOW = { ...VIEWER, stage: 'slow', held: [true, false], notes: ['The reef is still loading.', '', 'This PC is too slow for the reef.'] };
+const SAVER = { mode: 'screensaver', width: 480, height: 300, size: [480, 300], qualities: [], fish: 0, stage: 'reef', input: 'key', reef: true, water: false, lost: false, askedMs: 12, endedMs: 800 };
 
 test('a good run of the app passes, and every way it can be wrong is a problem of its own', async () => {
   const { judgeApp } = await load();
-  for (const good of [VIEWER, SAVER, { ...SAVER, stage: 'loading', reef: false }, { ...SAVER, stage: 'failed', reef: false, lost: true }]) assert.deepEqual(judgeApp(good), []);
+  for (const good of [VIEWER, SLOW, SAVER, { ...SAVER, stage: 'loading', reef: false, water: true }, { ...SAVER, stage: 'failed', reef: false, water: true, lost: true }]) assert.deepEqual(judgeApp(good), []);
   const wrong = [
     [{ ...VIEWER, problem: 'it took too long' }, /^it took too long$/],
     [{ ...VIEWER, size: [1, 1] }, /the tank is 1,1, not 960,600/],
@@ -55,9 +76,16 @@ test('a good run of the app passes, and every way it can be wrong is a problem o
     [{ ...VIEWER, held: [true, false, true, true, true] }, /held canvases/],
     [{ ...SAVER, reef: false }, /not reef when the input came/],
     [{ ...SAVER, stage: 'loading' }, /not loading when/],
-    [{ ...SAVER, stage: 'failed', reef: false }, /not failed when/],
-    [{ ...SAVER, endedMs: 1001 }, /1001 ms to end/],
-    [{ ...SAVER, endedMs: undefined }, /undefined ms to end/],
+    [{ ...SAVER, stage: 'loading', reef: false, water: false }, /not loading when/],
+    [{ ...SAVER, stage: 'failed', reef: false, water: true }, /not failed when/],
+    [{ ...SAVER, stage: 'failed', reef: false, water: false, lost: true }, /not failed when/], // nothing at all on the canvas
+    [{ ...SAVER, askedMs: 201 }, /201 ms to ask for its end, and ended after 800/],
+    [{ ...SAVER, askedMs: undefined }, /undefined ms to ask/],
+    [{ ...SAVER, endedMs: 3001 }, /ended after 3001/],
+    [{ ...SAVER, endedMs: undefined }, /ended after undefined/],
+    [{ ...SLOW, notes: SLOW.notes.with(2, 'The reef stopped with an error.') }, /Status said/],
+    [{ ...SLOW, notes: SLOW.notes.slice(0, 2) }, /Status said/],
+    [{ ...SLOW, held: [true, true] }, /held canvases/],
   ];
   for (const [report, message] of wrong) {
     const problems = judgeApp(report);
@@ -72,6 +100,7 @@ test('the whole app is run with both saves, by day and by night at both sizes, a
   assert.deepEqual(named.map(({ name }) => name).toSorted(), ['960x600', '2560x1440'].flatMap((size) => ['day', 'night']
     .flatMap((light) => ['empty', 'two-fish'].map((save) => `tank-${size}-${light}-${save}`))).toSorted());
   const inputs = new Set(APP_RUNS.filter(({ mode }) => mode === 'screensaver').map(({ stage, input }) => `${stage} ${input}`));
+  assert.deepEqual(APP_RUNS.filter(({ mode, stage }) => mode === 'viewer' && stage).map(({ save, stage }) => [save, stage]), [['two-fish', 'slow']]);
   assert.deepEqual([...inputs].toSorted(), ['loading', 'reef', 'failed'].flatMap((stage) => ['key', 'click', 'move'].map((input) => `${stage} ${input}`)).toSorted());
 });
 
@@ -90,7 +119,7 @@ test('a run keeps whatever else is in the pictures\' folder, and takes its own w
   process.chdir(os.tmpdir());
   for (const folder of [out, path.relative(process.cwd(), out)]) {
     const problems = await checkArt({ electron: process.execPath, out: folder, say() {}, runs: APP_RUNS.slice(0, 1) });
-    assert.match(problems.join(), /after 0 of 4 pictures/, folder);
+    assert.match(problems.join(), /after 0 of 9 checks/, folder);
     assert.match(problems.join(), /tank-960x600-day-empty: Electron ended with code/, folder);
     assert.deepEqual(fs.readdirSync(out, { recursive: true }).sort(), ['home', path.join('home', 'keep.txt'), 'page', path.join('page', 'keep.txt')], folder);
   }

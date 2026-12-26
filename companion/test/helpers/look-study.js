@@ -39,6 +39,87 @@ function studyFrameSource() {
 // studyFrame({ createCanvas, shapes, night }) -> that function's result. shapes is what studyShapes gives, or a stand-in.
 const studyFrame = (page) => new Function('page', studyFrameSource())(page);
 
+// The text of a function body that draws one whole frame of the study, its reef and its swimming fish, and returns that canvas
+// and one with the fish alone, { tank, school }. It takes page, { createCanvas, scene, night, width, height, time, positions, beats, fish }: scene is studyFrame's result,
+// beats is how far each fish is in its beat, in seconds, and fish are [{ positions, normals, colours, indices, poses }]: a
+// shape as buildFish makes it, and its eight poses of a beat, as study-pose.js gives them. The study kept those in files
+// that Blender made; upload() stores the same in the graphics card. The rest is page.html's own code. It joined the shaders
+// of other art styles into the HD one, which never runs them, so here they are only names.
+function studyFishSource() {
+  const page = sourceOf('page.html');
+  const beats = /time\*\[[\d.,]+\]\[i\]\+i\*\.26/;
+  const repaint = cut(page, 'function repaint(){', 'let last=0;');
+  if (!beats.test(repaint)) throw new Error('the study counts its beats in another way');
+  return `
+    const { createCanvas, scene: { water, props }, night: dark, positions, time } = page;
+    const currents = 'layout(location=11) in vec3 smoothNormal; uniform bool sculpted, illustrated; vec3 swimming(vec3 p, inout vec3 n) { return p; }';
+    const glazing = 'uniform bool studyFish; in vec2 st; in vec3 facet; vec3 portraitColor(vec3 n, vec3 l) { return n; }';
+    const pearlLight = 'uniform bool pearl; vec3 pearlColor(vec3 l) { return l; }';
+    const scalePaint = 'uniform bool sculpted, illustrated; vec3 flankColor(vec3 l) { return l; }';
+    ${cut(page, 'const VERT=', 'function repaint(){')}
+    const canvas = createCanvas(), under = createCanvas(), school = createCanvas();
+    const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, preserveDrawingBuffer: true }), ctx = under.getContext('2d');
+    const program = gl.createProgram();
+    for (const [kind, text] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
+      const shader = gl.createShader(kind);
+      gl.shaderSource(shader, text);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error('the study: ' + gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    gl.enable(gl.DEPTH_TEST);
+
+    const upright = (list) => Float32Array.from(list, (_, i) => (i % 3 === 0 ? list[i] : i % 3 === 1 ? list[i + 1] : -list[i - 1]));
+    const linear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    function upload({ positions: rest, normals, colours, indices, poses }) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const fill = (kind, data) => { gl.bindBuffer(kind, gl.createBuffer()); gl.bufferData(kind, data, gl.STATIC_DRAW); };
+      fill(gl.ELEMENT_ARRAY_BUFFER, indices);
+      const moved = poses.map((pose) => upright(pose.map((v, i) => v - rest[i])));
+      [upright(rest), colours.map(linear), ...moved, , upright(normals)].forEach((data, input) => {
+        fill(gl.ARRAY_BUFFER, data);
+        gl.enableVertexAttribArray(input);
+        gl.vertexAttribPointer(input, 3, gl.FLOAT, false, 0, 0);
+      });
+      // The keys of its animation: 32 frames to a beat, each pose blended in and out as build_fish.py sets it.
+      const frames = Float32Array.from({ length: 33 }, (_, i) => i / 24);
+      const weights = Float32Array.from({ length: 33 * 8 }, (_, k) => {
+        const d = Math.abs((Math.floor(k / 8) / 4 - k % 8 + 4 + 8) % 8 - 4);
+        return d <= 1 ? (4 - 6 * d * d + 3 * d ** 3) / 6 : Math.max(0, 2 - d) ** 3 / 6;
+      });
+      return { vao, smooth: true, frames, weights, count: indices.length, indexType: gl.UNSIGNED_SHORT };
+    }
+    const names = page.fish.map(() => ''), schools = { hd: page.fish.map(upload) }, fish = schools.hd, artMode = 'hd', decor = {};
+    const swim = true, flat = false, editing = false, ready = true, hasPaint = true, matchScene = true, habitat = 1, selected = -1;
+    const included = names.map(() => true), looks = names.map(() => ({ pigment: 0, pattern: 0, scale: 100 }));
+    const id = () => ({}), devicePixelRatio = 1, panel = { clientWidth: page.width, clientHeight: page.height };
+    const lagoon = { active: () => true, ready: () => true };
+    let targets, yaw, pitch;
+    ${/yaw=-[\d.]+;pitch=-[\d.]+;/.exec(cut(sourceOf('layout.js'), 'function goSwim('))[0]}
+    ${repaint.replace(beats, 'page.beats[i]')}
+    repaint();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(canvas, 0, 0);
+    Object.assign(school, { width: canvas.width, height: canvas.height });
+    school.getContext('2d').drawImage(canvas, 0, 0);
+    gl.getExtension('WEBGL_lose_context').loseContext();
+    return { tank: under, school };`;
+}
+
+// studyPlaces({ width, height, positions }) -> where the study's page draws each of its twelve fish while they swim, by its own
+// arithmetic (page.html, repaint): x and y from -1 to 1, z, facing, and size, the pixels to one unit of a fish. positions are
+// the simulation's: x, y, z and facing for each.
+function studyPlaces({ width, height, positions }) {
+  const source = `const { width: W, height: H, positions } = page, swim = true, selected = -1, time = 0, targets = [];
+    const names = Array(12).fill(''), visible = () => false, cols = 4, rows = 3;
+    ${cut(sourceOf('page.html'), 'const poses=names.map(', 'const geom=')}
+    return poses;`;
+  return new Function('page', source)({ width, height, positions });
+}
+
 // placementOf(mark) -> where one drawn picture puts its piece, in canvas pixels: foot, the piece's own point (0, 0, 0), and
 // across and up, one unit along the picture's x and y; with its pose and light. mark is an 'image' mark of look-canvas.js,
 // of the study's reef or of the port's: both draw a piece with WebGL, but through different uniforms.
@@ -63,4 +144,4 @@ function placementOf(mark) {
     across: from(point(1, 0)), up: from(point(0, 1)) };
 }
 
-module.exports = { sourceOf, studyShapes, studyFrameSource, studyFrame, placementOf };
+module.exports = { sourceOf, studyShapes, studyFrameSource, studyFrame, studyFishSource, studyPlaces, placementOf };

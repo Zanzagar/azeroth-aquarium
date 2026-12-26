@@ -1,5 +1,6 @@
-// Draws the tank with one look, or in 2D whenever that look cannot: while it is still loading, when it fails, and where it
-// is not supported. The 2D tank always works, so a frame is never missing. look/moonbell/index.js holds a look's contract.
+// Draws the tank with one look, or in 2D whenever that look cannot: while it is still loading, when it fails, where it is not
+// supported, and where it is too slow. The 2D tank always works, so a frame is never missing. look/moonbell/index.js holds a
+// look's contract.
 //
 // 'Still loading' is not 'failed': a look may take many frames to get ready. After a failure the painter stays in 2D until
 // the look is turned off and on again, or chosen again (retry).
@@ -13,7 +14,7 @@
 export function createPainter({ openLook, drawFrame }) {
   let look = null;
   let reason = null;
-  const gaveUp = () => reason === 'failed' || reason === 'unsupported';
+  const gaveUp = () => reason !== null && reason !== 'loading';
 
   // Closes the look, with everything it holds.
   function release() {
@@ -51,7 +52,7 @@ export function createPainter({ openLook, drawFrame }) {
         reason = 'loading';
       } catch (error) {
         release();
-        reason = error?.unsupported ? 'unsupported' : 'failed';
+        reason = error?.unsupported ? 'unsupported' : error?.slow ? 'slow' : 'failed';
         // The frame may have stopped anywhere: drop what it drew and every setting it left behind.
         ctx.reset();
         ctx.setTransform(transform);
@@ -72,6 +73,7 @@ export function createPainter({ openLook, drawFrame }) {
     reason = null;
   }
 
-  // fallback() -> why the last frame was in 2D although the look is on: 'loading', 'failed' or 'unsupported'; else null.
+  // fallback() -> why the last frame was in 2D although the look is on: 'loading', 'failed', 'unsupported' or 'slow'; else
+  // null.
   return { paint, fallback: () => reason, retry, close };
 }

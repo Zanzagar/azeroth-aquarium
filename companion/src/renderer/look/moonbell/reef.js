@@ -10,6 +10,7 @@
 import { FLOATS_PER_VERTEX, MATERIAL, buildPiece as buildMesh } from './reef-mesh.js';
 import { ORNAMENTS, PIECE, backdropPlan, ornamentPlace } from './layout.js';
 import { drawGlow, paintStep } from './light.js';
+import { DROPPED, empty, openSurface, present } from './webgl.js';
 
 const { PI, ceil, cos, floor, max, min, round, sin } = Math;
 
@@ -138,45 +139,6 @@ void main() {
   pixel = vec4(mix(rgb, dusk, night), alpha);
 }`;
 
-// WebGL without a graphics card would keep the whole processor busy. These are the names it goes by.
-const SOFTWARE = /swiftshader|llvmpipe|softpipe|software|basic render/i;
-
-const DROPPED = 'The graphics card dropped the reef';
-
-// An error the painter reports as "unsupported": trying again cannot help on this computer.
-const unsupported = (message) => Object.assign(new Error(message), { unsupported: true });
-
-// A canvas gives its memory back at once when it has no size.
-function empty(canvas) {
-  canvas.width = 0;
-  canvas.height = 0;
-}
-
-const present = (made, what) => {
-  if (!made) throw new Error(`The graphics card gave no ${what}`);
-  return made;
-};
-
-function compile(gl) {
-  const program = present(gl.createProgram(), 'program');
-  try {
-    for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
-      const shader = present(gl.createShader(type), 'shader');
-      gl.attachShader(program, shader);
-      gl.deleteShader(shader); // the program keeps it for as long as it needs it
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
-  } catch (error) {
-    gl.deleteProgram(program);
-    throw error;
-  }
-  return program;
-}
-
 // The corners of the box around a mesh, for finding the part of a picture a piece can touch.
 function cornersOf(vertices) {
   const low = [Infinity, Infinity, Infinity];
@@ -203,87 +165,26 @@ function glassLast({ vertices, indices }) {
 }
 
 // The WebGL side: pieces in the graphics card's memory, and one square drawn at a time.
-function openSurface(createCanvas, allowSoftware) {
-  const canvas = createCanvas();
-  const gl = canvas.getContext('webgl2',
-    { alpha: true, antialias: true, depth: true, failIfMajorPerformanceCaveat: !allowSoftware });
-  const pieces = new Map();
-  let program = null;
-  let uniform = null;
-
-  function close() {
-    releaseAllBut(null);
-    if (program) gl.deleteProgram(program);
-    program = null;
-    gl?.getExtension('WEBGL_lose_context')?.loseContext();
-    empty(canvas);
-  }
-  // Closes what is open already, because nobody else holds it yet.
-  function refuse(error) {
-    close();
-    throw error;
-  }
-  if (!gl) refuse(unsupported('No WebGL 2 with a graphics card'));
-  const names = gl.getExtension('WEBGL_debug_renderer_info');
-  const renderer = String(gl.getParameter(names ? names.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
-  const attributes = gl.getContextAttributes();
-  if (gl.isContextLost()) refuse(new Error(DROPPED)); // the answers above are empty then, and say nothing about the card
-  if (!allowSoftware && SOFTWARE.test(renderer)) refuse(unsupported(`WebGL runs without a graphics card: ${renderer}`));
-  if (!attributes.depth) refuse(unsupported('No depth buffer'));
+function openPieces(createCanvas, allowSoftware) {
+  const surface = openSurface({ createCanvas, allowSoftware, vertex: VERTEX, fragment: FRAGMENT,
+    uniforms: ['view', 'lens', 'phase', 'night', 'piece'] });
+  const { canvas, gl, uniform } = surface;
 
   function start() {
-    program = compile(gl);
-    uniform = Object.fromEntries(['view', 'lens', 'phase', 'night', 'piece']
-      .map((name) => [name, gl.getUniformLocation(program, name)]));
-    gl.useProgram(program);
-    gl.enable(gl.DEPTH_TEST);
+    surface.start();
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 
   function load(piece, mesh) {
-    const made = { buffers: [], vertexArray: null };
-    pieces.set(piece, made); // first, so that a piece that fails half way is still released
-    made.corners = cornersOf(mesh.vertices);
-    made.solid = piece === PIECE.JELLY ? glassLast(mesh) : mesh.indices.length;
-    made.count = mesh.indices.length;
-    made.vertexArray = present(gl.createVertexArray(), 'vertex array');
-    gl.bindVertexArray(made.vertexArray);
-    for (const [target, data] of [[gl.ARRAY_BUFFER, mesh.vertices], [gl.ELEMENT_ARRAY_BUFFER, mesh.indices]]) {
-      const buffer = present(gl.createBuffer(), 'buffer');
-      made.buffers.push(buffer);
-      gl.bindBuffer(target, buffer);
-      gl.bufferData(target, data, gl.STATIC_DRAW);
-    }
-    const bytes = Float32Array.BYTES_PER_ELEMENT;
-    for (const [i, [size, first]] of [[3, 0], [3, 3], [3, 6], [1, 9]].entries()) {
-      gl.enableVertexAttribArray(i);
-      gl.vertexAttribPointer(i, size, gl.FLOAT, false, FLOATS_PER_VERTEX * bytes, first * bytes);
-    }
-    gl.bindVertexArray(null);
-  }
-  function release(piece) {
-    const { buffers, vertexArray } = pieces.get(piece);
-    gl.deleteVertexArray(vertexArray);
-    for (const buffer of buffers) gl.deleteBuffer(buffer);
-    pieces.delete(piece);
-  }
-  function releaseAllBut(kept) {
-    for (const piece of [...pieces.keys()]) if (piece !== kept) release(piece);
-  }
-
-  function resize(side) {
-    if (canvas.width === side && canvas.height === side) return;
-    canvas.width = side;
-    canvas.height = side;
-    if (gl.drawingBufferWidth !== side || gl.drawingBufferHeight !== side) {
-      throw new Error('The graphics card has no room for the reef');
-    }
+    const corners = cornersOf(mesh.vertices);
+    const solid = piece === PIECE.JELLY ? glassLast(mesh) : mesh.indices.length;
+    Object.assign(surface.load(piece, mesh.indices, [[mesh.vertices, [3, 3, 3, 1]]]), { corners, solid });
   }
 
   // Draws a piece, placed as layout.js places it but in the target's own pixels, into the surface's top left corner: the
   // part that falls in area, { x, y, width, height }, which must fit the surface.
   function draw({ piece, x, y, scaleX, scaleY, yaw, tilt }, area, night, phase = 0) {
-    const { vertexArray, solid, count } = pieces.get(piece);
+    const { vertexArray, solid, count } = surface.shapeOf(piece);
     gl.viewport(0, canvas.height - area.height, area.width, area.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform4f(uniform.lens, 2 * scaleX / area.width, 2 * scaleY / area.height,
@@ -304,22 +205,7 @@ function openSurface(createCanvas, allowSoftware) {
     return canvas;
   }
 
-  function alive() {
-    if (gl.isContextLost()) throw new Error(DROPPED);
-  }
-  // Asking for errors makes the processor wait for the card, so this is asked once after each step or frame, not each draw.
-  function check() {
-    alive();
-    const error = gl.getError();
-    if (error !== gl.NO_ERROR) throw new Error(`The graphics card reported error ${error}`);
-  }
-
-  return {
-    start, load, release, releaseAllBut, resize, draw, alive, check, close,
-    started: () => program !== null,
-    has: (piece) => pieces.has(piece),
-    cornersOf: (piece) => pieces.get(piece).corners,
-  };
+  return { ...surface, start, load, draw, cornersOf: (piece) => surface.shapeOf(piece).corners };
 }
 
 // The whole pixels behind the glass that a placed piece can touch, with one more on each side for its smoothed edge. A
@@ -344,16 +230,17 @@ function* squaresOf(area) {
   }
 }
 
-// openReef({ createCanvas, buildPiece, allowSoftware }) -> { step, ready, drawBackdrop, drawJellies, drawOrnaments, asBuilt,
-// close }.
+// openReef({ createCanvas, buildPiece, allowSoftware }) -> { step, ready, settled, drawBackdrop, drawJellies, drawOrnaments,
+// asBuilt, close }.
 // Every view holds width and height in the page's pixels, ratio (screen pixels to one of them), time in seconds, and night.
 // It throws when it cannot go on. The error has unsupported: true when this computer has no graphics card for it.
 export function openReef({ createCanvas = () => document.createElement('canvas'), buildPiece = buildMesh,
   allowSoftware = false } = {}) {
-  const surface = openSurface(createCanvas, allowSoftware);
+  const surface = openPieces(createCanvas, allowSoftware);
   let shown = null; // the finished pictures
   let building = null; // { key, work, pictures } while there is work to do
   let night = false; // what the last step asked for
+  let asked = null; // the pictures the last step asked for
   let waiting = { key: null, frames: 0 };
 
   const keyOf = (view) => [view.width, view.height, view.ratio, Boolean(view.night)].join('/');
@@ -431,7 +318,7 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
       surface.start();
       yield;
     }
-    surface.resize(SURFACE_SIDE);
+    surface.resize(SURFACE_SIDE, SURFACE_SIDE);
     for (const piece of BACKDROP_PIECES) yield* load(piece);
     yield* paintBackdrop(view, pictures);
     for (const piece of BACKDROP_PIECES) surface.release(piece);
@@ -444,6 +331,8 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
   }
 
   const ready = () => shown !== null && shown.view.night === night;
+  // Whether nothing is left to do: what is shown is what the last step asked for.
+  const settled = () => shown !== null && shown.key === asked;
 
   // The tank's canvas in screen pixels, as the page makes it.
   const sizeOf = ({ width, height, ratio }) => ({ width: max(1, round(width * ratio)), height: max(1, round(height * ratio)) });
@@ -474,6 +363,7 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
     if (shown) requireIntact(shown);
     night = Boolean(view.night);
     const key = keyOf(view);
+    asked = key;
     if (shown?.key === key) {
       abandonBuild();
       waiting = { key: null, frames: 0 };
@@ -517,7 +407,8 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
   function drawJellies(ctx, { width, height, ratio, time }) {
     const unit = min(width, height) / 610;
     const sideOf = (size) => min(SURFACE_SIDE, ceil(JELLY.frame * size * unit * ratio));
-    if (!building) surface.resize(max(...JELLIES.map(({ size }) => sideOf(size))));
+    const largest = max(...JELLIES.map(({ size }) => sideOf(size)));
+    if (!building) surface.resize(largest, largest);
     for (const { across, down, size, phase, alpha, far } of JELLIES) {
       const scale = size * unit;
       const side = sideOf(size);
@@ -566,5 +457,5 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
     surface.close();
   }
 
-  return { step, ready, drawBackdrop, drawJellies, drawOrnaments, asBuilt, close };
+  return { step, ready, settled, drawBackdrop, drawJellies, drawOrnaments, asBuilt, close };
 }

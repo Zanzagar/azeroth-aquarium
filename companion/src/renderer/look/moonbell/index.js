@@ -1,33 +1,54 @@
 // 'moonbell', the look the owner chose for the desktop tank on 2026-12-25 (docs/design/owner-forks.md, "Moonbell HD is the
 // desktop tank's look"). Art of a later look goes into a folder of its own that keeps to the same contract:
 //   name            its name, as settings.json holds it;
-//   message         where the empty tank's text has room, for draw.js: { at, width };
+//   message         where the empty tank's text has room, for draw.js: { at, bottom, width };
 //   step(view)      does a small part of the work of getting ready, once a frame, before anything is drawn;
-//   ready()         whether it can draw what the last step's view asked for;
+//   ready()         whether it can draw what the last step's view asked for. Once it could, a fish that comes later does not
+//                   change that: it appears when its shape is built. While the first fish are still awaited it cannot;
+//   settled()       whether nothing is left to get ready at all;
 //   backdrop(ctx, view)  draws everything behind the fish, over the whole tank;
-//   fish(ctx, view)      draws the fish. Moonbell has none yet, so the tank's own sprites swim in front of the reef;
+//   fish(ctx, view)      draws the fish, in place of the tank's own sprites. A look without it leaves those in front;
 //   close()         releases everything. It may come at any time, and more than once.
 // Opening a look, a step and drawing throw when it cannot go on (painter.js then draws the 2D tank). The error has
-// unsupported: true when trying again cannot help on this computer.
-// view holds width and height in the page's pixels, ratio (screen pixels to one of them), time in seconds, night, and the
-// residents. ctx is a 2D context whose own scale is ratio.
+// unsupported: true when trying again cannot help on this computer, and slow: true when the frames stayed late.
+// view holds width and height in the page's pixels, ratio (screen pixels to one of them), time in seconds, night, waterOnly
+// (draw no fish), waiting (it is or was not known which fish there are, since the last frame), and the fish: residents and positions, as sim.js gives
+// them, residents being the same list for as long as they are the same fish. passed and due are how long the last frame took
+// and should have taken, passed being 0 after a pause or a sleep (guard.js). ctx is a 2D context whose own scale is ratio.
 
+import { createGuard } from '../guard.js';
+import { openFish } from './fish.js';
 import { openReef } from './reef.js';
 import { drawLight, drawOrnamentLight } from './light.js';
 
 // The empty tank's text stands below the jellyfish and above the ornaments, between the arch and the crystals. TUNABLE: at
 // puts it into the middle of the only free band, from 0.586 to 0.704 of the height, at 960 by 600, where it is tallest for its
-// tank. width ends just short of the arch.
-const MESSAGE = Object.freeze({ at: 0.617, width: 0.52 });
+// tank. bottom ends just above the coral, which only the text of a smaller tank would reach, and width just short of the arch.
+const MESSAGE = Object.freeze({ at: 0.617, bottom: 0.703, width: 0.52 });
 
-// openMoonbell({ createCanvas, buildPiece, allowSoftware }) -> the look. The options are for tests (reef.js).
+// openMoonbell({ createCanvas, buildPiece, meshesAt, allowSoftware }) -> the look. The options are for tests (reef.js, fish.js).
 export function openMoonbell(options) {
   const reef = openReef(options);
+  const fish = openFish(options);
+  const guard = createGuard();
+  const settled = () => reef.settled() && fish.settled();
+
+  // The time the last frame took. When frames stay late the fish lose detail first, and after that the look gives up.
+  function watch({ passed, due }) {
+    if (!settled()) guard.rest();
+    else if (guard.isSlow(passed, due) && !fish.coarser()) throw Object.assign(new Error('The frames stay late'), { slow: true });
+  }
+
   return {
     name: 'moonbell',
     message: MESSAGE,
-    step: reef.step,
-    ready: reef.ready,
+    step(view) {
+      watch(view);
+      reef.step(view);
+      if (reef.ready()) fish.step(view); // the fish come after the reef
+    },
+    ready: () => reef.ready() && fish.ready(),
+    settled,
     backdrop(ctx, view) {
       reef.drawBackdrop(ctx, view);
       reef.drawJellies(ctx, view);
@@ -35,6 +56,13 @@ export function openMoonbell(options) {
       reef.asBuilt(ctx, view, (built) => drawOrnamentLight(ctx, built));
       reef.drawOrnaments(ctx, view);
     },
-    close: reef.close,
+    fish: fish.draw,
+    close() {
+      try {
+        fish.close();
+      } finally {
+        reef.close();
+      }
+    },
   };
 }

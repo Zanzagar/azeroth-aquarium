@@ -128,6 +128,17 @@ for (const detail of ['full', 'middle', 'low']) {
   });
 }
 
+test('each fish of the table is its own row\'s model in its own row\'s colours, not one that only has as many vertices', async () => {
+  const { SPECIES, createFishMeshes } = await loadSpecies();
+  const { buildFish } = await import('../../src/renderer/look/moonbell/fish-mesh.js');
+  const meshOf = createFishMeshes('low');
+  const same = (a, b) => Buffer.from(a.buffer).equals(Buffer.from(b.buffer));
+  for (const { item, model, colours } of SPECIES) {
+    const [fish, direct] = [meshOf(item), buildFish(model, { detail: 'low', coat: colours })];
+    assert.ok(same(fish.positions, direct.positions) && same(fish.colours, direct.colours), String(item));
+  }
+});
+
 test('twins share one shape, and two fish of different species do not', async () => {
   const { createFishMeshes } = await loadSpecies();
   const meshOf = createFishMeshes('low');

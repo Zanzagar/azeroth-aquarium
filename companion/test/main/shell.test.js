@@ -2421,11 +2421,28 @@ test('picking the look that is already chosen tells the page that it was picked 
   assert.deepEqual([t.tankTold().battery, t.tankTold().lookPick], [true, 2], 'other news is no new pick');
 });
 
+test('the tank page hears when the PC goes to sleep and when it wakes, but only where it draws with a look', async () => {
+  const t = await withLook({ settings: { look: 'moonbell' } });
+  const { powerMonitor } = t.electron;
+  const awake = t.tankTold();
+  const panelHeard = t.sentTo(t.panel(), 'aaq:status').length;
+  powerMonitor.emit('suspend');
+  assert.deepEqual(t.tankTold(), { ...awake, asleep: true });
+  powerMonitor.emit('resume');
+  assert.deepEqual(t.tankTold(), awake);
+  assert.equal(t.sentTo(t.panel(), 'aaq:status').length, panelHeard, 'it is no news for Status');
+  const flat = await withLook();
+  const heard = flat.sentTo(flat.tank(), 'aaq:status').length;
+  flat.electron.powerMonitor.emit('suspend');
+  flat.electron.powerMonitor.emit('resume');
+  assert.equal(flat.sentTo(flat.tank(), 'aaq:status').length, heard);
+});
+
 test('Status says why a chosen look is not on the screen, from what the tank page reports', async () => {
   const t = await withLook();
   await t.choose('moonbell');
   assert.deepEqual(t.look(), { chosen: 'moonbell', problem: 'loading' }, 'before the page has said anything');
-  for (const [word, problem] of [['loading', 'loading'], ['moonbell', null], ['failed', 'failed'], ['unsupported', 'unsupported'], ['hidden', null], ['loading', 'loading'], ['moonbell', null]]) {
+  for (const [word, problem] of [['loading', 'loading'], ['moonbell', null], ['failed', 'failed'], ['slow', 'slow'], ['unsupported', 'unsupported'], ['hidden', null], ['loading', 'loading'], ['moonbell', null]]) {
     await t.says(word);
     assert.deepEqual(t.look(), { chosen: 'moonbell', problem }, word);
   }

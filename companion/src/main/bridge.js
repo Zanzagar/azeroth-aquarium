@@ -7,8 +7,9 @@ const { ORIGIN } = require('./app-protocol.js');
 const { checkOption } = require('./settings.js');
 
 // What the tank page can say it draws (renderer/tank.js): 2D as asked, or the look that was chosen; or, in 2D in its place,
-// why: the look is still loading, this computer cannot draw it, or it stopped with an error. hidden: nobody can see it.
-const DRAWN = Object.freeze(['2d', 'moonbell', 'loading', 'unsupported', 'failed', 'hidden']);
+// why: the look is still loading, this computer cannot draw it, it stopped with an error, or this computer is too slow for
+// it. hidden: nobody can see it.
+const DRAWN = Object.freeze(['2d', 'moonbell', 'loading', 'unsupported', 'failed', 'slow', 'hidden']);
 
 // createCalls(shell) -> the calls, by the names the preload gives them. shell does the work: { showTank, openStatus,
 // quit, openSaveFolder, findSaves, checkSave, chooseAccount, findDisplays, setOption, installScreensaver, removeScreensaver,

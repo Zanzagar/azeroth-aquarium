@@ -21,6 +21,9 @@ async function buildTankPage(t) {
 }
 
 let opened = 0;
+const FAKED = ['document', 'window', 'location', 'requestAnimationFrame', 'cancelAnimationFrame', 'fetch'];
+const REAL = new Map(FAKED.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)])); // also when a test opens two pages
+const realError = console.error;
 
 // openTankPage(t, out, { search, width, height, ratio, gl, answer }) -> the running page. One at a time: it lives in this
 // process's own globals until the test t ends. gl is createCanvases's; answer is what the host's reportLook gives back.
@@ -50,14 +53,12 @@ async function openTankPage(t, out, { search = '', width = 960, height = 600, ra
     // The page asks for its WASM by address, as a browser does.
     fetch: async (url) => new Response(fs.readFileSync(new URL(url)), { headers: { 'content-type': 'application/wasm' } }),
   };
-  const before = new Map(Object.keys(page).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   t.after(() => {
-    for (const [name, was] of before) if (was) Object.defineProperty(globalThis, name, was); else delete globalThis[name];
+    for (const [name, was] of REAL) if (was) Object.defineProperty(globalThis, name, was); else delete globalThis[name];
+    console.error = realError;
   });
-  for (const [name, value] of Object.entries(page)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-  const { error } = console;
+  for (const name of FAKED) Object.defineProperty(globalThis, name, { value: page[name], configurable: true, writable: true });
   console.error = (...args) => { errors.push(args); };
-  t.after(() => { console.error = error; });
   opened += 1;
   await import(`${pathToFileURL(path.join(out, 'tank.js')).href}?${opened}`);
 

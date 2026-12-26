@@ -69,6 +69,7 @@ function createGl(canvas, attributes = {}, { renderer = 'A graphics card', cavea
       uniforms.set(name, values);
     };
   }
+  gl.uniform4fv = (name, values) => gl.uniform4f(name, ...values); // a whole list of points
   // Every other call does nothing, and every constant is a number of its own.
   return new Proxy(gl, { get(target, key) {
     if (key in target) return target[key];

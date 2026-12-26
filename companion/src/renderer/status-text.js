@@ -160,6 +160,7 @@ function screensaverText({ outcome, folder, earlier }) {
 const LOOK_PROBLEMS = {
   loading: 'The reef is still loading. The tank is in 2D until then.',
   unsupported: 'This PC\'s graphics cannot draw the reef, so the tank is in 2D.',
+  slow: 'This PC is too slow for the reef, so the tank is in 2D. To try again, choose Moonbell reef once more.',
   failed: 'The reef stopped with an error, so the tank is in 2D. To try again, choose Moonbell reef once more.',
 };
 

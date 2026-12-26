@@ -95,6 +95,21 @@ test('a look says where the text has room: how far down and how wide, as shares 
   }
 });
 
+test('where the room ends too soon the second line moves up to the first, and then both do; without a look nothing moves', async () => {
+  const { drawTank } = await load();
+  const lines = (height, message) => {
+    const log = callLog();
+    drawTank(log.ctx, { ...sceneList()['an empty tank on a large display'], width: 960, height }, message && { backdrop() {}, message });
+    return texts(log.calls).map((call) => Number(call[3].toFixed(3)));
+  };
+  // At 600 the first line is 28 tall and the second 18; at 30 they are 13 and 11.
+  assert.deepEqual(lines(600, { at: 0.6, width: 0.5 }), [360, 399.2]);
+  assert.deepEqual(lines(600, { at: 0.6, bottom: 0.7, width: 0.5 }), [360, 399.2], 'there is room');
+  assert.deepEqual(lines(600, { at: 0.6, bottom: 0.665, width: 0.5 }), [360, 390], 'it ends at 399');
+  assert.deepEqual(lines(600, { at: 0.6, bottom: 0.64, width: 0.5 }), [352, 375], 'it ends at 384, and they stand 23 apart at least');
+  assert.deepEqual(lines(30), [12.6, 30.8], 'a very low window');
+});
+
 test('the text can fade, by itself, and is not drawn at all once it is gone', async () => {
   const { drawTank } = await load();
   const alphas = (messageAlpha, layers) => {

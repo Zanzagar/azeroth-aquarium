@@ -252,6 +252,21 @@ test('a graphics card that is lost from the start is a failure, not a computer t
   }
 });
 
+test('a graphics card that fails while it is asked about itself leaves nothing open', async () => {
+  const { openMoonbell } = await load();
+  for (const question of ['getParameter', 'getContextAttributes', 'isContextLost']) {
+    const canvases = createCanvases();
+    const createCanvas = () => {
+      const canvas = canvases.create();
+      canvas.getContext('webgl2', { depth: true })[question] = () => { throw new Error('the card does not answer'); };
+      return canvas;
+    };
+    assert.throws(() => openMoonbell({ createCanvas }), (error) => /does not answer/.test(error.message) && !error.unsupported, question);
+    const gl = canvases.all[0].getContext('webgl2');
+    assert.deepEqual([canvases.pixels(), gl.getExtension('WEBGL_lose_context')], [0, null], `${question}: a lost context has no extensions`);
+  }
+});
+
 test('a test may allow software WebGL', async () => {
   for (const gl of [{ caveat: true }, { renderer: 'SwiftShader' }]) {
     const { look } = await openLook({ allowSoftware: true }, { gl });
@@ -561,10 +576,12 @@ test('the empty tank\'s text has room of its own, clear of every jellyfish and e
     if (!shapes.has(piece)) shapes.set(piece, buildPiece(piece));
     return shapes.get(piece);
   };
-  const JELLY = 6; // its place in reef-mesh.js, and those of the arch, the crystals and the grass, which stand at the sides
-  const TALL = [0, 4, 5];
-  // Below the usual sizes the two lines are taller than the gap over the coral and the chest, but still clear of the rest.
-  for (const [width, height, all] of [[960, 600, true], [1340, 650, true], [2560, 1440, true], [3840, 2160, true], [800, 500, false], [640, 400, false]]) {
+  const JELLY = 6; // its place in reef-mesh.js, and those of the coral, the shell and the chest, which are below the text
+  const BELOW = [1, 2, 3];
+  // Some are a window of 960x600 pixels on a display that is scaled to 125, 150 and 200%. The last three, down to the
+  // smallest window there is, are too small for text that is clear of all: it is clear of what stands below it.
+  for (const [width, height, small] of [[960, 600], [1340, 650], [2560, 1440], [3840, 2160], [800, 500], [768, 480], [640, 400], [480, 300],
+    [320, 200, true], [256, 160, true], [240, 160, true]]) {
     const { look } = await openLook();
     const view = (time) => viewOf({ width, height, time });
     finish(look, view(0));
@@ -576,12 +593,12 @@ test('the empty tank\'s text has room of its own, clear of every jellyfish and e
     const text = { left: width / 2 - Math.max(title.room, hint.room) / 2, right: width / 2 + Math.max(title.room, hint.room) / 2,
       top: title.place[1] - title.height / 2, bottom: hint.place[1] + hint.height / 2 };
     // The longer line takes 28.1 times its height in Windows' own font. A little narrower does not show.
-    assert.ok(hint.room >= hint.height * 28.1 * 0.8, `${width}x${height}: ${hint.room} for text ${hint.height} tall`);
+    if (!small) assert.ok(hint.room >= hint.height * 28.1 * 0.8, `${width}x${height}: ${hint.room} for text ${hint.height} tall`);
     // The jellyfish drift for good: ten minutes, at moments that no beat of theirs shares.
     for (let time = 0; time < 600; time += 13.7) {
       const pieces = drawn(look, view(time)).marks.filter((m) => m.op === 'image').slice(1);
       assert.equal(pieces.length, 9, 'three jellyfish and six ornaments');
-      const boxes = pieces.map((mark) => [placementOf(mark).piece, mark]).filter(([piece]) => (piece === JELLY ? all : time === 0 && (all || TALL.includes(piece))))
+      const boxes = pieces.map((mark) => [placementOf(mark).piece, mark]).filter(([piece]) => (small ? BELOW.includes(piece) : piece === JELLY || time === 0))
         .map(([piece, mark]) => [piece, boxOf(mark, shapeOf(piece), FLOATS_PER_VERTEX, piece === JELLY)]);
       for (const [piece, box] of boxes) {
         const clear = box.bottom < text.top || box.top > text.bottom || box.right < text.left || box.left > text.right;
@@ -591,10 +608,9 @@ test('the empty tank\'s text has room of its own, clear of every jellyfish and e
   }
 });
 
-test('an empty tank draws the full reef, and fish wait for a later look: there is no fish part yet', async () => {
+test('the reef is the same behind an empty tank and behind fish', async () => {
   const { look } = await openLook();
   finish(look, viewOf());
   const count = (residents) => drawn(look, viewOf({ residents })).marks.length;
   assert.equal(count([]), count([{ item: 6291, q: 1 }]));
-  assert.equal(look.fish, undefined);
 });

@@ -2,9 +2,10 @@
 // host-agnostic: only the page's own canvas, frame callback and visibility, plus the host object window.aaq when there
 // is one (slice 3's preload bridge). It uses three of the bridge's calls:
 //   onSnapshot(cb): cb(payload), the AAQ 1 payload to show (the last good one), or null when there is none;
-//   onStatus(cb):   cb({ state, battery, look, lookPick }), the reader's status for the export as last read, or null before
-//                   the first read; whether the PC runs on battery, which lowers the frame rate (loop.js); and the look to
-//                   draw with, none for 2D, and a number that changes when the player picks one again;
+//   onStatus(cb):   cb({ state, battery, look, lookPick, asleep }), the reader's status for the export as last read, or null
+//                   before the first read; whether the PC runs on battery, which lowers the frame rate (loop.js); the look to
+//                   draw with, none for 2D, and a number that changes when the player picks one again; and, with a look,
+//                   whether the PC sleeps;
 //   reportLook(word): what the page draws now, where a look was chosen (src/main/bridge.js, DRAWN), at every change.
 // URL flags: ?night=1 draws the screensaver's night water and hides the pointer; ?water=1 draws water only (its other
 // monitors); ?drag=1 lets the water drag the window, for a host window with no title bar.
@@ -55,6 +56,7 @@ document.documentElement.classList.toggle('night', night);
 let size = { width: 0, height: 0, ratio: 0 };
 let sim = null;
 let failure = null;
+let withdrawn = false; // whether the host took the last snapshot away, and has not said yet what the save is like now
 let payload = null;
 let state = null;
 let residents = [];
@@ -64,6 +66,10 @@ let messageShown = false; // whether the last frame had the empty tank's text in
 let messageTime = 0; // seconds that it has been on show for this save
 let look = null; // the name of the look to draw with, or null for 2D
 let lookPick; // the number that came with it
+let asleep = false; // the PC, as the host says
+// Whether, at any time since the last frame that could be seen, the fish were still to come, and the tank stood still.
+let waited = false;
+let stood = false;
 let reported = '2d'; // what the host last heard of it, and takes a new page to draw
 
 const painter = createPainter({
@@ -87,7 +93,11 @@ function measure() {
   }
 }
 
-function frame(dt, passed) {
+// Whether the fish are still to come: the Lua does not run yet, or the host has not read the save, though it may already show
+// the last good copy.
+const waiting = () => !waterOnly && failure === null && (sim === null || (host !== null && (state === null || withdrawn)));
+
+function frame(dt, passed, due) {
   time += dt;
   if (sim && residents.length > 0) positions = sim.step(dt);
   measure();
@@ -96,7 +106,12 @@ function frame(dt, passed) {
   if (messageShown) messageTime += passed; // passed is how long that last frame was on the screen
   messageShown = !view.waterOnly && residents.length === 0;
   const messageAlpha = night && look !== null ? messageAlphaAt(messageTime) : 1;
-  const drew = painter.paint(ctx, { ...size, night, time, residents, positions, messageAlpha, ...view }, look !== null);
+  waited ||= waiting();
+  const drawn = stood ? 0 : passed; // how long the last frame took to draw, of which a sleep says nothing
+  const drew = painter.paint(ctx, { ...size, night, time, residents, positions, messageAlpha, passed: drawn, due, waiting: waited, ...view }, look !== null);
+  const seen = size.width > 0 && size.height > 0; // a window that is just shown again may have no size yet
+  waited &&= !seen;
+  stood = asleep || !seen;
   report(drew ? look : painter.fallback() ?? 'hidden'); // a window without a size gives no reason
 }
 
@@ -123,6 +138,7 @@ function follow(name, pick) {
 function show(next) {
   const old = payload;
   payload = next && Array.isArray(next.residents) ? next : null;
+  withdrawn = old !== null && payload === null;
   if (payload?.seq !== old?.seq || payload?.savedAt !== old?.savedAt) {
     messageShown = false;
     messageTime = 0;
@@ -150,7 +166,11 @@ if (host && typeof host.onSnapshot === 'function') host.onSnapshot((next) => sho
 if (host && typeof host.onStatus === 'function') {
   host.onStatus((status) => {
     state = status ? status.state : null;
+    waited ||= waiting();
+    withdrawn = false;
     loop.setFps(fpsFor(status));
+    asleep = status?.asleep === true;
+    stood ||= asleep;
     follow(status?.look, status?.lookPick);
   });
 }

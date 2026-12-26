@@ -414,10 +414,26 @@ test('the look the player chose is on the tank\'s display, at night; the others 
   assert.ok(t.sentTo(t.water()[0], 'aaq:status').every((status) => !('look' in status)));
 });
 
-test('with 2D, chosen or not, or a look nobody knows, its pages hear nothing of looks', async () => {
+test('the page with the look hears when the PC goes to sleep and when it wakes, and no other page does', async () => {
+  const t = setUp({ settings: { look: 'moonbell' }, saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  const before = t.sentTo(t.water()[0], 'aaq:status').length;
+  t.electron.powerMonitor.emit('suspend');
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'ok', battery: false, look: 'moonbell', asleep: true });
+  t.electron.powerMonitor.emit('resume');
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:status').at(-1), { state: 'ok', battery: false, look: 'moonbell' });
+  assert.ok(t.sentTo(t.water()[0], 'aaq:status').slice(before).every((status) => !('asleep' in status)));
+});
+
+test('with 2D, chosen or not, or a look nobody knows, its pages hear nothing of looks, nor of a sleep', async () => {
   for (const settings of [undefined, {}, { look: '2d' }, { look: null }, { look: 'prism' }]) {
     const t = setUp({ settings, saves: { KEEPER: payloadOf(7) } });
     await t.start();
+    const count = () => t.windows.map((win) => t.sentTo(win, 'aaq:status').length);
+    const before = count();
+    t.electron.powerMonitor.emit('suspend');
+    t.electron.powerMonitor.emit('resume');
+    assert.deepEqual(count(), before);
     for (const win of t.windows) for (const status of t.sentTo(win, 'aaq:status')) assert.deepEqual(Object.keys(status), ['state', 'battery']);
   }
 });

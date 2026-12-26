@@ -275,18 +275,21 @@ function textStyle(ctx, size, colour) {
   ctx.shadowBlur = 0;
 }
 
-function drawEmpty(ctx, width, height, alpha, { at = MESSAGE_AT, width: share = 1 } = {}) {
+function drawEmpty(ctx, width, height, alpha, { at = MESSAGE_AT, width: share = 1, bottom = null } = {}) {
   const title = clampSize(Math.min(width, height) * 0.055, 13, 28);
   const hint = clampSize(Math.min(width, height) * 0.035, 11, 18);
   const fit = Math.max(1, Math.min(width - 2 * PAD, Math.max(width * share, LEAST_ROOM)));
+  const lowest = bottom === null ? Infinity : height * bottom - hint / 2; // for the middle of the second line
+  const apart = Math.max((title + hint) / 2, Math.min(title * 1.4, lowest - height * at)); // the two never meet
+  const first = Math.min(height * at, lowest - apart);
   ctx.save();
   if (alpha < 1) ctx.globalAlpha = alpha;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   textStyle(ctx, title, FONT_COLORS.normal);
-  ctx.fillText(EMPTY_TITLE, width / 2, height * at, fit);
+  ctx.fillText(EMPTY_TITLE, width / 2, first, fit);
   textStyle(ctx, hint, FONT_COLORS.highlight);
-  ctx.fillText(EMPTY_HINT, width / 2, height * at + title * 1.4, fit);
+  ctx.fillText(EMPTY_HINT, width / 2, first + apart, fit);
   ctx.restore();
 }
 
@@ -313,7 +316,8 @@ function drawBanner(ctx, width, height, banner) {
 //   messageAlpha    how much of the empty-tank text still shows, from 1 (all of it, as when it is not given) to 0.
 // layers is what a look brings (look/painter.js), or nothing for this 2D tank: backdrop() draws all that is behind the
 // fish, in place of the water, bubbles and sand; fish(), where there is one, draws the fish in place of the sprites; and
-// message says where the empty-tank text has room: at, how far down, and width, as shares of the tank's own.
+// message says where the empty-tank text has room, as shares of the tank's own size: at, how far down its first line stands,
+// bottom, where the room ends, and width.
 export function drawTank(ctx, scene, layers = null) {
   const { width, height, night = false, time = 0, residents = [], positions = [], banner = null, waterOnly = false, messageAlpha = 1 } = scene;
   const colours = sceneColors(night);

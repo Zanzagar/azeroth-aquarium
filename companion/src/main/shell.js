@@ -58,15 +58,24 @@ async function startShell(electron, {
   // --- The look of the tank, where the player's choice is not 2D. With 2D neither page is told anything of it.
   let lookPicks = 0; // how often one was picked here: picking it again is how a player tries it once more after an error
   let drawn = '2d'; // what the tank's page last said it draws (bridge.js, DRAWN)
+  let asleep = false; // the PC, from when Windows says that it will be until it says that it woke
   let tankClosed = true; // not shown yet, or closed, to the tray or for good; but not one that is only minimised or covered
 
   // For the tank's page. While its window is closed the page lets go of all that the look holds, as with 2D.
   function tankLook() {
     const look = lookOf(settings);
-    return look === '2d' || tankClosed ? {} : { look, lookPick: lookPicks };
+    return look === '2d' || tankClosed ? {} : { look, lookPick: lookPicks, ...(asleep && { asleep }) };
+  }
+  // A look has to know why its page had no frame for a while: a PC that slept is not too slow for it (look/guard.js).
+  for (const [event, sleeps] of [['suspend', true], ['resume', false]]) {
+    powerMonitor.on(event, () => {
+      asleep = sleeps;
+      if (tankLook().look) tellTank();
+    });
   }
 
-  // For Status, with the reason why the tank on the screen is in 2D all the same: loading, unsupported or failed, else null.
+  // For Status, with the reason why the tank on the screen is in 2D all the same: loading, unsupported, failed or slow,
+  // else null.
   function panelLook() {
     const chosen = lookOf(settings);
     if (chosen === '2d') return {};

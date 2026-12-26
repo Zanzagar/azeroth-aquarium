@@ -54,6 +54,22 @@ test('on a 60 Hz display it draws 30 frames a second, each step about 1/30 s', a
   for (const dt of frames.slice(1)) assert.ok(Math.abs(dt - 1 / 30) < 0.002, `a step of ${dt} s`);
 });
 
+test('each frame hears how long the last one should have been on the screen, at the rate that it was timed with', async () => {
+  const { createLoop } = await loadLoop();
+  const d = display({ hz: 60 });
+  const seen = [];
+  const loop = createLoop({ fps: 30, requestFrame: d.requestFrame, cancelFrame: d.cancelFrame, isHidden: d.isHidden, frame: (dt, passed, due) => seen.push(due) });
+  loop.start();
+  d.run(200);
+  assert.deepEqual(new Set(seen), new Set([1 / 30]));
+  for (const [fps, before] of [[10, 30], [30, 10]]) {
+    loop.setFps(fps);
+    seen.length = 0;
+    d.run(1000);
+    assert.deepEqual([seen[0], new Set(seen.slice(1))], [1 / before, new Set([1 / fps])], 'the frame that was on its way kept its own time');
+  }
+});
+
 test('on faster displays it still draws at most 30 frames a second', async () => {
   // 62 and 93 Hz: two and three of their frames fall just inside the jitter allowance (Codex review pass 1).
   for (const hz of [62, 75, 93, 100, 120, 144, 165, 240]) {

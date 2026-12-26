@@ -42,6 +42,7 @@ The tank, and its status
 The window shows your tank as it was at your last logout or /reload. Closing the window hides it.
 The gold fish among the icons at the clock brings it back, and has Status and Quit.
 "Look" in Status can show your fish in the Moonbell reef, which is still a preview.
+If this PC is too slow for the reef, the tank goes back to 2D and Status says so.
 
 Before editing settings.json, use Quit in each viewer's tray menu. Close all Status and tank
 windows, including any opened from screensaver settings. Close screensaver settings too.

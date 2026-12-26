@@ -123,7 +123,7 @@ test('setOption passes on a look by its name, and refuses one that is not there'
 
 test('reportLook passes on one of the words for what the tank page draws, and nothing else', async () => {
   const { did, warnings, ask } = setUp();
-  const words = ['2d', 'moonbell', 'loading', 'unsupported', 'failed', 'hidden'];
+  const words = ['2d', 'moonbell', 'loading', 'unsupported', 'failed', 'slow', 'hidden'];
   for (const word of words) assert.equal(await ask('reportLook', word, 'x'), true, word);
   assert.deepEqual(did, words.map((word) => ['sawLook', word]));
   for (const bad of ['', 'Loading', 'x'.repeat(9999), null, undefined, true, 1, ['failed'], { toString: () => 'failed' }, 'constructor']) {

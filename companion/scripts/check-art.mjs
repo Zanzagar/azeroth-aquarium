@@ -3,13 +3,17 @@
 //   1. The reef alone, by day and by night, at the art study's size and at 2560x1440, each picture compared with what the
 //      study's own code (art/moonbell-hd/) draws there. The look also has to refuse WebGL without a graphics card, and a lost
 //      one has to give the 2D tank in the same frame.
-//   2. The whole built app with the look on, for pictures to look at: an empty save and one with two fish, in the viewer by
+//   2. Tanks with fish in the same four views, facing one way and the other: two fish, the study's twelve and a new player's.
+//      The twelve are compared with the study's, fish for fish, and once caught half way round. Then every fish of the
+//      catalogue alone, and one that nobody knows: each has to show.
+//   3. The whole built app with the look on, for pictures to look at: an empty save and one with two fish, in the viewer by
 //      day and in the screensaver by night, at 960x600 and at 2560x1440. In the viewer the reef is lost once, picked again in
-//      Status, closed to the tray and shown again. The screensaver has to end at once on a key, a click and a mouse that moves,
-//      while the reef is loading, drawn, and after it failed.
+//      Status, closed to the tray and shown again. In one more viewer every frame is late, and Status has to say that the PC is
+//      too slow. The screensaver has to end at once on a key, a click and a mouse that moves, while the reef is loading,
+//      drawn, and after it failed.
 //
 // It needs companion/out/electron/ (npm run smoke unpacks it), or --electron with another unpacked Electron. The pictures go
-// to companion/out/art/, or to --out. It takes a few minutes.
+// to companion/out/art/, or to --out. It takes about seven minutes.
 //
 // Usage: node scripts/check-art.mjs [--electron <binary>] [--out <folder>] (Linux only)
 import { spawnSync } from 'node:child_process';
@@ -24,13 +28,21 @@ import { buildApp } from './build-app.mjs';
 
 const COMPANION = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const GRAPHICS = path.join(COMPANION, 'test', 'graphics');
-const LONGEST_MS = 180000;
-const PICTURES = 4; // reef.main.js's views
+const LONGEST_MS = 600000;
+const CHECKS = 9; // reef.main.js's: four views of the reef, the same four with fish, and the catalogue
 // The most a picture may differ from the study's: the mean over all colours, from 0 to 255, and the share of pixels more
 // than 32 away. The port draws at the final size what the study enlarges or shrinks, so the edges differ a little.
 const MOST = { mean: 2, far: 0.02 };
-// The longest the screensaver may take to end, with the processor busy doing the graphics card's work.
-const ENDS_MS = 1000;
+// The same for each of the study's twelve fish, over the pixels it covers. Ours bends in the shader, and the study's was bent
+// before in eight poses, so an edge falls a little beside the study's.
+const MOST_FISH = { mean: 3, far: 0.045 };
+const FISH = 42; // the catalogue's 41, and one that nobody knows
+const LEAST_RIM = 100; // pixels of the rim's own colour, around the twelve's one Uncommon fish, but not over it
+const LEAST_PIXELS = 400; // that a fish alone in a tank of 480x300 shows
+// The longest the screensaver may take to ask for its end after an input, and until all of it is gone, with the processor busy
+// doing the graphics card's work.
+const ASKS_MS = 200;
+const ENDS_MS = 3000;
 
 const SAVES = { empty: golden.G1, 'two-fish': golden.G2 };
 const SIZES = [[960, 600], [2560, 1440]];
@@ -44,28 +56,48 @@ function pictureRuns(mode) {
 }
 // The input alone needs no large picture, so these tanks are small.
 const inputRuns = (stage) => INPUTS.map((input) => ({ mode: 'screensaver', width: 480, height: 300, save: 'empty', stage, input }));
-export const APP_RUNS = [...pictureRuns('viewer'), ...pictureRuns('screensaver'), ...inputRuns('loading'), ...inputRuns('failed')];
+// Every frame takes three times as long as it should, by the page's own clock, so the look has to give up.
+const SLOW_RUN = { mode: 'viewer', width: 480, height: 300, save: 'two-fish', stage: 'slow', frameMs: 100 };
+export const APP_RUNS = [...pictureRuns('viewer'), SLOW_RUN, ...pictureRuns('screensaver'), ...inputRuns('loading'), ...inputRuns('failed')];
 
 const lookout = () => {
   const problems = [];
   return { problems, check: (good, problem) => { if (!good) problems.push(problem); } };
 };
 
-// judge(report) -> what is wrong with one picture of reef.page.js, nothing for a good one.
-export function judge(report) {
-  const { problems, check } = lookout();
+function judgeReef(report, { check }) {
   check(report.refused === 'unsupported', `WebGL without a graphics card gave "${report.refused}", not "unsupported"`);
   check(report.fallback === null, `the reef did not come: ${report.fallback} after ${report.times.split(' ').length} frames`);
-  if (report.fallback !== null) return problems;
+  if (report.fallback !== null) return;
   check(report.near.mean <= MOST.mean && report.near.far <= MOST.far,
     `the picture is not the study's: mean ${report.near.mean.toFixed(2)}, ${(report.near.far * 100).toFixed(2)}% far away`);
   check(report.lost[0] === false && report.lost[1] === 'failed' && report.lost[2] === 0, `after a lost card: ${report.lost}`);
   check(report.open === 0, `${report.open} canvases stay open after a lost card`);
+}
+function judgeFish({ near, rim: { shows, without, fish } }, { check }) {
+  check(shows >= LEAST_RIM && shows <= fish / 2 && without <= shows / 10,
+    `an Uncommon fish of ${fish} pixels has a rim of ${shows}, and ${without} without one`);
+  check(near.length === 12, `${near.length} fish compared, not 12`);
+  for (const [item, mean, far] of near) {
+    check(mean !== null && mean <= MOST_FISH.mean && far <= MOST_FISH.far, `fish ${item} is not the study's: mean ${mean}, ${(far * 100).toFixed(2)}% far away`);
+  }
+}
+function judgeCatalogue({ seen }, { check }) {
+  check(seen.length === FISH, `${seen.length} fish, not ${FISH}`);
+  for (const [item, pixels] of seen) check(pixels >= LEAST_PIXELS, `item ${item} shows ${pixels} pixels`);
+}
+const JUDGES = { reef: judgeReef, fish: judgeFish, catalogue: judgeCatalogue };
+
+// judge(report) -> what is wrong with one check of reef.main.js, nothing for a good one.
+export function judge(report) {
+  const { problems, check } = lookout();
+  JUDGES[report.what](report, { check });
   return problems;
 }
 
 // What Status has to say of the look, in this order, while app.main.js's viewer goes through its steps.
 const NOTES = [/still loading/, /^$/, /stopped with an error/, /still loading/, /^$/, /still loading/, /^$/];
+const SLOW_NOTES = [/still loading/, /^$/, /too slow/];
 
 // judgeApp(report) -> what is wrong with one run of app.main.js, nothing for a good one.
 export function judgeApp(report) {
@@ -74,11 +106,15 @@ export function judgeApp(report) {
   check(String(report.size) === `${report.width},${report.height}`, `the tank is ${report.size}, not ${report.width},${report.height}`);
   if (report.stage !== 'loading') check(report.fish === report.qualities.length, `${report.fish} fish in the picture, not ${report.qualities.length}`);
   if (report.mode === 'viewer') {
-    check(report.notes.length === NOTES.length && NOTES.every((words, i) => words.test(report.notes[i])), `Status said: ${JSON.stringify(report.notes)}`);
-    check(String(report.held) === 'true,false,true,false,true', `with the reef, lost, again, closed and shown the page held canvases: ${report.held}`);
+    const slow = report.stage === 'slow';
+    const notes = slow ? SLOW_NOTES : NOTES;
+    check(report.notes.length === notes.length && notes.every((words, i) => words.test(report.notes[i])), `Status said: ${JSON.stringify(report.notes)}`);
+    // With the reef, then in 2D; and picked again, closed and shown.
+    check(String(report.held) === (slow ? 'true,false' : 'true,false,true,false,true'), `the page held canvases: ${report.held}`);
   } else {
-    check(report.reef === (report.stage === 'reef') && report.lost === (report.stage === 'failed'), `it was not ${report.stage} when the input came`);
-    check(report.endedMs <= ENDS_MS, `it took ${report.endedMs} ms to end`);
+    check(report.reef === (report.stage === 'reef') && report.water === (report.stage !== 'reef') && report.lost === (report.stage === 'failed'),
+      `it was not ${report.stage} when the input came`);
+    check(report.askedMs <= ASKS_MS && report.endedMs <= ENDS_MS, `it took ${report.askedMs} ms to ask for its end, and ended after ${report.endedMs}`);
   }
   return problems;
 }
@@ -92,20 +128,22 @@ function run(electron, home, args) {
   const { status, stdout, stderr, error } = spawnSync(electron, ['--ozone-platform=headless', '--no-sandbox', '--disable-background-networking',
     '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', `--user-data-dir=${home}`, ...args],
   { env, cwd: COMPANION, encoding: 'utf8', timeout: LONGEST_MS, killSignal: 'SIGKILL' });
+  const ended = Date.now();
   if (error) throw error;
-  return { status, stderr, reports: stdout.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line)) };
+  const reports = stdout.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
+  return { status, stderr, reports, ended };
 }
 
-async function checkReef({ electron, out, say }, work, home) {
+async function checkPictures({ electron, out, say }, work, home) {
   const page = path.join(work, 'page');
-  await build({ absWorkingDir: COMPANION, entryPoints: [path.join(GRAPHICS, 'reef.page.js')], outdir: page, bundle: true, format: 'iife' });
+  await build({ absWorkingDir: COMPANION, entryPoints: ['reef.page.js', 'fish.page.js'].map((name) => path.join(GRAPHICS, name)), outdir: page, bundle: true, format: 'iife' });
   fs.copyFileSync(path.join(GRAPHICS, 'reef.html'), path.join(page, 'reef.html'));
   const { status, stderr, reports } = run(electron, home, [path.join(GRAPHICS, 'reef.main.js'), path.join(page, 'reef.html'), out]);
   for (const report of reports) say(JSON.stringify(report));
   const problems = reports.flatMap((report) => judge(report)
-    .map((problem) => `${report.width}x${report.height} ${report.night ? 'night' : 'day'}: ${problem}`));
-  if (status !== 0 || reports.length !== PICTURES) {
-    problems.push(`Electron ended with code ${status} after ${reports.length} of ${PICTURES} pictures\n${stderr}`);
+    .map((problem) => `${report.what}${report.width ? `, ${report.width}x${report.height} ${report.night ? 'night' : 'day'}` : ''}: ${problem}`));
+  if (status !== 0 || reports.length !== CHECKS) {
+    problems.push(`Electron ended with code ${status} after ${reports.length} of ${CHECKS} checks\n${stderr}`);
   }
   return problems;
 }
@@ -127,10 +165,11 @@ async function checkApp({ electron, out, say, runs }, work, home) {
     fs.writeFileSync(path.join(own, 'settings.json'), JSON.stringify({ v: 1, wowFolder: wow, borderless: true, look: 'moonbell',
       window: { display: '1', bounds: { 1: { x: 0, y: 0, width, height } } } }));
     const pictures = { ...(name && { picture: path.join(out, `${name}.png`) }), ...(withStatus && { statusPicture: path.join(out, 'status.png') }) };
-    const { status, stderr, reports } = run(electron, home,
+    const { status, stderr, reports, ended } = run(electron, home,
       [`--ozone-override-screen-size=${width},${height}`, app, JSON.stringify({ ...plan, qualities: SAVES[save].payload.residents.map(({ q }) => q), ...pictures, data })]);
-    const what = name ?? `screensaver, ${plan.stage}, ${plan.input}`;
-    for (const { data: _, picture, statusPicture, ...report } of reports) {
+    const what = name ?? [plan.mode, plan.stage, plan.input].filter(Boolean).join(', ');
+    for (const { data: _, picture, statusPicture, sentAt, ...seen } of reports) {
+      const report = { ...seen, ...(sentAt && { endedMs: ended - sentAt }) };
       say(JSON.stringify(report));
       problems.push(...judgeApp(report).map((problem) => `${what}: ${problem}`));
     }
@@ -148,7 +187,7 @@ export async function checkArt({ electron, out: folder, say, runs = APP_RUNS }) 
   const work = fs.mkdtempSync(path.join(out, 'work-')); // the pages, the app, its saves, and an empty home for Electron
   const home = path.join(work, 'home');
   try {
-    return [...await checkReef({ electron, out, say }, work, home), ...await checkApp({ electron, out, say, runs }, work, home)];
+    return [...await checkPictures({ electron, out, say }, work, home), ...await checkApp({ electron, out, say, runs }, work, home)];
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }

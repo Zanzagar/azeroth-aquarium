@@ -537,6 +537,15 @@ function modelOf(model) {
 // The way a model swims: 'spine', 'squid' or 'lobster'.
 export const motionOf = (model) => modelOf(model).swim.motion;
 
+// Triangles of each model at full, middle and low detail. A fish in a coat has a few less, because it wears no marks.
+const TRIANGLES = new Map([
+  [6291, [35044, 15152, 10112]], [6643, [35044, 15152, 10112]], [13755, [48980, 19008, 12464]], [13888, [52200, 20840, 12932]],
+  [6308, [56464, 23328, 14844]], [6359, [52116, 22488, 14528]], [13757, [52404, 20992, 15472]], [13890, [48924, 20780, 13808]],
+  [13759, [42096, 17948, 11980]], [6361, [46644, 20248, 12736]], [251524, [41192, 17828, 11484]], [8959, [63920, 27608, 15736]],
+  ['generic', [32552, 13812, 9300]],
+]);
+export const trianglesOf = (model, detail) => TRIANGLES.get(model)[Object.keys(DETAILS).indexOf(detail)];
+
 // buildFish(model, { detail, coat }) -> one fish at rest, as arrays a graphics card takes:
 //   positions, normals, colours   three numbers a vertex, in the axes of fish-parts.js;
 //   indices                       three vertices a triangle;

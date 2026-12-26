@@ -40,6 +40,7 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
   const policy = createExitPolicy({ startedAt: clock() });
   let shown = null; // readTank's answer, once there is one
   let battery = powerMonitor.isOnBatteryPower();
+  let asleep = false; // the PC, from when Windows says that it will be until it says that it woke
   let nextLook = null;
   let ended = false;
 
@@ -60,11 +61,19 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
   // others. What the others should show is the owner's to say.
   function lookFor(tank) {
     const look = lookOf(settings);
-    return tank && look !== '2d' ? { look } : {};
+    return tank && look !== '2d' ? { look, ...(asleep && { asleep }) } : {};
   }
 
   const tellTank = ({ win, tank }) => { if (tank && shown) tell(win, 'aaq:snapshot', shown.payload); };
   const tellStatus = ({ win, tank }) => tell(win, 'aaq:status', { state: tank && shown ? shown.state : null, battery, ...lookFor(tank) });
+
+  // The page with the look has to know why it had no frame for a while (shell.js).
+  for (const [event, sleeps] of [['suspend', true], ['resume', false]]) {
+    powerMonitor.on(event, () => {
+      asleep = sleeps;
+      pages.filter(({ tank }) => lookFor(tank).look).forEach(tellStatus);
+    });
+  }
 
   function cover({ bounds, tank }) {
     const page = { tank, win: null };

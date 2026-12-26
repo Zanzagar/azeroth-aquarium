@@ -148,8 +148,10 @@ function createElectron({ isPackaged = true, lock = true, displays, primaryId, a
   });
 
   // A test sets both. The idle time is in whole seconds, as Windows' is. Electron tells of a change to battery power on macOS
-  // only (its documentation of on-battery), so there is no event here.
-  const powerMonitor = { idleTime: 3600, onBattery: false, getSystemIdleTime: () => powerMonitor.idleTime, isOnBatteryPower: () => powerMonitor.onBattery };
+  // only (its documentation of on-battery), so there is no event for it here. It tells of a sleep on every system: a test
+  // emits suspend and resume.
+  const powerMonitor = Object.assign(new EventEmitter(), { idleTime: 3600, onBattery: false, getSystemIdleTime: () => powerMonitor.idleTime,
+    isOnBatteryPower: () => powerMonitor.onBattery });
 
   const session = {
     defaultSession: {

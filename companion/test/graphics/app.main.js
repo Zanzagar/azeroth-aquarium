@@ -8,7 +8,9 @@
 // Usage: electron <built app> <plan as JSON>
 //   mode: viewer or screensaver; width, height: the display's size; qualities: those of the fish in the save; data,
 //   picture, statusPicture: a folder and two files;
-//   stage: loading, reef or failed, how far the screensaver's tank is when the input comes; input: key, click or move.
+//   stage: loading, reef or failed, how far the screensaver's tank is when the input comes; input: key, click or move;
+//   frameMs: how long each frame takes by the page's clock, since the processor's own pace here means nothing. A viewer with
+//   the stage slow only waits for Status to say that the PC is too slow.
 const { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } = require('electron');
 const fs = require('node:fs');
 const { launch } = require('./src/main/launch.js');
@@ -29,13 +31,19 @@ const display = { id: 1, label: '', scaleFactor: 1, bounds, workArea: bounds, si
 let menu = [];
 const electron = { app, BrowserWindow, dialog, ipcMain, protocol, session, shell,
   screen: { on() {}, getAllDisplays: () => [display], getPrimaryDisplay: () => display, getDisplayMatching: () => display },
-  powerMonitor: { getSystemIdleTime: () => 3600, isOnBatteryPower: () => false },
+  powerMonitor: { on() {}, getSystemIdleTime: () => 3600, isOnBatteryPower: () => false },
   Menu: { setApplicationMenu() {}, buildFromTemplate: (items) => items },
   Tray: class { setToolTip() {} setContextMenu(items) { menu = items; } on() {} } };
 
-// Run in the page before it opens the look: WebGL by the processor passes for a graphics card, and the page's canvases are
-// kept where questions can find them.
+// Run in the page before it opens the look: WebGL by the processor passes for a graphics card, the page's canvases are kept
+// where questions can find them, and its frames come at an even pace by the clock they are given.
 const PREPARE = `(() => {
+  const { requestAnimationFrame } = window;
+  let clock = null;
+  window.requestAnimationFrame = (draw) => requestAnimationFrame.call(window, (now) => {
+    clock = (clock ?? now) + ${plan.frameMs ?? 1000 / 30};
+    draw(clock);
+  });
   const { getContext } = HTMLCanvasElement.prototype;
   const kept = window.kept = { canvases: new Set(), gl: null };
   HTMLCanvasElement.prototype.getContext = function (kind, attributes) {
@@ -47,18 +55,67 @@ const PREPARE = `(() => {
     return (kept.gl = gl);
   };
 })()`;
-// What is on the tank's canvas. The 2D water is one colour from side to side, where no fish or bubble is; the reef is not.
+// What is on the tank's canvas. The 2D water is one colour from side to side, where no fish or bubble is; the reef is not. A
+// canvas with nothing on it is clear, and so neither.
 const LOOK = `(() => {
   const tank = document.getElementById('tank');
   const { data } = tank.getContext('2d').getImageData(0, Math.floor(tank.height * 0.7), tank.width, 1);
   const colours = new Set();
-  for (let i = 0; i < data.length; i += 4) colours.add(data[i] << 16 | data[i + 1] << 8 | data[i + 2]);
-  return { size: [tank.width, tank.height], reef: colours.size > tank.width / 8,
+  let solid = true;
+  for (let i = 0; i < data.length; i += 4) {
+    colours.add(data[i] << 16 | data[i + 1] << 8 | data[i + 2]);
+    solid &&= data[i + 3] === 255;
+  }
+  const reef = colours.size > tank.width / 8;
+  return { size: [tank.width, tank.height], reef: solid && reef, water: solid && !reef,
     opened: window.kept.gl !== null, lost: Boolean(window.kept.gl?.isContextLost()),
     kept: [...window.kept.canvases].reduce((sum, c) => sum + c.width * c.height, 0) };
 })()`;
-// How many of these colours, the bodies of the save's fish, are on the canvas.
-const fishQuestion = (bodies) => `(() => {
+// The fish in the reef: how many separate patches they make on the surface that holds nothing else, made small, for the
+// patches to be found in one go. A patch counts when it is on the tank as well: when nearly all of its solid pixels, one for
+// each of the small picture, are the same there.
+const PATCHES = `(() => {
+  const tank = document.getElementById('tank');
+  const glass = [...window.kept.canvases].findLast((c) => c.width === tank.width && c.height === tank.height && c.getContext('2d') === null);
+  if (!glass) return 0;
+  const small = document.createElement('canvas');
+  const [width, height] = [160, Math.round(160 * tank.height / tank.width)];
+  Object.assign(small, { width, height });
+  const ctx = small.getContext('2d');
+  ctx.drawImage(glass, 0, 0, width, height);
+  const { data } = ctx.getImageData(0, 0, width, height);
+  Object.assign(small, { width: tank.width, height: tank.height });
+  ctx.drawImage(glass, 0, 0);
+  const [fish, shown] = [ctx, tank.getContext('2d')].map((c) => c.getImageData(0, 0, tank.width, tank.height).data);
+  small.width = 0; // it is no canvas of the page's
+  const pixelAt = (i) => 4 * (Math.floor((Math.floor(i / width) + 0.5) * tank.height / height) * tank.width + Math.floor((i % width + 0.5) * tank.width / width));
+  const seen = Array.from({ length: width * height }, (_, i) => data[4 * i + 3] === 0);
+  let patches = 0;
+  seen.forEach((_, start) => {
+    if (seen[start]) return;
+    let [solid, same] = [0, 0];
+    const next = [start];
+    while (next.length > 0) {
+      const i = next.pop();
+      if (seen[i]) continue;
+      seen[i] = true;
+      const at = pixelAt(i);
+      if (fish[at + 3] === 255) {
+        solid += 1;
+        if ([0, 1, 2].every((k) => Math.abs(fish[at + k] - shown[at + k]) <= 2)) same += 1;
+      }
+      const x = i % width;
+      for (const [near, there] of [[i - 1, x > 0], [i + 1, x < width - 1], [i - width, i >= width], [i + width, i < width * (height - 1)]]) {
+        if (there && !seen[near]) next.push(near);
+      }
+    }
+    if (solid > 0 && same >= 0.9 * solid) patches += 1;
+  });
+  return patches;
+})()`;
+// The fish of the 2D tank: which of these colours, the bodies of every quality, are on the canvas. The answer is how many fish
+// the save has when they are those of its fish and no others, and else the qualities that are there.
+const spriteQuestion = (bodies) => `(() => {
   const tank = document.getElementById('tank');
   const { data } = tank.getContext('2d').getImageData(0, 0, tank.width, tank.height);
   const pixels = new Map(${JSON.stringify(bodies.map((hex) => [parseInt(hex.slice(1), 16), 0]))});
@@ -66,7 +123,8 @@ const fishQuestion = (bodies) => `(() => {
     const colour = data[i] << 16 | data[i + 1] << 8 | data[i + 2];
     if (pixels.has(colour)) pixels.set(colour, pixels.get(colour) + 1);
   }
-  return [...pixels.values()].filter((count) => count >= 20).length;
+  const seen = [...pixels.values()].flatMap((count, q) => (count >= 20 ? [q] : []));
+  return String(seen) === '${[...new Set(plan.qualities)].toSorted()}' ? ${plan.qualities.length} : 'qualities ' + seen;
 })()`;
 const LOSE = `window.kept.gl.getExtension('WEBGL_lose_context').loseContext()`;
 
@@ -85,17 +143,20 @@ async function tankIs(good) {
     await wait(50);
   }
 }
-// Waits until the reef shows with every fish of the save in it. The viewer reads the save once it has been quiet for a while,
-// which can be after the reef came.
-async function reefWithFish(night) {
-  const { fishColors } = await import('./src/renderer/palette.js');
-  const bodies = plan.qualities.map((q) => fishColors(q, night).body);
+// Waits until the reef, or the 2D tank, shows every fish of the save. The viewer reads the save once it has been quiet for a
+// while, which can be after the reef came, and two fish that swim past each other are one patch.
+async function allFish(question, good) {
   for (;;) {
-    const seen = await tankIs(({ reef }) => reef);
-    report.fish = await ask(pageOf('index.html'), fishQuestion(bodies));
-    if (report.fish === bodies.length) return seen;
+    const seen = await tankIs(good);
+    report.fish = await ask(pageOf('index.html'), question);
+    if (report.fish === plan.qualities.length) return seen;
     await wait(50);
   }
+}
+const reefWithFish = () => allFish(PATCHES, ({ reef, lost }) => reef && !lost);
+async function flatWithFish(night) {
+  const { fishColors } = await import('./src/renderer/palette.js');
+  return allFish(spriteQuestion([0, 1, 2, 3, 4, 5].map((q) => fishColors(q, night).body)), ({ water }) => water);
 }
 async function save(win, file) {
   const url = await ask(win, "document.getElementById('tank').toDataURL('image/png')");
@@ -128,46 +189,53 @@ async function clickOn(win, id) {
 async function viewer() {
   const noting = setInterval(() => note().catch(() => {}), 50);
   await saveRead();
-  const reef = await reefWithFish(false);
+  const reef = await reefWithFish();
+  if (plan.stage === 'slow') {
+    const { size, kept } = await flatWithFish(false);
+    await wait(300);
+    finish(0, { size, held: [reef.kept > 0, kept > 0] });
+  }
   await wait(300);
   await save(pageOf('index.html'), plan.picture);
   if (plan.statusPicture) fs.writeFileSync(plan.statusPicture, (await pageOf('status.html').webContents.capturePage()).toPNG());
   await ask(pageOf('index.html'), LOSE);
-  const lost = await tankIs((seen) => !seen.reef);
+  const lost = await flatWithFish(false);
   await wait(300);
   await clickOn(pageOf('status.html'), 'look-moonbell');
-  const again = await tankIs((seen) => seen.reef);
+  const again = await reefWithFish();
   await wait(300);
   pageOf('index.html').close();
   const closed = await tankIs((seen) => seen.lost);
   await wait(300);
   menu.find(({ label }) => label === 'Show tank').click();
-  const back = await tankIs((seen) => seen.reef && !seen.lost);
+  const back = await reefWithFish();
   await wait(300);
   clearInterval(noting);
   finish(0, { size: reef.size, held: [reef, lost, again, closed, back].map(({ kept }) => kept > 0) });
 }
 
-// The screensaver: input comes while the reef is loading, drawn or failed, and has to end the app at once.
+// The screensaver: input comes while the reef is loading, drawn or failed, and has to end the app at once. askedMs is how long
+// the app took to ask for its end. check-art.mjs measures how long it took until this process was gone.
 async function screensaver() {
   const { exit } = app;
-  let sent = null;
+  let sentAt = null;
   app.exit = (code) => {
-    app.exit = exit;
-    finish(code, sent === null ? { problem: 'it ended by itself' } : { endedMs: Date.now() - sent });
+    const times = sentAt === null ? { problem: 'it ended by itself' } : { sentAt, askedMs: Date.now() - sentAt };
+    process.stdout.write(`${JSON.stringify({ ...report, ...times })}\n`);
+    exit.call(app, code);
   };
-  let seen = plan.stage === 'loading' ? await tankIs(({ opened }) => opened) : await reefWithFish(true);
+  let seen = plan.stage === 'loading' ? await tankIs(({ opened }) => opened) : await reefWithFish();
   if (plan.stage === 'failed') {
     await ask(pageOf('index.html'), LOSE);
-    seen = await tankIs(({ reef }) => !reef);
+    seen = await flatWithFish(true);
   }
-  Object.assign(report, { size: seen.size, reef: seen.reef, lost: seen.lost });
+  Object.assign(report, { size: seen.size, reef: seen.reef, water: seen.water, lost: seen.lost });
   if (plan.picture) {
     await wait(300);
     await save(pageOf('index.html'), plan.picture);
   }
   const { webContents } = pageOf('index.html');
-  sent = Date.now();
+  sentAt = Date.now();
   if (plan.input === 'key') webContents.sendInputEvent({ type: 'keyDown', keyCode: 'A' });
   else if (plan.input === 'click') webContents.sendInputEvent({ type: 'mouseDown', x: 9, y: 9, button: 'left', clickCount: 1 });
   else for (const x of [100, 140]) webContents.sendInputEvent({ type: 'mouseMove', x, y: 60 });
