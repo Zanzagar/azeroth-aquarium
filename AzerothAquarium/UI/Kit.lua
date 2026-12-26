@@ -98,13 +98,19 @@ function Kit.Atlas(texture, name, fallbackFile, useSize)
   return false
 end
 
--- Sound --------------------------------------------------------------------------------------------------------------
--- The one mute (ui-style.md Rule 5): settings.sound, read at each sound, so a change applies at once. Silent under an account
--- save of a newer addon: it "holds that addon's shape" (docs/design/living-barrel.md section 4), and no setting could change it.
-function Kit.Sound(kit)
-  if ns.dbReport and ns.dbReport.future then return end
+-- The account's settings ----------------------------------------------------------------------------------------------
+-- nil under an account save of a newer addon: it "holds that addon's shape" (docs/design/living-barrel.md section 4).
+local function ourSettings()
+  if ns.dbReport and ns.dbReport.future then return nil end
   local settings = type(ns.db) == "table" and ns.db.settings
-  if type(settings) == "table" and settings.sound == true then Env.call("PlaySound", kit) end
+  return type(settings) == "table" and settings or nil
+end
+
+-- The one mute (ui-style.md Rule 5): settings.sound, read at each sound, so a change applies at once. Silent when the settings
+-- are not ours, for then no setting could change it.
+function Kit.Sound(kit)
+  local settings = ourSettings()
+  if settings and settings.sound == true then Env.call("PlaySound", kit) end
 end
 
 -- Quality and numbers ------------------------------------------------------------------------------------------------
@@ -115,6 +121,23 @@ function Kit.QualityColor(q)
   if not data then return 1, 1, 1 end
   return data.r, data.g, data.b
 end
+
+-- A quality's colour can change while windows are open: one that the player picks, or all of them back to Blizzard's (both
+-- events: ForeverAPI d7ba56e, docs/systems/ColorOverrides.md:71-82). A window that shows fish draws again with LIVING_CHANGED,
+-- so that is all it takes. With the next frame, because the client sends the event before Blizzard's settings fill the
+-- ColorManager's tables anew (UI/Blizzard_SettingsDefinitions_Frame/Mainline/ColorblindOverrides.lua:157-158).
+local palette, stale = CreateFrame("Frame"), false
+palette:Hide() -- it only listens, as the hidden LootFrame does (UI/Blizzard_UIPanels_Game/Mainline/LootFrame.lua:59)
+palette:RegisterEvent("COLOR_OVERRIDE_UPDATED")
+palette:RegisterEvent("COLOR_OVERRIDES_RESET")
+palette:SetScript("OnEvent", function()
+  if stale then return end
+  stale = true
+  C_Timer.After(0, function()
+    stale = false
+    ns.bus:Emit("LIVING_CHANGED")
+  end)
+end)
 
 -- Colour is never the only sign (ui-style.md section 6): the word goes with it.
 function Kit.QualityWord(q) return ns.K.K14.tiers[q] end
@@ -573,7 +596,7 @@ local function onOpenOrClose(f, fn)
 end
 
 -- The title band (ui-style.md section 8, M4): the button over `title`, the frame that holds f's title, that alone moves f.
--- Before a move it asks mayMove(), if there is one, and after it calls moved(f). A move also ends when f is hidden, or f
+-- Before a move it asks mayMove(), if there is one, and once after it calls moved(f). A move also ends when f is hidden, or f
 -- would hang on the mouse when it opens again: no source says whether a hidden band still hears OnDragStop. For a script of
 -- f's own on OnHide, use HookScript. Returns the band.
 function Kit.DragBand(f, title, mayMove, moved)
@@ -583,9 +606,10 @@ function Kit.DragBand(f, title, mayMove, moved)
     return moving
   end
   local function stop()
+    local wasMoving = moving
     moving = false
     letGo(f)
-    if moved then moved(f) end
+    if wasMoving and moved then moved(f) end -- the mouse button may come up long after f was hidden
   end
   local band = Kit.Make("Button", nil, f, "PanelDragBarTemplate") -- it moves its parent (SharedUIPanelTemplates.lua:1538-1610)
   if band then
@@ -601,6 +625,37 @@ function Kit.DragBand(f, title, mayMove, moved)
   return band
 end
 
+-- Where the player left each window by its title band (docs/design/ui-style.md Rule 6), as settings.places keeps it (Core/
+-- SavedData.lua): the anchor to the screen that the client gives a frame it has moved (Edit Mode reads it so too: UI/
+-- Blizzard_EditMode/Shared/EditModeManager.lua:321-325), in whole numbers. The session keeps it as well, for beside a newer
+-- addon's save nothing is written.
+local left = {} -- window name -> place
+
+local function savedPlaces()
+  local settings = ourSettings()
+  return settings and settings.places
+end
+
+local function remember(f, name)
+  local point, _, relativePoint, x, y = f:GetPoint(1)
+  if not point then return end -- it "may return nothing" (ForeverAPI d7ba56e, docs/widgets/Frame.md:83)
+  local place = { point = point, relativePoint = relativePoint, x = math.floor(x + 0.5), y = math.floor(y + 0.5) }
+  local places = savedPlaces()
+  left[name] = place
+  if places and not ns.readOnly and ns.SavedData.IsPlace(name, place) then places[name] = place end
+end
+
+-- At each opening, in place of any that the window has just taken by itself, such as the one beside the tank. A window that the
+-- player never moved stays as it is. A place that is off the screen since the resolution changed is the client's to mend, for
+-- every window here is clamped to the screen. The saved one stays as it was, for when the old resolution comes back.
+local function putBack(f, name)
+  local places = savedPlaces()
+  local place = left[name] or places and places[name]
+  if not place then return end
+  f:ClearAllPoints()
+  f:SetPoint(place.point, UIParent, place.relativePoint, place.x, place.y)
+end
+
 local function makeWindow(template, hasClose, opens, closes, name, title, w, h)
   local f = Kit.Make("Frame", name, UIParent, template)
   if not f then f, hasClose = classicFrame(name), false end
@@ -614,17 +669,21 @@ local function makeWindow(template, hasClose, opens, closes, name, title, w, h)
   f:SetClampedToScreen(true)
   f:SetMovable(true)
   f:EnableMouse(true)
-  Kit.DragBand(f, f.TitleContainer)
+  Kit.DragBand(f, f.TitleContainer, nil, function() remember(f, name) end)
   f:Hide()
-  onOpenOrClose(f, function(shown) Kit.Sound(shown and opens or closes) end)
+  onOpenOrClose(f, function(shown)
+    if shown then putBack(f, name) end
+    Kit.Sound(shown and opens or closes)
+  end)
   table.insert(UISpecialFrames, name) -- Escape closes it (UIParentPanelManager.lua:21-27)
   return f
 end
 
 -- A flat panel (ui-style.md row 2) and a window with a portrait, a fileID (row 1). name is the frame's global name, so each
--- is made once. Both come hidden, in the middle of the screen; Show and Hide open and close them. f:SetTitle(text),
--- f:SetPortraitToAsset(fileID) on a window, f.CloseButton, f.TitleContainer. For a script of your own on OnHide, use
--- HookScript: the title band has one there.
+-- is made once, and Core/SavedData.lua has to know it to save the window's place. Both come hidden, in the middle of the screen;
+-- Show and Hide open and close them. A place that you give one holds until the player drags it: from then on it opens where he
+-- left it. f:SetTitle(text), f:SetPortraitToAsset(fileID) on a window, f.CloseButton, f.TitleContainer. For a script of your own
+-- on OnHide, use HookScript: the title band has one there.
 function Kit.Panel(name, title, w, h)
   return makeWindow("DefaultPanelFlatTemplate", false, 850, 851, name, title, w, h)
 end

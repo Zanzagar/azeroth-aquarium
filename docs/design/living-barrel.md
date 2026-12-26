@@ -31,6 +31,7 @@ codex    = { species = { [speciesID] = { n = 0, live = 0, best = { w = 0, grade 
              seen and best: live catches on that page. who: section 7.
 logs     = { restock = {}, catchLog = {}, unknownIDs = {}, clock = {}, pedigree = {}, dropped = {} }    rows are strings joined with ";"
 settings gains verbosity = 1 (0: no reminder line), popups = true, keep = { mode = "rule" } ("rule" or "all"; any other word reads as "rule": section 8)
+settings.places = {}                                  { [frame name of a UI/Kit window] = { point, relativePoint, x, y } }: the anchor to the screen where the player's last drag left it. x and y may be below 0.
 
 resident = { item = speciesID, at = "brook" or "reserve", grade = 1..7, w = hundredths of a pound, q = 1..5,
              traits = Genetics.serialize's string, stage = 3, careSec = 0, fedUntil = playedSec, makeUntil = 0, acc = 0, flags = 0,

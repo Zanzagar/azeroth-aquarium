@@ -869,6 +869,32 @@ T.describe("A fish under the mouse", function()
     T.truthy(#tip.__calls > calls)
   end)
 
+  -- docs/design/ui-style.md section 6: the player can give a quality a colour of his own. UI/Kit.lua hears of it.
+  T.it("takes the new colour of its quality while the mouse rests on it, and a closed tank asks for nothing", function()
+    local c = clear(shared)
+    local manager, colour = c.env.ColorManager, { r = 0, g = 0.5, b = 1 }
+    c.ctl.api("ColorManager.GetColorDataForItemQuality", function() return colour end)
+    shows(c, { { id = 1, x = 0.5, y = 0.5, name = "Bubbles", q = 3 } })
+    point(c, 200, 150)
+    frame(c)
+    colour = { r = 1, g = 0.25, b = 0 }
+    frame(c)
+    T.eq(says(c)[1], "title 0.00 0.50 1.00: Bubbles", "nothing has told it yet")
+    c.ctl.fire("COLOR_OVERRIDE_UPDATED", 3)
+    c.ctl.advance(0)
+    frame(c)
+    T.eq(says(c)[1], "title 1.00 0.25 0.00: Bubbles")
+    c.frame:Hide()
+    c.asked = 0
+    c.ctl.fire("COLOR_OVERRIDES_RESET")
+    c.ctl.advance(0)
+    T.eq(c.asked, 0)
+    T.deepEq(says(c), {})
+    c.frame:Show()
+    c.env.ColorManager = manager
+    T.deepEq(c.ctl.errors, {})
+  end)
+
   T.it("tells nothing once the window has closed, or the Watch view is up", function()
     local c = clear(shared)
     for _, close in ipairs({ function() c.frame:Hide() end, function() c.win:EnterWatch("slash") frame(c) end }) do

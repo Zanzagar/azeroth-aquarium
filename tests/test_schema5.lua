@@ -32,7 +32,8 @@ T.describe("A new install and a migrated save", function()
     T.eq(report.created, true)
     T.eq(new.schema, 5)
     T.deepEq(living(new), Game.newState())
-    T.deepEq(new.settings, { afk = "pause", sound = true, verbosity = 1, popups = true, keep = { mode = "rule" } })
+    T.deepEq(new.settings, { afk = "pause", sound = true, verbosity = 1, popups = true, keep = { mode = "rule" },
+      places = {} })
     local migrated, how = load(emptySave())
     T.deepEq(how.applied, { 5 })
     T.deepEq({ report.notes, how.notes }, { {}, {} }, "nothing was mended")
@@ -91,7 +92,7 @@ T.describe("A full save of schema 4", function()
     T.eq(db.schema, 5)
     T.deepEq(db.capture, before.capture)
     T.deepEq(db.export, { seq = 35 })
-    T.deepEq(db.settings, { afk = "watch", sound = false, verbosity = 1, popups = true, keep = { mode = "rule" } })
+    T.deepEq(db.settings, { afk = "watch", sound = false, verbosity = 1, popups = true, keep = { mode = "rule" }, places = {} })
   end)
 
   -- The same row: "Seed counts and firsts, then the first four eligible fish in recorded order." K70 (gdd.md:249): "history only".
@@ -189,7 +190,8 @@ T.describe("A migration whose seeding fails", function()
 end)
 
 T.describe("The settings of schema 5", function()
-  local GOOD = { afk = "watch", sound = false, verbosity = 0, popups = false, keep = { mode = "all" } }
+  local GOOD = { afk = "watch", sound = false, verbosity = 0, popups = false, keep = { mode = "all" },
+    places = { AzerothAquariumCodex = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 40, y = -60 } } }
 
   -- Both ways into schema 5: a save that is there already, and one that comes from schema 4.
   local function settingsOf(found)
@@ -234,12 +236,70 @@ T.describe("The settings of schema 5", function()
     T.deepEq(settingsOf(with("keep", { mode = false, later = 1 })), with("keep", { mode = "rule", later = 1 }))
     T.deepEq(settingsOf(with("afk", "loud")), with("afk", "pause"))
     T.deepEq(settingsOf(with("sound", 1)), with("sound", true))
-    T.deepEq(settingsOf("loud"), { afk = "pause", sound = true, verbosity = 1, popups = true, keep = { mode = "rule" } })
+    T.deepEq(settingsOf("loud"), { afk = "pause", sound = true, verbosity = 1, popups = true, keep = { mode = "rule" }, places = {} })
   end)
 
   -- living-barrel.md section 8: "A saved mode it does not know reads as "rule" and is left as it is."
   T.it("keep a Keep mode that a later build may have written", function()
     T.deepEq(settingsOf(with("keep", { mode = "ask" })), with("keep", { mode = "ask" }))
+  end)
+
+  -- docs/design/ui-style.md Rule 6: "save the position on drop". One entry for each window that UI/Kit.lua makes in R1, and the
+  -- names of the client's nine anchor points.
+  local WINDOWS = { "AzerothAquariumCodex", "AzerothAquariumResidentCard", "AzerothAquariumRoster", "AzerothAquariumTripFrame" }
+  local ANCHORS = { "TOPLEFT", "TOP", "TOPRIGHT", "LEFT", "CENTER", "RIGHT", "BOTTOMLEFT", "BOTTOM", "BOTTOMRIGHT" }
+  local function place(changed, value)
+    local out = { point = "TOPLEFT", relativePoint = "BOTTOM", x = -12, y = 0 }
+    if changed then out[changed] = value end
+    return out
+  end
+
+  T.it("keep where the player left each window, by any anchor and on either side of it", function()
+    for i, anchor in ipairs(ANCHORS) do
+      local places = {}
+      for n, name in ipairs(WINDOWS) do
+        places[name] = { point = anchor, relativePoint = ANCHORS[10 - i], x = 100 * n, y = -100 * i }
+      end
+      T.deepEq(settingsOf(with("places", places)), with("places", places), anchor)
+    end
+  end)
+
+  T.it("drop a place that is anything else, and keep the one beside it", function()
+    local sound = place()
+    local function dropped(what, name, entry)
+      local found = with("places", { AzerothAquariumRoster = sound })
+      found.places[name] = entry
+      T.deepEq(settingsOf(found), with("places", { AzerothAquariumRoster = sound }), what)
+    end
+    for _, bad in ipairs({ 5, "TOPLEFT", true, false, {}, { "TOPLEFT", "BOTTOM", -12, 0 } }) do
+      dropped("an entry " .. tostring(bad), "AzerothAquariumCodex", bad)
+    end
+    for _, key in ipairs({ "point", "relativePoint" }) do
+      for _, bad in ipairs({ "MIDDLE", "topleft", "", 1, true, {} }) do
+        dropped(key .. " " .. tostring(bad), "AzerothAquariumCodex", place(key, bad))
+      end
+    end
+    for _, key in ipairs({ "x", "y" }) do
+      for _, bad in ipairs({ 0.5, -1.25, "12", 0 / 0, math.huge, -math.huge, 2 ^ 53, -2 ^ 53, true, {} }) do
+        dropped(key .. " " .. tostring(bad), "AzerothAquariumCodex", place(key, bad))
+      end
+    end
+    for key in pairs(sound) do
+      local less = place()
+      less[key] = nil
+      dropped("without " .. key, "AzerothAquariumCodex", less)
+    end
+    dropped("with more", "AzerothAquariumCodex", place("scale", 0.8))
+    for _, name in ipairs({ "SomeOtherFrame", "AzerothAquariumTankFrame", 1, true }) do
+      dropped("a window that is not the kit's: " .. tostring(name), name, place())
+    end
+  end)
+
+  T.it("have no places when what is there is no table", function()
+    for _, bad in ipairs({ 5, "here", true, false }) do
+      T.deepEq(settingsOf(with("places", bad)), with("places", {}), tostring(bad))
+    end
+    T.deepEq(settingsOf(with("places", nil)), with("places", {}), "a save that has none yet")
   end)
 end)
 

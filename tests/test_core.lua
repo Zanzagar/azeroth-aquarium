@@ -255,8 +255,8 @@ T.describe("SavedData account schema 4 (settings, export.seq and capture.afk)", 
   local ns4 = W4.loadAddon(env4)
   local SD4 = ns4.SavedData
 
-  -- The settings of a new save: this schema's two, and account schema 5's three.
-  local SETTINGS = { afk = "pause", sound = true, verbosity = 1, popups = true, keep = { mode = "rule" } }
+  -- The settings of a new save: this schema's two, and account schema 5's four.
+  local SETTINGS = { afk = "pause", sound = true, verbosity = 1, popups = true, keep = { mode = "rule" }, places = {} }
 
   T.it("has a migration to it, below the current account schema 5; a first run creates the settings, export and AFK list", function()
     T.eq(SD4.ACCOUNT_SCHEMA, 5)
@@ -345,7 +345,7 @@ T.describe("SavedData account schema 4 (settings, export.seq and capture.afk)", 
   T.it("keeps every valid value: the AFK choice, the sound, the seq and the AFK records already there", function()
     local db = migrated({ schema = 3, settings = { afk = "watch", sound = false, later = 1 }, export = { seq = 41 },
       capture = { afk = { { e = "flag", t = 1000, v = true } } } })
-    T.deepEq(db.settings, { afk = "watch", sound = false, later = 1, verbosity = 1, popups = true, keep = { mode = "rule" } })
+    T.deepEq(db.settings, { afk = "watch", sound = false, later = 1, verbosity = 1, popups = true, keep = { mode = "rule" }, places = {} })
     T.deepEq(db.export, { seq = 41 })
     T.deepEq(db.capture.afk, { { e = "flag", t = 1000, v = true } })
     T.eq(migrated({ schema = 3, settings = { afk = "pause", sound = true }, export = { seq = 0 } }).settings.afk, "pause")

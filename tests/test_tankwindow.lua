@@ -247,6 +247,7 @@ T.describe("Tank window chrome: what the template keeps (ui-style.md section 4, 
     T.eq(c.frame:GetWidth(), 600)
     T.eq(c.frame:GetHeight(), 400)
     T.deepEq(c.frame.__points, { { "CENTER", c.env.UIParent, "CENTER", 10, -20 } })
+    dragStart(c.win.titleBand)
     c.frame:SetSize(640, 420)
     dragStop(c.win.titleBand)
     T.eq(c.env.AzerothAquariumCharDB.ui.tank.w, 640, "saved at the drag's end")

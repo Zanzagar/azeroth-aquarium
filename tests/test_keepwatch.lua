@@ -1723,6 +1723,7 @@ T.describe("Watch view: errors outside the event bus reach capture.errors and th
     c.frame.SetFrameStrata = function() error("strata failed", 0) end
     T.eq(T.raises(function() c.ctl.slash("watch") end), "strata failed")
     c.frame.SetFrameStrata = original
+    c.win.titleBand:GetScript("OnDragStart")(c.win.titleBand)
     c.frame:ClearAllPoints()
     c.frame:SetPoint("TOPLEFT", c.env.UIParent, "TOPLEFT", 250, -90)
     c.frame:SetSize(620, 410)

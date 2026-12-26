@@ -387,7 +387,7 @@ T.describe("Options: When AFK and Sounds write the account's settings", function
       panel.byKey.afk:SetValue("watch")
       panel.byKey.sound:SetValue(false)
       T.deepEq(c.env.AzerothAquariumDB.settings,
-        { afk = "watch", sound = false, verbosity = 1, popups = true, keep = { mode = "rule" } })
+        { afk = "watch", sound = false, verbosity = 1, popups = true, keep = { mode = "rule" }, places = {} })
     end
   end)
 

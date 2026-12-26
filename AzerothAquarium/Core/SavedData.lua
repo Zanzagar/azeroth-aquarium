@@ -21,6 +21,7 @@ function SavedData.AccountDefaults()
       verbosity = 1,    -- 0: no line in the chat when a fish turns hungry
       popups = true,    -- the toasts and banners
       keep = { mode = "rule" }, -- what becomes of a catch: "rule" (Sim/KeepRule.lua) or "all"
+      places = {},      -- where the player left each window: IsPlace, below
     },
     export = { seq = 0 }, -- the AAQ 1 export line's sequence number (docs/design/asap-plan.md section 2.9)
     capture = {
@@ -93,6 +94,26 @@ local function wholeCount(v)
   return type(v) == "number" and v >= 0 and v < math.huge and v == math.floor(v)
 end
 
+-- settings.places (docs/design/ui-style.md Rule 6): by the global name of a window that UI/Kit.lua makes, the anchor that its
+-- last drag left it, { point, relativePoint, x, y }, to UIParent. The tank window is not here: it keeps a layout of its own for
+-- each character. A new window of the kit adds its name here, or its place lasts only for the session.
+local PLACED = { AzerothAquariumCodex = true, AzerothAquariumResidentCard = true, AzerothAquariumRoster = true,
+  AzerothAquariumTripFrame = true }
+local ANCHOR = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true, RIGHT = true, BOTTOMLEFT = true,
+  BOTTOM = true, BOTTOMRIGHT = true }
+
+-- An offset may lie on either side of its anchor. No number from 2^53 up is whole for certain (living-barrel.md section 1).
+local function offset(v) return type(v) == "number" and v == math.floor(v) and math.abs(v) < 2 ^ 53 end
+
+-- Whether place is what settings.places may hold for the window of this name: those four values and nothing else.
+function SavedData.IsPlace(name, place)
+  if not PLACED[name] or type(place) ~= "table" then return false end
+  for key in pairs(place) do
+    if key ~= "point" and key ~= "relativePoint" and key ~= "x" and key ~= "y" then return false end
+  end
+  return ANCHOR[place.point] == true and ANCHOR[place.relativePoint] == true and offset(place.x) and offset(place.y)
+end
+
 local function repairSettings(db)
   if type(db.settings) ~= "table" then db.settings = {} end
   local settings = db.settings
@@ -103,6 +124,10 @@ local function repairSettings(db)
   if type(settings.keep) ~= "table" then settings.keep = {} end
   -- A word that is no mode of this build stays: Sim/KeepRule.lua reads it as "rule" (living-barrel.md section 8).
   if type(settings.keep.mode) ~= "string" then settings.keep.mode = "rule" end
+  if type(settings.places) ~= "table" then settings.places = {} end
+  for name, place in pairs(settings.places) do
+    if not SavedData.IsPlace(name, place) then settings.places[name] = nil end
+  end
 end
 
 SavedData.accountMigrations[4] = function(db)
@@ -116,7 +141,7 @@ end
 -- Account schema 5 (R1 "Living Barrel", docs/design/owner-forks.md#decided-tank-scope-2026-12-01): the one account-wide
 -- aquarium is saved. The new tables stand beside capture, export and settings: seed, clock, wallet, keeper, counts, pity,
 -- rested, kinship, aquarium, codex and logs, as ns.Game.newState makes them (docs/design/living-barrel.md section 1). The
--- settings gain verbosity, popups and keep. A schema-4 build now opens this data read-only.
+-- settings gain verbosity, popups, keep and places. A schema-4 build now opens this data read-only.
 -- The migration starts the tank from the catches in capture.catches (Sim/Seed.lua): the oldest four fish live in it and the
 -- Codex counts them all. That is history only and pays nothing. capture and export stay exactly as they were found, damage
 -- included, and so do the AFK choice and the sound when they are valid. Everything is built before the save changes. When

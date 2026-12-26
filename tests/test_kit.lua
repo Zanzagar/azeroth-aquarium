@@ -9,7 +9,7 @@ local WHITE_FRAME = "Interface\\Common\\WhiteIconFrame"
 -- What Kit.lua uses of the addon, in the TOC's order. The whole addon takes 30 ms to load, and each test wants a client of
 -- its own; "A login" at the end runs the whole.
 local FILES = {}
-for _, path in ipairs({ "Sim/Rolls.lua", "Sim/Pity.lua", "Data/Constants.lua", "Adapters/WoWEnv.lua", "UI/Kit.lua" }) do
+for _, path in ipairs({ "Core/SavedData.lua", "Sim/Rolls.lua", "Sim/Pity.lua", "Data/Constants.lua", "Adapters/WoWEnv.lua", "UI/Kit.lua" }) do
   FILES[#FILES + 1] = assert(loadfile("AzerothAquarium/" .. path))
 end
 local function loadKit(env)
@@ -1057,6 +1057,14 @@ T.describe("Kit.Panel and Kit.Window", function()
     for _, name in ipairs(c.env.UISpecialFrames) do if c.env[name] then c.env[name]:Hide() end end
   end
 
+  -- The mouse let go of f, and then the client was told to keep no place of its own for it.
+  local function letGoOf(f, what)
+    local stopped
+    for i, call in ipairs(f.__calls) do if call[1] == "StopMovingOrSizing" then stopped = i end end
+    T.truthy(stopped, what)
+    T.deepEq(f.__calls[stopped + 1], { "SetUserPlaced", false }, what)
+  end
+
   T.it("is Blizzard's frame with its title, on UIParent, at the size asked for, hidden and silent at first", function()
     each(function(what, kind)
       local c = client()
@@ -1167,14 +1175,13 @@ T.describe("Kit.Panel and Kit.Window", function()
       T.truthy(last(f, "StartMoving"), what)
       T.eq(last(f, "StopMovingOrSizing"), nil, what)
       band:GetScript("OnDragStop")(band)
-      T.eq(f.__calls[#f.__calls - 1][1], "StopMovingOrSizing", what)
-      T.deepEq(f.__calls[#f.__calls], { "SetUserPlaced", false }, what .. ": the client keeps no place of its own for it")
+      letGoOf(f, what)
       f:ClearAllPoints() -- where the mouse left it
       f:SetPoint("TOPLEFT", 40, -60)
       f:Show()
       f:Hide()
       f:Show()
-      T.deepEq(f.__points, { { "TOPLEFT", 40, -60 } }, what .. ": opening it again moves nothing")
+      T.deepEq(f.__points, { { "TOPLEFT", 40, -60 } }, what .. ": a client that does not say where it is gets it moved no more")
     end)
   end)
 
@@ -1281,8 +1288,7 @@ T.describe("Kit.Panel and Kit.Window", function()
       band:GetScript("OnDragStart")(band)
       T.truthy(last(f, "StartMoving"), what)
       band:GetScript("OnDragStop")(band)
-      T.eq(f.__calls[#f.__calls - 1][1], "StopMovingOrSizing", what)
-      T.deepEq(f.__calls[#f.__calls], { "SetUserPlaced", false }, what)
+      letGoOf(f, what)
     end)
   end)
 
@@ -1297,6 +1303,334 @@ T.describe("Kit.Panel and Kit.Window", function()
         T.eq(m.frame.__scripts.OnKeyDown, nil, what)
       end
     end)
+  end)
+end)
+
+-- docs/design/ui-style.md Rule 6: "Drag by the title band, clamp to the screen, save the position on drop".
+T.describe("Where the player left a window", function()
+  local PANEL, WINDOW = "AzerothAquariumRoster", "AzerothAquariumCodex"
+  local KINDS = {
+    [PANEL] = function(c) return c.Kit.Panel(PANEL, "Residents", 330, 424) end,
+    [WINDOW] = function(c) return c.Kit.Window(WINDOW, "Codex", 133741, 800, 500) end,
+  }
+  local function each(run) for name, make in pairs(KINDS) do run(name, make) end end
+
+  -- From here on this client's frames answer GetPoint with point, relativeTo, relativePoint, offsetX and offsetY (ForeverAPI
+  -- docs/widgets/Frame.md:83) as SetPoint was given them. Returns the title band of each window made after it.
+  local function follow(env)
+    local create, bands = env.CreateFrame, {}
+    env.CreateFrame = function(ftype, name, parent, template)
+      local frame = create(ftype, name, parent, template)
+      if template == "PanelDragBarTemplate" then bands[parent] = frame end
+      rawset(frame, "GetPoint", function(self, i)
+        local p = self.__points[i]
+        if p then return p[1], p[2] or env.UIParent, p[3] or p[1], p[4] or 0, p[5] or 0 end
+      end)
+      return frame
+    end
+    return bands
+  end
+
+  -- A client with Kit loaded, over these saved places.
+  local function kit(places)
+    local c = client()
+    c.ns.db.settings.places = places or {}
+    c.bands = follow(c.env)
+    return c
+  end
+
+  -- The player drags f by its title band, and the mouse leaves it at this anchor to the screen.
+  local function drag(c, f, point, relativePoint, x, y)
+    local band = c.bands[f]
+    band:GetScript("OnDragStart")(band)
+    f:ClearAllPoints()
+    f:SetPoint(point, c.env.UIParent, relativePoint, x, y)
+    band:GetScript("OnDragStop")(band)
+  end
+
+  local function place(point, relativePoint, x, y) return { point = point, relativePoint = relativePoint, x = x, y = y } end
+
+  -- f's one anchor, which is to the screen.
+  local function anchorOf(c, f, msg)
+    T.eq(f:GetNumPoints(), 1, msg)
+    local point, relativeTo, relativePoint, x, y = f:GetPoint(1)
+    T.eq(relativeTo, c.env.UIParent, msg)
+    return place(point, relativePoint, x, y)
+  end
+
+  T.it("is where it opens again, though it has a place of its own to open at, as the card beside the tank", function()
+    each(function(name, make)
+      local c = kit()
+      local f, tank = make(c), c.parent
+      local function open()
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", tank, "TOPRIGHT", 8, 0)
+        f:Show()
+      end
+      open()
+      T.eq(f:GetNumPoints(), 1, name)
+      T.eq(select(2, f:GetPoint(1)), tank, name .. ": nobody has moved it yet")
+      drag(c, f, "BOTTOMLEFT", "LEFT", 41, -60)
+      f:Hide()
+      open()
+      T.deepEq(anchorOf(c, f, name), place("BOTTOMLEFT", "LEFT", 41, -60), name)
+      drag(c, f, "TOP", "TOP", 0, -12)
+      f:Hide()
+      open()
+      T.deepEq(anchorOf(c, f, name), place("TOP", "TOP", 0, -12), name .. ": the last one counts")
+    end)
+  end)
+
+  T.it("is saved when a drag ends, in whole numbers, and at no other time", function()
+    each(function(name, make)
+      local c = kit()
+      local f, places = make(c), c.ns.db.settings.places
+      local band = c.bands[f]
+      f:Show()
+      f:Hide()
+      f:Show()
+      T.deepEq(places, {}, name .. ": opening and closing save nothing")
+      band:GetScript("OnDragStart")(band)
+      f:ClearAllPoints()
+      f:SetPoint("TOPRIGHT", nil, "RIGHT", -20.4, 100.6)
+      T.deepEq(places, {}, name .. ": it is still under the mouse")
+      band:GetScript("OnDragStop")(band)
+      T.deepEq(places, { [name] = place("TOPRIGHT", "RIGHT", -20, 101) }, name)
+      f:ClearAllPoints()
+      f:SetPoint("CENTER")
+      band:GetScript("OnDragStop")(band)
+      T.deepEq(places, { [name] = place("TOPRIGHT", "RIGHT", -20, 101) }, name .. ": no drag was under way")
+    end)
+  end)
+
+  T.it("is where Escape ends a drag, whatever the mouse does afterwards", function()
+    each(function(name, make)
+      local c = kit()
+      local f, places = make(c), c.ns.db.settings.places
+      local band = c.bands[f]
+      f:Show()
+      band:GetScript("OnDragStart")(band)
+      f:ClearAllPoints()
+      f:SetPoint("LEFT", c.env.UIParent, "LEFT", 30, 5)
+      f:Hide()
+      T.deepEq(places, { [name] = place("LEFT", "LEFT", 30, 5) }, name)
+      f:ClearAllPoints()
+      f:SetPoint("CENTER")
+      band:GetScript("OnDragStop")(band)
+      T.deepEq(places, { [name] = place("LEFT", "LEFT", 30, 5) }, name .. ": the button comes up later")
+    end)
+  end)
+
+  -- A login on this account save (none: a new install), with the two windows made and never opened.
+  local function login(account, char)
+    local env, ctl = W.new()
+    local c = { env = env, ctl = ctl, bands = follow(env) }
+    c.ns = W.boot(env, { AzerothAquariumDB = account, AzerothAquariumCharDB = char })
+    c.Kit, c.windows = c.ns.Kit, {}
+    for name, make in pairs(KINDS) do c.windows[name] = make(c) end
+    T.deepEq(ctl.errors, {})
+    return c
+  end
+
+  T.it("is where a later login opens it, from the saved tables alone", function()
+    local first = login()
+    each(function(name)
+      first.windows[name]:Show()
+      T.deepEq(anchorOf(first, first.windows[name], name), place("CENTER", "CENTER", 0, 0), name .. ": as ever, until it is moved")
+    end)
+    drag(first, first.windows[PANEL], "TOPLEFT", "TOPLEFT", 40.5, -60.5)
+    local saved = first.env.AzerothAquariumDB
+    T.deepEq(saved.settings.places, { [PANEL] = place("TOPLEFT", "TOPLEFT", 41, -60) })
+    first.windows[WINDOW]:Hide()
+    first.windows[WINDOW]:Show()
+    T.deepEq(anchorOf(first, first.windows[WINDOW]), place("CENTER", "CENTER", 0, 0), "nobody moved this one")
+    local later = login(first.env.CopyTable(saved))
+    each(function(name) later.windows[name]:Show() end)
+    T.deepEq(anchorOf(later, later.windows[PANEL]), place("TOPLEFT", "TOPLEFT", 41, -60))
+    T.deepEq(anchorOf(later, later.windows[WINDOW]), place("CENTER", "CENTER", 0, 0), "each window has a place of its own")
+    T.deepEq(later.env.AzerothAquariumDB.settings, saved.settings, "opening them saves nothing new")
+  end)
+
+  -- ns.readOnly: a newer addon wrote one of the two saves. The account's then has a shape that nobody here knows; beside a newer
+  -- save of the character it is ours to read, but not to write (Main.lua hands out a copy of it).
+  T.it("is kept for the session and written into no save beside a newer addon's, and read from ours alone", function()
+    local function account(schema)
+      return { schema = schema, settings = { afk = "pause", sound = true, places = { [PANEL] = place("TOP", "TOP", 7, -8) } } }
+    end
+    for what, case in pairs({
+      ["the account's"] = { saves = { account(99), nil }, opens = place("CENTER", "CENTER", 0, 0) },
+      ["the character's"] = { saves = { account(5), { schema = 99 } }, opens = place("TOP", "TOP", 7, -8) },
+    }) do
+      local found = W.new().CopyTable(case.saves[1])
+      local c = login(case.saves[1], case.saves[2])
+      T.eq(c.ns.readOnly, true, what)
+      local f = c.windows[PANEL]
+      f:Show()
+      T.deepEq(anchorOf(c, f, what), case.opens, what)
+      drag(c, f, "LEFT", "LEFT", 90, 15)
+      f:Hide()
+      f:ClearAllPoints()
+      f:SetPoint("CENTER")
+      f:Show()
+      T.deepEq(anchorOf(c, f, what), place("LEFT", "LEFT", 90, 15), what .. ": this session keeps it")
+      T.eq(c.env.AzerothAquariumDB, case.saves[1], what)
+      T.deepEq(case.saves[1], found, what .. ": nothing is written")
+      T.deepEq(c.ns.db.settings.places, found.settings.places, what .. ": nor into the copy that is in use")
+      T.deepEq(c.ctl.errors, {}, what)
+    end
+  end)
+
+  T.it("is dropped at login when the save is damaged there, and the window opens as if nobody had moved it", function()
+    local c = login({ schema = 5, settings = { places = { [PANEL] = place("TOP", "TOP", 0.5, -8), [WINDOW] = place("TOP", "TOP", 7, -8) } } })
+    each(function(name) c.windows[name]:Show() end)
+    T.deepEq(anchorOf(c, c.windows[PANEL]), place("CENTER", "CENTER", 0, 0))
+    T.deepEq(anchorOf(c, c.windows[WINDOW]), place("TOP", "TOP", 7, -8), "the one beside it is sound")
+  end)
+
+  -- Where the client draws f on a screen of this size, from the left and from below: by its anchor, and moved onto the screen when
+  -- it is clamped there, as Blizzard's menus end, which are anchored first and then clamped (UI/Blizzard_Menu/Menu.lua:1562-1567,
+  -- 11_0_0_MenuImplementationGuide.lua:356).
+  local function drawnAt(f, width, height)
+    local point, _, relativePoint, x, y = f:GetPoint(1)
+    local function along(low, high, size, own, off)
+      local function share(anchor) return anchor:find(low) and 0 or anchor:find(high) and 1 or 0.5 end
+      local at = share(relativePoint) * size + off - share(point) * own
+      return last(f, "SetClampedToScreen")[1] and math.max(0, math.min(size - own, at)) or at
+    end
+    return { along("LEFT", "RIGHT", width, f:GetWidth(), x), along("BOTTOM", "TOP", height, f:GetHeight(), y) }
+  end
+
+  T.it("is on the screen after a change of resolution too, and is still there when the old one comes back", function()
+    local c = kit({ [PANEL] = place("TOPLEFT", "TOPLEFT", 1500, -640) }) -- 330 x 424, in the lower right of a large screen
+    local f = KINDS[PANEL](c)
+    f:Show()
+    T.deepEq(drawnAt(f, 1920, 1080), { 1500, 16 })
+    T.deepEq(drawnAt(f, 1024, 768), { 694, 0 }, "in the corner of a small one")
+    f:Hide()
+    f:Show()
+    T.deepEq(drawnAt(f, 1920, 1080), { 1500, 16 })
+    T.deepEq(c.ns.db.settings.places, { [PANEL] = place("TOPLEFT", "TOPLEFT", 1500, -640) }, "nobody dragged it")
+  end)
+
+  -- Core/SavedData.lua keeps the places of the windows that it knows by name, and drops any other at the next login.
+  T.it("lasts for the session alone when the save does not know the window", function()
+    local c = kit()
+    local f = c.Kit.Panel("AAQTestPanel", "Fishing trip", 330, 400)
+    f:Show()
+    drag(c, f, "LEFT", "LEFT", 90, 15)
+    f:Hide()
+    f:ClearAllPoints()
+    f:SetPoint("CENTER")
+    f:Show()
+    T.deepEq(anchorOf(c, f), place("LEFT", "LEFT", 90, 15))
+    T.deepEq(c.ns.db.settings.places, {})
+  end)
+
+  -- So a new window must be told to it. Each file of UI/ names the window it makes in the call itself.
+  T.it("is kept for every window that the addon makes with the kit", function()
+    local ns = W.loadAddon((W.new()))
+    local toc = assert(io.open("AzerothAquarium/AzerothAquarium.toc"))
+    for line in toc:lines() do
+      local file = line:match("^(UI\\%w+%.lua)")
+      if file and file ~= "UI\\Kit.lua" then
+        local source = assert(io.open("AzerothAquarium/" .. file:gsub("\\", "/")))
+        local text = source:read("*a")
+        source:close()
+        for _, kind in ipairs({ "Panel", "Window" }) do
+          for argument in text:gmatch("Kit%." .. kind .. "%(%s*([^,]+),") do
+            local name = argument:match('^"([%w_]+)"$')
+            T.truthy(name and ns.SavedData.IsPlace(name, place("CENTER", "CENTER", 0, 0)),
+              file .. " makes " .. argument .. ", which Core/SavedData.lua does not know")
+          end
+        end
+      end
+    end
+    toc:close()
+  end)
+end)
+
+-- docs/design/ui-style.md section 6: "Quality colours go through ColorManager, so C_ColorOverrides apply; refresh on
+-- COLOR_OVERRIDE_UPDATED". Blizzard's colour settings give the client the new colour, which sends the event at once
+-- (SynchronousEvent = true: UI/Blizzard_APIDocumentationGenerated/ColorOverridesDocumentation.lua:84-100), and only after that
+-- fill the ColorManager's tables anew (UI/Blizzard_SettingsDefinitions_Frame/Mainline/ColorblindOverrides.lua:89-91, 157-171).
+T.describe("A quality's colour that the player changes", function()
+  local OLD, NEW = { r = 0, g = 0.5, b = 1 }, { r = 1, g = 0.25, b = 0 }
+
+  -- A login with a panel and a window of the kit that draw a Rare fish's name when they open and, while they are open, with each
+  -- LIVING_CHANGED, as the Codex, the card and the list of residents do. c.drawn[name] counts how often.
+  local function login()
+    local env, ctl = W.new()
+    local c = { env = env, ctl = ctl, colour = OLD, drawn = {}, names = {}, windows = {}, heard = {} }
+    ctl.api("ColorManager.GetColorDataForItemQuality", function(q) return q == 3 and c.colour or nil end)
+    c.ns = W.boot(env)
+    for _, event in ipairs({ "LIVING_CATCH", "LIVING_CHANGED", "LIVING_LEVELS", "LIVING_MOTES", "LIVING_FISHING", "LIVING_REMINDER" }) do
+      c.ns.bus:On(event, function() c.heard[#c.heard + 1] = event end)
+    end
+    local Kit = c.ns.Kit
+    for name, f in pairs({ panel = Kit.Panel("AzerothAquariumRoster", "Residents", 330, 424),
+      window = Kit.Window("AzerothAquariumCodex", "Codex", 133741, 800, 500) }) do
+      local text = f:CreateFontString()
+      c.windows[name], c.names[name], c.drawn[name] = f, text, 0
+      local function draw()
+        c.drawn[name] = c.drawn[name] + 1
+        text:SetTextColor(Kit.QualityColor(3))
+      end
+      f:HookScript("OnShow", draw)
+      c.ns.bus:On("LIVING_CHANGED", function() if f:IsShown() then draw() end end)
+    end
+    return c
+  end
+
+  -- What Blizzard's settings do: event, once for each quality that changes, then the tables, and then the next frame comes.
+  local function recolour(c, event, times)
+    for quality = 1, times or 1 do
+      if event == "COLOR_OVERRIDE_UPDATED" then c.ctl.fire(event, quality) else c.ctl.fire(event) end
+    end
+    c.colour = NEW
+    c.ctl.advance(0)
+  end
+
+  T.it("shows at once in every open window, also when the player goes back to Blizzard's", function()
+    for _, event in ipairs({ "COLOR_OVERRIDE_UPDATED", "COLOR_OVERRIDES_RESET" }) do
+      local c = login()
+      for name, f in pairs(c.windows) do
+        f:Show()
+        T.deepEq(last(c.names[name], "SetTextColor"), { 0, 0.5, 1 }, name)
+      end
+      recolour(c, event, 3)
+      for name in pairs(c.windows) do
+        T.deepEq(last(c.names[name], "SetTextColor"), { 1, 0.25, 0 }, event .. ": " .. name)
+        T.eq(c.drawn[name], 2, name .. ": once, however many changed together")
+      end
+      recolour(c, event)
+      T.eq(c.drawn.panel, 3, "and again with the next change")
+      T.deepEq(c.ctl.errors, {})
+    end
+  end)
+
+  T.it("draws no closed window, which shows it when it opens", function()
+    local c = login()
+    c.windows.panel:Show()
+    c.windows.panel:Hide()
+    recolour(c, "COLOR_OVERRIDE_UPDATED")
+    T.deepEq(c.drawn, { panel = 1, window = 0 })
+    for name, f in pairs(c.windows) do
+      f:Show()
+      T.deepEq(last(c.names[name], "SetTextColor"), { 1, 0.25, 0 }, name)
+    end
+    T.deepEq(c.ctl.errors, {})
+  end)
+
+  T.it("changes nothing in the tank and nothing in the save", function()
+    local c = login()
+    c.ns.TankWindow:Show()
+    local saved, view = c.env.CopyTable(c.env.AzerothAquariumDB), c.ns.Living.View()
+    recolour(c, "COLOR_OVERRIDE_UPDATED")
+    c.ns.TankWindow.frame:GetScript("OnUpdate")(c.ns.TankWindow.frame, 1 / 30)
+    T.deepEq(c.heard, { "LIVING_CHANGED" })
+    T.deepEq(c.ns.Living.View(), view)
+    T.deepEq(c.env.AzerothAquariumDB, saved)
+    T.deepEq(c.ctl.errors, {})
   end)
 end)
 
