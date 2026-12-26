@@ -49,14 +49,14 @@ T.describe("SelfTest", function()
       .. '"unknown":false,"w":54}', "tests/test_catchroll.lua's first golden roll, by an independent Python model")
   end)
 
-  T.it("runs the quick set at login, leaving out the slow checks, and records what it left out", function()
+  T.it("runs the quick set at login, leaving out the slow SMHasher check, and records what it left out", function()
     local env, ctl = boot()
     local r = env.AzerothAquariumDB.capture.meta.selftest
     T.eq(r.trigger, "login")
     T.eq(r.mode, "quick")
-    T.eq(r.passed, 8)
+    T.eq(r.passed, 9)
     T.eq(r.failed, 0)
-    T.deepEq(r.skipped, { "rolls.murmur3", "living.roll" })
+    T.deepEq(r.skipped, { "rolls.murmur3" })
     T.eq(#ctl.errors, 0)
   end)
 

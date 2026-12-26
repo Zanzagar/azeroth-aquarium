@@ -176,9 +176,8 @@ SelfTest.CHECKS = {
   { name = "codec.aaq1", run = function() return ns.Codec.exportLine(AAQ1_G2) end },
   { name = "codec.aaq1.g3", run = function() return ns.Codec.exportLine(AAQ1_G3) end },
   -- docs/design/gdd.md:264: every client gets the same fish from the same facts. Without counters, so nothing is forced.
-  -- slow only until the count of the login's set, which tests/test_evidence.lua pins, may change: it takes about 0.4 ms.
   -- As canonical JSON, which has every field the roll has, tells 54 from "54" and refuses a fraction.
-  { name = "living.roll", slow = true, run = function() return ns.Codec.json(ns.CatchRoll.roll(ROLL_FACTS)) end },
+  { name = "living.roll", run = function() return ns.Codec.json(ns.CatchRoll.roll(ROLL_FACTS)) end },
 }
 
 -- What the headless Lua 5.1 computes for each check (tests/test_selftest.lua keeps it so). Outside
