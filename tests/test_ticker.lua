@@ -1,0 +1,451 @@
+-- ns.Ticker (Adapters/Ticker.lua): one step of the tank a second, window open or not, and every reason not to.
+-- Implements docs/design/owner-forks.md#decided-round3-defaults-2026-12-07 (K301's presence rule: fishing under /afk is no absence)
+-- and docs/design/milestone-readiness.md:30: "Freeze played time and production while blocked. Resume without paying for the gap."
+-- Evidence tier: stub-verified. A login takes 25 ms here, so the tests of one group share a client and run in their order.
+local T = ...
+local W = dofile("tests/stubs/wow_env.lua")
+
+local SMALLFISH, ELWYNN = 6291, 1429
+local START, NOW = 1000, 1795000000 -- GetTime and the server's time at each login. Both go on together
+
+-- Logs in on what the last session saved. st: what the client says from now on. before(st, env, ctl): what is otherwise than
+-- usual at the login. The stubs are shaped as ForeverAPI d7ba56e gives them: GetServerTime() -> number (docs/systems/
+-- SystemTime.md:33-35), UnitIsAFK(unit) -> bool (docs/systems/Unit.md:1345-1354), IsInInstance() -> bool, string
+-- (docs/systems/Instance.md:135-142). InCombatLockdown is undocumented there (docs/globals-undocumented.md:962), and Blizzard's
+-- own code reads one boolean from it. What the client may keep secret: docs/research/instance-signals.md section 1.2.
+local function login(saved, before)
+  local env, ctl = W.new()
+  local st = { afk = false, inside = false }
+  ctl.zone.map, ctl.clock = ELWYNN, START
+  ctl.api("GetServerTime", function() return NOW + math.floor(ctl.clock - START) end)
+  ctl.api("UnitIsAFK", function(unit) return unit == "player" and st.afk end)
+  ctl.api("IsInInstance", function() return st.inside, st.inside and "party" or "none" end)
+  ctl.api("InCombatLockdown", function() return false end)
+  env.issecretvalue = function(v) return v ~= nil and v == st.secret end
+  if before then before(st, env, ctl) end
+  local ns = W.boot(env, saved)
+  return { env = env, ctl = ctl, ns = ns, st = st, db = env.AzerothAquariumDB }
+end
+
+local function copy(value)
+  if type(value) ~= "table" then return value end
+  local out = {}
+  for k, v in pairs(value) do out[k] = copy(v) end
+  return out
+end
+
+-- The next login, on what this session saved.
+local function again(c, before)
+  return login({ AzerothAquariumDB = copy(c.db), AzerothAquariumCharDB = copy(c.env.AzerothAquariumCharDB) }, before)
+end
+
+-- A fish in the tank, by the event that Adapters/Catch.lua sends.
+local function catch(c) c.ns.bus:Emit("CATCH_CONFIRMED", { itemID = SMALLFISH, qty = 1, mapID = ELWYNN }) end
+
+local function cast(c, unit, spell) c.ctl.fire("UNIT_SPELLCAST_SENT", unit, "", "Cast-1", spell) end
+
+local function afk(c, on)
+  c.st.afk = on
+  c.ctl.fire("PLAYER_FLAGS_CHANGED", "player")
+end
+
+-- All that the tank has made, in the units of a fish's acc.
+local function made(c)
+  local sum = c.db.aquarium.chambers.brook.floor * 3600000
+  for _, r in pairs(c.db.aquarium.residents) do sum = sum + r.acc end
+  return sum
+end
+
+-- Why the tank stands still, as both places say it that a window may ask.
+local function why(c)
+  local reason = c.ns.Ticker.Reason()
+  T.eq(c.ns.Living.View().paused, reason)
+  return reason
+end
+
+-- The rows of logs.clock.
+local function rows(c) return table.concat(c.db.logs.clock, " ") end
+
+-- A row that is written `after` seconds from now: that time, the played second, the account's Glimmer with what lies on the
+-- floor, and what holds from then on.
+local function row(c, after, what)
+  local glimmer = c.db.wallet.glimmer + c.db.aquarium.chambers.brook.floor
+  return ("%d;%d;%d;%s"):format(NOW + c.ctl.clock - START + after, c.db.clock.played, glimmer, what)
+end
+
+T.describe("The tank's time", function()
+  local c = login()
+
+  -- Adapters/Away.lua keeps one timer there, and its tests count them.
+  T.it("takes no place in C_Timer.After's list", function()
+    T.eq(#c.ctl.timers, 0)
+  end)
+
+  -- docs/design/gdd.md:226 (K47): "the sim steps at 1 Hz, window open or closed".
+  T.it("passes a second a second with the window hidden, and the fish work in it", function()
+    catch(c)
+    T.eq(c.env.AzerothAquariumTankFrame:IsShown(), false)
+    c.ctl.advance(600)
+    T.eq(c.db.clock.played, 600)
+    T.truthy(made(c) > 0)
+    T.eq(why(c), nil)
+    T.deepEq(c.ctl.errors, {})
+  end)
+
+  -- TUNABLE (Ticker.TUNABLE.longestStep, 5 s): a loading screen or a hitch is not played time.
+  T.it("pays 5 seconds for a gap of 40, and a short one in full, by whole seconds", function()
+    local function late(seconds) -- the client stands still for that long, then runs what is due
+      c.ctl.clock = c.ctl.clock + seconds
+      c.ctl.advance(0)
+      return c.db.clock.played
+    end
+    T.eq(late(40), 605)
+    T.eq(late(3.75), 608)
+    T.eq(late(0.25), 609, "the parts of a second add up")
+  end)
+
+  -- Whether the client goes on with a ticker whose callback raised, no document says.
+  local function faults(broken, sound)
+    local played, idle = broken.db.clock.played, broken.ns.Away.IsIdle
+    broken.ns.Away.IsIdle = function() error("no answer") end
+    broken.ctl.advance(3)
+    broken.ns.Away.IsIdle = idle
+    T.eq(#broken.ctl.errors, 3)
+    T.truthy(tostring(broken.ctl.errors[1]):find("no answer", 1, true))
+    local kept = broken.db.capture.errors[1]
+    T.deepEq({ kept.where, kept.n }, { "Ticker:step", 3 })
+    broken.ctl.advance(sound)
+    T.eq(broken.db.clock.played, played + sound, "the seconds of the fault are not paid later")
+  end
+
+  T.it("goes on after a fault, which is reported", function() faults(c, 5) end)
+
+  T.it("comes from C_Timer.After when the client has no ticker, one timer at a time, and goes on after a fault too", function()
+    local old = login(nil, function(_, env) env.C_Timer.NewTicker = nil end)
+    old.ctl.advance(30)
+    T.eq(old.db.clock.played, 30)
+    T.eq(#old.ctl.timers, 1)
+    faults(old, 5)
+  end)
+end)
+
+-- docs/design/owner-forks.md#decided-round3-defaults-2026-12-07 confirms K301: "a cast, catch, movement or tank click in the last
+-- 5 real minutes keeps you present". docs/design/gdd.md:925 asks the capture to show the pause and the return.
+T.describe("While the player is away", function()
+  local c = login()
+
+  T.it("the tank stands still, and goes on without a jump when he moves", function()
+    catch(c)
+    afk(c, true)
+    c.ctl.advance(299)
+    T.eq(c.db.clock.played, 299)
+    T.eq(why(c), nil)
+    c.ctl.advance(1)
+    local work, first = made(c), row(c, 0, "away")
+    T.eq(why(c), "away")
+    c.ctl.advance(3600)
+    T.eq(c.db.clock.played, 299)
+    T.eq(made(c), work)
+    T.eq(rows(c), first)
+
+    afk(c, false)
+    c.ctl.fire("PLAYER_STARTED_MOVING")
+    local second = row(c, 1, "run")
+    c.ctl.advance(1)
+    T.eq(c.db.clock.played, 300)
+    T.eq(why(c), nil)
+    c.ctl.advance(9)
+    T.eq(c.db.clock.played, 309)
+    T.truthy(made(c) > work)
+    T.eq(rows(c), first .. " " .. second)
+  end)
+
+  T.it("but not while he fishes under /afk", function()
+    local before = rows(c)
+    afk(c, true)
+    for _ = 1, 10 do
+      cast(c, "player", 7620)
+      T.eq(c.db.clock.fishedAt, c.db.clock.played)
+      c.ctl.advance(60)
+    end
+    T.eq(c.db.clock.played, 909)
+    T.eq(rows(c), before)
+    afk(c, false)
+  end)
+
+  -- docs/design/milestone-readiness.md:30: "Manually opening Watch must pause both even while the player is present."
+  T.it("or has the Watch view up, also when he opened it himself", function()
+    local before = rows(c)
+    c.ctl.slash("watch")
+    T.eq(c.ns.TankWindow:IsWatching(), true)
+    T.eq(c.ns.Away.IsAway(), false)
+    local first = row(c, 1, "away")
+    c.ctl.advance(30)
+    T.eq(c.db.clock.played, 909)
+    T.eq(why(c), "away")
+    c.ctl.slash("watch")
+    local second = row(c, 1, "run")
+    c.ctl.advance(5)
+    T.eq(c.db.clock.played, 914)
+    T.eq(rows(c), table.concat({ before, first, second }, " "))
+    T.deepEq(c.ctl.errors, {})
+  end)
+end)
+
+-- docs/design/gdd.md:173 and :323. The types of a restriction, its states (0 is Inactive) and what a dungeon turns on:
+-- docs/research/instance-signals.md section 1.1.
+local world = login() -- for this group and the next
+
+T.describe("Under a restriction of the client's", function()
+  local COMBAT, MAP = 0, 4
+  local c = world
+  local function restrict(kind, state) c.ctl.fire("ADDON_RESTRICTION_STATE_CHANGED", kind, state) end
+
+  T.it("no time passes, and no fight writes a row", function()
+    catch(c)
+    c.ctl.advance(10)
+    local work = made(c)
+    restrict(COMBAT, 2)
+    c.ctl.advance(60)
+    T.eq(c.db.clock.played, 10)
+    T.eq(made(c), work)
+    T.eq(why(c), "restricted")
+    restrict(COMBAT, 0)
+    c.ctl.advance(5)
+    T.eq(c.db.clock.played, 15)
+    T.eq(why(c), nil)
+    T.eq(rows(c), "")
+  end)
+
+  -- The restriction of a dungeon's map is on until the player leaves, so it is the reason there. The row still says instance:
+  -- it is what the capture must show (docs/design/gdd.md:925).
+  T.it("a dungeon writes one row at its door and one outside, and its fights none", function()
+    c.st.inside = true
+    restrict(MAP, 2)
+    local first = row(c, 1, "instance")
+    c.ctl.advance(60)
+    T.eq(why(c), "restricted")
+    T.eq(rows(c), first)
+    for _ = 1, 3 do
+      restrict(COMBAT, 2)
+      c.ctl.advance(20)
+      restrict(COMBAT, 0)
+      c.ctl.advance(20)
+    end
+    T.eq(c.db.clock.played, 15)
+    T.eq(rows(c), first)
+
+    c.st.inside = false
+    restrict(COMBAT, 2) -- somebody waits at the door
+    restrict(MAP, 0)
+    c.ctl.advance(10)
+    T.eq(rows(c), first, "the tank does not run yet")
+    restrict(COMBAT, 0)
+    local second = row(c, 1, "run")
+    c.ctl.advance(5)
+    T.eq(c.db.clock.played, 20)
+    T.eq(rows(c), first .. " " .. second)
+    T.deepEq(c.ctl.errors, {})
+  end)
+end)
+
+-- docs/design/gdd.md:323: "If P18 finds no reliable signal, only the addon restrictions pause the tank".
+T.describe("In an instance without a restriction", function()
+  local c = world
+
+  T.it("no time passes, and both changes are logged", function()
+    local before = rows(c)
+    c.st.inside = true
+    local first = row(c, 1, "instance")
+    c.ctl.advance(60)
+    T.eq(c.db.clock.played, 20)
+    T.eq(why(c), "instance")
+    c.st.inside = false
+    local second = row(c, 1, "run")
+    c.ctl.advance(5)
+    T.eq(c.db.clock.played, 25)
+    T.eq(rows(c), table.concat({ before, first, second }, " "))
+  end)
+
+  -- The client stands still for that long, then runs what is due.
+  local function late(seconds)
+    c.ctl.clock = c.ctl.clock + seconds
+    c.ctl.advance(0)
+  end
+
+  -- docs/design/milestone-readiness.md:30: "Resume without paying for the gap". The way out is a loading screen, and the step
+  -- before it was still inside.
+  T.it("the loading screen on the way out is not paid", function()
+    local played = c.db.clock.played
+    c.st.inside = true
+    c.ctl.advance(10)
+    c.st.inside = false
+    late(40)
+    T.eq(c.db.clock.played, played + 1, "one step's second")
+    c.ctl.advance(5)
+    T.eq(c.db.clock.played, played + 6)
+  end)
+
+  T.it("a part of a second from before does not count after it", function()
+    late(1.5) -- half a second is over
+    c.st.inside = true
+    c.ctl.advance(1)
+    c.st.inside = false
+    local played = c.db.clock.played
+    late(1)
+    c.ctl.advance(0.5) -- a second, and then half a second more
+    T.eq(c.db.clock.played, played + 1)
+  end)
+
+  T.it("the instance is the reason, and not that the player is away", function()
+    afk(c, true)
+    c.st.inside = true
+    c.ctl.advance(400)
+    T.eq(c.ns.Away.IsAway(), true)
+    T.eq(why(c), "instance")
+    afk(c, false)
+    c.st.inside = false
+    c.ctl.advance(1)
+  end)
+
+  T.it("the tank runs on when the client does not say, or says it in secret", function()
+    local played, log = c.db.clock.played, rows(c)
+    c.ctl.api("IsInInstance", function() end)
+    c.ctl.advance(10)
+    c.ctl.api("IsInInstance", function() return true, "party" end)
+    c.st.secret = true
+    c.ctl.advance(10)
+    T.eq(c.db.clock.played, played + 20)
+    T.eq(rows(c), log)
+    T.deepEq(c.ctl.errors, {})
+  end)
+end)
+
+-- docs/design/gdd.md:225 (K46): "a Fishing cast ... or a catch within the last 5 played min". 7620 and 1240983 are Fishing
+-- (Data/FishingSpells.lua). 133 is not.
+local own = login() -- for this group and the next
+
+T.describe("A cast", function()
+  local c = own
+  local function fishing() return c.ns.Living.View().fishing end
+
+  T.it("that is no plain Fishing cast of the player's own begins nothing", function()
+    cast(c, "player", 133)
+    cast(c, "player", nil)
+    c.st.secret = 7620
+    cast(c, "player", 7620)
+    c.st.secret = "player"
+    cast(c, "player", 7620)
+    c.st.secret = nil
+    local frame = c.ns.Ticker.frame -- as when the client had no filter by unit
+    frame:GetScript("OnEvent")(frame, "UNIT_SPELLCAST_SENT", "party1", "", "Cast-2", 7620)
+    T.eq(fishing(), false)
+    T.deepEq(c.ctl.errors, {})
+  end)
+
+  T.it("of Fishing is fishing for 300 played seconds, and a pause does not count", function()
+    cast(c, "player", 1240983)
+    T.eq(fishing(), true)
+    c.ctl.advance(200)
+    c.st.inside = true
+    c.ctl.advance(1000)
+    c.st.inside = false
+    c.ctl.advance(99)
+    T.eq(fishing(), true)
+    c.ctl.advance(1)
+    T.eq(c.db.clock.played, 300)
+    T.eq(fishing(), false)
+  end)
+end)
+
+T.describe("Nothing is written", function()
+  T.it("beside a save that this version may only read, and the tank lives on in memory", function()
+    local db = copy(own.db)
+    db.schema = 6
+    local before, c = copy(db), login({ AzerothAquariumDB = db })
+    T.eq(c.ns.readOnly, true)
+    c.ctl.advance(10)
+    c.st.inside = true
+    c.ctl.advance(10)
+    cast(c, "player", 7620)
+    c.ctl.fire("PLAYER_LOGOUT")
+    T.eq(c.ns.game.db.clock.played, 10)
+    T.eq(c.env.AzerothAquariumDB, db)
+    T.deepEq(db, before)
+    T.deepEq(c.ctl.errors, {})
+  end)
+
+  -- Main.lua settles it before anything is written. ns.Living asks before every write all the same (tests/test_living.lua).
+  T.it("once a session turns read-only", function()
+    own.ctl.advance(10)
+    own.ns.readOnly = true
+    local before = copy(own.db)
+    own.st.inside = true
+    own.ctl.advance(10)
+    T.deepEq(own.db, before)
+    T.eq(why(own), "instance")
+  end)
+end)
+
+-- Three logins, each on what the one before it saved. The player logs out in an instance and comes back in it, then outside.
+T.describe("A login and a logout", function()
+  -- 1795000000 is 11:06:40 UTC on day 20775 since 1970. With a reset at 03:00 UTC the server's day ends on the next one.
+  local RESET, DAY = 57200, 20776
+  local first = login(nil, function(_, _, ctl) ctl.untilReset = RESET end)
+  local logged
+
+  T.it("set the server's day, and the time of the logout", function()
+    T.eq(first.db.clock.serverDay, DAY)
+    first.ctl.slash("watch") -- a pause of another kind, for the first row
+    first.ctl.advance(10)
+    first.ctl.slash("watch")
+    first.ctl.advance(10)
+    first.st.inside = true
+    first.ctl.advance(10)
+    first.ctl.fire("PLAYER_LOGOUT")
+    T.eq(first.db.clock.lastLogout, NOW + 30)
+    logged = rows(first)
+  end)
+
+  -- Whoever reads the log must see where the tank ran and where it stood, over a /reload too.
+  -- docs/design/living-barrel.md section 7: an unknown time "sets no day (Living.SetDay is not called, so the last one stays)".
+  T.it("write no second row for a pause that goes on, and keep the day while the client does not say when it ends", function()
+    first = again(first, function(st, _, ctl)
+      st.inside = true
+      ctl.api("C_DateAndTime.GetSecondsUntilDailyReset", function() end)
+    end)
+    first.ctl.advance(10)
+    T.eq(rows(first), logged)
+    T.eq(why(first), "instance")
+    T.eq(first.db.clock.serverDay, DAY)
+    T.deepEq(first.ctl.errors, {})
+  end)
+
+  T.it("write one for a pause that ended with the session, and keep the day while the server's time is unknown", function()
+    local last = again(first, function(_, _, ctl) ctl.api("GetServerTime", function() end) end)
+    last.ctl.clock = last.ctl.clock + 40 -- the loading screen, then the first step. It pays one second at most
+    last.ctl.advance(0)
+    T.eq(last.db.clock.played, 11)
+    last.ctl.advance(9)
+    T.eq(last.db.clock.played, 20)
+    T.eq(rows(last), logged .. " 0;10;0;run")
+    T.eq(last.db.clock.serverDay, DAY)
+    T.deepEq(last.ctl.errors, {})
+  end)
+end)
+
+-- Main.lua reports what stopped the tank. A second fault each second would bury it.
+T.describe("Without a tank", function()
+  T.it("the seconds never start", function()
+    local env, ctl = W.new()
+    local ns = W.loadAddon(env)
+    ns.Tank.new = function() error("no tank") end
+    ctl.fire("ADDON_LOADED", "AzerothAquarium")
+    ctl.fire("PLAYER_LOGIN")
+    local faults = #ctl.errors
+    T.truthy(faults > 0)
+    cast({ ctl = ctl }, "player", 7620)
+    ctl.advance(10)
+    T.eq(#ctl.errors, faults)
+  end)
+end)

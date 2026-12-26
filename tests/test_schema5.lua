@@ -422,8 +422,9 @@ T.describe("The addon at login", function()
     local own = W.boot(env, { AzerothAquariumDB = { schema = 1, capture = { enabled = true, sessions = 2 } } })
     T.eq(own.dbReport.seed.damaged, true)
     local new = Game.newState()
-    new.seed = env.AzerothAquariumDB.seed -- the one thing that a first login writes
+    new.seed = env.AzerothAquariumDB.seed -- a first login writes this
     T.truthy(new.seed > 0)
+    new.clock.serverDay = 20775 -- and the server's day (tests/test_ticker.lua)
     T.deepEq(living(env.AzerothAquariumDB), new)
     T.deepEq(env.AzerothAquariumDB.capture.catches, {})
     T.falsy(table.concat(ctl.printed, "\n"):find("damaged", 1, true))

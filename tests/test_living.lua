@@ -34,6 +34,7 @@ local function login(saved, before)
   if before then before(ns, ctl) end
   ctl.fire("ADDON_LOADED", "AzerothAquarium")
   ctl.fire("PLAYER_LOGIN")
+  ctl.tickers[1]:Cancel() -- Adapters/Ticker.lua's second (tests/test_ticker.lua). Here a test brings each one itself: pass()
   local c = { env = env, ctl = ctl, ns = ns, heard = {}, db = env.AzerothAquariumDB }
   for _, event in ipairs(EVENTS) do
     ns.bus:On(event, function(arg) c.heard[#c.heard + 1] = { event, arg } end)
@@ -95,7 +96,7 @@ local function act(c, name, ...)
   return { ok = ok, more = more, heard = names(c) }
 end
 
--- Seconds of played time, one call for each, as Adapters/Ticker.lua will bring them. Returns the events: { second, name, argument }.
+-- Seconds of played time, one call for each, as Adapters/Ticker.lua brings them. Returns the events: { second, name, argument }.
 local function pass(c, seconds)
   local out = {}
   for i = 1, seconds do
@@ -410,7 +411,7 @@ T.describe("A catch when something fails", function()
     T.eq(c2.db.aquarium.residents[3].item, SMALLFISH)
     T.truthy(names(c2):find("^LIVING_CATCH.* LIVING_CHANGED$"), names(c2))
     T.eq(#errorsAt(c2.db, "living:draw"), 1)
-    T.eq(#c2.ctl.errors, 2, "at the login and at the catch")
+    T.eq(#c2.ctl.errors, 3, "at the login, when it learns the day, and at the catch")
     c2.ns.Tank.Sync = draw
     fish(c2, { { id = SMALLFISH } })
     T.eq(swimming(c2), "1 2 3 4")
