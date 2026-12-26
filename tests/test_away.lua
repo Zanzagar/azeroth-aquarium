@@ -826,7 +826,7 @@ T.describe("Adapters/Away: the evidence store", function()
 
   T.it("a read-only boot (a newer addon's save) writes nothing, whatever happens", function()
     local function save()
-      return { schema = 5, settings = { afk = "watch", sound = true }, capture = { enabled = true, afk = {} } }
+      return { schema = 6, settings = { afk = "watch", sound = true }, capture = { enabled = true, afk = {} } }
     end
     local saved = save()
     local env, ctl, ns2, st = client({ AzerothAquariumDB = saved })
@@ -936,7 +936,7 @@ T.describe("Adapters/Away: Record, for the Watch view's own evidence (P35: UI/Ta
     ctl.slash("capture off")
     ns2.Away.Record({ e = "watch", late = true })
     T.eq(afk(env)[200].late, nil, "nothing while the capture is off")
-    local saved = { schema = 5, capture = { enabled = true, afk = {} } }
+    local saved = { schema = 6, capture = { enabled = true, afk = {} } }
     local _, _, ns3 = client({ AzerothAquariumDB = saved })
     ns3.Away.Record({ e = "watch" })
     T.deepEq(saved.capture.afk, {}, "nothing into a newer addon's save")

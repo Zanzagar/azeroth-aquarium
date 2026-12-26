@@ -6,17 +6,21 @@ local Util = ns.Util
 local SavedData = {}
 ns.SavedData = SavedData
 
-SavedData.ACCOUNT_SCHEMA = 4
+SavedData.ACCOUNT_SCHEMA = 5
 SavedData.CHAR_SCHEMA = 2
 
 function SavedData.AccountDefaults()
-  return {
+  local defaults = {
     schema = SavedData.ACCOUNT_SCHEMA,
     -- Account-wide settings (account schema 4). One value for every character
     -- (docs/design/owner-forks.md#decided-round3-defaults-2026-12-07).
     settings = {
       afk = "pause",    -- "When AFK": "pause" (the default) or "watch" (Keep watch); idle-progression.md K301
       sound = true,     -- "Sounds": every sound of ours behind one mute (docs/design/ui-style.md Rule 5)
+      -- Account schema 5 (docs/design/living-barrel.md section 1).
+      verbosity = 1,    -- 0: no line in the chat when a fish turns hungry
+      popups = true,    -- the toasts and banners
+      keep = { mode = "rule" }, -- what becomes of a catch: "rule" (Sim/KeepRule.lua) or "all"
     },
     export = { seq = 0 }, -- the AAQ 1 export line's sequence number (docs/design/asap-plan.md section 2.9)
     capture = {
@@ -32,13 +36,16 @@ function SavedData.AccountDefaults()
       sessions = 0,
     },
   }
+  -- The living tank (account schema 5). Core loads before Sim, so ns.Game is looked up here, not at file level.
+  for name, value in pairs(ns.Game.newState()) do defaults[name] = value end
+  return defaults
 end
 
 function SavedData.CharDefaults()
   return { schema = SavedData.CHAR_SCHEMA }
 end
 
--- migrations[N](db) upgrades a db at version N-1 to version N, in place.
+-- migrations[N](db, report) upgrades a db at version N-1 to version N, in place. report: what Load returns.
 SavedData.accountMigrations = {}
 SavedData.charMigrations = {}
 
@@ -91,6 +98,11 @@ local function repairSettings(db)
   local settings = db.settings
   if settings.afk ~= "pause" and settings.afk ~= "watch" then settings.afk = "pause" end
   if type(settings.sound) ~= "boolean" then settings.sound = true end
+  if settings.verbosity ~= 0 and settings.verbosity ~= 1 then settings.verbosity = 1 end
+  if type(settings.popups) ~= "boolean" then settings.popups = true end
+  if type(settings.keep) ~= "table" then settings.keep = {} end
+  -- A word that is no mode of this build stays: Sim/KeepRule.lua reads it as "rule" (living-barrel.md section 8).
+  if type(settings.keep.mode) ~= "string" then settings.keep.mode = "rule" end
 end
 
 SavedData.accountMigrations[4] = function(db)
@@ -101,16 +113,50 @@ SavedData.accountMigrations[4] = function(db)
   if type(db.capture.afk) ~= "table" then db.capture.afk = {} end
 end
 
+-- Account schema 5 (R1 "Living Barrel", docs/design/owner-forks.md#decided-tank-scope-2026-12-01): the one account-wide
+-- aquarium is saved. The new tables stand beside capture, export and settings: seed, clock, wallet, keeper, counts, pity,
+-- rested, kinship, aquarium, codex and logs, as ns.Game.newState makes them (docs/design/living-barrel.md section 1). The
+-- settings gain verbosity, popups and keep. A schema-4 build now opens this data read-only.
+-- The migration starts the tank from the catches in capture.catches (Sim/Seed.lua): the oldest four fish live in it and the
+-- Codex counts them all. That is history only and pays nothing. capture and export stay exactly as they were found, damage
+-- included, and so do the AFK choice and the sound when they are valid. Everything is built before the save changes. When
+-- seeding fails, the tank starts empty and report.seed.failed keeps the reason; no later login tries again.
+SavedData.accountMigrations[5] = function(db, report)
+  local catches = type(db.capture) == "table" and db.capture.catches or nil
+  local ok, state, info = pcall(function() return ns.Seed.living(catches) end)
+  if not ok then
+    state, info = ns.Game.newState(), { damaged = false, rows = 0, fish = 0, residents = 0, failed = tostring(state) }
+  end
+  for name, value in pairs(state) do db[name] = value end
+  report.seed = info
+  repairSettings(db)
+end
+
+local TANK_SCHEMA = 5 -- the first account schema with a saved tank
+
+-- Whether an account save holds any table of the tank.
+local function holdsTank(db)
+  for name, new in pairs(ns.Game.newState()) do
+    if type(new) == "table" and type(db[name]) == "table" then return true end
+  end
+  return false
+end
+
+-- Any number above ours counts as a newer addon's, a fraction too: such a save is never written to.
 function SavedData.IsFuture(raw, currentSchema)
   return type(raw) == "table" and (tonumber(raw.schema) or 0) > currentSchema
 end
 
 -- Load(raw, defaultsFn, currentSchema, migrations) -> db, report
--- report = { created=bool, from=number|nil, to=number, applied={...}, future=bool }
+-- report = { created=bool, from=number|nil, to=number, applied={...}, future=bool, notes={...}, seed=table|nil }
+--   notes: what ns.Game.repair mended in the living tank, one line each. For Main to record; nothing is printed here.
+--   seed: only when migration 5 has just started the tank: Seed.living's info { damaged, rows, fish, residents }, and `failed`
+--     with the reason when seeding failed. damaged alone is no diagnosis: it is also true when an old save never had a list
+--     of catches. Main's own check of the history decides what the player is told.
 -- A db written by a NEWER addon version is returned untouched with report.future = true;
 -- callers must then treat it as read-only so a downgrade never destroys data.
 function SavedData.Load(raw, defaultsFn, currentSchema, migrations)
-  local report = { created = false, applied = {}, future = false, to = currentSchema }
+  local report = { created = false, applied = {}, future = false, to = currentSchema, notes = {} }
   if type(raw) ~= "table" then
     report.created = true
     return defaultsFn(), report
@@ -121,17 +167,26 @@ function SavedData.Load(raw, defaultsFn, currentSchema, migrations)
     report.future = true
     return raw, report
   end
+  -- No build wrote a fraction or a number below 0, so nobody knows which schema it was: every migration looks at the save.
+  if not wholeCount(from) then from = 0 end
+  -- But no build below schema 5 saved a tank. An account that holds one has only lost its number, so no migration may start its
+  -- tank again, or replace the damaged parts of its capture and export that a load at schema 5 leaves alone.
+  if migrations == SavedData.accountMigrations and from < TANK_SCHEMA and holdsTank(raw) then from = TANK_SCHEMA end
   for v = from + 1, currentSchema do
     local m = migrations[v]
     if m then
-      m(raw)
+      m(raw, report)
       report.applied[#report.applied + 1] = v
     end
     raw.schema = v
   end
-  -- Current accounts skip migration. Repair only the Settings controls' backing
-  -- table here so a damaged export counter or capture stays intact for recovery.
-  if from == currentSchema and migrations == SavedData.accountMigrations then repairSettings(raw) end
+  -- Current accounts skip migration. Repair only the settings and the living tank here, so a damaged export
+  -- counter or capture stays intact for recovery. Repair the tank before the merge, which would hand a save
+  -- that lost `rested` its four starting hours again, and before anyone holds a table of it: repair replaces some.
+  if from == currentSchema and migrations == SavedData.accountMigrations then
+    repairSettings(raw)
+    report.notes = ns.Game.repair(raw)
+  end
   Util.mergeDefaults(raw, defaultsFn())
   raw.schema = currentSchema
   return raw, report
