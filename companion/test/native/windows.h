@@ -83,7 +83,7 @@ static const wchar_t *substring16(const wchar_t *s,const wchar_t *part) {
 
 enum file { FOLDER, OLD, APP, THEIRS, EARLIER, FILES, NOTHING=-1 };
 enum name { AT_SCR, AT_PREVIOUS, AT_EXE, NAMES };
-static const wchar_t *const entries[NAMES]={L"Azeroth Aquarium.scr",L"Azeroth Aquarium.scr.previous",L"AzerothAquarium.exe"};
+static const wchar_t *const entries[NAMES]={L"AzerothAquarium.scr",L"AzerothAquarium.scr.previous",L"AzerothAquarium.exe"};
 struct record { uint64_t born, changed; DWORD attributes, links; int running; };
 struct open_file { int used, file, name, dropped; DWORD access, share, read; uint64_t settles; };
 static struct record files[FILES];

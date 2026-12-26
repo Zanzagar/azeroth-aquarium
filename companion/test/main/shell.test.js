@@ -22,7 +22,7 @@ const LOCAL = 'C:\\Users\\Keeper\\AppData\\Local';
 const HOME = `${LOCAL}\\AzerothAquarium`;
 const WOW = 'C:\\Program Files (x86)\\World of Warcraft\\_forever_';
 const EXE = 'C:\\Apps\\AzerothAquarium\\AzerothAquarium.exe';
-const SCR = 'C:\\Apps\\AzerothAquarium\\Azeroth Aquarium.scr';
+const SCR = 'C:\\Apps\\AzerothAquarium\\AzerothAquarium.scr';
 const APP = 'C:\\Apps\\AzerothAquarium\\resources\\app.asar';
 const saveOf = (account) => `${WOW}\\WTF\\Account\\${account}\\SavedVariables\\AzerothAquarium.lua`;
 const fileOf = (payload) => clientFile(frame(JSON.stringify(payload)));
@@ -1233,6 +1233,31 @@ test('Use as screensaver makes the .scr beside the .exe, opens Windows\' dialog,
     t.trays[0].pick('Status');
     await t.load(t.panel());
     assert.equal(saverOf(t).outcome, null);
+  }
+});
+
+test('Use as screensaver adds a way out when the path that Windows gets has a space, and only then', async () => {
+  const { panelText } = await import('../../src/renderer/status-text.js');
+  // Launched as C:\\Fish Link, the app is in C:\\Links\\Tank. MYAPPS~1 is the short name of My Apps.
+  const places = [['C:\\Fish Link', 'C:\\Links\\Tank'], ['C:\\MYAPPS~1', 'C:\\My Apps']];
+  const resolve = (name) => places.reduce((at, [from, to]) => (at.startsWith(from) ? to + at.slice(from.length) : at), name);
+  const wayOut = ' If the screensaver does not start by itself, quit all copies, move the app to a folder without spaces in its path and press "Use as screensaver" there.';
+  for (const [folder, name, expected] of [
+    ['C:\\Apps\\AzerothAquarium', 'AzerothAquarium.exe', ''], ['C:\\My Apps\\AzerothAquarium', 'AzerothAquarium.exe', wayOut],
+    ['C:\\My Apps\\AzerothAquarium', 'AzerothAquarium.scr', wayOut], ['C:\\Apps\\Azeroth Aquarium', 'AzerothAquarium.exe', wayOut],
+    ['C:\\Fish Link', 'AzerothAquarium.exe', wayOut], ['C:\\MYAPPS~1\\AzerothAquarium', 'AzerothAquarium.exe', ''],
+  ]) {
+    const time = createTime(1000000);
+    const t = setUp({ execPath: `${folder}\\${name}`, args: ['--status'], time, memory: createMemoryFs(time.clock, resolve) });
+    t.memory.put(`${folder}\\AzerothAquarium.exe`, 'the app');
+    if (name.endsWith('.scr')) t.memory.fs.linkSync(`${folder}\\AzerothAquarium.exe`, `${folder}\\AzerothAquarium.scr`);
+    await t.start();
+    await t.load(t.panel());
+    assert.equal(await t.ask(t.panel(), 'installScreensaver'), true, folder);
+    assert.deepEqual(t.ran.map(([, args]) => args), [[`desk.cpl,InstallScreenSaver ${folder}\\AzerothAquarium.scr`]]);
+    const { text, tone } = panelText(t.sentTo(t.panel(), 'aaq:status').at(-1)).screensaver;
+    assert.deepEqual([text, tone], ['Windows\' own screensaver dialog is opening, with AzerothAquarium chosen. Set how long to wait there, then press OK. '
+      + 'Its small preview stays blank.' + expected, 'info'], folder);
   }
 });
 

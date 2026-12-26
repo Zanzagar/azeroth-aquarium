@@ -17,7 +17,7 @@ test.before(() => import('../../src/renderer/palette.js'));
 test.afterEach(() => assert.deepEqual(unknownCalls(), [], 'test/helpers/memory-fs.js does not have these calls'));
 
 const HOME = 'C:\\Users\\Keeper\\AppData\\Local\\AzerothAquarium';
-const SCR = 'C:\\Apps\\AzerothAquarium\\Azeroth Aquarium.scr';
+const SCR = 'C:\\Apps\\AzerothAquarium\\AzerothAquarium.scr';
 const APP = 'C:\\Apps\\AzerothAquarium\\resources\\app.asar';
 const saveOf = (account) => `C:\\Program Files (x86)\\World of Warcraft\\_forever_\\WTF\\Account\\${account}\\SavedVariables\\AzerothAquarium.lua`;
 const fileOf = (payload) => clientFile(frame(JSON.stringify(payload)));

@@ -12,6 +12,18 @@ const setting = /^\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    SCRNSAVE\
 
 const uncertain = /[^ -~]|\?/;
 
+// Windows spells one and the same selection in two ways. Measured on Windows 11, build 26300, 2026-12-25, while our own file
+// name still had a space:
+//   C:\...\AAQ-SP~1\AZEROT~1\<name>.scr    after desk.cpl,InstallScreenSaver
+//   "C:\...\AAQ-SP~1\AZEROT~1\<name>.scr"  after Apply in Windows' dialog with another wait, 3 of 3 times
+// It has none now (install.js), but a folder in the path can have one.
+// Only this function knows about the quotes, so both spellings compare as one path everywhere else. A file name in
+// Windows cannot hold a quote: with any other one, such as an empty pair or a command line, the answer is null.
+function withoutQuotes(value) {
+  const name = /^"([^"]+)"$/.exec(value)?.[1] ?? value;
+  return name.includes('"') ? null : name;
+}
+
 // Registry names are case-insensitive. Padded or repeated names
 // leave it unclear what was listed.
 function listingName(name, seen) {
@@ -95,9 +107,9 @@ function createSelection(programs) {
     const match = typeof reply === 'string' && setting.exec(reply);
     if (!match || uncertain.test(match[2])) throw new Error('Unexpected SCRNSAVE.EXE reply');
     const type = match[1].toUpperCase();
-    const value = match[2];
+    const value = withoutQuotes(match[2]);
     // Windows may expand variables in a different environment.
-    if (type === 'REG_EXPAND_SZ' && value) return null;
+    if (value === null || (type === 'REG_EXPAND_SZ' && value)) return null;
     return { type, value };
   }
 

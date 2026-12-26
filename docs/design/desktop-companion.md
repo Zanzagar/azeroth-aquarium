@@ -3,6 +3,7 @@
 Date: 2026-12-01, amended 2026-12-07 · Status: design draft under `owner-forks.md#decided-companion-order-2026-12-07`.
 Amended 2026-12-07 by `owner-forks.md#decided-asap-companion-2026-12-07`: the build plan is asap-plan.md, and DC1 ships
 now on Electron, chosen by spike.
+Amended 2026-12-18 by the [original 3D decision](owner-forks.md#decided-spyglass-original-3d-2026-12-18).
 
 The owner, verbatim: "will we be able to design a virtual tank mod so that 1) the tank can run on a second screen while
 playing wow and 2) as a screensaver .exe or actual screensaver like there was for insaniquarium?" Then: "for option 1) it
@@ -90,8 +91,8 @@ decision anchors (`docs/design/README.md:7-9`).
     timer. A fish you catch now reaches the companion after the next save (CDC:7-8,304-313). **V/L/I**
   - **Windows only** for the screensaver (the `.scr` contract: ST:7,195); the Electron viewer could also run on Linux
     later (DC2). **V/I**
-  - **Our own art by default**, WoW-like in palette and style. Real WoW models need it to read your install, which
-    stays off until you opt in (CA:7-8,21; `owner-forks.md#decided-companion-order-2026-12-07`). **V/I**
+  - **Original desktop art** uses the game's palette. Blizzard models stay in the WoW client.
+    See the [owner's 3D decision](owner-forks.md#decided-spyglass-original-3d-2026-12-18).
   - Unsigned builds show "Windows protected your PC" (ST:17,204). **V**
   - It changes nothing in your game until the time-only watch log, which comes with R10
     (`owner-forks.md#decided-companion-order-2026-12-07`; Fork 4). **V/I**
@@ -146,7 +147,7 @@ decision anchors (`docs/design/README.md:7-9`).
 ```
  addon ──PLAYER_LOGOUT──► WTF/.../SavedVariables/AzerothAquarium.lua  (last line: AzerothAquariumExport)
                                 │ polled every 2 s; read whole after 1.5 s of quiet; never executed
- AzerothAquarium.exe (Electron; "Azeroth Aquarium.scr" is a hard link to it): modes, windows, tray, poller
+ AzerothAquarium.exe (Electron; "AzerothAquarium.scr" is a hard link to it): modes, windows, tray, poller
    └─ sandboxed page: Canvas 2D renderer + PUC Lua 5.1.5 (wasmoon-lua5.1, WASM) running Core/Sim/Data unchanged
  watch log only (with R10): companion ──► Interface/AddOns/AzerothAquarium_Watch/WatchLog.lua (time only) ──► addon, next login
 ```
@@ -179,7 +180,9 @@ decision anchors (`docs/design/README.md:7-9`).
   `WS_EX_TOOLWINDOW` and a tray icon keep it out of Alt+Tab. Electron's `focusable: false` (WS_EX_NOACTIVATE) stops a
   click from dropping WoW to 30 fps [L]. Click-through is optional. Per-monitor-v2 DPI handles your 100/150 % mix.
   **V** docs / **I**
-- **Screensaver mode (`.scr`)**: the same binary, which picks its mode from its own extension (ST:64). **V** docs / **I**
+- **Screensaver mode (`.scr`)**: the same binary, which picks its mode from its own extension (ST:64). Its name,
+  `AzerothAquarium.scr`, has no space, because Windows 11 does not start a screensaver by itself once it has put the path in
+  quotes (asap-plan.md §3.1). **V** docs / **I**
   - No argument or `/c` opens settings. `/p` exits at once in DC1, so the preview is blank; DC2 may add a small native
     launcher that draws a static preview (asap-plan.md S6). `/s` runs it (ST:55-60,76-78).
   - It opens one window per monitor and puts the tank on the chosen one (ST:72).
@@ -240,7 +243,7 @@ decision anchors (`docs/design/README.md:7-9`).
 | Repo and releases | Use our own art in Blizzard's palette, including restyled CC0 bases (Kenney's fish pack, Quaternius's rigged fish) (`AGENTS.md:35-38`; CA:20,212-215) | Ship any Blizzard file, extracted or redrawn (`AGENTS.md:39-41`; CA:211) |
 | In-game second screen | Show Blizzard models, icons and loading screens by fileID or path, inside the client (`AGENTS.md:40-41`) | Use Insaniquarium's names, art or look (`AGENTS.md:39-40`) |
 | Companion code | Use MIT or Apache code with notices: CascLib, wow.export, TACTSharp, three.js (CA:14) | Copy GPL code (WoW Model Viewer, TACT.Net) or unlicensed code (CA:14,229) |
-| Data sources | Read your own install, if you choose it (Fork 3) | Read game memory, download from Blizzard's CDN, or use Wowhead's hosted copies (CA:89,165,229) |
+| Data sources | Use the addon export for the tank and local original art (Fork 3) | Read game memory, download from Blizzard's CDN, or use Wowhead's hosted copies (CA:89,165,229) |
 
 - **Three art routes, Art-1 to Art-3** (CA:7 calls them routes A-C). **V** quotes / **I** reading
   - **Art-1, our own art**, is clean everywhere.
@@ -249,14 +252,11 @@ decision anchors (`docs/design/README.md:7-9`).
   - **Art-3, reading your install at run time**, is what fan tools do. But the EULA bars "any unauthorized process or
     software that ... reads ... information ... stored by the Platform", and its carve-out is discretionary and
     unpublished (CA:8,52,59).
-- **Recommended path** (CA:220-228). **I**
-  - Every release ships complete with Art-1. Art-2 stays out of v1.
-  - Art-3 runs only as a local module outside the public repo and releases, on your own PC, and stays off until you opt
-    in and accept the risk (`owner-forks.md#decided-companion-order-2026-12-07`).
-  - It reads only an allow-list of fileIDs that our data carries, so it needs no listfile, DB2 parser or CDN. It caches
-    per client build and falls back per file to our art when a file is absent or encrypted (CA:88-90,126-128).
-  - It starts in 2D: Forever's 2992×1684 loading screens as backdrops, and icons on labels only, because "icons do not
-    swim". 3D follows, through wow.export's MIT M2 code (CA:17,226).
+- **Chosen path** under the [original 3D decision](owner-forks.md#decided-spyglass-original-3d-2026-12-18).
+  Every release uses Art-1. The viewer and screensaver share the addon's swimming rules.
+  A local WebGL layer draws original meshes over the same water. Canvas sprites remain
+  available if 3D is off or unavailable. The earlier research on Art-2 and Art-3 is
+  background only. This decision leaves the private Art-3 proposal off.
 - **Disclaim Blizzard.** The companion states that it is "not affiliated with or endorsed by Blizzard Entertainment". The
   only tie it claims is to our addon (CA:19,189-192,228). **V/I**
 
@@ -309,12 +309,13 @@ Uncited phase items are my design, **I**.
   - 10-minute CPU, GPU and memory figures are recorded, and the unsigned-download prompt is noted.
 
 **Desktop 3D.**
-- Either Art-3's local module (backdrops and icons first, then M2 fish through wow.export's MIT loader, or baked glTF
-  in three.js), if you opt in (Fork 3), or original 3D: restyled CC0 rigged fish, one mesh per body (CA:204,216,226).
-- *Exit (client-verified by the owner's report):*
+- Draw an original mesh for each supported body, with a generic fish for any unknown body.
+  Preserve customization as the export gains resident identities, traits and a decoration layout.
+- *Exit (desktop-verified by the owner's report)*
   - A full chamber swims in 3D at the fps cap, with CPU and GPU measured beside a running client.
-  - Under Art-3, a missing or encrypted file falls back to our art, file by file (CA:225).
-  - Neither the release zip nor the repo contains a Blizzard file.
+  - The same saved fish appear in the viewer and night screensaver. Disabling 3D or losing the
+    graphics context preserves the fish, positions and status in 2D.
+  - The release zip and repo stay free of Blizzard assets.
 
 **The watch log (P37; with R10, a Q4 default that `owner-forks.md#decided-asap-companion-2026-12-07` keeps; R10 now
 lands once R6 has: asap-plan.md §1).**
@@ -344,7 +345,7 @@ lands once R6 has: asap-plan.md §1).**
 **Order (`owner-forks.md#decided-asap-companion-2026-12-07`, amending `#decided-companion-order-2026-12-07`).** W1 (Keep
 watch, display-only) and DC1 (the viewer and the screensaver) now, before R1. The span probe on your next free evening;
 the second screen right after R1, if the probe passes. W2 after R2. The watch log with R10, as Q4's default says; R10
-now lands once R6 has (asap-plan.md §1). Desktop 3D after you opt in to Art-3, or with original 3D, in DC2 or later.
+now lands once R6 has (asap-plan.md §1). Original desktop 3D follows in DC2 or later.
 Q4's three attached defaults stand. The study of Curator's app feeds DC1's status panel and polling reader
 (asap-plan.md §3).
 
@@ -380,7 +381,7 @@ Q4's three attached defaults stand. The study of Curator's app feeds DC1's statu
 |---|---|---|
 | **ToS: reading files** | The EULA bars software that "reads ... information generated or stored by the Platform" (CDC:170). **V** | Read only our own export line, the pattern long tolerated for WeakAuras Companion, Raider.IO and TSM. Curator's app has used it only since October 2026 (curator-standalone-client.md §5, §6). Stay free and open source (CDC:19,180-184,189). **V/I** |
 | ToS: memory, input, automation | The EULA's "Cheating" and "Consent to Monitor" clauses (CDC:171-172). **V** | Never read memory or send keys, `/reload` included. Detect WoW by image name in the process list only (CDC:114,296-302; ST:97). **I** |
-| ToS: pixel strip, Art-3 | The strip is the bots' technique (CDC:138,145). **L** Read literally, the EULA bars Art-3 (CA:8,59). **V** quotes / **I** reading | The strip is not built (§3.1, route E). Art-3 is opt-in, on your PC only (Fork 3). **I** |
+| ToS: pixel strip, Art-3 | The strip is the bots' technique (CDC:138,145). **L** Read literally, the EULA bars Art-3 (CA:8,59). **V** quotes / **I** reading | The strip is not built (§3.1, route E). Original desktop art keeps Art-3 off (Fork 3). **I** |
 | **ToS: the watch log** | The companion writes a data file the client loads (`AzerothAquarium_Watch`); the EULA bars software that "changes and/or facilitates … functionality" (CDC:171) **V** | The WeakAuras Companion pattern (CDC:152-154,281); time rows only; you accepted it, with R10 (`owner-forks.md#decided-companion-order-2026-12-07`) **V/I** |
 | **IP** | `AGENTS.md:39-41`. **V** | No Blizzard files, original art, the disclaimer, and no GPL or unlicensed code (CA:220,228-229). **I** |
 | **Platform** | The companion is Windows-only (ST:7,195). **V** A macOS screensaver was not researched. | The in-game second screen and the Watch view work wherever the addon runs, and nothing is screensaver-only (NW:31; IDLE:47,215). The page also runs in a browser (ST:233). **I** |
@@ -395,8 +396,9 @@ Q4's three attached defaults stand. The study of Curator's app feeds DC1's statu
    `/etrace` opens a window (consolidation.md §7.2).
 2. **The pinned tank in combat and instances:** A: the tank stays drawn and steps down Focus 3D, then icons; clicks wait
    for the sim (consolidation.md §7.2).
-3. **Art from your WoW install (Art-3, §4):** Art-3 stays off until you opt in and accept the risk on your PC, and it
-   never enters public builds or the repo (kept with Q4's answer: `owner-forks.md#decided-companion-order-2026-12-07`).
+3. **Desktop art** now follows the [original 3D decision](owner-forks.md#decided-spyglass-original-3d-2026-12-18).
+   The prior restriction still applies to any separate future proposal. Art-3 stays off until you opt in
+   and accept the risk on your PC. It never enters public builds or the repo (kept with Q4's answer: `owner-forks.md#decided-companion-order-2026-12-07`).
 4. **The screensaver and progression:** A, the screensaver is view-only first (a default: consolidation.md §7.2, V49),
    then the time-only watch log comes with R10 (`owner-forks.md#decided-companion-order-2026-12-07`, kept by
    `#decided-asap-companion-2026-12-07`; R10 now lands once R6 has: asap-plan.md §1); C is removed

@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { modeOf } = require('../../src/main/mode.js');
 
 const EXE = 'C:\\Users\\Keeper\\AppData\\Local\\Programs\\AzerothAquarium\\AzerothAquarium.exe';
-const SCR = 'C:\\Users\\Keeper\\AppData\\Local\\Programs\\AzerothAquarium\\Azeroth Aquarium.scr';
+const SCR = 'C:\\Users\\Keeper\\AppData\\Local\\Programs\\AzerothAquarium\\AzerothAquarium.scr';
 
 const viewer = (showStatus) => ({ mode: 'viewer', hwnd: null, showStatus });
 const screensaver = { mode: 'screensaver', hwnd: null, showStatus: false };
@@ -69,7 +69,7 @@ test('anything unknown opens settings, Windows 95\'s /a included', () => {
 });
 
 test('the extension is read case-insensitively, also from an 8.3 short path', () => {
-  assert.deepEqual(modeOf('C:\\Apps\\Azeroth Aquarium.SCR', ['/s']), screensaver);
+  assert.deepEqual(modeOf('C:\\Apps\\AzerothAquarium.SCR', ['/s']), screensaver);
   assert.deepEqual(modeOf('C:\\Users\\Keeper\\APPDAT~1\\Local\\Programs\\AZEROT~1\\AZEROT~1.SCR', ['/s']), screensaver);
 });
 
@@ -81,10 +81,10 @@ test('a binary with no extension (a Linux build) is the viewer', () => {
   assert.deepEqual(modeOf('/opt/azeroth-aquarium/azeroth-aquarium', ['/s']), viewer(false));
 });
 
-test('started without quotes around its path, which has a space, it skips the pieces that then stand before the argument', () => {
-  // C:\Users\John Smith\...\Azeroth Aquarium.scr /s  as Windows splits it, the first piece being the program's name.
-  const pieces = ['Smith\\AppData\\Local\\Programs\\AzerothAquarium\\Azeroth', 'Aquarium.scr'];
-  for (const rest of [pieces, ['Aquarium.scr']]) {
+test('started without quotes around a path with spaces, it skips the pieces that then stand before the argument', () => {
+  // C:\Users\John Smith\...\AzerothAquarium.scr /s  as Windows splits it, the first piece being the program's name.
+  const piece = 'Smith\\AppData\\Local\\Programs\\AzerothAquarium\\AzerothAquarium.scr';
+  for (const rest of [[piece], ['Q.', piece]]) { // and for John Q. Smith
     assert.deepEqual(modeOf(SCR, [...rest, '/s']), screensaver);
     assert.deepEqual(modeOf(SCR, [...rest, '/S']), screensaver);
     assert.deepEqual(modeOf(SCR, [...rest, '/p', '1234']), preview('1234'));

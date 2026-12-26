@@ -23,8 +23,8 @@ function modeOf(execPath, argv) {
     return { mode: 'viewer', hwnd: null, showStatus: argv.some((a) => a.toLowerCase() === '--status') };
   }
   // What stands before the argument counts for nothing: a Chromium-style --switch, or the rest of this file's own path.
-  // Its name has a space, and Windows may start it without quotes [I] (ReactOS's winlogon does: "%s /s"). Windows would
-  // use an 8.3 name there (wischik.com/scr/howtoscr.html), but a hard link has none (MS-FSA, FileLinkInformation).
+  // Its folder may have a space, and Windows may start it without quotes [I] (ReactOS's winlogon does: "%s /s"). Windows
+  // uses 8.3 names there (wischik.com/scr/howtoscr.html), but not every drive has them.
   const at = argv.findIndex((a) => ARGUMENT.test(a));
   if (at < 0) return settings(null);
   const [flag, next] = [argv[at].toLowerCase().replace('-', '/'), argv[at + 1]];

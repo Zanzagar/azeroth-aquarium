@@ -15,7 +15,10 @@ const { observeHome, observeInstallation, unchanged } = require('./screensaver-f
 const { leadsInside } = require('./inside.js');
 
 const EXE = 'AzerothAquarium.exe';
-const SCR = 'Azeroth Aquarium.scr';
+// No space in this name. When the player presses Apply, Windows puts a path with a space in quotes, and then it does not start
+// that screensaver by itself: in 0 of 5 runs, but in every run without quotes (Windows 11, build 26300, 2026-12-25). It
+// shortens the folders' names first, on a drive that has such 8.3 names, but a hard link has none.
+const SCR = 'AzerothAquarium.scr';
 // Where the helper keeps the older screensaver while it replaces it, and after a replacement it could not finish.
 const EARLIER = `${SCR}.previous`;
 
@@ -269,13 +272,15 @@ function createInstaller({
       throw err;
     }
     try {
-      // The verb passes the path without quotes, so the argument must stay as it stands: Node would quote its space.
+      // The verb passes the path without quotes, so the argument must stay as it stands: Node would quote one with a space.
       await programs.start('rundll32.exe', [`desk.cpl,InstallScreenSaver ${scr}`], { windowsVerbatimArguments: true });
     } catch (err) {
       tell('noDialog');
       throw err;
     }
-    tell('dialog');
+    // On a drive without 8.3 names, a space in the folder's path gets the quotes that SCR avoids.
+    if (scr.includes(' ')) tell('dialogSpace');
+    else tell('dialog');
   }
 
   async function remove() {

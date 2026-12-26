@@ -361,6 +361,7 @@ read-back with "OK". His comments are quoted verbatim.
   directory can still be reclaimed after waiting. For a temporary file verified as ours, move it
   to a unique recovery name inside the lock and check again before deleting it. If the file changed
   during the move, preserve it under the recovery name, warn and retry.
+  Apply the [verified handle rule](#decided-spyglass-cleanup-handle-2026-12-18) to final deletion.
 
 <a id="decided-spyglass-installation-2026-12-18"></a>
 ## Spyglass screensaver installation and removal (2026-12-18)
@@ -409,6 +410,39 @@ editing `settings.json`. If an external editor replaces or deletes the file betw
 read and the rename, Spyglass can overwrite the edit or recreate the file. The owner accepts
 that narrow window. The [session protection rules](#decided-spyglass-controls-2026-12-18)
 still apply to every problem Spyglass observes, even if a subsequent read would succeed.
+
+<a id="decided-spyglass-original-3d-2026-12-18"></a>
+## Keep aquarium customization across the two renderers (2026-12-18)
+
+The owner chose a shared aquarium with original 3D art on the desktop. Keep Blizzard
+models inside the WoW client. Spyglass can show the saved aquarium while WoW is closed.
+Launching WoW or sitting at character selection is unnecessary. No game asset reader,
+model extraction or copying from Curator is part of this work.
+
+Keep species, body, size, traits, quality effects, swimming behaviour and decoration
+placement consistent where the save provides them. Share the simulation and appearance
+data. Keep the artwork separate so a future licensed source can use the same data.
+Test the same saved fish in both desktop modes, visible 3D output, day and night
+lighting and a return to 2D if 3D fails.
+
+AAQ 1 currently supplies only item, quality and swim style per resident. Use the addon's
+catalogue and visual rules for the rest. A preview may let the player try different
+looks and move decorations. Keep those edits separate from catches until the export
+can identify individual residents and carry their customization and layout.
+[DC2](asap-plan.md) still follows the DC1 Windows report.
+
+<a id="decided-spyglass-cleanup-handle-2026-12-18"></a>
+## Require a verified Windows handle for recovery file deletion (2026-12-18)
+
+A file can change at the recovery name between the last inspection and deletion.
+For settings and last-good cache cleanup, verify the identity on the Windows handle
+used to delete the file. If Spyglass cannot establish ownership or use that handle,
+preserve the recovery file and warn. Never fall back to deleting it by path.
+A retry of a completed save can retry cleanup only.
+
+The [one-step save decision](#decided-spyglass-editor-2026-12-18) still covers
+publication of settings. The player still handles [screensaver deletion in
+Explorer](#decided-spyglass-explorer-2026-12-18).
 
 <a id="decided-spyglass-windows-run-2026-12-25"></a>
 ## NTFS only, and a first run on Windows (2026-12-25)
@@ -464,3 +498,15 @@ guild waters, bodies, bloodlines, ecosystem, azeroth feeds, and paragons and sea
 - **Spyglass on the owner's PC:** the same test may be repeated once its fix is approved, in its own
   folder, with only Spyglass and the screensaver dialog controlled, one start by itself after the wait,
   and everything cleaned up afterwards. WoW must be closed.
+
+<a id="decided-moonbell-run-2026-12-25"></a>
+## Moonbell on the owner's PC, and the fishing skill (2026-12-25)
+
+- **Moonbell may run on the owner's PC.** Asked whether Spyglass may be started there again to show
+  Moonbell and measure its speed once the swimming fish are reviewed, the owner answered "Yes". The rules
+  of the earlier runs hold: its own folder, only Spyglass and the screensaver dialog controlled, WoW
+  closed, everything cleaned up. It lifts the desktop hold for that.
+- **No fish was missed.** The owner has not fished yet: "skill rose from 1 to 4 from the legacy point talent
+  that gives a free skill up ever 23 hours". So a rising Fishing rank does not prove a catch. Nothing may
+  infer fishing, or pay for it, from the rank alone.
+- **The owner bought more Codex credits**, so the pinned reviews go on as before.

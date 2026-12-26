@@ -35,7 +35,7 @@ function setUp(t, { value = '', short = {}, typed = false, broken = {}, fails = 
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const folder = path.join(root, 'Programs', 'AzerothAquarium');
   const exe = path.join(folder, 'AzerothAquarium.exe');
-  const scr = path.join(folder, 'Azeroth Aquarium.scr');
+  const scr = path.join(folder, 'AzerothAquarium.scr');
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(exe, 'build one');
   if (copy) copyOf(exe, scr);
@@ -160,7 +160,7 @@ for (const before of ['nothing', 'an older build']) {
       assert.equal(first.told === 'dialog', Boolean(first.verified), `step ${at}: a dialog means a mark to compare`);
       if (first.verified) assert.equal(marked(u.scr), first.verified, `step ${at}`);
       assert.ok(first.verified || u.told.at(-1) === 'dialog', `step ${at}: ${first.told} and ${u.told}`);
-      assert.deepEqual([u.names(), u.sameFile()], [['Azeroth Aquarium.scr', 'AzerothAquarium.exe'], true], `step ${at}`);
+      assert.deepEqual([u.names(), u.sameFile()], [['AzerothAquarium.exe', 'AzerothAquarium.scr'], true], `step ${at}`);
       results.add(`${first.told} then ${u.told}`);
       // Trying again in the same session is enough.
       await second.install();
@@ -297,7 +297,7 @@ const DESKTOP_LIST = '\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    Scree
 test('Use as screensaver makes the .scr a second name of the .exe, in the app\'s own folder, and nothing else', async (t) => {
   const { installer, names, sameFile, calls } = setUp(t);
   await installer.install();
-  assert.deepEqual(names(), ['Azeroth Aquarium.scr', 'AzerothAquarium.exe']);
+  assert.deepEqual(names(), ['AzerothAquarium.exe', 'AzerothAquarium.scr']);
   assert.ok(sameFile());
   assert.ok(!calls.includes('copyFileSync'));
 });
@@ -306,7 +306,7 @@ test('then it opens Windows\' dialog exactly as Windows\' own Install verb does:
   const { installer, ran, scr, told } = setUp(t);
   await installer.install();
   assert.deepEqual(ran, [DIALOG(scr)]);
-  assert.match(ran[0][1][0], /^desk\.cpl,InstallScreenSaver \/.*\/Programs\/AzerothAquarium\/Azeroth Aquarium\.scr$/, 'the path unquoted, its space and all');
+  assert.match(ran[0][1][0], /^desk\.cpl,InstallScreenSaver \/.*\/Programs\/AzerothAquarium\/AzerothAquarium\.scr$/, 'the path unquoted');
   assert.deepEqual(told, ['dialog']);
 });
 
@@ -321,7 +321,7 @@ test('an .exe that changed, in size or in time, gets its .scr made again at the 
   u.start().repair();
   assert.equal(fs.readFileSync(u.scr, 'utf8'), 'BUILD TWENTY', 'the same size, another time');
   assert.ok(u.sameFile());
-  assert.deepEqual(u.names(), ['Azeroth Aquarium.scr', 'AzerothAquarium.exe']);
+  assert.deepEqual(u.names(), ['AzerothAquarium.exe', 'AzerothAquarium.scr']);
   assert.deepEqual([u.told, u.ran.length, u.helped, u.warnings], [['dialog'], 1, ['done', 'done', 'done'], []], 'a repair says nothing and opens nothing');
 });
 
@@ -352,12 +352,12 @@ test('a start changes nothing while the .exe is the same, nor when the player ne
 test('the .scr\'s own settings do the same, however Windows spells the .scr: it leaves the file for Explorer', async (t) => {
   const u = setUp(t);
   await u.installer.install();
-  const settings = u.start(path.join(u.folder, 'Azeroth Aquarium.SCR'));
+  const settings = u.start(path.join(u.folder, 'AzerothAquarium.SCR'));
   await settings.install();
   assert.ok(u.sameFile());
   assert.deepEqual([u.told, u.ran, u.warnings], [['dialog', 'dialog'], [DIALOG(u.scr), DIALOG(u.scr)], []]);
   await settings.remove();
-  assert.deepEqual([u.told.at(-1), u.names()], ['ready', ['Azeroth Aquarium.scr', 'AzerothAquarium.exe']]);
+  assert.deepEqual([u.told.at(-1), u.names()], ['ready', ['AzerothAquarium.exe', 'AzerothAquarium.scr']]);
 });
 
 test('a first screensaver that cannot be made or read opens no dialog, and says why', async (t) => {
@@ -381,10 +381,10 @@ test('a first screensaver that cannot be made or read opens no dialog, and says 
   assert.deepEqual([u.told, u.names()], [['folder'], ['AzerothAquarium.exe']]);
 });
 
-const OLD_KEPT = ['Azeroth Aquarium.scr', 'Azeroth Aquarium.scr.previous', 'AzerothAquarium.exe'];
+const OLD_KEPT = ['AzerothAquarium.exe', 'AzerothAquarium.scr', 'AzerothAquarium.scr.previous'];
 for (const [why, helper, outcome, names, scr] of [
-  ['cannot be linked', { unlinkable: true }, 'restored', ['Azeroth Aquarium.scr', 'AzerothAquarium.exe'], 'older'],
-  ['cannot be read back', { unreadable: true }, 'restored', ['Azeroth Aquarium.scr', 'AzerothAquarium.exe'], 'older'],
+  ['cannot be linked', { unlinkable: true }, 'restored', ['AzerothAquarium.exe', 'AzerothAquarium.scr'], 'older'],
+  ['cannot be read back', { unreadable: true }, 'restored', ['AzerothAquarium.exe', 'AzerothAquarium.scr'], 'older'],
   ['cannot be read back or taken away', { unreadable: true, stuck: true }, 'backup', OLD_KEPT, 'build one'],
 ]) {
   test('when the new screensaver ' + why + ', the player keeps the older one and learns where it is', async (t) => {
@@ -394,7 +394,7 @@ for (const [why, helper, outcome, names, scr] of [
       const older = fs.statSync(u.scr).ino;
       const installer = u.start();
       const done = await Promise.resolve().then(() => installer[action]()).then(() => true, () => false);
-      const kept = path.join(u.folder, outcome === 'backup' ? 'Azeroth Aquarium.scr.previous' : 'Azeroth Aquarium.scr');
+      const kept = path.join(u.folder, outcome === 'backup' ? 'AzerothAquarium.scr.previous' : 'AzerothAquarium.scr');
       assert.deepEqual([done, u.told, u.ran, u.names(), fs.readFileSync(u.scr, 'utf8'), fs.statSync(kept).ino, installer.earlier()],
         [action === 'repair', [outcome], [], names, scr, older, outcome === 'backup' ? 'spare' : null], action);
       assert.equal(u.warnings.length, action === 'repair' ? 1 : 0);
@@ -439,7 +439,7 @@ test('after an interrupted update with no .scr left, the button makes a new one 
   fs.writeFileSync(u.scr + '.previous', 'older');
   const installer = u.start();
   installer.repair();
-  assert.deepEqual([u.told, u.warnings, installer.earlier(), u.names()], [[], [], 'only', ['Azeroth Aquarium.scr.previous', 'AzerothAquarium.exe']]);
+  assert.deepEqual([u.told, u.warnings, installer.earlier(), u.names()], [[], [], 'only', ['AzerothAquarium.exe', 'AzerothAquarium.scr.previous']]);
   await installer.install();
   assert.deepEqual([u.told, u.helped, u.sameFile(), fs.readFileSync(u.scr + '.previous', 'utf8'), installer.earlier()], [['dialog'], ['done'], true, 'older', 'checked']);
 });
@@ -456,7 +456,7 @@ test('a helper that does not load, or refuses this disk, changes nothing and say
     const installer = createInstaller({ ...files, ...captureLaunch(files), loadHelper: load, wowFolder: () => path.join(u.root, 'game'),
       tell: (o) => u.told.push(o), programs: { start: async (...args) => u.ran.push(args) } });
     await assert.rejects(installer.install());
-    assert.deepEqual([u.told, u.ran, u.names(), fs.readFileSync(u.scr, 'utf8')], [[outcome], [], ['Azeroth Aquarium.scr', 'AzerothAquarium.exe'], 'older']);
+    assert.deepEqual([u.told, u.ran, u.names(), fs.readFileSync(u.scr, 'utf8')], [[outcome], [], ['AzerothAquarium.exe', 'AzerothAquarium.scr'], 'older']);
   }
 });
 
@@ -541,7 +541,7 @@ for (const kind of ['a link that leads elsewhere', 'another plain folder']) {
     const installer = createInstaller({ ...files, ...captureLaunch(files), wowFolder: () => wow, loadHelper: () => standIn({ fs, path }),
       tell: (o) => u.told.push(o), programs: { start: async (...args) => u.ran.push(args) } });
     await assert.rejects(installer.install(), /inside the WoW folder/);
-    assert.deepEqual([u.told, u.ran, u.names()], [['folder'], [], ['Azeroth Aquarium.scr', 'AzerothAquarium.exe']]);
+    assert.deepEqual([u.told, u.ran, u.names()], [['folder'], [], ['AzerothAquarium.exe', 'AzerothAquarium.scr']]);
   });
 }
 
@@ -917,7 +917,7 @@ test('an older screensaver that runs stays whole, is not offered to Windows, and
   viewer.repair();
   await assert.rejects(viewer.install());
   assert.deepEqual([fs.readFileSync(u.scr, 'utf8'), u.names(), u.told, u.ran, u.helped, u.warnings.length],
-    ['build one', ['Azeroth Aquarium.scr', 'AzerothAquarium.exe'], ['dialog', 'inUse', 'inUse'], [DIALOG(u.scr)], ['done', 'busy', 'busy'], 1]);
+    ['build one', ['AzerothAquarium.exe', 'AzerothAquarium.scr'], ['dialog', 'inUse', 'inUse'], [DIALOG(u.scr)], ['done', 'busy', 'busy'], 1]);
   u.running.clear();
   await viewer.install();
   assert.deepEqual([u.sameFile(), u.told.at(-1)], [true, 'dialog']);
@@ -931,7 +931,7 @@ test('a settings window running from an older screensaver never tries to replace
     const settings = u.start(spell(u.scr));
     settings.repair();
     await assert.rejects(settings.install());
-    assert.deepEqual([fs.readFileSync(u.scr, 'utf8'), u.names(), u.told, u.helped, u.warnings], ['build one', ['Azeroth Aquarium.scr', 'AzerothAquarium.exe'], ['dialog', 'inUse'], ['done'], []]);
+    assert.deepEqual([fs.readFileSync(u.scr, 'utf8'), u.names(), u.told, u.helped, u.warnings], ['build one', ['AzerothAquarium.exe', 'AzerothAquarium.scr'], ['dialog', 'inUse'], ['done'], []]);
   }
 });
 
@@ -967,7 +967,7 @@ test('a selected local screensaver stays installed until the player changes Wind
     (scr) => path.join(path.dirname(path.dirname(scr)), 'AZEROT~1', 'AZEROT~2.SCR'),
     (scr) => path.join(path.dirname(path.dirname(scr)), 'AZEROT~1', path.basename(scr))]; // a hard link has no 8.3 name of its own
   for (const spelling of spell) {
-    const u = setUp(t, { short: { 'AZEROT~1': 'AzerothAquarium', 'AZEROT~2.SCR': 'Azeroth Aquarium.scr' } });
+    const u = setUp(t, { short: { 'AZEROT~1': 'AzerothAquarium', 'AZEROT~2.SCR': 'AzerothAquarium.scr' } });
     await u.installer.install();
     u.registry.value = spelling(u.scr);
     await assert.rejects(u.installer.remove(), /still selected/);
@@ -976,7 +976,7 @@ test('a selected local screensaver stays installed until the player changes Wind
     u.registry.value = null;
     await u.installer.remove();
     assert.deepEqual(u.ran.slice(3), [QUERY, LIST, QUERY, LIST]);
-    assert.deepEqual([u.names(), u.told.at(-1)], [['Azeroth Aquarium.scr', 'AzerothAquarium.exe'], 'ready']);
+    assert.deepEqual([u.names(), u.told.at(-1)], [['AzerothAquarium.exe', 'AzerothAquarium.scr'], 'ready']);
   }
   const typed = setUp(t, { typed: true });
   await typed.installer.install();
@@ -990,7 +990,7 @@ test('a verified different screensaver, an empty selection or none leaves the fi
   const u = setUp(t);
   const mystify = path.join(u.root, 'Mystify.scr');
   fs.writeFileSync(mystify, 'Windows\' own');
-  const twin = path.join(u.root, 'Azeroth Aquarium.scr'); // another copy of the app has one of the same name
+  const twin = path.join(u.root, 'AzerothAquarium.scr'); // another copy of the app has one of the same name
   fs.writeFileSync(twin, 'build one');
   for (const value of [mystify, twin, '', null]) {
     await u.installer.install();
@@ -999,7 +999,7 @@ test('a verified different screensaver, an empty selection or none leaves the fi
     await u.installer.remove();
     assert.deepEqual(u.ran, value === null ? [QUERY, LIST, QUERY, LIST] : [QUERY, QUERY], String(value));
     assert.equal(u.registry.value, value);
-    assert.deepEqual(u.names(), ['Azeroth Aquarium.scr', 'AzerothAquarium.exe']);
+    assert.deepEqual(u.names(), ['AzerothAquarium.exe', 'AzerothAquarium.scr']);
     assert.equal(u.told.at(-1), 'ready');
   }
 });
@@ -1029,7 +1029,7 @@ for (const [from, to] of [
     u.calls.length = 0;
     const removed = await u.installer.remove().then(() => true, () => false);
     assert.deepEqual(u.calls.filter((name) => ['unlinkSync', 'renameSync'].includes(name)), []);
-    assert.deepEqual([removed, u.registry.value, u.names(), u.told.at(-1)], [false, choices[to], ['Azeroth Aquarium.scr', 'AzerothAquarium.exe'], 'unverified']);
+    assert.deepEqual([removed, u.registry.value, u.names(), u.told.at(-1)], [false, choices[to], ['AzerothAquarium.exe', 'AzerothAquarium.scr'], 'unverified']);
     assert.ok(!u.ran.some(([, [verb]]) => verb === 'delete'));
   });
 }
@@ -1098,27 +1098,27 @@ test('a different screensaver chosen in Windows permits retry and remains select
   await assert.rejects(u.installer.remove(), /still selected/);
   u.registry.value = other;
   await u.installer.remove();
-  assert.deepEqual([u.registry.value, u.names(), u.told.at(-1)], [other, ['Azeroth Aquarium.scr', 'AzerothAquarium.exe'], 'ready']);
+  assert.deepEqual([u.registry.value, u.names(), u.told.at(-1)], [other, ['AzerothAquarium.exe', 'AzerothAquarium.scr'], 'ready']);
   assert.deepEqual(u.ran.slice(1), [QUERY, QUERY, QUERY, QUERY]);
 });
 
 test('an unresolved selection stops removal immediately and keeps both the setting and the local file', async (t) => {
   const u = setUp(t);
   await u.installer.install();
-  for (const value of [path.join(u.root, 'gone', 'Azeroth Aquarium.scr'), 'Azeroth Aquarium.scr']) {
+  for (const value of [path.join(u.root, 'gone', 'AzerothAquarium.scr'), 'AzerothAquarium.scr']) {
     u.registry.value = value;
     u.ran.length = 0;
     u.told.length = 0;
     u.calls.length = 0;
     const removed = await u.installer.remove().then(() => true, () => false);
     assert.deepEqual(u.calls.filter((name) => ['unlinkSync', 'renameSync'].includes(name)), []);
-    assert.deepEqual([removed, u.ran, u.registry.value, u.names(), u.told], [false, [QUERY], value, ['Azeroth Aquarium.scr', 'AzerothAquarium.exe'], ['unverified']]);
+    assert.deepEqual([removed, u.ran, u.registry.value, u.names(), u.told], [false, [QUERY], value, ['AzerothAquarium.exe', 'AzerothAquarium.scr'], ['unverified']]);
   }
 });
 
 test('relative or padded Windows paths cannot identify this copy even if Windows resolves them to it', async () => {
   const folder = 'C:\\Apps\\B';
-  const file = 'Azeroth Aquarium.scr';
+  const file = 'AzerothAquarium.scr';
   const full = path.win32.join(folder, file);
   const stat = (name) => (name.endsWith('.previous') ? undefined : { dev: 1n, birthtimeNs: 1n, mtimeNs: 1n, ctimeNs: 1n, size: 4n, ino: name === folder ? 1n : 2n, isDirectory: () => name === folder, isFile: () => name !== folder });
   for (const cwd of [folder, 'C:\\Apps\\A']) {
@@ -1145,7 +1145,7 @@ test('relative or padded Windows paths cannot identify this copy even if Windows
 
 test('a second working copy stays selected when this copy has no screensaver file', async (t) => {
   const u = setUp(t);
-  const other = path.join(u.root, 'Azeroth Aquarium.scr');
+  const other = path.join(u.root, 'AzerothAquarium.scr');
   fs.writeFileSync(other, 'second installation');
   u.registry.value = other;
   await u.installer.remove();
@@ -1628,8 +1628,8 @@ test('an ambiguous registry byte cannot select the wrong copy for deletion', asy
   fs.mkdirSync(folder);
   fs.mkdirSync(second);
   const exe = path.join(folder, 'AzerothAquarium.exe');
-  const scr = path.join(folder, 'Azeroth Aquarium.scr');
-  const other = path.join(second, 'Azeroth Aquarium.scr');
+  const scr = path.join(folder, 'AzerothAquarium.scr');
+  const other = path.join(second, 'AzerothAquarium.scr');
   fs.writeFileSync(exe, 'viewer');
   fs.linkSync(exe, scr);
   fs.writeFileSync(other, 'another');
@@ -1715,7 +1715,7 @@ test('a folder shared with WoW still allows Explorer guidance for just the verif
   });
   await installer.remove();
   assert.deepEqual([u.told, u.names(), fs.readFileSync(other, 'utf8')],
-    [['ready'], ['Azeroth Aquarium.scr', 'AzerothAquarium.exe', 'unrelated.txt'], 'keep']);
+    [['ready'], ['AzerothAquarium.exe', 'AzerothAquarium.scr', 'unrelated.txt'], 'keep']);
 });
 
 test('an app update during the first Windows query cannot validate a different file', async (t) => {
@@ -1832,7 +1832,7 @@ for (const alias of ['directory', 'name']) {
     const u = setUp(t);
     fs.linkSync(u.exe, u.scr);
     const folder = alias === 'directory' ? path.join(path.dirname(u.folder), 'azerothaquarium') : u.folder;
-    const other = path.join(folder, alias === 'name' ? 'azeroth aquarium.scr' : path.basename(u.scr));
+    const other = path.join(folder, alias === 'name' ? path.basename(u.scr).toLowerCase() : path.basename(u.scr));
     // Simulate a case-sensitive volume even on a case-insensitive test host.
     const link = path.join(u.root, 'alias.scr');
     fs.linkSync(u.scr, link);

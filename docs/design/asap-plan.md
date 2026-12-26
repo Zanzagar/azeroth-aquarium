@@ -59,7 +59,7 @@ take the critic's fixes.
 | next | R1 Living Barrel | as gdd.md §14, at account schema 5; its ticker reads W1's `Sim/Away`; the export line takes its fish from the persistent aquarium | the fishing capture (P1) | unchanged |
 | then | R2 Keeper's Path | unchanged | R1 | unchanged |
 | after R2 | **W2 Night Watch** (side) | `Sim/Idle`: bells, reflection, dreams, shadows on K110 pages, the Night Log and the login line; the Watch view starts ringing | R1's Keeper XP; R2's login ledger and Codex journal; P34 | its owner session |
-| any time after DC1 | **DC2 Spyglass II** (side) | owner-driven polish: a static `/p` preview, signed builds, an opt-in update check, Linux, then desktop 3D (Art-3 opt-in or original 3D) | DC1's desktop report | — |
+| any time after DC1 | **DC2 Spyglass II** (side) | owner-driven polish: a static `/p` preview, signed builds, an opt-in update check, Linux, then [original desktop 3D](owner-forks.md#decided-spyglass-original-3d-2026-12-18) | DC1's desktop report | — |
 | once R6 lands | R10 Night Watch II | the night roster and mementos, Night Notes and the six behaviours, courtship reveals, the Keeper's sky; and the screensaver door, which Q4's default puts with R10: the export's watch block (AAQ 2), the companion's `WatchLog.lua`, the claim and clamps (K314) | R4, R5, R6; W2 first (the in-game door ships no later than the screensaver door: idle-progression.md §3); P36, P37 | its owner session |
 
 Why this order:
@@ -269,7 +269,8 @@ with `export` (§5).
   - Show tank and Open save folder;
   - "Use as screensaver" and "Remove screensaver";
   - the line "Not affiliated with or endorsed by Blizzard Entertainment."
-- **Screensaver** (`Azeroth Aquarium.scr`):
+- **Screensaver** (`AzerothAquarium.scr`, without a space: on Apply, Windows 11 puts a path that still has one after its
+  folders were shortened in quotes, and then never starts it by itself, 0 of 5 runs on 2026-12-25):
   - `/s` draws the tank at night on the chosen monitor and night water on the others, and quits on input;
   - `/c` or no argument opens the status panel;
   - `/p` exits at once, so the preview stays blank in DC1.
@@ -354,7 +355,7 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
     `%LOCALAPPDATA%\Programs`. No build with the copy was ever released, so none is out there. Spyglass still checks a
     separate copy of the same build that it finds on NTFS, and replaces an older one there.
   - The verb passes `%l` unquoted, so the companion passes the one argument string `desk.cpl,InstallScreenSaver <path>`
-    with `windowsVerbatimArguments`; otherwise Node would quote the path, which has a space [I].
+    with `windowsVerbatimArguments`; otherwise Node would quote a path with a space [I].
   - "Remove screensaver" reads `SCRNSAVE.EXE` and leaves the choice to Windows
     ([owner, 2026-12-18](owner-forks.md#decided-spyglass-windows-selection-2026-12-18)).
     Check the [Windows policy override](https://learn.microsoft.com/en-us/windows/win32/devnotes/scrnsave-exe)
@@ -595,7 +596,7 @@ K1-K70 citations stay valid (`tests/test_constants.lua:70-84`). Run `make check`
    ```
     addon ──PLAYER_LOGOUT──► WTF/.../SavedVariables/AzerothAquarium.lua  (last line: AzerothAquariumExport)
                                    │ polled every 2 s; read whole after 1.5 s of quiet; never executed
-    AzerothAquarium.exe (Electron; "Azeroth Aquarium.scr" is a hard link to it): modes, windows, tray, poller
+    AzerothAquarium.exe (Electron; "AzerothAquarium.scr" is a hard link to it): modes, windows, tray, poller
       └─ sandboxed page: Canvas 2D renderer + PUC Lua 5.1.5 (wasmoon-lua5.1, WASM) running Core/Sim/Data unchanged
     watch log only (with R10): companion ──► Interface/AddOns/AzerothAquarium_Watch/WatchLog.lua (time only) ──► addon, next login
    ```

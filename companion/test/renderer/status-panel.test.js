@@ -167,7 +167,7 @@ test('the screensaver\'s two buttons ask for theirs, and how it went shows under
   assert.deepEqual(calls, [['installScreensaver'], ['removeScreensaver']]);
   for (const [outcome, tone, words] of [
     ['folder', 'error', /extract a fresh copy into an empty writable folder outside WoW/i],
-    ['ready', 'info', /Stop if .*changed.*quit all copies.*File Explorer.*unsure, stop.*Delete only "Azeroth Aquarium\.scr"/s],
+    ['ready', 'info', /Stop if .*changed.*quit all copies.*File Explorer.*unsure, stop.*Delete only "AzerothAquarium\.scr"/s],
   ]) {
     show({ ...STATUS, screensaver: { ...STATUS.screensaver, outcome } });
     const note = get('screensaver-note');

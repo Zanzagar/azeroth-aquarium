@@ -12,7 +12,7 @@ function setup(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const folder = path.join(root, 'Café');
   const exe = path.join(folder, 'AzerothAquarium.exe');
-  const scr = path.join(folder, 'Azeroth Aquarium.scr');
+  const scr = path.join(folder, 'AzerothAquarium.scr');
   fs.mkdirSync(folder);
   fs.writeFileSync(exe, 'my app');
   return { folder, exe, scr, path, fs: Object.create(fs) };
