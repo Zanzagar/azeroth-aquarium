@@ -510,3 +510,60 @@ guild waters, bodies, bloodlines, ecosystem, azeroth feeds, and paragons and sea
   that gives a free skill up ever 23 hours". So a rising Fishing rank does not prove a catch. Nothing may
   infer fishing, or pay for it, from the rank alone.
 - **The owner bought more Codex credits**, so the pinned reviews go on as before.
+
+<a id="decided-line-home-2026-12-25"></a>
+## The Line Home, our own fishing screen (2026-12-25)
+
+The owner had asked for "our own fishing UI during the fishing process that improves the default experience" and chose
+from four options each time. The design is [fishing-moment.md](fishing-moment.md), with the research beside it.
+
+- **1 B. Your Fishing key also reels in.** The promise "Passive, always" becomes: the addon never acts on its own. If the
+  player allows it, their own Fishing key also reels in, through the game's Interact action, and a few of the game's
+  settings, Auto Loot among them, change while they fish. They go back when the player stops, when a fight starts and at
+  logout. It never casts for the player, and never uses, moves or deletes an item. The key does not ship if it cannot go
+  back as a fight starts (P54).
+- **2 B. Words, and the line in your small tank.** If catches an hour drop with it, the dark shape goes first, then the gathering.
+- **3 B. One line for an ordinary catch, and the fish visits the tank.** The words can be switched off.
+- **4 A. Its own small step right after Living Barrel,** the words first. The in-game second screen follows it, which changes
+  [the earlier order](#decided-companion-order-2026-12-07). The five-line goal list of Keeper's Path opens only when pinned.
+
+<a id="decided-spyglass-account-tank-2026-12-25"></a>
+## Spyglass keeps the previous tank until a picked save can be read (2026-12-25)
+
+When the player picks an account whose save was never readable, the previous tank stays on show, in the window and in the
+screensaver, and Status names the account it came from. It is the same rule as for **Newest save**.
+
+<a id="decided-spyglass-lock-2026-12-25"></a>
+## Windows itself holds the Spyglass settings lock (2026-12-25)
+
+One empty file, `settings.lock`, is opened alone while settings are saved. Windows frees it when the program ends, also
+after a crash, and Spyglass deletes nothing. This replaces the lock folder, its leftover files and their verified deletion in
+the decisions of [December 18](#decided-spyglass-controls-2026-12-18) and [its handle rule](#decided-spyglass-cleanup-handle-2026-12-18).
+Files that are not ours are still never touched.
+
+The owner allowed a short check first. **Measured on their PC** with small test files (Windows build 26300, Node v24.22.1): while
+one program held the file another got `EBUSY`; killed by force, it left the file free at once, in 5 of 5 rounds. A file that its own
+program holds open could be renamed over an older one, and it survived a rename that another program had blocked. A folder at the
+name of the lock opens like a file there, so the program has to look first.
+
+<a id="decided-small-answers-2026-12-25"></a>
+## Full tank, damaged history and "Ask me" (2026-12-25)
+
+- **Tank and Reserve are both full:** a fish worth keeping is let go, with a line of its own. There is still no waiting list.
+- **Damaged catch history:** from Living Barrel on, new fish are saved, and only the export pauses. This replaces "for this
+  session only" of December 13, which was about a tank rebuilt from that very list.
+- **"Ask me" is dropped** as a Keep option. It needed a pop-up or a waiting list. How a player keeps the mark carriers that
+  depths-and-shores.md left to "Ask me" is open until Bloodlines.
+
+<a id="decided-moonbell-standard-2026-12-25"></a>
+## Moonbell is the standard look (2026-12-25)
+
+The owner: "moonbell is standard". Spyglass shows the Moonbell reef unless the player picks 2D, and it is no longer called a
+preview. 2D stays as a choice, and as what a PC gets that cannot draw the reef or is too slow for it. It comes with DC2.
+
+<a id="decided-both-monitors-2026-12-25"></a>
+## One tank across both monitors, as an option (2026-12-25)
+
+The owner: "could we give the option for the player to have the fish tank extend to both of their monitors if they want?"
+The screensaver gets that choice beside the choice of one display. Until a player picks it, the tank stays on one display
+and the others show the reef without fish.
