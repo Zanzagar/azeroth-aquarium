@@ -67,8 +67,8 @@ T.describe("The two-catch example (milestone-readiness.md:39-48)", function()
     local game, db = newGame()
     local first = game:Catch(event())
     T.eq(#first, 1)
-    T.deepEq(first[1], { kind = "fish", n = 1, item = SMALLFISH, name = "Raw Brilliant Smallfish", bloated = false,
-      unknown = false, home = true, map = ELWYNN, ts = 1766600002, grade = SOUND, w = 43, q = 1, score = 2,
+    T.deepEq(first[1], { kind = "fish", n = 1, item = SMALLFISH, caught = SMALLFISH, name = "Raw Brilliant Smallfish",
+      bloated = false, unknown = false, home = true, map = ELWYNN, ts = 1766600002, grade = SOUND, w = 43, q = 1, score = 2,
       parts = { { "Sound", 2 } }, lunker = false, action = "display", reason = "species", id = 1,
       firsts = { species = true, grade = true, sheen = false }, paidSpecies = true, page = { id = "elwynn", from = 0, to = 1 },
       glimmer = 103, xp = 83,
@@ -77,8 +77,8 @@ T.describe("The two-catch example (milestone-readiness.md:39-48)", function()
     T.eq(db.wallet.glimmer, 103)
 
     local second = game:Catch(event({ ts = 1766600022 }))[1]
-    T.deepEq(second, { kind = "fish", n = 2, item = SMALLFISH, name = "Raw Brilliant Smallfish", bloated = false,
-      unknown = false, home = true, map = ELWYNN, ts = 1766600022, grade = HEFTY, w = 158, q = 1, score = 3,
+    T.deepEq(second, { kind = "fish", n = 2, item = SMALLFISH, caught = SMALLFISH, name = "Raw Brilliant Smallfish",
+      bloated = false, unknown = false, home = true, map = ELWYNN, ts = 1766600022, grade = HEFTY, w = 158, q = 1, score = 3,
       parts = { { "Hefty", 3 } }, lunker = false, action = "display", reason = "grade", id = 2,
       firsts = { species = false, grade = true, sheen = false }, paidSpecies = false, page = { id = "elwynn", from = 1, to = 2 },
       glimmer = 88, xp = 84,
@@ -134,9 +134,9 @@ T.describe("A catch that is no fish", function()
         local game, db = newGame()
         db.counts.live = 10
         local result = game:Catch(event({ itemID = 990001, kind = kind, name = "A thing" }))[1]
-        T.deepEq(result, { kind = kind, n = 11, item = 990001, name = "A thing", bloated = false, unknown = true, home = false,
-          map = ELWYNN, ts = 1766600002, lunker = false, action = "log", firsts = { species = false, grade = false, sheen = false },
-          paidSpecies = false, glimmer = 1, xp = 3, levels = {} }, kind)
+        T.deepEq(result, { kind = kind, n = 11, item = 990001, caught = 990001, name = "A thing", bloated = false,
+          unknown = true, home = false, map = ELWYNN, ts = 1766600002, lunker = false, action = "log",
+          firsts = { species = false, grade = false, sheen = false }, paidSpecies = false, glimmer = 1, xp = 3, levels = {} }, kind)
         T.eq(db.wallet.glimmer, 1)
         T.deepEq(db.keeper, { level = 1, xp = 3, total = 3 })
         T.eq(db.counts.live, 11)
@@ -274,6 +274,7 @@ T.describe("Where a fish goes", function()
     game:Catch(event())
     local result = game:Catch(event({ itemID = 6643, name = "Bloated Brilliant Smallfish" }))[1]
     T.eq(result.item, SMALLFISH)
+    T.eq(result.caught, 6643, "the item in the bags, for its icon")
     T.eq(result.name, "Bloated Brilliant Smallfish")
     T.eq(result.bloated, true)
     T.eq(db.codex.species[SMALLFISH].live, 2)

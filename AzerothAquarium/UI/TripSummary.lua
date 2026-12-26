@@ -1,6 +1,7 @@
 -- The trip panel: one running summary of a fishing trip in one small window, instead of a message for each catch. It never
 -- opens itself, prints nothing and is not saved: the tank's button bar and a toast open it. The text of the trip is
--- Sim/Trip's; here it is drawn, and brought up to date while it is open.
+-- Sim/Trip's; here it is drawn, and brought up to date while it is open. Accepted: it is a window that the player opened, like
+-- the tank, and no popup, so it does not hide in a fight.
 -- Implements docs/design/brief.md#decided-lean-ups-2026-12-01 (bad-luck protection shows on hover alone), by
 -- docs/design/ui-style.md section 3, "The trip summary", docs/design/gdd.md:227 and :259, and docs/design/keepers-path.md
 -- section 5.3. A row is rebuilt from the loot window's (UI/Blizzard_UIPanels_Game/Mainline/LootFrame.xml:3-98, its colours
@@ -24,7 +25,6 @@ local L = {
   EMPTY = "Nothing caught yet",
   COUNT = "x%d",
   LOST = "Unconfirmed catch",
-  UNSEEN = "No loot message seen",
   FAVOR = "Tide's Favor",
 }
 
@@ -47,7 +47,6 @@ local ROW_WIDTH, ROW_HEIGHT, ROW_GAP = 298, 46, 2 -- ui-style.md section 3; Loot
 local STEP = ROW_HEIGHT + ROW_GAP
 local LIST_TOP = 28 -- ScrollingFlatPanel.xml:21, and the padding of LootFrame.lua:2
 local LIST_HEIGHT = ROWS * STEP - ROW_GAP
-local BAGS_FULL = "Bags full" -- Sim/Trip's note for the one lost catch whose reason is known
 
 local trip
 local panel -- nil until it is first opened
@@ -112,13 +111,6 @@ local function nameOf(data)
   return data.name and data.name ~= "" and data.name or Env.itemName(data.item) -- the loot window may give an empty text
 end
 
--- Sim/Trip says "Not picked up" of every lost catch but those from full bags. Of one without a receipt nobody knows that: it
--- may be in the bags all the same (Adapters/Catch.lua). So the panel says only what is true of them all.
-local function noteOf(data)
-  if data.kind == "lost" and data.note ~= BAGS_FULL then return L.UNSEEN end
-  return data.note or ""
-end
-
 local function drawRow(row, data)
   if not dressed[row] then dress(row) end
   local more = data.kind == "more" -- the last row, for all groups past Sim/Trip's fiftieth
@@ -131,14 +123,14 @@ local function drawRow(row, data)
   row.Name:SetText(nameOf(data))
   row.Name:SetTextColor(r, g, b)
   row.Count:SetText(data.count > 1 and not more and L.COUNT:format(data.count) or "") -- one alone has no number: LootFrame.lua:521-526
-  row.Note:SetText(noteOf(data))
+  row.Note:SetText(data.note or "")
   row.Quality:SetText(word or "")
   row.Tag:SetShown(word ~= nil)
 end
 
 -- The list -------------------------------------------------------------------------------------------------------------
 -- list:Draw(rows, added) shows these rows. added: how many there are above the ones it had, or nil to begin at the first. One
--- who stands at the top stays there, and one who reads further down keeps the rows he reads.
+-- who stands at the top, or less than half a row below it, stays there. One who reads further down keeps the rows he reads.
 
 -- Blizzard's own list and scroll bar (ui-style.md row 9): UI/Blizzard_SharedXML/Shared/Scroll/ScrollUtil.lua:137-139.
 local function newList(list, bar)
@@ -158,7 +150,7 @@ local function newList(list, bar)
   end
   function list:Draw(rows, added)
     local before = self:GetDerivedScrollOffset()
-    local keep = added ~= nil and before > 0
+    local keep = added ~= nil and before >= STEP / 2 -- a wheel that came back up can leave a tiny part of a pixel
     self:SetDataProvider(CreateDataProvider(rows), keep)
     if keep then self:ScrollToOffset(before + added * STEP) end
   end

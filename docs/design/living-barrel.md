@@ -43,7 +43,7 @@ Lists are always in ascending id, so identity and order survive a purchase and a
 
 ## 2. The catch result: one per unit, from ns.Game
 
-{ kind, n, item, name, bloated, unknown, home, map, ts,
+{ kind, n, item, caught, name, bloated, unknown, home, map, ts,
   grade, w, q, score, parts = { { name, points }, ... }, sheen, lunker, forced = { prize =, sheen =, lunker =, legendary = } or nil,
   action = "display" | "reserve" | "restock" | "log",    "log" is a non-fish
   reason = "species" | "grade" | "sheen" | "rare" | "lunker" | "slot" | "all" | "full" | "repeat",
@@ -51,6 +51,8 @@ Lists are always in ascending id, so identity and order survive a purchase and a
   id = the id of the resident, or nil,
   firsts = { species =, grade =, sheen = }, paidSpecies = boolean, page = { id, from, to } or nil (stars before and after),
   glimmer = all Glimmer gained, purses included, xp = all XP gained, levels = { { level, purse, reward, rung }, ... } }
+caught is the item as it came out of the water, for its icon: a Bloated fish's own ID, while item is its species. For all others
+the two are the same.
 reward here is ns.KeeperPath.line(level), everything the level brings. keeper.next.reward in the view is the short ns.KeeperPath.head(level).
 
 ## 3. The view: ns.Game:View(serverTime), a plain copy the windows read

@@ -5,10 +5,11 @@
 --   Trip.new()          -> trip
 --   trip:Add(result)    -> true on every tenth catch since the last refresh, when an open window should draw again. Rows and
 --       Footer are up to date after every catch, so a window that opens may draw at once.
---   trip:Lost(reason)   one unit that never reached the bags, with ns.Catch's reason. It pays nothing and is not one of the ten.
+--   trip:Lost(reason)   one unit without a receipt, with ns.Catch's reason. It pays nothing and is not one of the ten.
 --   trip:Stop(keeper)   fishing lapsed (K46). The trip stays as it was until something is caught or lost: that begins a new one.
 --   trip:Active()       -> whether a trip is going on
 --   trip:Rows()         -> { { item, name, kind, q, count, note }, ... }, copies, the group that began last first
+--       item is the one that came out of the water, a Bloated fish's own, so that its icon is right.
 --       kind is the result's, or "lost" (no item, no name), or "more" (the last row: name = "and 3 more", count = the
 --       catches in those three groups). name is nil when no result gave one, note when a find has no news, and q but for fish.
 --   trip:Footer(keeper) -> { glimmer, xp, line }: the trip's totals. keeper as it is now, or nil after a stop for the one then.
@@ -80,7 +81,7 @@ function Trip:Add(result)
   begin(self)
   local weight, note = newsOf(result)
   count(self, keyOf(result), weight,
-    { item = result.item, name = result.name, kind = result.kind, q = result.q, note = note })
+    { item = result.caught, name = result.name, kind = result.kind, q = result.q, note = note })
   self.glimmer, self.xp = self.glimmer + result.glimmer, self.xp + result.xp
   for _, gained in ipairs(result.levels) do self.from, self.to = self.from or gained.level, gained.level end
   self.waiting = self.waiting + 1
@@ -89,9 +90,12 @@ function Trip:Add(result)
   return true
 end
 
+-- The two reasons that say where the unit is. Of any other nobody knows it: it may be in the bags (Adapters/Catch.lua).
+local LOST = { bagsFull = "Bags full", leftInWindow = "Not picked up" }
+
 function Trip:Lost(reason)
   begin(self)
-  local note = reason == "bagsFull" and "Bags full" or "Not picked up"
+  local note = LOST[reason] or "No loot message seen"
   count(self, note, LEAST, { kind = "lost", note = note })
 end
 

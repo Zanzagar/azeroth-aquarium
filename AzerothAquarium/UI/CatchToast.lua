@@ -96,7 +96,7 @@ local function content(data)
     return { q = 1, greater = false, label = data.crowd == 1 and L.ONE_MORE or L.MORE:format(data.crowd), weight = L.CLICK }
   end
   local quality = Kit.QualityWord(data.q)
-  return { q = data.q, greater = great(data), item = data.item, name = data.name or Env.itemName(data.item),
+  return { q = data.q, greater = great(data), item = data.caught, name = data.name or Env.itemName(data.caught),
     label = newSpecies(data) and L.SPECIES or data.lunker and L.LUNKER or L.QUALITY:format(quality),
     weight = L.DOT:format(ns.Resident.GRADES[data.grade], Kit.Weight(data.w)),
     place = L.DOT:format(quality, L.PLACE[data.action]) }

@@ -242,6 +242,7 @@ local function catch(c, changes, times)
     for key, v in pairs(changes or {}) do
       if v == NONE then result[key] = nil else result[key] = v end
     end
+    result.caught = result.caught or result.item
     c.ns.bus:Emit("LIVING_CATCH", result)
   end
 end
@@ -358,13 +359,14 @@ T.describe("The trip panel, open", function()
     T.eq(xpLine(c), "Keeper +3 XP · 10 / 128 to level 4", "it pays nothing")
   end)
 
-  -- After 3 s without a receipt nobody knows where the fish is: it may be in the bags (Adapters/Catch.lua).
-  T.it("does not claim to know what became of a catch without a receipt", function()
-    for _, reason in ipairs({ "noReceipt", "leftInWindow" }) do
+  -- After 3 s without a receipt nobody knows where the fish is: it may be in the bags (Adapters/Catch.lua). Only a window
+  -- from which nothing at all was taken still had it.
+  T.it("says of a catch without a receipt no more than is known", function()
+    for reason, note in pairs({ noReceipt = "No loot message seen", leftInWindow = "Not picked up" }) do
       local c = client()
       c.Trip.Show()
       lose(c, reason)
-      T.deepEq(rows(c), { "Unconfirmed catch / No loot message seen" }, reason)
+      T.deepEq(rows(c), { "Unconfirmed catch / " .. note }, reason)
     end
   end)
 
@@ -502,6 +504,30 @@ T.describe("The trip panel's list", function()
     T.eq(fishes(c), "10 9 8 7 6 5")
   end)
 
+  T.it("stays at the top after the wheel went down and came back up", function()
+    local c = client()
+    groups(c, 1, 12)
+    c.Trip.Show()
+    for _ = 1, 3 do wheel(c, -1) end
+    for _ = 1, 3 do wheel(c, 1) end
+    T.eq(fishes(c), "12 11 10 9 8 7")
+    T.truthy(c.made.WowScrollBoxList:GetDerivedScrollOffset() > 0, "the shares of the steps leave a remainder")
+    groups(c, 13, 20)
+    T.eq(fishes(c), "20 19 18 17 16 15")
+  end)
+
+  T.it("counts less than half a row as the top when the bar was dragged, and keeps the place from there on", function()
+    for pixels, want in pairs({ [23] = 0, [25] = 25 + 10 * 48 }) do -- a row and its gap are 48 high
+      local c = client()
+      groups(c, 1, 20)
+      c.Trip.Show()
+      local list = c.made.WowScrollBoxList
+      c.made.MinimalScrollBar:SetScrollPercentage(pixels / list:GetDerivedScrollRange())
+      groups(c, 21, 30)
+      T.near(list:GetDerivedScrollOffset(), want)
+    end
+  end)
+
   T.it("begins at the top when it is opened, and with a new trip", function()
     local c = client()
     groups(c, 1, 12)
@@ -573,6 +599,16 @@ T.describe("A row of the trip panel", function()
     catch(c, { item = 990008, name = "", q = 2 }) -- an empty text is no name, as Env.itemName has it
     c.Trip.Show()
     T.eq(rows(c)[1], "Client Snapper / Restocked / Uncommon")
+  end)
+
+  T.it("has a Bloated fish's own picture and name, not its parent's", function()
+    local c = client()
+    c.ctl.items[990008] = { info = { "Client Snapper", nil, 1 }, instant = { 990008, nil, nil, nil, 134000 } }
+    c.ctl.items[990018] = { info = { "Bloated Snapper", nil, 1 }, instant = { 990018, nil, nil, nil, 134001 } }
+    catch(c, { item = 990008, caught = 990018, bloated = true, name = NONE })
+    c.Trip.Show()
+    T.eq(row(c, 1).icon.Icon:GetTexture(), 134001)
+    T.eq(rows(c)[1], "Bloated Snapper / Restocked / Common")
   end)
 
   T.it("makes do with the ID and a plain fish when the client knows neither", function()

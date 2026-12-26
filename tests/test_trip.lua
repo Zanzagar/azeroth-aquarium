@@ -12,6 +12,7 @@ end
 local Trip = ns.Trip
 
 local SMALLFISH, MACKEREL = 6291, 6303 -- Data/Species.lua
+local BLOATED = 6643 -- a Smallfish too: Data/Species.lua
 local SKULL = 6301 -- Data/Catalog.lua, junk
 
 local function with(result, change)
@@ -21,15 +22,17 @@ end
 
 -- Catch results (living-barrel.md section 2). An ordinary Common repeat, put back, unless `change` says otherwise.
 local function caught(change)
-  return with({ kind = "fish", item = SMALLFISH, name = "Raw Brilliant Smallfish", bloated = false, grade = 3, q = 1,
+  local result = with({ kind = "fish", item = SMALLFISH, name = "Raw Brilliant Smallfish", bloated = false, grade = 3, q = 1,
     lunker = false, action = "restock", reason = "repeat", firsts = { species = false, grade = false, sheen = false },
     paidSpecies = false, glimmer = 4, xp = 4, levels = {} }, change)
+  result.caught = result.caught or result.item
+  return result
 end
 -- One that had a free place in the tank.
 local function kept(change) return with(caught({ action = "display", reason = "slot", glimmer = 3, xp = 3 }), change) end
 -- One that is no fish: it has no grade and no quality of ours.
 local function skull()
-  return { kind = "junk", item = SKULL, name = "Old Teamster's Skull", bloated = false, lunker = false, action = "log",
+  return { kind = "junk", item = SKULL, caught = SKULL, name = "Old Teamster's Skull", bloated = false, lunker = false, action = "log",
     firsts = { species = false, grade = false, sheen = false }, paidSpecies = false, glimmer = 1, xp = 3, levels = {} }
 end
 
@@ -149,11 +152,12 @@ T.describe("The trip summary's rows", function()
     trip:Add(kept({ q = 2, action = "reserve", reason = "all" }))
     trip:Add(kept({ q = 1 }))
     -- A result holds the parent's ID and the name of what was caught, so the two would share one name.
-    trip:Add(kept({ q = 2, bloated = true, name = "Bloated Brilliant Smallfish" }))
+    trip:Add(kept({ q = 2, caught = BLOATED, bloated = true, name = "Bloated Brilliant Smallfish" }))
     T.eq(shown(trip), "Bloated Brilliant Smallfish x1 Joined the tank | Raw Brilliant Smallfish x1 Joined the tank"
       .. " | Raw Brilliant Smallfish x1 To the Reserve | Raw Brilliant Smallfish x1 Joined the tank")
     local rows = trip:Rows()
     T.eq(rows[2].q .. " " .. rows[4].q, "1 2")
+    T.eq(rows[1].item .. " " .. rows[4].item, BLOATED .. " " .. SMALLFISH, "each has the picture of what came out of the water")
   end)
 
   -- docs/design/living-barrel.md section 6: "the fish is restocked with its own line".
@@ -190,16 +194,19 @@ T.describe("The trip summary's rows", function()
     })
   end)
 
-  -- docs/design/gdd.md:259: an unconfirmed catch pays nothing, and the summary says "bags full".
-  T.it("count the catches that never reached the bags, by why", function()
+  -- docs/design/gdd.md:259: an unconfirmed catch pays nothing, and the summary says "bags full". Of the reasons of
+  -- Adapters/Catch.lua, noReceipt alone does not say where the item is: it may be in the bags.
+  T.it("count the catches without a receipt, by why, and claim no more than is known", function()
     local trip = Trip.new()
     trip:Lost("bagsFull")
     trip:Add(caught())
     trip:Lost("leftInWindow")
     trip:Lost("bagsFull")
     trip:Lost("noReceipt")
+    trip:Lost("noReceipt")
     T.deepEq(trip:Rows(), {
-      { kind = "lost", count = 2, note = "Not picked up" },
+      { kind = "lost", count = 2, note = "No loot message seen" },
+      { kind = "lost", count = 1, note = "Not picked up" },
       { item = SMALLFISH, name = "Raw Brilliant Smallfish", kind = "fish", q = 1, count = 1, note = "Restocked" },
       { kind = "lost", count = 2, note = "Bags full" },
     })
