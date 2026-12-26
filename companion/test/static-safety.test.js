@@ -21,7 +21,8 @@
 //     itself. The Windows helper makes the .scr beside the .exe, never inside the WoW folder either (slice 4, added). It is
 //     the one native module, and only the installer may load it. The installer may ask whether the older file it keeps can
 //     be opened, never writing to it.
-//     The store uses linkSync to publish a complete first settings file without replacing a competing editor's file.
+//     The store removes nothing and links nothing: each file is published with renameSync, and the lock is a file it opens
+//     alone (docs/design/owner-forks.md#decided-spyglass-lock-2026-12-25).
 //   PAGE_SCRIPT_FILES: the one module that asks a page of ours a question by script: the headless smoke's part of the
 //     app, which a packaged app never runs (slice 3, added).
 //   LUA_RUNNER_FILES: the page module that runs the addon's bundled pure Lua in wasmoon (slice 2, added). It runs only
@@ -46,7 +47,7 @@ const ALLOWED_BUILTINS = new Set(['fs', 'path', 'url']);
 // electron: the entry hands it to launch.js, so every other module gets only the parts it is given.
 const ALLOWED_PACKAGES = new Map([['wasmoon-lua5.1', new Set(['renderer/tank.js'])], ['electron', new Set(['main/main.js', 'main/preload.js'])]]);
 const CHILD_PROCESS_FILES = new Set(['main/programs.js']);
-const WRITERS = new Map([['main/store.js', new Set(['mkdirSync', 'openSync', 'ftruncateSync', 'writeSync', 'writeFileSync', 'renameSync', 'rmSync', 'rmdirSync', 'linkSync'])], ['main/launch.js', new Set(['setPath'])],
+const WRITERS = new Map([['main/store.js', new Set(['mkdirSync', 'openSync', 'ftruncateSync', 'writeSync', 'renameSync'])], ['main/launch.js', new Set(['setPath'])],
   ['main/install.js', new Set(['openSync'])]]);
 // The one native module: the Windows helper that replaces an older screensaver (native/placement.h). package.mjs builds it.
 const NATIVE_HELPER = { rel: 'main/install.js', call: "require('./placement.node')" };
@@ -342,25 +343,23 @@ test('only the page\'s entry may import wasmoon-lua5.1, and nothing else from no
 
 // Slice 3's allowances, the same.
 test('only the store writes files, the installer opens one to ask who holds it, and only launch.js tells Electron a folder, each by its own few names', () => {
-  assert.deepEqual(rulesOf("fs.mkdirSync(dir); fs.writeFileSync(temp, text); fs.renameSync(temp, file); fs.linkSync(temp, file); fs.rmSync(temp); fs.rmdirSync(lock);", 'main/store.js'), []);
+  assert.deepEqual(rulesOf("fs.mkdirSync(dir); fs.openSync(temp, 'wx'); fs.ftruncateSync(fd, 0); fs.writeSync(fd, bytes); fs.renameSync(temp, file);", 'main/store.js'), []);
   assert.deepEqual(rulesOf("app.setPath('userData', store.makeFolder(mode));", 'main/launch.js'), []);
-  // The store opens its temporary copies only: a new one (wx), which stays open until it is published, and the one in its own
-  // lock (r+). What it writes goes through a descriptor, but for the empty file it puts in a new lock.
+  // The store opens a new temporary copy (wx), which stays open until it is published, and its lock, to read only and shared
+  // with nobody. What it writes goes through the first descriptor.
   const store = FILES.find((f) => f.rel === 'main/store.js').text;
-  assert.deepEqual(store.match(/.*\bopenSync\b.*/g).map((line) => line.trim()), ["const draft = { fd: fs.openSync(temp, 'wx'), temp };", "const fd = fs.openSync(temp, 'r+');"]);
-  assert.deepEqual(store.match(/\bfill\(.*/g), ['fill(fd, text) {', 'fill(draft.fd, text);', 'fill(fd, next);']);
+  assert.deepEqual(store.match(/.*\bopenSync\b.*/g).map((line) => line.trim()), ["const draft = { fd: fs.openSync(temp, 'wx'), temp };", 'return fs.openSync(lock, nodeFs.constants.O_CREAT | ALONE);']);
+  assert.deepEqual(store.match(/\bfill\(.*/g), ['fill(fd, text) {', 'fill(draft.fd, text);']);
   assert.deepEqual(store.match(/.*\bftruncateSync\b.*/g).map((line) => line.trim()), ['fs.ftruncateSync(fd, 0);']);
-  assert.deepEqual(store.match(/.*\bwrite(?:File)?Sync\b.*/g).map((line) => line.trim()), ['for (let at = 0; at < bytes.length;) at += fs.writeSync(fd, bytes, at, bytes.length - at, at);',
-    "fs.writeFileSync(path.join(lock, mine), '', { flag: 'wx' });"]);
-  // It removes files in one place only, from a lock. A write never does.
-  assert.deepEqual(store.match(/.*\brmSync\b.*/g).map((line) => line.trim()), ['for (const file of files) fs.rmSync(path.join(lock, file), { force: true });']);
+  assert.deepEqual(store.match(/.*\bwriteSync\b.*/g).map((line) => line.trim()), ['for (let at = 0; at < bytes.length;) at += fs.writeSync(fd, bytes, at, bytes.length - at, at);']);
   // The installer opens one file, to learn whether another copy holds it. It closes it at once.
   const { text } = FILES.find((f) => f.rel === 'main/install.js');
   assert.deepEqual(text.match(/.*\bopenSync\b.*/g).map((line) => line.trim()), ["fs.closeSync(fs.openSync(kept, ALONE));"]);
-  // Reading, and sharing with nobody. The number is libuv's own.
+  // Reading, and sharing with nobody. The number is libuv's own, in both.
   const uv = fs.readFileSync(path.resolve(path.dirname(process.execPath), '../include/node/uv/win.h'), 'utf8');
-  assert.equal(Number(/^const ALONE = (\w+);$/m.exec(text)[1]), Number(/#define UV_FS_O_EXLOCK\s+(\w+)/.exec(uv)[1]));
-  for (const [text, rel] of [['fs.appendFileSync(f, t)', 'main/store.js'], ["fs.openSync(f, 'w')", 'main/shell.js'], ['fs.truncateSync(f)', 'main/store.js'], ['fs.promises.writeFile(f, t)', 'main/store.js'],
+  for (const source of [text, store]) assert.equal(Number(/^const ALONE = (\w+);$/m.exec(source)[1]), Number(/#define UV_FS_O_EXLOCK\s+(\w+)/.exec(uv)[1]));
+  for (const [text, rel] of [['fs.rmSync(temp)', 'main/store.js'], ['fs.rmdirSync(lock)', 'main/store.js'], ['fs.unlinkSync(temp)', 'main/store.js'], ['fs.linkSync(temp, file)', 'main/store.js'],
+    ['fs.writeFileSync(f, t)', 'main/store.js'], ['fs.appendFileSync(f, t)', 'main/store.js'], ["fs.openSync(f, 'w')", 'main/shell.js'], ['fs.truncateSync(f)', 'main/store.js'], ['fs.promises.writeFile(f, t)', 'main/store.js'],
     ["app.setPath('userData', x)", 'main/store.js'], ['fs.writeFileSync(f, t)', 'main/launch.js'], ['app.setAppLogsPath(x)', 'main/launch.js'],
     ['fs.writeFileSync(f, t)', 'main/poller.js'], ["app.setPath('userData', x)", 'main/dirs.js'], ['fs.rmSync(scr, { force: true })', 'main/install.js'], ['fs.linkSync(exe, scr)', 'main/install.js'],
     ['fs.renameSync(part, scr)', 'main/install.js'], ['fs.unlinkSync(scr)', 'main/install.js'], ['fs.copyFileSync(exe, scr)', 'main/install.js'],

@@ -24,6 +24,7 @@ const WOW = 'C:\\Program Files (x86)\\World of Warcraft\\_forever_';
 const EXE = 'C:\\Apps\\AzerothAquarium\\AzerothAquarium.exe';
 const SCR = 'C:\\Apps\\AzerothAquarium\\AzerothAquarium.scr';
 const APP = 'C:\\Apps\\AzerothAquarium\\resources\\app.asar';
+const LOCK = `${HOME}\\settings.lock`; // what a save of the settings has open, alone (store.js)
 const saveOf = (account) => `${WOW}\\WTF\\Account\\${account}\\SavedVariables\\AzerothAquarium.lua`;
 const fileOf = (payload) => clientFile(frame(JSON.stringify(payload)));
 const payloadOf = (seq, savedAt = 1795000000 + seq) => ({ ...G2.payload, seq, savedAt });
@@ -459,10 +460,10 @@ for (const [problem, bytes] of [['malformed', '{'], ['newer', '{"v":2}'], ['bad 
 test('a failed first save cannot recreate settings seen during a failed edit', async () => {
   const t = setUp({ args: ['--status'] });
   const file = HOME + '\\settings.json';
-  t.memory.fail('linkSync', 'EIO');
+  t.memory.fail('renameSync', 'EIO');
   await t.start();
   await t.load(t.panel());
-  t.memory.fail('linkSync', null);
+  t.memory.fail('renameSync', null);
   t.memory.put(file, '{"account":"SECOND"}');
   t.memory.fail('renameSync', 'EIO');
   await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
@@ -803,13 +804,20 @@ test('a place stored late is still that of the display the window was on, though
   assert.deepEqual(t.settingsNow().window, { display: '1', bounds: { 1: left, 5: right } });
 });
 
-test('a lock on settings.json that cannot be removed is reported, and the change it was for is stored', async () => {
+test('a lock that cannot be closed is reported, and the change it was for is stored and not made again', async () => {
   const t = setUp({ args: ['--status'] });
   await t.start();
-  t.memory.fail('rmdirSync', 'EPERM');
+  await t.load(t.panel());
+  const { openSync, closeSync } = t.memory.fs;
+  let lock = null;
+  t.memory.fs.openSync = (name, ...args) => { const fd = openSync(name, ...args); if (name === LOCK) lock = fd; return fd; };
+  t.memory.fs.closeSync = (fd) => { closeSync(fd); if (fd === lock) throw new Error('EIO: closeSync'); };
   assert.equal(await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true), true);
-  assert.equal(t.settingsNow().alwaysOnTop, true);
-  assert.deepEqual(t.warnings, [`${HOME}\\settings.json.lock could not be removed: EPERM: rmdirSync`]);
+  assert.deepEqual([t.settingsNow().alwaysOnTop, t.sentTo(t.panel(), 'aaq:status').at(-1).settingsPending], [true, false]);
+  t.memory.put(`${HOME}\\settings.json`, JSON.stringify({ ...t.settingsNow(), alwaysOnTop: false }));
+  await t.time.advance(60000);
+  assert.equal(t.settingsNow().alwaysOnTop, false, 'another copy changed it since');
+  assert.deepEqual(t.warnings, ['settings.lock could not be closed: EIO: closeSync']);
 });
 
 test('a late word from a window that was replaced does not lose the new one', async () => {
@@ -2015,7 +2023,7 @@ test('nothing is ever written outside the companion\'s folder, whatever happens 
   t.trays[0].pick('Quit');
   assert.ok(t.memory.changes.length > 0);
   for (const [what, p] of t.memory.changes) assert.ok(p === HOME || p.startsWith(`${HOME}\\`), `${what} ${p}`);
-  assert.deepEqual(t.memory.list(), [...before, `${HOME}\\last-good.json`, `${HOME}\\settings.json`].sort());
+  assert.deepEqual(t.memory.list(), [...before, `${HOME}\\last-good.json`, `${HOME}\\settings.json`, LOCK].sort());
 });
 
 test('a start that fails says why and ends with code 1', async () => {
@@ -2126,30 +2134,81 @@ test('a failed read while creating defaults protects the file through retries an
   }
 });
 
-test('unsupported settings links put both first-run modes in session-only mode', async () => {
+test('a first save that Windows refuses once is pending in Status, in both modes, and the retry stores it', async () => {
   for (const execPath of [EXE, SCR]) {
     const t = setUp({ execPath, args: execPath === SCR ? ['/c'] : ['--status'] });
-    t.memory.fail('linkSync', 'ENOTSUP');
+    t.memory.fail('renameSync', 'EPERM');
     await t.start();
     await t.load(t.panel());
-    const status = t.sentTo(t.panel(), 'aaq:status')[0];
-    assert.equal(status.settingsReadOnly, true);
-    t.memory.fail('linkSync', null);
-    await t.ask(t.panel(), 'setOption', 'noFocus', true);
+    const status = () => t.sentTo(t.panel(), 'aaq:status').at(-1);
+    assert.deepEqual([status().settingsReadOnly, status().settingsPending, t.memory.text(HOME + '\\settings.json')], [false, true, null]);
+    t.memory.fail('renameSync', null);
     await t.time.advance(60000);
-    assert.equal(t.memory.list().includes(HOME + '\\settings.json'), false);
+    assert.deepEqual([status().settingsReadOnly, status().settingsPending, t.settingsNow()], [false, false, DEFAULTS]);
+    await t.ask(t.panel(), 'setOption', 'noFocus', true);
+    assert.equal(t.settingsNow().noFocus, true);
   }
+});
+
+// What may stand at the name of the lock, put there and taken away again.
+for (const [what, put, remove] of [
+  ['a folder', (t) => t.memory.fs.mkdirSync(LOCK), (t) => t.memory.fs.rmdirSync(LOCK)],
+  ['a link', (t) => {
+    t.memory.put(LOCK, 'theirs');
+    const { lstatSync } = t.memory.fs;
+    t.memory.fs.lstatSync = (name, ...args) => (name === LOCK && t.memory.text(LOCK) !== null ? { isFile: () => false } : lstatSync(name, ...args));
+  }, (t) => t.memory.remove(LOCK)],
+  ['a file that may not be opened', (t) => { t.memory.put(LOCK, 'theirs'); t.memory.fail('openSync', 'EPERM', LOCK); }, (t) => t.memory.fail('openSync', null)],
+]) {
+  test(`${what} at the name of the lock is left alone: Status says that the settings are not saved yet, and a retry saves them once it can`, async () => {
+    const { panelText } = await import('../../src/renderer/status-text.js');
+    for (const settings of [undefined, DEFAULTS]) {
+      const t = setUp({ args: ['--status'], settings });
+      put(t);
+      const there = () => [t.memory.text(LOCK), t.memory.hasFolder(LOCK), t.memory.changes.filter(([, name]) => name === LOCK).length];
+      const before = there();
+      await t.start();
+      await t.load(t.panel());
+      await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+      const warning = () => panelText(t.sentTo(t.panel(), 'aaq:status').at(-1)).settingsWarning;
+      assert.match(warning(), /^Settings are not saved yet\. Spyglass will retry within a minute\./);
+      assert.deepEqual([there(), t.tank().onTop, t.memory.text(HOME + '\\settings.json')], [before, true, settings ? JSON.stringify(settings) : null]);
+      remove(t);
+      await t.time.advance(60000);
+      assert.deepEqual([warning(), t.settingsNow().alwaysOnTop], ['', true]);
+    }
+  });
+}
+
+test('a viewer that was ended in the middle of a save does not block the next one', async () => {
+  const time = createTime(1000000);
+  const memory = createMemoryFs(time.clock);
+  const program = memory.program();
+  const ended = setUp({ args: ['--status'], time, memory: { ...memory, fs: program.fs } });
+  await ended.start();
+  const { fsyncSync } = memory.fs;
+  memory.fs.fsyncSync = () => program.end();
+  await ended.ask(ended.panel(), 'setOption', 'alwaysOnTop', true);
+  memory.fs.fsyncSync = fsyncSync;
+  const next = setUp({ args: ['--status'], time, memory });
+  await next.start();
+  await next.load(next.panel());
+  await next.ask(next.panel(), 'setOption', 'borderless', true);
+  assert.deepEqual([next.settingsNow().alwaysOnTop, next.settingsNow().borderless], [false, true]);
+  assert.equal(next.sentTo(next.panel(), 'aaq:status').at(-1).settingsPending, false);
+  // Both copies run in this one process here, so the second finds the temporary file of the first at its own name.
+  assert.deepEqual(next.warnings, [`${HOME}\\settings.json.${process.pid}.0.tmp was there already and was left alone`]);
 });
 
 test('a Status send failure cannot turn startup protection into a retry', async () => {
   const t = setUp();
-  t.memory.fail('linkSync', 'EIO');
+  t.memory.fail('renameSync', 'EIO');
   await t.start();
   // Offset the periodic Status refresh from the storage retry.
   await t.time.advance(1000);
   t.trays[0].pick('Status');
   await t.load(t.panel());
-  t.memory.fail('linkSync', null);
+  t.memory.fail('renameSync', null);
   const file = HOME + '\\settings.json';
   t.memory.put(file, '{');
   const page = t.panel().webContents;
@@ -2184,10 +2243,10 @@ test('a lost panel at first load warns and leaves the startup file intact', asyn
 
 test('a delayed startup failure shows the display available to the separate saver', async () => {
   const t = setUp({ args: ['--status'] });
-  t.memory.fail('linkSync', 'EIO');
+  t.memory.fail('renameSync', 'EIO');
   await t.start();
   await t.load(t.panel());
-  t.memory.fail('linkSync', null);
+  t.memory.fail('renameSync', null);
   t.memory.put(HOME + '\\settings.json', '{');
   await t.ask(t.panel(), 'setOption', 'screensaverDisplay', '1');
   const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
@@ -2198,8 +2257,7 @@ test('a delayed startup failure shows the display available to the separate save
 test('Status distinguishes an outstanding save from a session-only edit and clears it on retry', async () => {
   for (const creating of [true, false]) {
     const t = setUp(creating ? {} : { settings: DEFAULTS });
-    const operation = creating ? 'linkSync' : 'renameSync';
-    t.memory.fail(operation, 'EIO');
+    t.memory.fail('renameSync', 'EIO');
     await t.start();
     await t.time.advance(1000);
     t.trays[0].pick('Status');
@@ -2212,7 +2270,7 @@ test('Status distinguishes an outstanding save from a session-only edit and clea
     assert.equal(status().settingsPending, true);
     assert.equal(status().settingsReadOnly, false);
     assert.deepEqual(chosenOf(t), ['1']);
-    t.memory.fail(operation, null);
+    t.memory.fail('renameSync', null);
     await t.time.advance(60000);
     assert.equal(status().settingsPending, false);
     assert.equal(t.settingsNow().screensaverDisplay, '1');
@@ -2368,13 +2426,13 @@ for (const problem of ['denied', 'missing', 'newer']) {
     const file = HOME + '\\settings.json';
     await t.start();
     await t.load(t.panel());
-    t.memory.fail('mkdirSync', 'EACCES');
+    t.memory.fail('openSync', 'EACCES', LOCK);
     if (problem === 'denied') t.memory.fail('readFileSync', 'EACCES');
     if (problem === 'missing') t.memory.remove(file);
     if (problem === 'newer') t.memory.put(file, '{"v":2}');
     await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
     const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
-    t.memory.fail('mkdirSync', null);
+    t.memory.fail('openSync', null);
     t.memory.fail('readFileSync', null);
     t.memory.put(file, '{"account":"SECOND"}');
     await t.time.advance(60000);
@@ -2388,11 +2446,11 @@ test('a lock failure with readable settings keeps the retry and merges the later
   const t = setUp({ args: ['--status'], settings: { account: 'FIRST' } });
   await t.start();
   await t.load(t.panel());
-  t.memory.fail('mkdirSync', 'EACCES');
+  t.memory.fail('openSync', 'EACCES', LOCK);
   await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
   const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
   assert.deepEqual([status.settingsReadOnly, status.settingsPending], [false, true]);
-  t.memory.fail('mkdirSync', null);
+  t.memory.fail('openSync', null);
   t.memory.put(HOME + '\\settings.json', '{"account":"SECOND"}');
   await t.time.advance(60000);
   assert.deepEqual([t.settingsNow().account, t.settingsNow().alwaysOnTop], ['SECOND', true]);
@@ -2401,14 +2459,14 @@ test('a lock failure with readable settings keeps the retry and merges the later
 test('the retry check remembers a file seen during a failed first-run save', async () => {
   const t = setUp({ args: ['--status'] });
   const file = HOME + '\\settings.json';
-  t.memory.fail('linkSync', 'EIO');
+  t.memory.fail('renameSync', 'EIO');
   await t.start();
   await t.load(t.panel());
-  t.memory.fail('linkSync', null);
+  t.memory.fail('renameSync', null);
   t.memory.put(file, '{}');
-  t.memory.fail('mkdirSync', 'EACCES');
+  t.memory.fail('openSync', 'EACCES', LOCK);
   await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
-  t.memory.fail('mkdirSync', null);
+  t.memory.fail('openSync', null);
   t.memory.remove(file);
   await t.time.advance(60000);
   const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
@@ -2417,10 +2475,10 @@ test('the retry check remembers a file seen during a failed first-run save', asy
 
 test('a failed first save cannot recreate settings lost during the failed rename itself', async () => {
   const t = setUp({ args: ['--status'] });
-  t.memory.fail('linkSync', 'EIO');
+  t.memory.fail('renameSync', 'EIO');
   await t.start();
   await t.load(t.panel());
-  t.memory.fail('linkSync', null);
+  t.memory.fail('renameSync', null);
   const file = HOME + '\\settings.json';
   t.memory.put(file, '{}');
   const { renameSync } = t.memory.fs;
@@ -2439,10 +2497,10 @@ test('a failed first save cannot recreate settings lost during the failed rename
 test('a first-run lock failure that finds completed settings leaves no pending edit', async () => {
   const t = setUp({ args: ['--status'] });
   const file = HOME + '\\settings.json';
-  const { mkdirSync } = t.memory.fs;
-  t.memory.fs.mkdirSync = (folder, ...args) => {
-    if (folder !== file + '.lock') return mkdirSync(folder, ...args);
-    t.memory.fs.mkdirSync = mkdirSync;
+  const { openSync } = t.memory.fs;
+  t.memory.fs.openSync = (name, ...args) => {
+    if (name !== LOCK) return openSync(name, ...args);
+    t.memory.fs.openSync = openSync;
     t.memory.put(file, '{"account":"SECOND"}');
     throw Object.assign(new Error('busy'), { code: 'EACCES' });
   };
@@ -2463,7 +2521,7 @@ test('a repair during a retry check cannot hide a missing established file', asy
   const repaired = '{"account":"SECOND"}';
   await t.start();
   await t.load(t.panel());
-  t.memory.fail('mkdirSync', 'EACCES');
+  t.memory.fail('openSync', 'EACCES', LOCK);
   t.memory.remove(file);
   const { lstatSync } = t.memory.fs;
   t.memory.fs.lstatSync = (target, ...args) => {
@@ -2472,7 +2530,7 @@ test('a repair during a retry check cannot hide a missing established file', asy
   };
   await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
   const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
-  t.memory.fail('mkdirSync', null);
+  t.memory.fail('openSync', null);
   await t.time.advance(60000);
   t.trays[0].pick('Quit');
   assert.deepEqual([status.settingsReadOnly, status.settingsPending, t.memory.text(file)], [true, false, repaired]);

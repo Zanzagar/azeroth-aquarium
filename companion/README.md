@@ -43,9 +43,10 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   to a tank opened from the screensaver settings. You can still save *Borderless* and *Do not
   take focus* for the next viewer with a tray icon.
 - **Its own files** are in `%LOCALAPPDATA%\AzerothAquarium\`: `settings.json`, `last-good.json` (the last good copy of
-  your tank) and one folder of Chromium's data per mode. A failed or interrupted write can leave a small file such as
-  `last-good.json.1234.0.tmp`. Later runs leave it alone, and you can delete it once all copies are closed.
-  Elsewhere it makes the screensaver, beside the `.exe`. While it
+  your tank) and one folder of Chromium's data per mode. `settings.lock` is always empty and belongs there. A failed or
+  interrupted write can leave a small file such as `last-good.json.1234.0.tmp`. Later runs leave it alone, and you can
+  delete it once all copies are closed. A save that was cut off can also leave a file such as `settings.json.1234.0.tmp`,
+  and the same goes for that. Elsewhere it makes the screensaver, beside the `.exe`. While it
   replaces an older one, that file is kept there as `AzerothAquarium.scr.previous`. Making, replacing or
   checking one also leaves a copy of a small helper in Windows' temporary folder, which Electron makes to load it.
 - **If a settings save is pending**, Status shows a warning. Spyglass retries within a minute,
@@ -67,7 +68,6 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   Otherwise, repair the JSON or restore access. Then show file name extensions in File Explorer and
   restart with `AzerothAquarium.exe`.
   In a new file, omit "v" or use the number 1, without quotes.
-  If the drive lacks hard links and there is no settings file, create it with `{}` first.
   Use a UTF-8 JSON object with at most one leading byte-order mark. If the file is a link, check
   that its target still exists. Only changes made after a successful restart are saved.
 - **On battery** the tank draws 10 frames a second instead of 30. A change shows within a minute, in the screensaver

@@ -6,7 +6,8 @@
 const assert = require('node:assert/strict');
 const { win32 } = require('node:path');
 const { Readable } = require('node:stream');
-const { refuseFlags } = require('./windows-open.js');
+const { O_CREAT } = require('node:fs').constants;
+const { ALONE, refuseFlags, refuseSharing } = require('./windows-open.js');
 
 const fail = (code, p) => Object.assign(new Error(`${code}: ${p}`), { code });
 
@@ -22,9 +23,10 @@ function createMemoryFs(clock, resolve = (name) => name) {
   const folders = new Set(); // lower-cased paths
   const changes = [];
   const listings = []; // when a folder was listed
-  const failing = new Map(); // call name -> error code
-  const descriptors = new Map(); // of the files opened: number -> { path, file }
+  const failing = new Map(); // call name -> { code, only }, only being the one path it fails for
+  const descriptors = new Map(); // of the files opened: number -> { path, file, alone, by }
   let descriptor = 100;
+  let running = null; // the program() whose call this is
   const key = (p) => {
     const name = win32.normalize(resolve(p)).toLowerCase();
     return name.endsWith(win32.sep) && name !== win32.parse(name).root ? name.slice(0, -1) : name;
@@ -37,15 +39,26 @@ function createMemoryFs(clock, resolve = (name) => name) {
     files.set(key(p), { path: win32.normalize(p), file: { bytes: Buffer.from(text, 'utf8'), mtimeMs: clock(), ino: ++nextInode, moved: 0n } });
   };
   // As wx does: a new file, or none.
-  const make = (p, text) => {
+  const make = (p) => {
     if (!folders.has(key(win32.dirname(p)))) throw fail('ENOENT', p);
     if (files.has(key(p)) || folders.has(key(p))) throw fail('EEXIST', p);
-    put(p, text);
+    put(p, '');
+    changes.push(['create', p]);
   };
   const take = (p) => {
     const entry = files.get(key(p));
     if (!entry) throw fail('ENOENT', p);
     return entry.file;
+  };
+  // Every look into a file opens it, if only for a moment.
+  const opened = (p, alone = false) => {
+    const file = alone && folders.has(key(p)) ? key(p) : take(p);
+    refuseSharing(descriptors.values(), file, alone, p);
+    return file;
+  };
+  const hold = (p, alone) => {
+    descriptors.set(++descriptor, { path: p, file: opened(p, alone), alone, by: running });
+    return descriptor;
   };
   const realpath = (p) => {
     if (!files.has(key(p)) && !folders.has(key(p))) throw fail('ENOENT', p);
@@ -53,7 +66,10 @@ function createMemoryFs(clock, resolve = (name) => name) {
   };
   const strict = (api, name) => new Proxy(api, {
     get(target, property) {
-      if (failing.has(property)) return () => { throw fail(failing.get(property), property); };
+      if (failing.has(property)) {
+        const { code, only } = failing.get(property);
+        return (...args) => { if (only === undefined || args[0] === only) throw fail(code, property); return target[property](...args); };
+      }
       if (Object.hasOwn(target, property)) return target[property];
       unknown.push(`${name}.${String(property)}`);
       throw new Error(`${name}.${String(property)} is not in test/helpers/memory-fs.js`);
@@ -74,7 +90,7 @@ function createMemoryFs(clock, resolve = (name) => name) {
       return { isFile: () => true, size: file.bytes.length, mtimeMs: file.mtimeMs };
     },
     async readFile(p, encoding) {
-      const { bytes } = take(p);
+      const { bytes } = opened(p);
       return encoding ? bytes.toString(encoding) : Buffer.from(bytes);
     },
   }, 'fs.promises');
@@ -101,7 +117,7 @@ function createMemoryFs(clock, resolve = (name) => name) {
     promises,
     readFileSync(p, encoding) {
       if (folders.has(key(p))) throw fail('EISDIR', p);
-      const { bytes } = take(p);
+      const { bytes } = opened(p);
       return encoding ? bytes.toString(encoding) : Buffer.from(bytes);
     },
     readdirSync: namesIn,
@@ -116,12 +132,6 @@ function createMemoryFs(clock, resolve = (name) => name) {
       changes.push(['remove', p]);
       folders.delete(key(p));
       folderIds.delete(key(p));
-    },
-    writeFileSync(p, text, { flag } = {}) {
-      refuseFlags(flag, p);
-      if (flag !== 'wx') throw new Error(`writeFileSync with ${flag} is not in test/helpers/memory-fs.js`);
-      make(p, text);
-      changes.push(['write', p]);
     },
     writeSync(fd, bytes, offset, length, position) { // over what is there: what was longer keeps its end
       const { path, file } = descriptors.get(fd);
@@ -155,38 +165,51 @@ function createMemoryFs(clock, resolve = (name) => name) {
     },
     lstatSync: stat,
     statSync: stat,
-    rmSync(p) { changes.push(['remove', p]); files.delete(key(p)); },
     unlinkSync(p) { take(p).moved = ++moves; changes.push(['remove', p]); files.delete(key(p)); },
     createReadStream(p) {
-      const { bytes } = take(p);
-      const stream = Readable.from([bytes], { objectMode: false });
-      descriptors.set(++descriptor, { path: p, file: take(p) });
-      const fd = descriptor;
+      const fd = hold(p, false);
+      const stream = Readable.from([take(p).bytes], { objectMode: false });
       process.nextTick(() => stream.emit('open', fd));
-      return stream;
+      return stream.once('close', () => descriptors.delete(fd));
     },
     openSync(p, flags) {
       refuseFlags(flags, p);
-      if (![0x10000000, 'r+', 'wx'].includes(flags)) throw new Error(`openSync with ${flags} is not in test/helpers/memory-fs.js`);
-      if (flags === 'wx') {
-        make(p, '');
-        changes.push(['create', p]);
-      }
-      descriptors.set(++descriptor, { path: p, file: take(p) });
-      return descriptor;
+      if (![ALONE, O_CREAT | ALONE, 'r+', 'wx'].includes(flags)) throw new Error(`openSync with ${flags} is not in test/helpers/memory-fs.js`);
+      if (flags === 'wx' || (flags === (O_CREAT | ALONE) && !files.has(key(p)) && !folders.has(key(p)))) make(p);
+      return hold(p, typeof flags === 'number');
     },
     closeSync(fd) { descriptors.delete(fd); },
     fstatSync: (fd, options) => statOf(descriptors.get(fd).file, options), // the file opened, whatever has its name now
     realpathSync: Object.assign(realpath, { native: realpath }),
   }, 'fs');
+  // Another program on this drive, with the same files. When it is ended, Windows closes what it had open, and nothing it
+  // still asks for is done, because a program that is killed runs no finally block.
+  function program() {
+    const me = {};
+    let ended = false;
+    const live = (call) => (...args) => {
+      if (ended) throw fail('ENDED', 'this program');
+      running = me;
+      try { return call(...args); } finally { running = null; }
+    };
+    const view = (api) => new Proxy(api, { get(target, name) {
+      const call = target[name];
+      return typeof call === 'function' ? Object.assign(live(call), call.native && { native: live(call.native) }) : view(call);
+    } });
+    return {
+      fs: view(fs),
+      end() { ended = true; for (const [fd, { by }] of descriptors) if (by === me) descriptors.delete(fd); },
+    };
+  }
   return {
     fs,
+    program,
     changes,
     listings,
     put,
     remove: (p) => files.delete(key(p)),
-    // Makes one call fail with this error code until told otherwise (null).
-    fail(call, code) { if (code) failing.set(call, code); else failing.delete(call); },
+    // Makes one call fail with this error code until told otherwise (null), for every path or for one.
+    fail(call, code, only) { if (code) failing.set(call, { code, only }); else failing.delete(call); },
     text: (p) => (files.has(key(p)) ? take(p).bytes.toString('utf8') : null),
     list: () => [...files.values()].map((f) => f.path).sort(),
     hasFolder: (p) => folders.has(key(p)),

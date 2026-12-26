@@ -17,7 +17,7 @@ const ASAR = '/repo/companion/out/smoke/app.asar';
 const REPORT = { status: 'ok', residents: 2, drawn: 2, requests: ['app://aquarium/index.html', 'app://aquarium/tank.js', `file://${ASAR}/page/tank.js`,
   'app://aquarium/index.html?drag=1'] };
 const CALLS = 'onSnapshot onStatus showTank openStatus quit chooseSave openSaveFolder setOption installScreensaver removeScreensaver';
-const KEPT = { names: ['last-good.json', 'settings.json', 'viewer'], settings: formatSettings(withOption(parseSettings(null), 'borderless', true)), lastGood: formatCopy({ account: 'smoke', payload: G2.payload }) };
+const KEPT = { names: ['last-good.json', 'settings.json', 'settings.lock', 'viewer'], settings: formatSettings(withOption(parseSettings(null), 'borderless', true)), lastGood: formatCopy({ account: 'smoke', payload: G2.payload }) };
 const PANEL = 'Azeroth Aquarium | On show | As of 09:08 (save 7) | Not affiliated with or endorsed by Blizzard Entertainment.';
 
 function run({ report = REPORT, calls = CALLS, answers = 'true false false', panel = PANEL, water = 'none, then drag', ...rest } = {}) {
@@ -61,7 +61,8 @@ test('each thing a run must show fails it when it is wrong', async () => {
     [/redirector\.gvt1\.com/, { network: ['https://redirector.gvt1.com/x.bdic'] }],
     [/settings\.json/, { strays: ['/home/keeper/.config/AzerothAquarium/settings.json'] }],
     [/left .*settings\.json\.lock in data/, { kept: { ...KEPT, names: [...KEPT.names, 'settings.json.lock'] } }],
-    [/left last-good\.json, settings\.json in data/, { kept: { ...KEPT, names: KEPT.names.slice(0, 2) } }],
+    [/left last-good\.json, settings\.json, viewer in data/, { kept: { ...KEPT, names: KEPT.names.filter((name) => name !== 'settings.lock') } }],
+    [/left last-good\.json, settings\.json, settings\.lock in data/, { kept: { ...KEPT, names: KEPT.names.filter((name) => name !== 'viewer') } }],
     [/settings\.json does not hold the change/, { kept: { ...KEPT, settings: null } }],
     [/settings\.json does not hold the change/, { kept: { ...KEPT, settings: KEPT.settings.slice(0, -20) } }],
     [/settings\.json does not hold the change/, { kept: { ...KEPT, settings: formatSettings(parseSettings(null)) } }],
@@ -114,12 +115,13 @@ test('the app\'s own files are found by name wherever they were left, and only w
   put('last-good.json.4242.0.tmp');
   put('last-good.json.4242.tmp'); // as an older version named it
   put('last-good.json.4242.0.1.tmp');
+  put('deep/settings.lock');
   put('.config/azeroth-aquarium-companion/Cookies');
   put('deep/settings.json', '{"noFocus":false}');
   put('editor/settings.json', '{"editor.fontSize":12}');
   const after = ownFiles([root]);
   assert.deepEqual(added(before, after).sort(), ['.config/azeroth-aquarium-companion', '.config/azeroth-aquarium-companion/Cookies', 'deep/settings.json',
-    'last-good.json.4242.0.tmp', 'last-good.json.4242.tmp'].map((name) => path.join(root, name)).sort());
+    'deep/settings.lock', 'last-good.json.4242.0.tmp', 'last-good.json.4242.tmp'].map((name) => path.join(root, name)).sort());
   assert.deepEqual(added(after, ownFiles([root])), []);
   fs.writeFileSync(path.join(root, 'deep', 'settings.json'), '{"noFocus":true,"more":1}');
   assert.deepEqual(added(after, ownFiles([root])), [path.join(root, 'deep', 'settings.json')], 'a file written over counts too');

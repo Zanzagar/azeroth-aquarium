@@ -1,9 +1,9 @@
 'use strict';
 // The companion's own two files, settings.json and last-good.json, and the folders beside them that hold Chromium's data
 // (asap-plan.md section 3.2). Only this module and install.js, which makes the .scr, write to the disk. This one writes
-// those names only, and beside a file, while it is written, its temporary copy and its lock. It does so in the companion's
+// those names only, and beside them their temporary copies and an empty file, settings.lock. It does so in the companion's
 // own folder only, and refuses a folder that lies inside the WoW folder, links and junctions followed
-// (companion-data-channel.md section 8.5). A failed or interrupted write can leave its temporary copy.
+// (companion-data-channel.md section 8.5). It deletes nothing: a failed or interrupted write can leave its temporary copy.
 //
 // Each write goes to a temporary file beside the target, is flushed, then published in one step, so a crash or a power
 // cut leaves either the old file or the new one, never half of one. The calls are synchronous: the files are a few
@@ -14,21 +14,24 @@ const { isInside, leadsInside, realPlace } = require('./inside.js');
 
 const SETTINGS = 'settings.json';
 const LAST_GOOD = 'last-good.json';
+const LOCK = 'settings.lock';
 const FILES = new Set([SETTINGS, LAST_GOOD]);
 // One per mode (mode.js), because the viewer and the screensaver can run at the same time, and a Chromium data folder
 // belongs to one process on one desktop (screensaver-tech.md section 2.5).
 const FOLDERS = new Set(['viewer', 'settings', 'screensaver']);
-// How long one copy of the app waits for another's change, which takes a few milliseconds: half a second, twice at most.
+// How long one copy of the app waits for another's change, which takes a few milliseconds: half a second at most.
 const LOCK_TRIES = 50;
 const LOCK_WAIT_MS = 10;
+// To open a file and share it with nobody: libuv's UV_FS_O_EXLOCK (uv/win.h), as in install.js. Other systems ignore it.
+const ALONE = 0x10000000;
 
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
 // createStore({ dir, wowFolder, warn }) -> { read, write, change, makeFolder }
 //   dir        the companion's folder. The first write makes it.
 //   wowFolder  () -> the WoW folder in use now.
-//   warn       (text) told of a lock that could not be removed, a temporary name whose file was left alone or could not be
-//              closed, and settings that could not be read or created.
+//   warn       (text) told of a temporary name whose file was left alone, a file or the lock that could not be closed, and
+//              settings that could not be read.
 //   pid        goes into the temporary names, so two copies of the app never share one.
 //   sleep      (ms) waits without giving way, as everything here does.
 // read(name) -> text (empty for malformed settings bytes), or null when missing. write(name, text) throws when it could not be stored.
@@ -39,8 +42,8 @@ const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0
 // If supplied, canMerge also checks a competing creator and the fresh
 // input on retry. Without it, only generic edits may retry a changed
 // file after the flush. The first-run editor can handle a new file.
-// If edit returns null, leave that file untouched. If another writer creates
-// the file first, repeat the edit on the new contents. A settings read
+// If edit returns null, leave that file untouched. If a file appears before a
+// first save is published, repeat the edit on its contents. A settings read
 // failure returns false so the shell can protect the file for this run.
 // makeFolder(mode) -> the path of that mode's folder, which then exists.
 function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid = process.pid, sleep = pause }) {
@@ -102,12 +105,11 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     fs.fsyncSync(fd);
   }
 
-  // The temporary files of write(): name -> { fd, temp }. Each stays open from the moment it is made until it is published,
-  // and a write that failed is tried again through that descriptor. So nothing is opened by a name that may be another
-  // file's by then, and nothing has to be removed by one (owner-forks.md#decided-spyglass-cleanup-handle-2026-12-18). A run
-  // leaves one for each name at most, unless somebody moves it or the folder, or Windows makes one and has no file handle
-  // left for it (EMFILE). change() closes its file before the rename instead. That one lies in this copy's own lock, is made
-  // anew for every change, and goes with the lock.
+  // The temporary files: name -> { fd, temp }. Each stays open from the moment it is made until it is published, and one
+  // that was not published is used by the next write or change of that name, through that descriptor. So nothing is opened
+  // by a name that may be another file's by then, and nothing has to be removed by one
+  // (owner-forks.md#decided-spyglass-cleanup-handle-2026-12-18). A run leaves one for each name at most, unless somebody
+  // moves it or the folder, or Windows makes one and has no file handle left for it (EMFILE).
   const drafts = new Map();
   let number = 0; // of the next one. A name found taken is not tried again
 
@@ -137,28 +139,20 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     return entry.isFile() && entry.dev === own.dev && entry.ino === own.ino;
   }
 
-  function write(name, text) {
-    const file = fileOf(name);
+  // Puts the text in this name's temporary file, and on the disk. That file is there under its own name before and after:
+  // one that was kept from an earlier try can have been moved, even to the name it was made for.
+  function fillDraft(name, text) {
     let tries = 2; // a file that is lost gets one more in the same call
     for (;;) {
       makeOutsideWow(dir);
       const draft = drafts.get(name) ?? openDraft(name);
       if (draft === null) continue;
-      fill(draft.fd, text);
-      makeOutsideWow(dir); // looked at again, because by now it can be a link to another folder
-      const own = isOwn(draft);
-      // Windows renames a file that is open here, because libuv opens it with "share = FILE_SHARE_READ | FILE_SHARE_WRITE |
-      // FILE_SHARE_DELETE;" (v1.52.1, src/win/fs.c, fs__open). Measured with small files on 2026-12-25, also after a rename
-      // that another program had blocked (owner-forks.md#decided-spyglass-lock-2026-12-25). Such a refusal is thrown here,
-      // and the draft stays open for the next try.
-      if (own) fs.renameSync(draft.temp, file);
-      drafts.delete(name);
-      try {
-        fs.closeSync(draft.fd);
-      } catch (err) {
-        warn(`${draft.temp} could not be closed: ${err.message}`); // what was published is stored all the same
+      if (isOwn(draft)) {
+        fill(draft.fd, text);
+        makeOutsideWow(dir); // looked at again, because by now it can be a link to another folder
+        if (isOwn(draft)) return;
       }
-      if (own) return;
+      forget(name);
       number += 1;
       tries -= 1;
       const lost = `${draft.temp} is no longer this run's file, so what is there was left alone`;
@@ -167,18 +161,37 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     }
   }
 
-  // Two copies of the app can change a file at the same moment (the viewer, and the .scr's settings), and the second
-  // would then undo the first. So a change holds a lock from the read to the rename: a folder beside the file, where this
-  // copy's temporary file lies, and no other's. The rename takes it out of there. So a copy that was stalled, and whose
-  // lock was taken over meanwhile, finds its file gone and changes nothing, however long it was.
+  function forget(name) {
+    const { fd, temp } = drafts.get(name);
+    drafts.delete(name);
+    try {
+      fs.closeSync(fd);
+    } catch (err) {
+      warn(`${temp} could not be closed: ${err.message}`); // what was published is stored all the same
+    }
+  }
+
+  // Gives the filled temporary file the name itself. Windows renames a file that is open here, because libuv opens it with
+  // "share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;" (v1.52.1, src/win/fs.c, fs__open). Measured with small
+  // files on 2026-12-25, also after a rename that another program had blocked
+  // (owner-forks.md#decided-spyglass-lock-2026-12-25). Such a refusal is thrown here, and the file stays open for the next try.
+  function publish(name, file) {
+    fs.renameSync(drafts.get(name).temp, file);
+    forget(name);
+  }
+
+  function write(name, text) {
+    const file = fileOf(name);
+    fillDraft(name, text);
+    publish(name, file);
+  }
+
   function change(name, edit, starting = null, canMerge = null) {
     const file = fileOf(name);
     const established = name === SETTINGS && starting === false;
-    makeOutsideWow(dir);
-    const mine = `${pid}.tmp`;
-    const lock = hold(name, mine);
+    const lock = hold(name);
     try {
-      const temp = path.join(lock, mine);
+      const place = realPlace(dir, { fs, path });
       for (let attempt = 0; attempt < 2; attempt += 1) {
         let current;
         let competing = starting || attempt > 0;
@@ -196,187 +209,63 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
         if (competing && current !== null && canMerge && !canMerge(current)) return false;
         const next = edit(current);
         if (next === null) return true;
+        fillDraft(name, next);
+        // The lock counts only where it was taken. Elsewhere another copy can have one.
+        if (realPlace(dir, { fs, path }) !== place) throw new Error(`${dir} leads to another folder than when the change began`);
+        // Editors do not use our lock. Check again after flushing,
+        // while there is still time to abandon the replacement.
+        let latest;
         try {
-          // r+ makes no file, so a takeover leaves the old writer none.
-          const fd = fs.openSync(temp, 'r+');
-          try {
-            fill(fd, next);
-          } finally {
-            fs.closeSync(fd);
-          }
-          if (current !== null) {
-            // Editors do not use our lock. Check again after flushing,
-            // while there is still time to abandon the replacement.
-            let latest;
-            try {
-              latest = read(name, false, true);
-            } catch (err) {
-              warn(`${name} could not be rechecked: ${err.message}`);
-              return false;
-            }
-            if (latest === null) return false;
-            if (latest !== current) {
-              // The next read may see a repair. Protect the exact version we saw.
-              if (canMerge ? !canMerge(latest) : starting !== null) return false;
-              if (attempt) throw new Error(`${name} changed again during the save`);
-              continue;
-            }
-            fs.renameSync(temp, file);
-            return true;
-          }
-          // A rename could overwrite an editor's file. Link the finished
-          // contents only if the name is still free, then remove the temp
-          // in clear(). A competing creator gets one fresh locked read.
-          try {
-            fs.linkSync(temp, file);
-            return true;
-          } catch (err) {
-            // EISDIR is FAT32 and exFAT on Windows: CreateHardLinkW fails there with ERROR_INVALID_FUNCTION, which libuv
-            // reports so (v1.52.1, src/win/error.c).
-            if (starting && ['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EPERM', 'EACCES', 'EISDIR'].includes(err.code)) {
-              warn(`${name} could not be created: ${err.message}`);
-              return false;
-            }
-            if (err.code !== 'EEXIST' || attempt) throw err;
-          }
+          latest = read(name, current === null, true);
         } catch (err) {
-          if (err.code === 'ENOENT') err.message = `This copy may have lost the lock for ${name} to another copy or a cleanup. ${err.message}`;
-          throw err;
+          warn(`${name} could not be rechecked: ${err.message}`);
+          return false;
         }
+        if (latest === current) {
+          publish(name, file);
+          return true;
+        }
+        if (latest === null) return false;
+        // The next read may see a repair. Protect the exact version we saw. Without
+        // canMerge, a file that has just appeared still gets one fresh locked read.
+        if (canMerge ? !canMerge(latest) : current !== null && starting !== null) return false;
+        if (attempt) throw new Error(`${name} changed again during the save`);
       }
     } finally {
-      clear(lock, [mine]);
-    }
-  }
-
-  // A mounted volume can look like an ordinary directory. Check the
-  // entry without following a link and compare exact device numbers.
-  function lockEntry(lock) {
-    const entry = fs.lstatSync(lock, { bigint: true, throwIfNoEntry: false });
-    if (entry && (!entry.isDirectory?.() || entry.isSymbolicLink?.() ||
-        entry.dev !== fs.statSync(dir, { bigint: true }).dev)) {
-      throw new Error(`another copy may own the lock at ${lock}`);
-    }
-    return entry;
-  }
-
-  function inspectLock(lock) {
-    const entry = lockEntry(lock);
-    if (!entry) return;
-    // Some junctions present as ordinary directories even to lstat.
-    // Resolve both paths so a redirected data folder is handled too.
-    const expected = path.join(fs.realpathSync.native(dir), path.basename(lock));
-    try {
-      if (fs.realpathSync.native(lock) !== expected) throw new Error(`another copy may own the redirected lock at ${lock}`);
-      return entry;
-    } catch (err) {
-      // Released during lookup. Only a fresh acquisition is safe.
-      if (err.code !== 'ENOENT') throw err;
-    }
-  }
-
-  // Takes the lock for this file and gives its path. Another copy may be removing it at that moment. Windows keeps a deleted
-  // folder's name until the last handle on it closes, and until then refuses to make, open or resolve it with
-  // ERROR_ACCESS_DENIED, which libuv reports as EPERM (v1.52.1, src/win/error.c). So that is worth a wait and a fresh look.
-  // A lock that is really forbidden gives it every time. When the path refused is the companion's own folder, or one above
-  // it, no lock is going, and there is nothing to wait for.
-  function hold(name, mine) {
-    waits = 2 * LOCK_TRIES;
-    for (let refused = 0; ; refused += 1) {
       try {
-        const lock = inOwnFolder(`${name}.lock`, { lock: true });
-        if (!take(lock, mine)) throw new Error(`another copy of the app is changing ${name}`);
-        return lock;
+        fs.closeSync(lock);
       } catch (err) {
-        if (err.code !== 'EPERM' || (err.path && isInside(err.path, dir, path)) || refused === LOCK_TRIES || !wait()) throw err;
+        warn(`${LOCK} could not be closed: ${err.message}`); // the change is made all the same
       }
     }
   }
 
-  // A timeout says nothing about ownership. Only an empty directory
-  // may be reclaimed. Removing it fails if another writer has arrived.
-  function take(lock, mine) {
-    inspectLock(lock);
-    if (waitFor(lock, mine)) return true;
-    const before = inspectLock(lock);
-    // A missing listing is not an empty one. A new directory at the
-    // same path cannot inherit the previous directory's listing.
-    const empty = before && filesIn(lock)?.length === 0;
-    const after = inspectLock(lock);
-    // A changed timestamp invalidates the listing. Equal timestamps
-    // can miss a new writer, so removal must still be nonrecursive.
-    if (empty && after && before.dev === after.dev && before.ino === after.ino &&
-        before.mtimeNs === after.mtimeNs) {
-      clear(lock, []);
-    }
-    return waitFor(lock, mine);
-  }
-
-  function waitFor(lock, mine) {
-    for (let tries = 0; tries < LOCK_TRIES; tries += 1) {
-      if (enter(lock, mine)) return true;
-      if (!wait()) return false;
-    }
-    return false;
-  }
-
-  let waits = 0; // still allowed for the lock that is being taken
-  function wait() {
-    if (waits === 0) return false;
-    waits -= 1;
-    sleep(LOCK_WAIT_MS);
-    return true;
-  }
-
-  // Makes the lock and puts this copy's file in it. Making a folder either works or fails when it is there. Another copy
-  // may take the new folder for one left behind, remove it, and make its own: so the lock is this copy's only when its
-  // file is in there, and no other.
-  function enter(lock, mine) {
-    try {
-      fs.mkdirSync(lock);
-    } catch (err) {
-      if (err.code === 'EEXIST') return false;
-      throw err;
-    }
-    let alone = false;
-    try {
-      fs.writeFileSync(path.join(lock, mine), '', { flag: 'wx' });
-      alone = filesIn(lock)?.join() === mine;
-    } catch (err) {
-      if (err.code !== 'ENOENT') throw err;
-    } finally {
-      if (!alone) clear(lock, [mine]);
-    }
-    return alone;
-  }
-
-  function filesIn(lock) {
-    try {
-      return fs.readdirSync(lock);
-    } catch (err) {
-      if (err.code === 'ENOENT') return undefined;
-      throw err;
+  // Two copies of the app can change a file at the same moment (the viewer, and the .scr's settings), and the second
+  // would then undo the first. So a change has settings.lock open alone from the read to the rename, and this gives its
+  // descriptor. Windows shares it with nobody, and closes it when the program ends, also when that is killed. So a lock is
+  // never left behind, and nothing has to be deleted. The file is empty, is never written, and stays for good.
+  // Measured with small files on 2026-12-25 (owner-forks.md#decided-spyglass-lock-2026-12-25): a folder opens like a file
+  // there, so what has the name is looked at first.
+  function hold(name) {
+    const lock = path.join(dir, LOCK);
+    for (let tries = 0; ; tries += 1) {
+      makeOutsideWow(dir); // at every try, because during a wait it can become a link to another folder
+      try {
+        const entry = fs.lstatSync(lock, { throwIfNoEntry: false });
+        if (entry && !entry.isFile()) throw new Error(`${lock} is not a file, and was left alone`);
+        return fs.openSync(lock, nodeFs.constants.O_CREAT | ALONE);
+      } catch (err) {
+        if (err.code !== 'EBUSY') throw err;
+        if (tries === LOCK_TRIES) throw new Error(`another copy of the app is changing ${name}`);
+        sleep(LOCK_WAIT_MS);
+      }
     }
   }
 
-  // Removes these files from the lock, and then the lock, which works only when no other copy's file is in it.
-  function clear(lock, files) {
-    try {
-      for (const file of files) fs.rmSync(path.join(lock, file), { force: true });
-      fs.rmdirSync(lock);
-    } catch (err) {
-      if (err.code !== 'ENOENT' && err.code !== 'ENOTEMPTY') warn(`${lock} could not be removed: ${err.message}`);
-    }
-  }
-
-  function inOwnFolder(name, { lock = false } = {}) {
+  function inOwnFolder(name) {
     const folder = path.join(dir, name);
-    const base = realPlace(dir, { fs, path });
-    const resolved = realPlace(folder, { fs, path }, lock ? lockEntry : undefined);
-    if (!isInside(base, resolved, path)) throw new Error(`${folder} leads out of the companion's folder`);
-    // A link can disappear before the next inspection. Even a redirect
-    // within the data folder makes the lock unsafe to reclaim.
-    if (lock && resolved !== path.join(base, name)) throw new Error(`another copy may own the redirected lock at ${folder}`);
+    const files = { fs, path };
+    if (!isInside(realPlace(dir, files), realPlace(folder, files), path)) throw new Error(`${folder} leads out of the companion's folder`);
     return folder;
   }
 

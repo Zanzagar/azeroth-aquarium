@@ -146,7 +146,8 @@ In the shared data folder or any mixed folder, remove only this copy's installed
 in the zip. Leave all other files in place.
 
 All copies share your settings and the last saved tank.
-Only if this was your last copy, you can also remove settings.json and last-good.json from
+Only if this was your last copy, you can also remove settings.json, settings.lock, last-good.json
+and any .tmp file beside them from
 %LOCALAPPDATA%\AzerothAquarium
 
 

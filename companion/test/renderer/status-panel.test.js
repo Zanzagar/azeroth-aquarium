@@ -93,7 +93,7 @@ test('the panel explains session-only settings with and without a WoW save', asy
     assert.ok(note.textContent.includes('For a newer settings file, update Spyglass instead of changing its version.'));
     assert.match(note.textContent, /UTF-8 JSON object.*one leading byte-order mark/);
     assert.match(note.textContent, /Quit.*tray.*tank window/i);
-    assert.match(note.textContent, /hard links.*missing.*\{\}/i);
+    assert.doesNotMatch(note.textContent, /hard link|\{\}/i); // a drive without them saves as any other
     assert.match(note.textContent, /no tray.*Status.*tank/i);
     assert.match(note.textContent, /quit.*viewer.*screensaver settings.*link.*target/i);
     assert.equal(get('screensaverDisplay').disabled, true);
