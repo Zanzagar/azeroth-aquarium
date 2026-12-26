@@ -118,17 +118,18 @@ function createMemoryFs(clock, resolve = (name) => name) {
       folderIds.delete(key(p));
     },
     writeFileSync(p, text, { flag } = {}) {
-      if (typeof p === 'number') { // each is written once, from its start: what was longer keeps its end
-        const { path, file } = descriptors.get(p);
-        const bytes = Buffer.from(text, 'utf8');
-        Object.assign(file, { bytes: Buffer.concat([bytes, file.bytes.subarray(bytes.length)]), mtimeMs: clock() });
-        changes.push(['write', path]);
-        return;
-      }
       refuseFlags(flag, p);
       if (flag !== 'wx') throw new Error(`writeFileSync with ${flag} is not in test/helpers/memory-fs.js`);
       make(p, text);
       changes.push(['write', p]);
+    },
+    writeSync(fd, bytes, offset, length, position) { // over what is there: what was longer keeps its end
+      const { path, file } = descriptors.get(fd);
+      if (position > file.bytes.length) throw new Error('writeSync past the end is not in test/helpers/memory-fs.js');
+      const written = bytes.subarray(offset, offset + length);
+      Object.assign(file, { bytes: Buffer.concat([file.bytes.subarray(0, position), written, file.bytes.subarray(position + length)]), mtimeMs: clock() });
+      changes.push(['write', path]);
+      return written.length;
     },
     ftruncateSync(fd, size) {
       const { path, file } = descriptors.get(fd);

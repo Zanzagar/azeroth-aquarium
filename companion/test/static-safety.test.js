@@ -46,7 +46,7 @@ const ALLOWED_BUILTINS = new Set(['fs', 'path', 'url']);
 // electron: the entry hands it to launch.js, so every other module gets only the parts it is given.
 const ALLOWED_PACKAGES = new Map([['wasmoon-lua5.1', new Set(['renderer/tank.js'])], ['electron', new Set(['main/main.js', 'main/preload.js'])]]);
 const CHILD_PROCESS_FILES = new Set(['main/programs.js']);
-const WRITERS = new Map([['main/store.js', new Set(['mkdirSync', 'openSync', 'ftruncateSync', 'writeFileSync', 'renameSync', 'rmSync', 'rmdirSync', 'linkSync'])], ['main/launch.js', new Set(['setPath'])],
+const WRITERS = new Map([['main/store.js', new Set(['mkdirSync', 'openSync', 'ftruncateSync', 'writeSync', 'writeFileSync', 'renameSync', 'rmSync', 'rmdirSync', 'linkSync'])], ['main/launch.js', new Set(['setPath'])],
   ['main/install.js', new Set(['openSync'])]]);
 // The one native module: the Windows helper that replaces an older screensaver (native/placement.h). package.mjs builds it.
 const NATIVE_HELPER = { rel: 'main/install.js', call: "require('./placement.node')" };
@@ -344,11 +344,16 @@ test('only the page\'s entry may import wasmoon-lua5.1, and nothing else from no
 test('only the store writes files, the installer opens one to ask who holds it, and only launch.js tells Electron a folder, each by its own few names', () => {
   assert.deepEqual(rulesOf("fs.mkdirSync(dir); fs.writeFileSync(temp, text); fs.renameSync(temp, file); fs.linkSync(temp, file); fs.rmSync(temp); fs.rmdirSync(lock);", 'main/store.js'), []);
   assert.deepEqual(rulesOf("app.setPath('userData', store.makeFolder(mode));", 'main/launch.js'), []);
-  // The store opens a file in one place: its temporary copy, which it makes there (wx) or finds in its own lock (r+).
+  // The store opens its temporary copies only: a new one (wx), which stays open until it is published, and the one in its own
+  // lock (r+). What it writes goes through a descriptor, but for the empty file it puts in a new lock.
   const store = FILES.find((f) => f.rel === 'main/store.js').text;
-  assert.deepEqual(store.match(/.*\bopenSync\b.*/g).map((line) => line.trim()), ['const fd = fs.openSync(file, flag);']);
-  assert.deepEqual(store.match(/\bfill\(.*/g), ['fill(file, text, flag) {', "fill(temp, text, 'wx');", "fill(temp, next, 'r+');"]);
+  assert.deepEqual(store.match(/.*\bopenSync\b.*/g).map((line) => line.trim()), ["const draft = { fd: fs.openSync(temp, 'wx'), temp };", "const fd = fs.openSync(temp, 'r+');"]);
+  assert.deepEqual(store.match(/\bfill\(.*/g), ['fill(fd, text) {', 'fill(draft.fd, text);', 'fill(fd, next);']);
   assert.deepEqual(store.match(/.*\bftruncateSync\b.*/g).map((line) => line.trim()), ['fs.ftruncateSync(fd, 0);']);
+  assert.deepEqual(store.match(/.*\bwrite(?:File)?Sync\b.*/g).map((line) => line.trim()), ['for (let at = 0; at < bytes.length;) at += fs.writeSync(fd, bytes, at, bytes.length - at, at);',
+    "fs.writeFileSync(path.join(lock, mine), '', { flag: 'wx' });"]);
+  // It removes files in one place only, from a lock. A write never does.
+  assert.deepEqual(store.match(/.*\brmSync\b.*/g).map((line) => line.trim()), ['for (const file of files) fs.rmSync(path.join(lock, file), { force: true });']);
   // The installer opens one file, to learn whether another copy holds it. It closes it at once.
   const { text } = FILES.find((f) => f.rel === 'main/install.js');
   assert.deepEqual(text.match(/.*\bopenSync\b.*/g).map((line) => line.trim()), ["fs.closeSync(fs.openSync(kept, ALONE));"]);

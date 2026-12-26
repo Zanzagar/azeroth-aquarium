@@ -400,6 +400,12 @@ test('both guides explain how the account is chosen, and the README what the scr
   assert.ok(readme.includes('Until the save succeeds, the separate screensaver uses the last saved account and the last saved display, or the primary display.'));
 });
 
+test('the README says what a failed write can leave beside the app\'s own files, and when it can go', () => {
+  const files = read(COMPANION, 'README.md').split('- **Its own files**')[1].split('\n- **')[0].replace(/`/g, '').replace(/\s+/g, ' ');
+  assert.ok(files.includes('A failed or interrupted write can leave a small file such as last-good.json.1234.0.tmp. Later runs leave it alone, '
+    + 'and you can delete it once all copies are closed.'));
+});
+
 test('both guides explain the optional numeric settings version without suggesting a downgrade', async () => {
   const { texts } = await load();
   for (const text of [texts().get('README-FIRST.txt'), read(COMPANION, 'README.md')]) {

@@ -111,13 +111,15 @@ test('the app\'s own files are found by name wherever they were left, and only w
   assert.deepEqual([...before.keys()], ['.config/AzerothAquarium', '.config/AzerothAquarium/viewer/Preferences', '.config/AzerothAquarium/viewer/SingletonLock']
     .map((name) => path.join(root, name)));
   put('fontconfig/CACHEDIR.TAG');
-  put('last-good.json.4242.tmp');
+  put('last-good.json.4242.0.tmp');
+  put('last-good.json.4242.tmp'); // as an older version named it
+  put('last-good.json.4242.0.1.tmp');
   put('.config/azeroth-aquarium-companion/Cookies');
   put('deep/settings.json', '{"noFocus":false}');
   put('editor/settings.json', '{"editor.fontSize":12}');
   const after = ownFiles([root]);
   assert.deepEqual(added(before, after).sort(), ['.config/azeroth-aquarium-companion', '.config/azeroth-aquarium-companion/Cookies', 'deep/settings.json',
-    'last-good.json.4242.tmp'].map((name) => path.join(root, name)).sort());
+    'last-good.json.4242.0.tmp', 'last-good.json.4242.tmp'].map((name) => path.join(root, name)).sort());
   assert.deepEqual(added(after, ownFiles([root])), []);
   fs.writeFileSync(path.join(root, 'deep', 'settings.json'), '{"noFocus":true,"more":1}');
   assert.deepEqual(added(after, ownFiles([root])), [path.join(root, 'deep', 'settings.json')], 'a file written over counts too');

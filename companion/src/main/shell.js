@@ -265,11 +265,12 @@ async function startShell(electron, {
 
   // --- The status panel. What it is told; renderer/status-text.js puts it in words.
   function panelStatus() {
-    const { save, state, stale, copy } = poller.view();
+    const { save, state, stale, copy, backupPending } = poller.view();
     return {
       state,
       stale,
       copy: copy && { account: copy.account, savedAt: copy.payload.savedAt, clockOffset: copy.payload.clockOffset, seq: copy.payload.seq },
+      backupPending,
       save,
       saves: saves.map(({ account, file }) => ({ account, file })),
       pinned: settings.account !== null,

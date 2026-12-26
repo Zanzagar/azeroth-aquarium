@@ -34,6 +34,9 @@ function exportText({ state, stale, copy }) {
   return ['Up to date. It changes each time you log out or /reload.', 'info'];
 }
 
+// Said after those words while the last good copy could not be stored. The tank on show is right, but another start may not have it.
+const NO_BACKUP = ' The backup of this tank (last-good.json) could not be stored yet. If the save cannot be read after a restart, an older tank may show, or none.';
+
 // The ways to choose the save: the newest one, which has no file of its own here, or an account. The account watched is always
 // among them, its file there or not. With one account there is a choice only when it was picked: the way back.
 function accountsOf({ save, saves, pinned }) {
@@ -194,8 +197,8 @@ export function panelText(status) {
     save: saveText(status),
     accounts: accountsOf(status),
     asOf: asOf(status.copy, status.save),
-    export: words,
-    tone,
+    export: status.backupPending ? words + NO_BACKUP : words,
+    tone: status.backupPending && tone === 'info' ? 'warn' : tone,
     wow: status.wow === null ? 'Unknown' : status.wow ? 'Running' : 'Not running',
     addon: status.addon ?? 'Not found',
     displays: status.screensaver.displays.length < 2 ? [] : status.screensaver.displays,

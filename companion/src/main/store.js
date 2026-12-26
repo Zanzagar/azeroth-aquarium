@@ -3,7 +3,7 @@
 // (asap-plan.md section 3.2). Only this module and install.js, which makes the .scr, write to the disk. This one writes
 // those names only, and beside a file, while it is written, its temporary copy and its lock. It does so in the companion's
 // own folder only, and refuses a folder that lies inside the WoW folder, links and junctions followed
-// (companion-data-channel.md section 8.5).
+// (companion-data-channel.md section 8.5). A failed or interrupted write can leave its temporary copy.
 //
 // Each write goes to a temporary file beside the target, is flushed, then published in one step, so a crash or a power
 // cut leaves either the old file or the new one, never half of one. The calls are synchronous: the files are a few
@@ -27,7 +27,8 @@ const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0
 // createStore({ dir, wowFolder, warn }) -> { read, write, change, makeFolder }
 //   dir        the companion's folder. The first write makes it.
 //   wowFolder  () -> the WoW folder in use now.
-//   warn       (text) told of a lock that could not be removed.
+//   warn       (text) told of a lock that could not be removed, a temporary name whose file was left alone or could not be
+//              closed, and settings that could not be read or created.
 //   pid        goes into the temporary names, so two copies of the app never share one.
 //   sleep      (ms) waits without giving way, as everything here does.
 // read(name) -> text (empty for malformed settings bytes), or null when missing. write(name, text) throws when it could not be stored.
@@ -91,33 +92,78 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     }
   }
 
-  // Puts the text, and nothing else, in the file and on the disk. wx makes the file, and r+ needs it to be there. It is
-  // emptied once open: Windows refuses O_TRUNC without O_CREAT with EINVAL (measured with Node v24.22.1 on 2026-12-25).
-  // The flush is a call of its own: writeFileSync ignores its flush option for a UTF-8 string (Node v24.22.1, lib/fs.js).
-  function fill(file, text, flag) {
-    const fd = fs.openSync(file, flag);
+  // Puts the text, and nothing else, in the file with this descriptor and on the disk. The file is emptied once it is
+  // open: Windows refuses O_TRUNC without O_CREAT with EINVAL (measured with Node v24.22.1 on 2026-12-25). Each part is
+  // written at its own place in the file, because an earlier text may have gone through the same descriptor.
+  function fill(fd, text) {
+    const bytes = Buffer.from(text);
+    fs.ftruncateSync(fd, 0);
+    for (let at = 0; at < bytes.length;) at += fs.writeSync(fd, bytes, at, bytes.length - at, at);
+    fs.fsyncSync(fd);
+  }
+
+  // The temporary files of write(): name -> { fd, temp }. Each stays open from the moment it is made until it is published,
+  // and a write that failed is tried again through that descriptor. So nothing is opened by a name that may be another
+  // file's by then, and nothing has to be removed by one (owner-forks.md#decided-spyglass-cleanup-handle-2026-12-18). A run
+  // leaves one for each name at most, unless somebody moves it or the folder, or Windows makes one and has no file handle
+  // left for it (EMFILE). change() closes its file before the rename instead. That one lies in this copy's own lock, is made
+  // anew for every change, and goes with the lock.
+  const drafts = new Map();
+  let number = 0; // of the next one. A name found taken is not tried again
+
+  // A new one, or null when its name was taken.
+  function openDraft(name) {
+    const temp = `${fileOf(name)}.${pid}.${number}.tmp`;
     try {
-      fs.ftruncateSync(fd, 0);
-      fs.writeFileSync(fd, text);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
+      // Makes a new file or fails. Written through a link, the text would land wherever that leads.
+      const draft = { fd: fs.openSync(temp, 'wx'), temp };
+      drafts.set(name, draft);
+      return draft;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      number += 1;
+      warn(`${temp} was there already and was left alone`);
+      return null;
     }
+  }
+
+  // Whether the draft's name still is that of the open file. No other file can get its number while it is open.
+  function isOwn({ fd, temp }) {
+    const entry = fs.lstatSync(temp, { bigint: true, throwIfNoEntry: false });
+    const own = fs.fstatSync(fd, { bigint: true });
+    if (entry === undefined) return false;
+    // Windows gives 0 or all ones where a file has no number of its own (MS-FSCC, 64-bit file ID).
+    if ([0n, -1n].some((none) => own.ino === none || entry.ino === none)) throw new Error(`${temp} cannot be told from other files on this drive`);
+    return entry.isFile() && entry.dev === own.dev && entry.ino === own.ino;
   }
 
   function write(name, text) {
     const file = fileOf(name);
-    makeOutsideWow(dir);
-    const temp = `${file}.${pid}.tmp`;
-    // Whatever has that name already goes first, and wx makes a new file or fails: written through a link, the text would
-    // land wherever the link leads.
-    fs.rmSync(temp, { force: true });
-    try {
-      fill(temp, text, 'wx');
-      fs.renameSync(temp, file);
-    } catch (err) {
-      fs.rmSync(temp, { force: true });
-      throw err;
+    let tries = 2; // a file that is lost gets one more in the same call
+    for (;;) {
+      makeOutsideWow(dir);
+      const draft = drafts.get(name) ?? openDraft(name);
+      if (draft === null) continue;
+      fill(draft.fd, text);
+      makeOutsideWow(dir); // looked at again, because by now it can be a link to another folder
+      const own = isOwn(draft);
+      // Windows renames a file that is open here, because libuv opens it with "share = FILE_SHARE_READ | FILE_SHARE_WRITE |
+      // FILE_SHARE_DELETE;" (v1.52.1, src/win/fs.c, fs__open). Measured with small files on 2026-12-25, also after a rename
+      // that another program had blocked (owner-forks.md#decided-spyglass-lock-2026-12-25). Such a refusal is thrown here,
+      // and the draft stays open for the next try.
+      if (own) fs.renameSync(draft.temp, file);
+      drafts.delete(name);
+      try {
+        fs.closeSync(draft.fd);
+      } catch (err) {
+        warn(`${draft.temp} could not be closed: ${err.message}`); // what was published is stored all the same
+      }
+      if (own) return;
+      number += 1;
+      tries -= 1;
+      const lost = `${draft.temp} is no longer this run's file, so what is there was left alone`;
+      if (tries === 0) throw new Error(lost);
+      warn(lost);
     }
   }
 
@@ -152,7 +198,12 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
         if (next === null) return true;
         try {
           // r+ makes no file, so a takeover leaves the old writer none.
-          fill(temp, next, 'r+');
+          const fd = fs.openSync(temp, 'r+');
+          try {
+            fill(fd, next);
+          } finally {
+            fs.closeSync(fd);
+          }
           if (current !== null) {
             // Editors do not use our lock. Check again after flushing,
             // while there is still time to abandon the replacement.

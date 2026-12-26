@@ -43,7 +43,9 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   to a tank opened from the screensaver settings. You can still save *Borderless* and *Do not
   take focus* for the next viewer with a tray icon.
 - **Its own files** are in `%LOCALAPPDATA%\AzerothAquarium\`: `settings.json`, `last-good.json` (the last good copy of
-  your tank) and one folder of Chromium's data per mode. Elsewhere it makes the screensaver, beside the `.exe`. While it
+  your tank) and one folder of Chromium's data per mode. A failed or interrupted write can leave a small file such as
+  `last-good.json.1234.0.tmp`. Later runs leave it alone, and you can delete it once all copies are closed.
+  Elsewhere it makes the screensaver, beside the `.exe`. While it
   replaces an older one, that file is kept there as `AzerothAquarium.scr.previous`. Making, replacing or
   checking one also leaves a copy of a small helper in Windows' temporary folder, which Electron makes to load it.
 - **If a settings save is pending**, Status shows a warning. Spyglass retries within a minute,

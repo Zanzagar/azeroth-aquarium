@@ -97,7 +97,7 @@ export function networkUse(text) {
 // The app's own files by name: its two, their temporary ones, and a data folder that carries its name.
 function isOwn(full, entry) {
   if (entry.isDirectory()) return /^azeroth[ -]?aquarium(?:-companion)?$/i.test(entry.name);
-  if (/^(?:last-good|settings)\.json\.\d+\.tmp$/.test(entry.name) || entry.name === 'last-good.json') return true;
+  if (/^(?:last-good|settings)\.json\.\d+(?:\.\d+)?\.tmp$/.test(entry.name) || entry.name === 'last-good.json') return true;
   return entry.name === 'settings.json' && fs.readFileSync(full, 'utf8').includes('"noFocus"');
 }
 

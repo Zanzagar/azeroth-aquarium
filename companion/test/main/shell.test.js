@@ -930,6 +930,32 @@ test('the last good copy shows before the save is read, and a new one replaces i
   assert.ok(t.memory.changes.every(([, p]) => p === HOME || p.startsWith(`${HOME}\\`)), JSON.stringify(t.memory.changes));
 });
 
+test('Status says that the backup of the tank on show could not be stored, until it is', async () => {
+  const { panelText } = await import('../../src/renderer/status-text.js');
+  const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(8) }, lastGood: { v: 1, account: 'KEEPER', payload: payloadOf(7) }, settings: {} });
+  await t.start();
+  await t.load(t.panel());
+  // The save on show, the one in the backup, how Status colours it, and whether it says so.
+  const now = () => {
+    const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+    const { export: words, tone } = panelText(status);
+    return [status.copy.seq, JSON.parse(t.memory.text(`${HOME}\\last-good.json`)).payload.seq, tone, /could not be stored yet/.test(words)];
+  };
+  const drafts = () => t.memory.list().filter((file) => file.endsWith('.tmp')).length;
+  assert.deepEqual(now(), [7, 7, 'info', false]);
+  t.memory.fail('renameSync', 'EPERM'); // as a program that holds last-good.json
+  await t.time.advance(1500);
+  assert.deepEqual([now(), drafts()], [[8, 7, 'warn', true], 1]);
+  await t.time.advance(60000);
+  assert.equal(t.warnings.filter((w) => /EPERM/.test(w)).length, 1, t.warnings.join('; '));
+  t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(9)));
+  await t.time.advance(3500);
+  assert.deepEqual([now(), drafts()], [[9, 7, 'warn', true], 1]);
+  t.memory.fail('renameSync', null);
+  await t.time.advance(2000);
+  assert.deepEqual([now(), drafts()], [[9, 9, 'info', false], 0]);
+});
+
 test('a last-good.json that is damaged, or not a tank, is ignored', async () => {
   for (const lastGood of ['{', '[]', { v: 2, account: 'KEEPER', payload: payloadOf(7) }, { v: 1, account: 7, payload: payloadOf(7) },
     { v: 1, account: 'KEEPER', payload: { ...payloadOf(7), residents: 'none' } }, { v: 1, account: 'KEEPER' }]) {
@@ -1571,6 +1597,7 @@ test('the status panel is told all it shows when it loads', async () => {
     state: 'ok',
     stale: false,
     copy: { account: 'KEEPER', savedAt: 1795000007, clockOffset: -3, seq: 7 },
+    backupPending: false,
     save: { account: 'KEEPER', file: saveOf('KEEPER') },
     saves: [{ account: 'KEEPER', file: saveOf('KEEPER') }],
     pinned: false,

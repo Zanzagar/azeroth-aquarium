@@ -341,7 +341,19 @@ test('another account\'s tank stays on show until the new save has been read, an
   assert.deepEqual(t.poller.view().copy, { account: 'KEEPER', payload: payloadOf(500, 1795000000) });
   await t.time.advance(1);
   assert.deepEqual(t.snapshots.map((p) => p.seq), [3], 'a lower, older seq from another account still counts');
-  assert.deepEqual(t.poller.view(), { save: OTHER, state: 'ok', stale: false, copy: { account: 'SECOND', payload: payloadOf(3, 1794000000) } });
+  assert.deepEqual(t.poller.view(), { save: OTHER, state: 'ok', stale: false, copy: { account: 'SECOND', payload: payloadOf(3, 1794000000) }, backupPending: false });
+});
+
+test('the same seq and time in two accounts are two saves: the other account\'s fish are shown and kept', async () => {
+  const other = payloadOf(7, 1795000000, { residents: G2.payload.residents.slice(0, 1) });
+  const t = setUp({ two: true });
+  t.file.write(fileOf(payloadOf(7, 1795000000)));
+  t.start();
+  await t.time.advance(1500);
+  t.second.write(fileOf(other));
+  t.poller.watch(OTHER);
+  await t.time.advance(1500);
+  assert.deepEqual([t.snapshots.at(-1), t.kept.at(-1)], [other, { account: 'SECOND', payload: other }]);
 });
 
 test('another account\'s save that does not read keeps the tank on show and stores nothing; a later good one replaces it', async () => {
@@ -353,7 +365,7 @@ test('another account\'s save that does not read keeps the tank on show and stor
     t.second.failReads(readError);
     t.poller.watch(OTHER);
     await t.time.advance(1500 + 5000);
-    assert.deepEqual(t.poller.view(), { save: OTHER, state, stale: false, copy });
+    assert.deepEqual(t.poller.view(), { save: OTHER, state, stale: false, copy, backupPending: false });
     assert.deepEqual([t.snapshots, t.kept], [[], []], state);
     t.second.failReads(null);
     t.second.write(fileOf(good));
@@ -365,7 +377,8 @@ test('another account\'s save that does not read keeps the tank on show and stor
 test('a copy that could not be kept is tried again after a switch too, until a newer one takes its place', async () => {
   const first = { account: 'KEEPER', payload: payloadOf(500, 1795000000) };
   const newer = { account: 'SECOND', payload: payloadOf(3, 1794000000) };
-  for (const [text, kept] of [[CUT, first], [fileOf(newer.payload), newer]]) {
+  // A busy save never settles, and the first copy may not wait for that.
+  for (const [text, kept, readError = null] of [[CUT, first], [fileOf(newer.payload), first, 'EBUSY'], [fileOf(newer.payload), newer]]) {
     const t = setUp({ two: true });
     t.copies.failing = true;
     t.file.write(fileOf(first.payload));
@@ -373,6 +386,7 @@ test('a copy that could not be kept is tried again after a switch too, until a n
     await t.time.advance(1500);
     t.copies.tried.length = 0;
     t.second.write(text);
+    t.second.failReads(readError);
     t.poller.watch(OTHER);
     await t.time.advance(1500 + 5000);
     assert.deepEqual(t.copies.tried.at(-1), kept, 'tried since the switch too, though it cannot be kept yet');
@@ -380,6 +394,100 @@ test('a copy that could not be kept is tried again after a switch too, until a n
     await t.time.advance(20000);
     assert.deepEqual(t.kept, [kept]);
   }
+});
+
+test('a backup that cannot be stored is said once, stays true through newer saves and other accounts, and is taken back once the newest is stored', async () => {
+  const t = setUp({ two: true });
+  const pending = () => t.states.map((s) => s.backupPending);
+  t.copies.failing = true;
+  t.file.write(fileOf(payloadOf(7, 1795000000)));
+  t.start();
+  await t.time.advance(1500);
+  assert.deepEqual([pending(), t.warnings], [[false, false, true], ['the last good copy could not be stored yet: disk full']], 'watched, read, not stored');
+  await t.time.advance(20000);
+  assert.deepEqual([t.copies.tried.length, pending().length, t.warnings.length], [11, 3, 1], 'tried at every look, and said once');
+  t.file.write(fileOf(payloadOf(8, 1795000100)));
+  await t.time.advance(3500);
+  assert.deepEqual([t.poller.view().copy.payload.seq, pending().slice(3)], [8, [true]], 'a newer save on show does not store the older one');
+  t.poller.watch(OTHER);
+  await t.time.advance(20000);
+  t.poller.watch(null);
+  await t.time.advance(20000);
+  assert.deepEqual([t.poller.view().backupPending, pending().includes(false, 3), t.warnings.length], [true, false, 1]);
+  t.poller.watch(SAVE);
+  await t.time.advance(3500);
+  const before = pending().length;
+  t.copies.failing = false;
+  await t.time.advance(20000);
+  assert.deepEqual([t.kept.map((c) => c.payload.seq), pending().slice(before), t.poller.view().backupPending, t.warnings.length], [[8], [false], false, 1]);
+});
+
+test('a copy refused without a reason is still a copy that could not be stored: tried again, and the warning stays', async () => {
+  const t = setUp();
+  const { save } = t.copies;
+  t.file.write(fileOf(G2.payload));
+  t.start();
+  // Refused so from the start, and after a refusal that gave its reason.
+  for (const refuse of [() => Promise.reject(), () => Promise.reject(new Error('disk full')), () => Promise.reject()]) {
+    t.copies.save = refuse;
+    await t.time.advance(2000);
+    assert.deepEqual([t.poller.view().backupPending, t.warnings.length, t.states.length], [true, 1, 3]);
+  }
+  t.copies.save = save;
+  await t.time.advance(2000);
+  assert.deepEqual([t.poller.view().backupPending, t.kept.length, t.states.length], [false, 1, 4]);
+});
+
+test('an attempt that ends when a newer copy is on show already says nothing: the newer one\'s own attempt does', async () => {
+  for (const problem of [null, new Error('disk full')]) {
+    const t = setUp({ two: true });
+    t.copies.failing = true;
+    t.file.write(fileOf(payloadOf(7, 1795000000)));
+    t.start();
+    await t.time.advance(1500);
+    const attempts = [];
+    t.copies.save = (copy) => new Promise((resolve, reject) => { attempts.push({ copy, resolve, reject }); });
+    await t.time.advance(2000);
+    t.second.write(fileOf(payloadOf(3, 1794000000)));
+    t.poller.watch(OTHER);
+    await t.time.advance(1500);
+    assert.deepEqual(attempts.map((a) => a.copy.account), ['KEEPER', 'SECOND']);
+    const said = () => [t.poller.view().backupPending, t.states.length, t.warnings.length];
+    const before = said();
+    if (problem) attempts[0].reject(problem);
+    else attempts[0].resolve();
+    await t.time.settle();
+    assert.deepEqual([said(), before[0]], [before, true]);
+    attempts[1].resolve();
+    await t.time.settle();
+    assert.equal(t.poller.view().backupPending, false);
+  }
+});
+
+test('a page that cannot be told of a new save costs no backup, and Status can still say that there is none', async () => {
+  for (const failing of [false, true]) {
+    const t = setUp();
+    t.copies.failing = failing;
+    t.file.write(fileOf(G2.payload));
+    t.start();
+    t.listener.fails = true;
+    await t.time.advance(1500);
+    t.listener.fails = false;
+    t.poller.watch(null);
+    assert.deepEqual([t.copies.tried.length, t.kept.length, t.poller.view().backupPending], failing ? [1, 0, true] : [1, 1, false]);
+  }
+});
+
+test('Status is told how the save reads now, also when the page could not be told of the tank', async () => {
+  const t = setUp();
+  t.start();
+  await t.time.advance(4000);
+  assert.equal(t.state(), 'missing');
+  t.copies.save = async () => { t.listener.fails = false; throw new Error('disk full'); };
+  t.file.write(fileOf(G2.payload));
+  t.listener.fails = true;
+  await t.time.advance(3500);
+  assert.deepEqual(t.states.at(-1), { save: SAVE, state: 'ok', stale: false, copy: { account: 'KEEPER', payload: G2.payload }, backupPending: true });
 });
 
 test('another save is watched from the start: nothing is said of it yet, and the first one\'s timer is gone', async () => {
@@ -390,7 +498,7 @@ test('another save is watched from the start: nothing is said of it yet, and the
   await t.time.advance(1500);
   assert.deepEqual([t.state(), t.states.at(-1).stale], ['ok', true]);
   t.poller.watch(OTHER);
-  assert.deepEqual(t.states.at(-1), { save: OTHER, state: null, stale: false, copy });
+  assert.deepEqual(t.states.at(-1), { save: OTHER, state: null, stale: false, copy, backupPending: false });
   await t.time.settle();
   assert.equal(t.time.pending(), 1);
 });
@@ -445,7 +553,7 @@ test('with no save to watch, it says missing, keeps the last good copy and looks
   t.start();
   await t.time.advance(60000);
   assert.equal(t.state(), 'missing');
-  assert.deepEqual(t.poller.view(), { save: null, state: 'missing', stale: false, copy });
+  assert.deepEqual(t.poller.view(), { save: null, state: 'missing', stale: false, copy, backupPending: false });
   assert.deepEqual(t.file.log, []);
   assert.equal(t.time.pending(), 0);
 });
@@ -473,6 +581,26 @@ test('stop() ends it: no timer, no look, and nothing from a read still under way
   assert.equal(t.file.log.length, calls);
   assert.equal(t.time.pending(), 0);
   assert.deepEqual(t.snapshots, []);
+});
+
+test('after stop() a look still under way tries no backup and tells nobody', async () => {
+  const t = setUp();
+  t.copies.failing = true;
+  t.file.write(fileOf(G2.payload));
+  t.start();
+  await t.time.advance(1500);
+  const release = t.file.holdStats();
+  await t.time.advance(2000);
+  const before = [t.copies.tried.length, t.states.length];
+  t.copies.failing = false;
+  t.poller.stop();
+  release();
+  await t.time.settle();
+  assert.deepEqual([t.copies.tried.length, t.states.length], before);
+  assert.equal(t.poller.view().backupPending, true);
+  t.poller.watch(SAVE);
+  await t.time.advance(1500);
+  assert.deepEqual([t.poller.view().backupPending, t.kept.length], [false, 1], 'the next watch does');
 });
 
 test('a listener that fails is reported, and the next save is still found', async () => {
@@ -510,7 +638,7 @@ test('the view says which save is watched', async () => {
   t.file.write(fileOf(G2.payload));
   t.start();
   await t.time.advance(1500);
-  assert.deepEqual(t.states.at(-1), { save: SAVE, state: 'ok', stale: false, copy: { account: 'KEEPER', payload: G2.payload } });
+  assert.deepEqual(t.states.at(-1), { save: SAVE, state: 'ok', stale: false, copy: { account: 'KEEPER', payload: G2.payload }, backupPending: false });
   assert.deepEqual(t.poller.view(), t.states.at(-1));
 });
 

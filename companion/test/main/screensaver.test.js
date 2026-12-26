@@ -181,6 +181,15 @@ test('a good save of the account to show wins over another account\'s last good 
   }
 });
 
+test('the same seq and time in two accounts are two saves: the fish of the account to show win over the other\'s last good copy', async () => {
+  const other = { ...payloadOf(7), residents: G2.payload.residents.slice(0, 1) };
+  for (const settings of [{ account: 'SECOND' }, {}]) {
+    const t = setUp({ settings, saves: { SECOND: other }, lastGood: copyOf('FIRST', payloadOf(7)) });
+    await t.start();
+    assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [other]);
+  }
+});
+
 test('with nothing to show at all it still runs: the page says that there are no fish yet', async () => {
   const t = setUp({ lastGood: { v: 1, account: 7 } });
   await t.start();

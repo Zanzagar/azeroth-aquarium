@@ -78,6 +78,17 @@ test('each status is calm, a warning or an error, so colour never speaks alone',
   assert.equal(panelText({ ...STATUS, state: 'missing', copy: null }).tone, 'warn');
 });
 
+test('a backup that could not be stored is said after the export\'s own words, and is never calm', async () => {
+  const { panelText } = await load();
+  const said = ' The backup of this tank (last-good.json) could not be stored yet. If the save cannot be read after a restart, an older tank may show, or none.';
+  for (const [change, tone] of [[{}, 'warn'], [{ state: null }, 'warn'], [{ stale: true }, 'warn'], [{ state: 'missing' }, 'warn'], [{ state: 'newer' }, 'warn'], [{ state: 'torn' }, 'error'],
+    [{ state: 'unreadable' }, 'error']]) {
+    const plain = panelText({ ...STATUS, ...change });
+    assert.deepEqual(panelText({ ...STATUS, ...change, backupPending: true }), { ...plain, export: plain.export + said, tone }, JSON.stringify(change));
+    assert.deepEqual(panelText({ ...STATUS, ...change, backupPending: false }), plain, JSON.stringify(change));
+  }
+});
+
 test('the save file is named in full, or where it was looked for and how to look elsewhere', async () => {
   const { panelText } = await load();
   assert.equal(panelText(STATUS).save, FILE);
