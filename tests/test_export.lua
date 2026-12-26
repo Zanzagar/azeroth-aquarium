@@ -41,24 +41,28 @@ local function jsonOf(line)
   return table.concat(out)
 end
 
--- Every fish swims in this style. Which one it has is rolled (Sim/Resident.lua), and most tests here are not about that.
-local function styled(ns, style)
-  for _, s in ipairs(ns.tank.swimmers) do s.styleName = style or "midwater" end
-end
+-- The fish of a line, as its JSON has them.
+local function residentsIn(line) return jsonOf(line):match('"residents":(%b[])') end
 
--- The fish of a line without their styles: "item/quality", in order.
+-- The same in short: "item/quality", in order.
 local function fishIn(line)
   local out = {}
-  for item, q in jsonOf(line):gmatch('{"item":(%d+),"q":(%d),"style":"%a+"}') do out[#out + 1] = item .. "/" .. q end
+  for item, q in residentsIn(line):gmatch('"item":(%d+),"name":"[^"]*","q":(%d),') do out[#out + 1] = item .. "/" .. q end
   return table.concat(out, " ")
 end
 
+-- From now on the clock of the PC gives half a second, which AAQ 1 has no form for.
+local function halfSecond(env, ctl) env.time = function() return ctl.serverTime - 0.5 end end
+
 T.describe("The export line", function()
-  T.it("is the tank at logout: two fish give Appendix B's G2, byte for byte", function()
+  -- G2 is a line of W1: a tank for 12, and fish without a grade, a weight or a name. All else in it the export still writes.
+  T.it("is Appendix B's G2, byte for byte, for G2's own tank and fish", function()
     local env, ctl, ns = login(saved({ catch(6291, 1), catch(6358, 1) }, 6))
-    -- G2 is from W1: a tank for 12, and a second fish that no catalogue describes.
-    ns.tank.capacity = 12
-    ns.tank.swimmers[1].styleName, ns.tank.swimmers[2].styleName, ns.tank.swimmers[2].quality = "midwater", "darter", 2
+    local encode = ns.Codec.exportLine
+    ns.Codec.exportLine = function(payload)
+      payload.tank, payload.residents = GOLDEN.G2.payload.tank, GOLDEN.G2.payload.residents
+      return encode(payload)
+    end
     ns.VERSION = "v0.1.0-beta1"
     ctl.serverTime = 1795000123
     env.time = function() return 1795000126 end -- the PC's clock, 3 s ahead of the server's
@@ -78,20 +82,17 @@ T.describe("The export line", function()
   T.it("is written at the logout only, and counts its saves from one session to the next, 1 being the first", function()
     local old = saved({ catch(6291, 1) })
     old.schema, old.export = 3, nil -- saved by the last build that wrote no export line
-    local env, ctl, ns = login(old)
-    styled(ns)
+    local env, ctl = login(old)
     T.eq(env.AzerothAquariumExport, nil, "nothing is written before the logout")
     ctl.fire("PLAYER_LOGOUT")
-    T.eq(jsonOf(env.AzerothAquariumExport), '{"addon":"dev","clockOffset":0,"residents":[{"item":6291,"q":1,"style":'
-      .. '"midwater"}],"savedAt":1795000000,"seq":1,"tank":{"capacity":4},"v":1}')
+    T.truthy(jsonOf(env.AzerothAquariumExport):find('"savedAt":1795000000,"seq":1,', 1, true))
+    T.eq(fishIn(env.AzerothAquariumExport), "6291/1")
     T.eq(env.AzerothAquariumDB.export.seq, 1)
-    local env2, ctl2, ns2 = login(env.AzerothAquariumDB, env.AzerothAquariumExport)
-    styled(ns2)
+    local env2, ctl2 = login(env.AzerothAquariumDB, env.AzerothAquariumExport)
     T.eq(env2.AzerothAquariumExport, env.AzerothAquariumExport, "the last save's line stays until then")
     ctl2.serverTime = 1795003600
     ctl2.fire("PLAYER_LOGOUT")
-    T.eq(jsonOf(env2.AzerothAquariumExport), '{"addon":"dev","clockOffset":0,"residents":[{"item":6291,"q":1,"style":'
-      .. '"midwater"}],"savedAt":1795003600,"seq":2,"tank":{"capacity":4},"v":1}')
+    T.truthy(jsonOf(env2.AzerothAquariumExport):find('"savedAt":1795003600,"seq":2,', 1, true))
     T.eq(env2.AzerothAquariumDB.export.seq, 2)
   end)
 
@@ -101,9 +102,7 @@ T.describe("The export line", function()
       ns.bus:Emit("CATCH_CONFIRMED", { itemID = id, qty = 1, quality = 1 })
     end
     ctl.fire("PLAYER_LOGOUT")
-    local first, second = unpack(ns.Living.View().display)
-    T.eq(jsonOf(env.AzerothAquariumExport):match('"residents":(%b[])'),
-      ('[{"item":6291,"q":1,"style":"%s"},{"item":6358,"q":1,"style":"%s"}]'):format(first.style, second.style))
+    T.eq(fishIn(env.AzerothAquariumExport), "6291/1 6358/1")
   end)
 
   T.it("is written with the capture switched off too: the companion's tank is not evidence", function()
@@ -111,6 +110,100 @@ T.describe("The export line", function()
     ctl.slash("capture off")
     ctl.fire("PLAYER_LOGOUT")
     T.eq(env.AzerothAquariumDB.export.seq, 1)
+  end)
+end)
+
+-- What the line says of each fish, field by field. The fish are the first two golden rolls of tests/test_catchroll.lua, which
+-- an independent Python model of the roll wrote: catch 7 of character "First-Last" in Elwynn Forest, and unit 1 of catch 277.
+T.describe("The export line and the saved aquarium", function()
+  local ELWYNN = 1429
+
+  -- Logs in as that character on an account that has seen its first sheen, so that no counter forces anything.
+  local function golden()
+    local env, ctl = W.new()
+    ctl.serverTime = 1766600000
+    ctl.api("UnitFullName", function() return "First", "Last" end)
+    local ns = W.boot(env, { AzerothAquariumDB = saved({}, 41) })
+    ns.db.pity.firstSheen, ns.db.keeper.level = 1, 2 -- 2: from there on a fish can have a name (K57)
+    local function fish(n, slot)
+      ns.db.counts.live = n - 1
+      ns.bus:Emit("CATCH_CONFIRMED", { itemID = 6291, qty = 1, quality = 1, mapID = ELWYNN, slot = slot })
+    end
+    fish(7)
+    fish(277, 1)
+    return env, ctl, ns
+  end
+
+  local ORDINARY = '{"grade":3,"item":6291,"name":"Raw Brilliant Smallfish","q":1,"style":"drifter","tier":1,"weight":54}'
+  local LUNKER = '{"grade":7,"item":6291,"name":"Old Floss\195\169","q":1,"style":"lurker","tier":4,"weight":249}'
+
+  T.it("say of each fish what it is, how it rolled and what it is called, by the player or else by its kind", function()
+    local env, ctl, ns = golden()
+    T.eq(ns.Living.Rename(2, "Old Floss\195\169"), true)
+    ctl.fire("PLAYER_LOGOUT")
+    T.eq(jsonOf(env.AzerothAquariumExport), '{"addon":"dev","clockOffset":0,"residents":[' .. ORDINARY .. "," .. LUNKER
+      .. '],"savedAt":1766600000,"seq":42,"tank":{"capacity":4},"v":1}')
+    T.deepEq(env.AzerothAquariumDB.capture.errors, {})
+
+    local env2, ctl2 = login(env.AzerothAquariumDB, env.AzerothAquariumExport)
+    ctl2.fire("PLAYER_LOGOUT")
+    T.eq(residentsIn(env2.AzerothAquariumExport), "[" .. ORDINARY .. "," .. LUNKER .. "]", "and the same after a reload")
+    T.eq(env2.AzerothAquariumDB.export.seq, 43)
+  end)
+
+  T.it("are the fish on display: none of the Reserve's, and none that was released", function()
+    local env, ctl, ns = golden()
+    ns.Living.Rename(2, "Old Floss\195\169")
+    local function after(action, ...)
+      T.eq(ns.Living[action](...), true)
+      ctl.fire("PLAYER_LOGOUT")
+      return residentsIn(env.AzerothAquariumExport)
+    end
+    T.eq(after("Move", 1, "reserve"), "[" .. LUNKER .. "]")
+    T.eq(after("Release", 2), "[]")
+    T.eq(after("Undo", 2), "[" .. LUNKER .. "]")
+    T.eq(after("Swap", 1, 2), "[" .. ORDINARY .. "]")
+    T.eq(after("Move", 2, "brook"), "[" .. ORDINARY .. "," .. LUNKER .. "]")
+  end)
+
+  -- docs/design/milestone-readiness.md:33.
+  T.it("live in a tank for 6 once the Banded Cask is bought, the same fish in the same order", function()
+    local env, ctl, ns = golden()
+    ns.Living.Rename(2, "Old Floss\195\169")
+    ns.db.wallet.glimmer = 300
+    T.eq(ns.Living.Buy(), true)
+    ns.tank.capacity = 4 -- what is drawn does not count
+    ctl.fire("PLAYER_LOGOUT")
+    T.eq(jsonOf(env.AzerothAquariumExport):match('"tank":(%b{})'), '{"capacity":6}')
+    T.eq(residentsIn(env.AzerothAquariumExport), "[" .. ORDINARY .. "," .. LUNKER .. "]")
+  end)
+
+  -- A record that is no fish is set aside at login (ns.Aquarium.repair).
+  T.it("leave out one that the save has damaged, and lose no other", function()
+    local env, ctl = golden()
+    ctl.fire("PLAYER_LOGOUT")
+    env.AzerothAquariumDB.aquarium.residents[2].item = 1.5
+    local env2, ctl2 = login(env.AzerothAquariumDB, env.AzerothAquariumExport)
+    ctl2.fire("PLAYER_LOGOUT")
+    T.eq(residentsIn(env2.AzerothAquariumExport), "[" .. ORDINARY .. "]")
+    T.eq(env2.AzerothAquariumDB.export.seq, 43)
+  end)
+
+  -- docs/design/asap-plan.md section 2.9: "No capture data, character or realm names, chat or icons."
+  T.it("say nothing about the character, the account's Glimmer and XP, or the capture", function()
+    local env, ctl, ns = golden()
+    ns.db.wallet.glimmer, ns.db.keeper.total, ns.db.seed = 424242, 535353, 646464
+    ns.capture:Catch(catch(757575, 1))
+    ctl.fire("PLAYER_LOGOUT")
+    local json, keys, seen = jsonOf(env.AzerothAquariumExport), {}, {}
+    for key in json:gmatch('"([^"]*)":') do
+      if not seen[key] then seen[key], keys[#keys + 1] = true, key end
+    end
+    table.sort(keys)
+    T.eq(table.concat(keys, " "), "addon capacity clockOffset grade item name q residents savedAt seq style tank tier v weight")
+    for _, private in ipairs({ "First", "Last", "Tester", "424242", "535353", "646464", "757575", "990000" }) do
+      T.eq(json:find(private, 1, true), nil, private)
+    end
   end)
 end)
 
@@ -163,7 +256,8 @@ local DAMAGED = "Saved catches are damaged. Your aquarium is safe. Export is pau
 T.describe("The export line when the export fails", function()
   local BROKEN = {
     { "the codec fails", function(_, ns) ns.Codec.exportLine = function() error("codec boom") end end, "codec boom" },
-    { "the codec refuses a value", function(_, ns) ns.tank.capacity = 12.5 end, "cannot write the number 12.5" },
+    { "the codec refuses a value", function(env, _, ctl) halfSecond(env, ctl) end, "cannot write the number 0.5" },
+    { "the tank cannot be read", function(_, ns) ns.game.View = function() error("view boom") end end, "view boom" },
     { "the client's clock fails", function(env) env.GetServerTime = function() error("clock boom") end end, "clock boom" },
     { "the saved count is missing", function(_, ns) ns.db.export.seq = nil end, "missing" },
     -- AAQ 1 counts from 1, and the companion calls a line with a lower count damaged.
@@ -172,7 +266,7 @@ T.describe("The export line when the export fails", function()
   for _, case in ipairs(BROKEN) do
     T.it("keeps the last line and its count, and records the error: " .. case[1], function()
       local env, ctl, ns = login(saved({ catch(6291, 1) }, 41), GOLDEN.G2.line)
-      case[2](env, ns)
+      case[2](env, ns, ctl)
       local seq = env.AzerothAquariumDB.export.seq
       ctl.fire("PLAYER_LOGOUT")
       T.eq(env.AzerothAquariumExport, GOLDEN.G2.line)
@@ -385,7 +479,7 @@ T.describe("The export line when the export fails", function()
     local empty, ctl2 = login(saved({}, 41), GOLDEN.G2.line)
     ctl2.fire("PLAYER_LOGOUT")
     T.eq(empty.AzerothAquariumDB.export.seq, 42)
-    T.eq(jsonOf(empty.AzerothAquariumExport):match('"residents":(%b[])'), "[]")
+    T.eq(residentsIn(empty.AzerothAquariumExport), "[]")
   end)
 
   -- Incrementing a corrupt zero counter repeats sequence 1, which DC1 ignores.
@@ -452,6 +546,25 @@ T.describe("The export line when the export fails", function()
     end)
   end
 
+  -- The other checks say nothing about the codec. Their failure is recorded, and the player's tank still goes out.
+  for _, name in ipairs({ "rolls.stream", "living.roll" }) do
+    T.it("is written though the self-test failed, at login and by command, in " .. name, function()
+      local env, ctl = W.new()
+      local ns = W.loadAddon(env, nil, { AzerothAquariumDB = saved({}, 41), AzerothAquariumExport = GOLDEN.G2.line })
+      ns.SelfTest.EXPECTED[name] = "another answer"
+      ctl.fire("ADDON_LOADED", "AzerothAquarium")
+      ctl.fire("PLAYER_LOGIN")
+      ctl.slash("selftest")
+      local failed = {}
+      for _, c in ipairs(env.AzerothAquariumDB.capture.meta.selftest.checks) do
+        if not c.ok then failed[#failed + 1] = c.name end
+      end
+      T.deepEq(failed, { name })
+      ctl.fire("PLAYER_LOGOUT")
+      T.eq(env.AzerothAquariumDB.export.seq, 42)
+    end)
+  end
+
   T.it("is written when only the tank's window failed to build: the fish are all there", function()
     local env, ctl = W.new()
     local ns = W.loadAddon(env, nil, { AzerothAquariumDB = saved({ catch(6291, 1) }, 41), AzerothAquariumExport = GOLDEN.G2.line })
@@ -465,96 +578,173 @@ T.describe("The export line when the export fails", function()
 
   T.it("never raises at a logout, even when Capture/Probe.lua is not there to record the error", function()
     local env, ctl, ns = login(saved({ catch(6291, 1) }, 41), GOLDEN.G2.line)
-    ns.Probe, ns.tank.capacity = nil, 12.5
+    ns.Probe = nil
+    halfSecond(env, ctl)
     ctl.fire("PLAYER_LOGOUT")
     T.eq(env.AzerothAquariumExport, GOLDEN.G2.line)
     T.eq(#ctl.errors, 0)
   end)
 
   T.it("is written again, with the next count, at the first logout that works", function()
-    local env, ctl, ns = login(saved({ catch(6291, 1) }, 41), GOLDEN.G2.line)
-    ns.tank.capacity = 12.5
+    local env, ctl = login(saved({ catch(6291, 1) }, 41), GOLDEN.G2.line)
+    local clock = env.time
+    halfSecond(env, ctl)
     ctl.fire("PLAYER_LOGOUT")
-    ns.tank.capacity = 12
+    env.time = clock
     ctl.fire("PLAYER_LOGOUT")
     T.truthy(jsonOf(env.AzerothAquariumExport):find('"seq":42,', 1, true), jsonOf(env.AzerothAquariumExport))
     T.eq(env.AzerothAquariumDB.export.seq, 42)
   end)
 end)
 
--- Sim/Tank.lua copies a catch record's fields raw, and Core/Capture.lua stores a secret as the string "<secret>", so a
--- swimmer can hold values that AAQ 1 has no form for. One of them must neither break the line nor stop the next ones.
-T.describe("The export line and an odd swimmer", function()
-  -- Logs out with three fish after change(swimmers); returns the residents' JSON, the capture's errors and the count.
-  local function exportWith(change)
-    local env, ctl, ns = login(saved({ catch(6291, 1), catch(6303, 1), catch(6358, 1) }, 41), GOLDEN.G2.line)
-    styled(ns)
-    change(ns.tank.swimmers)
+-- Core/SavedData.lua mends or sets aside what is damaged in the save, so a row this odd would be a fault of ours. One of them
+-- must neither break the line nor stop the next ones.
+T.describe("The export line and an odd fish", function()
+  local env, ctl, ns = login(saved({ catch(6291, 1), catch(6303, 1), catch(6358, 1) }, 41), GOLDEN.G2.line)
+  local view, change = ns.game.View, function() end
+  ns.game.View = function(...)
+    local seen = view(...)
+    change(seen.display)
+    return seen
+  end
+  ctl.fire("PLAYER_LOGOUT")
+  local whole = residentsIn(env.AzerothAquariumExport)
+  local first, second, third = whole:match("^%[(%b{}),(%b{}),(%b{})%]$")
+
+  -- Logs out while alter(rows) makes the rows odd. Returns the fish of the new line and the errors that were recorded for it.
+  local function exportWith(alter)
+    local db = env.AzerothAquariumDB
+    local seq = db.export.seq
+    for i = #db.capture.errors, 1, -1 do db.capture.errors[i] = nil end
+    change = alter
     ctl.fire("PLAYER_LOGOUT")
-    return jsonOf(env.AzerothAquariumExport):match('"residents":(%b[])'), env.AzerothAquariumDB.capture.errors,
-      env.AzerothAquariumDB.export.seq
+    T.eq(db.export.seq, seq + 1)
+    return residentsIn(env.AzerothAquariumExport), db.capture.errors
   end
 
-  T.it("leaves out a swimmer whose item is not a whole number above 0, records it once, and exports the rest", function()
+  T.it("leaves out a fish whose item is not a whole number above 0, records it once, and exports the rest", function()
+    T.eq(fishIn(env.AzerothAquariumExport), "6291/1 6303/1 6358/1")
     for _, case in ipairs({ { "a fraction", 1.5 }, { "0", 0 }, { "a negative number", -6303 }, { "a string", "6303" },
       { "a secret the capture stored", "<secret>" }, { "nothing", nil }, { "NaN", 0 / 0 }, { "infinity", math.huge },
       { "a number past 2^53, which the format cannot write", 2 ^ 53 } }) do
-      local residents, errors, seq = exportWith(function(swimmers) swimmers[2].itemID = case[2] end)
-      T.eq(residents, '[{"item":6291,"q":1,"style":"midwater"},{"item":6358,"q":1,"style":"midwater"}]', case[1])
-      T.eq(seq, 42, case[1])
+      local residents, errors = exportWith(function(rows) rows[2].item = case[2] end)
+      T.eq(residents, "[" .. first .. "," .. third .. "]", case[1])
       T.eq(#errors, 1, case[1])
       T.eq(errors[1].where, "export")
-      T.truthy(errors[1].msg:find("^swimmers left out: 1 "), errors[1].msg)
+      T.truthy(errors[1].msg:find("^fish left out: 1 "), errors[1].msg)
     end
   end)
 
   T.it("makes one record for an export that leaves out several, naming how many", function()
-    local residents, errors = exportWith(function(swimmers) swimmers[1].itemID, swimmers[2] = 0.5, true end)
-    T.eq(residents, '[{"item":6358,"q":1,"style":"midwater"}]')
+    local residents, errors = exportWith(function(rows) rows[1].item, rows[2] = 0.5, true end)
+    T.eq(residents, "[" .. third .. "]")
     T.eq(#errors, 1)
     T.eq(errors[1].n, 1)
-    T.truthy(errors[1].msg:find("^swimmers left out: 2 "), errors[1].msg)
+    T.truthy(errors[1].msg:find("^fish left out: 2 "), errors[1].msg)
   end)
 
   -- The capture keeps 50 distinct errors (Capture/Probe.lua), and an odd fish stays in the tank from login to login.
-  T.it("counts the same odd swimmer's later exports on one record, however full the tank is by then", function()
-    local env, ctl, ns = login(saved({ catch(6291, 1), catch(6303, 1) }))
-    -- No saved fish can be as odd as this, and each catch draws the tank anew. So it is damaged after the login and the catch.
-    ns.tank.swimmers[2].itemID = "<secret>"
+  T.it("counts the same odd fish's later exports on one record", function()
+    local _, errors = exportWith(function(rows) rows[2].item = "<secret>" end)
     ctl.fire("PLAYER_LOGOUT")
-    ns.bus:Emit("CATCH_CONFIRMED", { itemID = 6358, qty = 1, quality = 1 })
-    T.eq(ns.tank:Count(), 3)
-    ns.tank.swimmers[2].itemID = "<secret>"
-    ctl.fire("PLAYER_LOGOUT")
-    T.eq(env.AzerothAquariumDB.export.seq, 2)
-    T.eq(#env.AzerothAquariumDB.capture.errors, 1)
-    T.eq(env.AzerothAquariumDB.capture.errors[1].n, 2)
+    T.eq(#errors, 1)
+    T.eq(errors[1].n, 2)
   end)
 
-  T.it("writes a quality as a whole number from 0 to 5, and one it cannot read as 1", function()
+  T.it("leaves out a grade, a tier or a weight that is no such number, and keeps the fish", function()
+    for field, case in pairs({ q = { "tier", 6 }, grade = { "grade", 8 }, w = { "weight", 2 ^ 53 } }) do
+      local expected = second:gsub('"' .. case[1] .. '":%d+,?', ""):gsub(",}$", "}")
+      for _, odd in ipairs({ case[2], 0, -1, 1.5, 0 / 0, math.huge, "3", {}, true }) do
+        local residents, errors = exportWith(function(rows) rows[2][field] = odd end)
+        T.eq(residents, "[" .. first .. "," .. expected .. "," .. third .. "]", case[1] .. " " .. tostring(odd))
+        T.deepEq(errors, {})
+      end
+    end
+  end)
+
+  T.it("keeps a fish that neither the catalogue nor the save knows, with quality 1", function()
+    for _, id in ipairs({ 99, "2", false }) do
+      local residents, errors = exportWith(function(rows) rows[2].item, rows[2].id = 990009, id or nil end)
+      T.eq(residents:match("^%[%b{},(%b{}),%b{}%]$"),
+        (second:gsub('"item":%d+,"name":"[^"]*","q":%d', '"item":990009,"name":"Item 990009","q":1')), tostring(id))
+      T.deepEq(errors, {}, tostring(id))
+    end
+  end)
+
+  -- The companion refuses a line whole when one byte of it is no UTF-8.
+  T.it("cuts a style as it cuts a name: at 48 bytes, and before the first byte that is part of no letter", function()
+    for _, case in ipairs({ { "darter\128", "darter" }, { ("a"):rep(49), ("a"):rep(48) }, { "a\0b", "a\\u0000b" } }) do
+      local residents, errors = exportWith(function(rows) rows[2].style = case[1] end)
+      T.eq(residents:match('"style":"([^"]*)"', #first + 2), case[2])
+      T.deepEq(errors, {})
+    end
+  end)
+
+  T.it("writes a style that is not a string as midwater, and gives a fish without a readable name its kind's", function()
+    local expected = second:gsub('"style":"%a+"', '"style":"midwater"')
+    for _, odd in ipairs({ 7, true, { "darter" } }) do
+      local residents, errors = exportWith(function(rows) rows[2].style, rows[2].name = odd, odd end)
+      T.eq(residents, "[" .. first .. "," .. expected .. "," .. third .. "]", type(odd))
+      T.deepEq(errors, {}, type(odd))
+    end
+  end)
+end)
+
+-- Data/Catalog.lua lacks an item that a hotfix brought. The fish keeps the quality it was caught with (iq), and what the client
+-- says of the item can come later or never.
+T.describe("The export line and a fish that the catalogue lacks", function()
+  local UNLISTED = 990009
+  local env, ctl, ns = login(saved({ catch(UNLISTED, 3), catch(6291, "<secret>") }))
+  local fish, listed = ns.db.aquarium.residents[1], ns.db.aquarium.residents[2]
+
+  local function qualities()
+    ctl.fire("PLAYER_LOGOUT")
+    return fishIn(env.AzerothAquariumExport)
+  end
+
+  T.it("has the quality it was caught with, and the catalogue's goes before any other", function()
+    T.eq(qualities(), "990009/3 6291/1")
+    -- The client may know another quality than the catalogue by now. A body and its colours must not change with it.
+    ctl.items[UNLISTED], ctl.items[6291] = { info = { "New Fish", nil, 4 } }, { info = { "Raw Brilliant Smallfish", nil, 4 } }
+    listed.iq = 5 -- caught before the catalogue had it
+    T.eq(qualities(), "990009/3 6291/1")
+  end)
+
+  T.it("has it as a whole number from 0 to 5, and 1 when it cannot be read", function()
     for _, case in ipairs({ { "a secret the capture stored", "<secret>", 1 }, { "nothing", nil, 1 }, { "a table", {}, 1 },
       { "NaN", 0 / 0, 1 }, { "0", 0, 0 }, { "5", 5, 5 }, { "a fraction", 2.9, 2 }, { "a number in a string", "3", 3 },
       { "below 0", -1, 0 }, { "past 5", 6, 5 }, { "infinity", math.huge, 5 }, { "minus infinity", -math.huge, 0 } }) do
-      local residents, errors, seq = exportWith(function(swimmers) swimmers[2].quality = case[2] end)
-      T.eq(residents, '[{"item":6291,"q":1,"style":"midwater"},{"item":6303,"q":' .. case[3] .. ',"style":"midwater"},'
-        .. '{"item":6358,"q":1,"style":"midwater"}]', case[1])
-      T.eq(seq, 42, case[1])
-      T.deepEq(errors, {}, case[1])
+      fish.iq = case[2]
+      T.eq(qualities(), "990009/" .. case[3] .. " 6291/1", case[1])
+    end
+    T.deepEq(ns.db.capture.errors, {})
+  end)
+
+  -- The companion refuses a line whole when one byte of it is no UTF-8. The forms: RFC 3629 section 4.
+  T.it("has the client's name for it up to the first byte that is part of no letter", function()
+    for _, case in ipairs({ { "Bad\128", 3 }, { "Bad\195", 3 }, { "Bad\226\128", 3 }, { "Bad\240\159\144", 3 }, { "Caf\233 Fish", 3 },
+      { "Bad\192\175", 3 }, { "Bad\224\159\191", 3 }, { "Bad\237\160\128", 3 }, { "Bad\240\143\191\191", 3 },
+      { "Bad\244\144\128\128", 3 }, { "Bad\245\128\128\128", 3 }, { "\255Bad", 0 },
+      { "\194\128\223\191\224\160\128\225\128\128\236\191\191\237\159\191\238\128\128\239\191\191", 22 },
+      { "\240\144\128\128\241\128\128\128\243\191\191\191\244\143\191\191 ~\127", 19 } }) do
+      ctl.items[UNLISTED].info[1] = case[1]
+      ctl.fire("PLAYER_LOGOUT")
+      T.eq(residentsIn(env.AzerothAquariumExport):match('"name":"([^"]*)"'), case[1]:sub(1, case[2]))
     end
   end)
 
-  T.it("exports a fish whose quality was secret when it was caught, as it swims at the next login", function()
-    local env, ctl = login(saved({ catch(6291, "<secret>") }))
+  -- Two bytes, three and four make one letter.
+  T.it("has the client's name for it, cut to 48 bytes between two letters", function()
+    local E, DASH, FISH = "\195\169", "\226\128\147", "\240\159\144\159"
+    for _, case in ipairs({ { ("a"):rep(48), 48 }, { ("a"):rep(49), 48 }, { E:rep(24), 48 }, { "a" .. E:rep(24), 47 },
+      { ("a"):rep(46) .. E .. "b", 48 }, { "a" .. DASH:rep(16), 46 }, { "ab" .. DASH:rep(16), 47 }, { FISH:rep(13), 48 },
+      { "a" .. FISH:rep(12), 45 }, { ("\128"):rep(60), 0 } }) do
+      ctl.items[UNLISTED].info[1] = case[1]
+      ctl.fire("PLAYER_LOGOUT")
+      T.eq(residentsIn(env.AzerothAquariumExport):match('"name":"([^"]*)"'), case[1]:sub(1, case[2]))
+    end
+    ctl.items[UNLISTED] = nil
     ctl.fire("PLAYER_LOGOUT")
-    T.eq(fishIn(env.AzerothAquariumExport), "6291/1")
-  end)
-
-  T.it("writes a style that is not a string as midwater", function()
-    for _, odd in ipairs({ 7, true, { "darter" } }) do
-      local residents, errors = exportWith(function(swimmers) swimmers[1].styleName, swimmers[2].styleName = odd, nil end)
-      T.eq(residents, '[{"item":6291,"q":1,"style":"midwater"},{"item":6303,"q":1,"style":"midwater"},'
-        .. '{"item":6358,"q":1,"style":"midwater"}]', type(odd))
-      T.deepEq(errors, {}, type(odd))
-    end
+    T.eq(residentsIn(env.AzerothAquariumExport):match('"name":"([^"]*)"'), "Item 990009")
   end)
 end)

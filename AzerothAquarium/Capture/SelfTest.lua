@@ -8,7 +8,8 @@
 -- the headless one the sim is tested on. Where a vector also has an outside source it is named below.
 -- Doubles are compared as exact integers (exact() below), never through the client's float printing.
 -- Rolls.skewed and percentile are left out: they use `^`, which may differ in the last bit between
--- platforms (Sim/Rolls.lua's header).
+-- platforms (Sim/Rolls.lua's header). The weight in living.roll takes a plain product instead (Sim/CatchRoll.lua), and
+-- before it is rounded it is 53.98 hundredths, 0.48 from the nearest edge, so no last bit can change it either.
 local _, ns = ...
 local Env = ns.Env
 
@@ -75,6 +76,9 @@ local AAQ1_G2 = { v = 1, seq = 7, savedAt = 1795000123, clockOffset = -3, addon 
   residents = { { item = 6291, q = 1, style = "midwater" }, { item = 6358, q = 2, style = "darter" } } }
 local AAQ1_G3 = { v = 1, seq = 4294967296, savedAt = 2147483648, clockOffset = -2147483649,
   addon = "q\"\\\n\t\1/\195\169", tank = { capacity = 12, _x = true, Zed = false }, residents = {} }
+
+-- The facts of the first golden roll of tests/test_catchroll.lua. The character is made up.
+local ROLL_FACTS = { character = "First-Last", item = 6291, time = 1766600000, n = 7, slot = 0, map = 1429 }
 
 -- Every byte value twice: escapes, ';', '|', '~', NUL and UTF-8 all cross the codec.
 local function allBytes()
@@ -171,6 +175,10 @@ SelfTest.CHECKS = {
   end },
   { name = "codec.aaq1", run = function() return ns.Codec.exportLine(AAQ1_G2) end },
   { name = "codec.aaq1.g3", run = function() return ns.Codec.exportLine(AAQ1_G3) end },
+  -- docs/design/gdd.md:264: every client gets the same fish from the same facts. Without counters, so nothing is forced.
+  -- slow only until the count of the login's set, which tests/test_evidence.lua pins, may change: it takes about 0.4 ms.
+  -- As canonical JSON, which has every field the roll has, tells 54 from "54" and refuses a fraction.
+  { name = "living.roll", slow = true, run = function() return ns.Codec.json(ns.CatchRoll.roll(ROLL_FACTS)) end },
 }
 
 -- What the headless Lua 5.1 computes for each check (tests/test_selftest.lua keeps it so). Outside
@@ -178,7 +186,8 @@ SelfTest.CHECKS = {
 -- three rolls.stream draws are tests/test_rolls.lua's reference vectors (an independent Python
 -- implementation); the g3 draws are L'Ecuyer's published RngStreams outputs to 8 decimals; the last
 -- genetics.roundtrip string is tests/test_genetics.lua's golden string; the two codec.aaq1 lines are
--- asap-plan.md Appendix B's, which its reference encoder and an independent Python codec agree on.
+-- asap-plan.md Appendix B's, which its reference encoder and an independent Python codec agree on; living.roll is
+-- tests/test_catchroll.lua's first golden roll, by an independent Python model of the roll.
 SelfTest.EXPECTED = {
   ["rolls.murmur3"] = "2968878819",
   ["rolls.seedFrom"] = "2288071014,2147461709,2301947777,3482436383,2702656572,60677945,1163074478",
@@ -196,6 +205,9 @@ SelfTest.EXPECTED = {
   ["codec.aaq1.g3"] = "!AAQ:1!eyJhZGRvbiI6InFcIlxcXG5cdFx1MDAwMS/DqSIsImNsb2NrT2Zmc2V0IjotMjE0NzQ4MzY0OSwicmVzaWRlbnRzIjpb"
     .. "XSwic2F2ZWRBdCI6MjE0NzQ4MzY0OCwic2VxIjo0Mjk0OTY3Mjk2LCJ0YW5rIjp7IlplZCI6ZmFsc2UsIl94Ijp0cnVlLCJjYXBhY2l0eSI6MTJ9"
     .. "LCJ2IjoxfQ==!627c3033",
+  ["living.roll"] = '{"bloated":false,"caught":6291,"grade":3,"hardy":true,"home":true,"item":6291,"lunker":false,'
+    .. '"parts":[["Sound",2],["Hardy",1]],"q":1,"score":3,"temperament":"Placid","traits":"Bn9GACBCBBAAACABACACAAABACAAu7",'
+    .. '"unknown":false,"w":54}',
 }
 
 local function clip(s)
