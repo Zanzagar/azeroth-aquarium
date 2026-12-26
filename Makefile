@@ -61,7 +61,7 @@ package: check
 # gitignored tools/lua51 is absent: make LUA=<absolute path to lua> companion-test. Like `test`, it builds the
 # default Lua when that is missing: once the addon's codec exists, the cross-codec test fails without one.
 companion-test: $(LUA)
-	cd companion && npm ci --ignore-scripts --no-audit --no-fund && LUA51=$(abspath $(LUA)) npm test
+	cd companion && npm ci --ignore-scripts --no-audit --no-fund && LUA51="$(abspath $(LUA))" npm test
 
 # The companion's pages (asap-plan.md section 3.4): copies the addon's six pure Lua files into companion/lua/, then
 # bundles the tank page and the status page into companion/out/page/, with wasmoon-lua5.1's liblua5.1.wasm. Both folders

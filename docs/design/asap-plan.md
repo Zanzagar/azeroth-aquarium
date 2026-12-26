@@ -454,7 +454,7 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
     Explorer instructions for the intended folder. If the file or selection changed during the check,
     or anything is uncertain, leave all files in place.
   - Only after that confirmation, quit all copies and close screensaver settings. Show file name
-    extensions in File Explorer and delete only `Azeroth Aquarium.scr` in the verified folder. Leave
+    extensions in File Explorer and delete only `AzerothAquarium.scr` in the verified folder. Leave
     the folder and every other file in place. To confirm absence, relaunch the same
     `.\AzerothAquarium.exe --status` from that folder and press "Remove screensaver" again.
     Check that it reports the missing file and leaves the new Windows selection unchanged.

@@ -621,7 +621,8 @@ test('an option changed while the tank is hidden leaves it hidden, and holds whe
   await t.start();
   t.tank().close();
   await t.ask(t.panel(), 'setOption', 'borderless', true);
-  assert.ok(!t.tank() || !t.tank().isVisible());
+  assert.equal(t.tank().isVisible(), false);
+  assert.deepEqual([t.tank().options.show, t.tank().options.paintWhenInitiallyHidden], [false, false], 'and its page draws nothing until then');
   t.trays[0].pick('Show tank');
   assert.equal(t.tank().isVisible(), true);
   assert.equal(t.tank().options.frame, false);
@@ -1048,6 +1049,7 @@ for (const [what, left, replaced] of [
   ['one from before a reset', { v: 1, account: 'KEEPER', payload: payloadOf(500, 1794000000) }, true],
   ['one from after a reset, whose number is lower', { v: 1, account: 'KEEPER', payload: payloadOf(1, 1796000000) }, false],
   ['one with the same number from before a reset', { v: 1, account: 'KEEPER', payload: payloadOf(8, 1794000000) }, true],
+  ['one from after a reset in the same second', { v: 1, account: 'KEEPER', payload: payloadOf(1, payloadOf(8).savedAt) }, false],
   ['a newer one under the same name in small letters, which is the same folder', { v: 1, account: 'keeper', payload: payloadOf(9) }, false],
   ['one of another account', { v: 1, account: 'SECOND', payload: payloadOf(9) }, true],
   ['a damaged one', '{"v":1,"account":"KEEPER","payl', true],
@@ -1671,6 +1673,27 @@ test('a newer save of another account that does not read leaves the last good ta
   sees(again, [500, 501], ['FIRST', 501, 'FIRST', 'ok']);
 });
 
+test('one account under two spellings is one in Status: no other account is named, and it is in the picker once', async () => {
+  const { panelText } = await import('../../src/renderer/status-text.js');
+  for (const [account, copied, asOf, names] of [
+    ['keeper', 'Keeper', /\(save 7\)$/, ['Newest save', 'KEEPER', 'FIRST']], // the pick, the backup and the folder, each its own way
+    [null, 'keeper', /\(save 7\)$/, ['Newest save', 'KEEPER', 'FIRST']],
+    ['keepers', 'keeper', /\(save 7\), from account keeper$/, ['Newest save', 'keepers', 'KEEPER', 'FIRST']], // more than case: two accounts
+  ]) {
+    const t = setUp({ args: ['--status'], settings: { account }, lastGood: { v: 1, account: copied, payload: payloadOf(7) } });
+    t.memory.put(saveOf('FIRST'), fileOf(payloadOf(1)));
+    await t.time.advance(1000);
+    t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(6)));
+    await t.start();
+    await t.load(t.panel());
+    await t.time.advance(1500);
+    const text = panelText(t.sentTo(t.panel(), 'aaq:status').at(-1));
+    assert.match(text.asOf, asOf, copied);
+    assert.deepEqual([text.accounts.map(({ name }) => name), text.accounts.filter(({ chosen }) => chosen).map(({ name }) => name)],
+      [names, [account === null ? 'Newest save' : names[1]]], `${account}`);
+  }
+});
+
 test('a start shows the last good tank at once, whoever\'s it is, and the save to show 1.5 s later', async () => {
   for (const account of [null, 'SECOND']) {
     const t = setUp({ settings: { account }, saves: { FIRST: payloadOf(500) }, lastGood: { v: 1, account: 'FIRST', payload: payloadOf(500) } });
@@ -1727,6 +1750,51 @@ test('with no save anywhere, the first one to appear is found within seconds', a
   t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(7)));
   await t.time.advance(2000 + 1500);
   assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 7);
+});
+
+for (const [what, saves, block] of [
+  ['the account folder cannot be listed', { KEEPER: payloadOf(8) }, (t) => t.memory.fail('readdir', 'EACCES')],
+  ['no save in it can be looked at', { KEEPER: payloadOf(8), SECOND: payloadOf(7) }, (t) => t.memory.fail('stat', 'EPERM')],
+  ['one account has no save and the other\'s cannot be looked at', { KEEPER: payloadOf(8) }, (t) => {
+    t.memory.put(saveOf('SECOND').replace('AzerothAquarium', 'Other'), '');
+    t.memory.fail('stat', 'EACCES', saveOf('KEEPER'));
+  }],
+]) {
+  test(`when ${what}, the save cannot be opened: neither page speaks of /reload, and the tank comes once Windows lets us look`, async () => {
+    const { panelText } = await import('../../src/renderer/status-text.js');
+    for (const lastGood of [undefined, { v: 1, account: 'KEEPER', payload: payloadOf(7) }]) {
+      const t = setUp({ args: ['--status'], saves, lastGood });
+      block(t);
+      await t.start();
+      await t.load(t.panel());
+      await t.load(t.tank());
+      const now = () => [t.sentTo(t.panel(), 'aaq:status').at(-1).state, t.sentTo(t.tank(), 'aaq:status').at(-1).state];
+      const words = () => panelText(t.sentTo(t.panel(), 'aaq:status').at(-1)).export;
+      assert.deepEqual(now(), ['unreadable', 'unreadable']);
+      assert.match(words(), /^The save cannot be opened/);
+      const { length } = t.sentTo(t.tank(), 'aaq:status');
+      await t.time.advance(60000);
+      assert.deepEqual([now(), t.sentTo(t.tank(), 'aaq:status').length], [['unreadable', 'unreadable'], length], 'said once, not at every look');
+      for (const call of ['readdir', 'stat']) t.memory.fail(call, null);
+      await t.time.advance(3500);
+      assert.deepEqual([now(), seqsOf(t).at(-1)], [['ok', 'ok'], 8]);
+    }
+  });
+}
+
+test('with no save to follow, Status says at the next look whether there is none or Windows does not let us look', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  await t.load(t.panel());
+  const state = () => t.sentTo(t.panel(), 'aaq:status').at(-1).state;
+  assert.equal(state(), 'missing', 'no such folder');
+  t.memory.fail('readdir', 'EACCES');
+  await t.time.advance(2000);
+  assert.equal(state(), 'unreadable');
+  t.memory.fail('readdir', null);
+  t.memory.put(saveOf('SECOND').replace('AzerothAquarium', 'Other'), '');
+  await t.time.advance(2000);
+  assert.equal(state(), 'missing', 'an account without a save');
 });
 
 test('with a save to watch, the accounts are looked for once a minute, and at once when the panel opens, by one timer', async () => {
@@ -2047,15 +2115,36 @@ test('a WoW folder that settings.json names later counts beside the one this cop
 });
 
 test('once this copy has seen settings.json name a WoW folder around the companion\'s own files, neither settings nor backup is written there', async () => {
+  for (const text of ['{"wowFolder":"C:/Users"}', '{"v":2,"wowFolder":"C:/Users"}', '{"v":"1","wowFolder":"C:/Users"}']) { // of another version too
+    const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(8) }, settings: {} });
+    await t.start();
+    t.memory.put(`${HOME}\\settings.json`, text);
+    const files = t.memory.list();
+    await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true); // looks at the file once it has the lock, which is an empty file
+    await t.time.advance(120000);
+    t.trays[0].pick('Quit');
+    assert.deepEqual([t.memory.list(), t.memory.text(`${HOME}\\settings.json`)], [[...files, LOCK].sort(), text]);
+  }
+});
+
+test('a settings.json that names no WoW folder any more means the default one, wherever that leads', async () => {
+  const time = createTime(1000000);
+  const memory = createMemoryFs(time.clock, (name) => name.replace(/^C:\\Program Files \(x86\)\\World of Warcraft\\_forever_/i, 'C:\\Users')); // a link
+  const t = setUp({ args: ['--status'], time, memory, settings: { wowFolder: 'D:/Elsewhere' } });
+  await t.start();
+  memory.put(`${HOME}\\settings.json`, '{}');
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  t.trays[0].pick('Quit');
+  assert.equal(memory.text(`${HOME}\\settings.json`), '{}');
+});
+
+test('a settings.json that turns into no JSON names no WoW folder, so the backup is still kept', async () => {
   const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(8) }, settings: {} });
   await t.start();
-  const text = '{"wowFolder":"C:/Users"}';
-  t.memory.put(`${HOME}\\settings.json`, text);
-  const files = t.memory.list();
-  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true); // looks at the file once it has the lock, which is an empty file
-  await t.time.advance(120000);
-  t.trays[0].pick('Quit');
-  assert.deepEqual([t.memory.list(), t.memory.text(`${HOME}\\settings.json`)], [[...files, LOCK].sort(), text]);
+  t.memory.put(`${HOME}\\settings.json`, '{"wowFolder":"C:/Users"');
+  await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+  await t.time.advance(1500);
+  assert.equal(backupIn(t.memory).payload.seq, 8);
 });
 
 for (const [problem, put] of [
@@ -2358,6 +2447,27 @@ test('a start that fails before Electron is ready says why and ends too, instead
   assert.equal(t.app.exitCode, 1);
   assert.deepEqual(t.windows, []);
   assert.deepEqual(t.memory.changes, []);
+});
+
+test('settings of another version are not used, but the WoW folder they name still counts: no mode makes a folder in it', async () => {
+  for (const [execPath, args] of [[EXE, []], [SCR, ['/c']], [SCR, ['/s']]]) {
+    for (const v of ['1', 2, null]) {
+      const settings = JSON.stringify({ v, wowFolder: 'C:/Users', noFocus: true });
+      const t = setUp({ execPath, args, settings });
+      await t.start();
+      assert.deepEqual([t.app.exitCode, t.windows, t.memory.changes, t.memory.text(`${HOME}\\settings.json`)], [1, [], [], settings], `${args} ${v}`);
+      const said = args[0] === '/s' ? t.warnings.at(-1) : t.errors[0][1];
+      assert.match(said, /is inside the WoW folder \(C:\/Users\)/);
+    }
+  }
+});
+
+test('settings that name no WoW folder which could be one stop no start, whatever their version', async () => {
+  for (const settings of ['{"wowFolder":"C:/Users"', '["C:/Users"]', '{"v":2}', '{"v":2,"wowFolder":"Users"}', '{"v":2,"wowFolder":7}']) {
+    const t = setUp({ settings });
+    await t.start();
+    assert.deepEqual([t.app.exitCode, t.windows.length, t.memory.hasFolder(`${HOME}\\viewer`)], [null, 1, true], settings);
+  }
 });
 
 test('settings that cannot be read at start are the defaults for this run, with a warning', async () => {

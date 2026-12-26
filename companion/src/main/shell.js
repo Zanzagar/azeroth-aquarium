@@ -9,13 +9,14 @@ const { readAddonVersion } = require('./addon-version.js');
 const { displayChoices } = require('./displays.js');
 const { createInstaller } = require('./install.js');
 const { parseCopy, formatCopy } = require('./last-good.js');
-const { wowFolder, saveFile, findSaves, scanSaves } = require('./paths.js');
+const { wowFolder, saveFile, sameAccount, findSaves, scanSaves } = require('./paths.js');
 const { POLL_MS, createPoller } = require('./poller.js');
 const { parseSettings, formatSettings, withOption, withAccount, withWindow, optionsOf } = require('./settings.js');
 const { SETTINGS, LAST_GOOD } = require('./store.js');
 const { createTankWindow } = require('./tank-window.js');
 const { createOpener, hardenSession, reveal } = require('./windows.js');
 const { wowRunning } = require('./wow.js');
+const { namedFolder } = require('./settings.js');
 
 // How often it looks for new accounts, asks whether the PC runs on battery, and while the panel is open whether WoW runs,
 // and tries again to store a change.
@@ -37,6 +38,7 @@ async function startShell(electron, {
   let settings = firstSettings;
   let saves = []; // every account's save, newest first
   let watched; // the file the poller watches: undefined before the first search, null when there is none
+  let refused = false; // whether the last search found no save because Windows did not let us look (paths.js)
   let wow = null; // whether WoW runs; null when nobody can tell
   let addon = null; // the installed addon's version
   let battery = powerMonitor.isOnBatteryPower();
@@ -72,12 +74,12 @@ async function startShell(electron, {
   }
 
   // What a text of settings.json says, or null when this version can use none of it. The WoW folder it names may be another one
-  // than this copy started with. Then nothing is written in either from now on. The file is looked at when the settings are saved
-  // and when the screensaver is made or updated, by the same rules each time.
+  // than this copy started with. Then nothing is written in either from now on, also when the rest of the file is of no use here.
+  // The file is looked at when the settings are saved and when the screensaver is made or updated, by the same rules each time.
   function parseStored(text) {
     const stored = parseSettings(text, path, null);
-    const named = stored && wowFolder(stored.wowFolder);
-    if (stored && !wowFolders.includes(named)) wowFolders.push(named);
+    const named = namedFolder(text, path) ?? (stored && wowFolder());
+    if (named && !wowFolders.includes(named)) wowFolders.push(named);
     return stored;
   }
 
@@ -150,15 +152,13 @@ async function startShell(electron, {
   }
 
   // Another copy of the app may have stored a newer tank of this account since. So the backup is changed as the settings are:
-  // under the lock, by what the file holds at that moment. The one that was saved later stays, by the server's time: a number
+  // under the lock, by what the file holds at that moment. One that was saved as late or later stays, by the server's time: a number
   // alone cannot tell, for they start again at 1 with a wiped or reinstalled WTF folder, and a late try may hold an old high one.
   function keepBackup(copy) {
     const stored = store.change(LAST_GOOD, (text) => {
       const there = parseCopy(text);
-      // An account is a folder, and Windows tells those apart without case.
-      const own = there && path.relative(there.account, copy.account) === '' ? there.payload : null;
-      const { seq, savedAt } = copy.payload;
-      return !own || savedAt > own.savedAt || (savedAt === own.savedAt && seq > own.seq) ? formatCopy(copy) : null;
+      const own = there && sameAccount(there.account, copy.account) ? there.payload : null;
+      return !own || copy.payload.savedAt > own.savedAt ? formatCopy(copy) : null;
     });
     if (!stored) throw new Error(`${LAST_GOOD} changed during the save`);
   }
@@ -196,9 +196,10 @@ async function startShell(electron, {
     const { account } = settings;
     const save = account === null ? saves[0] : { account, file: saveFile(folder, account, { path }) };
     const file = save ? save.file : null;
-    if (file === watched) return;
+    const none = refused ? 'unreadable' : 'missing';
+    if (file === watched && (save || poller.view().state === none)) return;
     watched = file;
-    poller.watch(save ? { account: save.account, file } : null);
+    poller.watch(save ? { account: save.account, file } : null, none);
   }
 
   let listings = 0; // the searches started. One that is no longer the latest when it ends does nothing
@@ -207,12 +208,13 @@ async function startShell(electron, {
   async function search() {
     const mine = ++listings;
     const file = watched;
-    const { saves: found, uncertain } = await scanSaves(folder, files, file);
+    const { saves: found, uncertain, refused: blocked } = await scanSaves(folder, files, file);
     if (quitting || mine !== listings) return;
     // Status can offer readable alternatives even when we cannot tell
     // whether the current save still wins. Keep polling it in that case,
     // unless the player wants the newest instead and there is one.
     saves = found;
+    refused = blocked;
     if (file === watched && (!file || !uncertain || (leaving && found.length > 0))) {
       leaving = false;
       watchChosen();
@@ -300,13 +302,16 @@ async function startShell(electron, {
 
   // --- The status panel. What it is told; renderer/status-text.js puts it in words.
   function panelStatus() {
-    const { save, state, stale, copy, backupPending } = poller.view();
+    const { save: followed, state, stale, copy, backupPending } = poller.view();
+    // Status compares names and paths as they are written, so an account gets one spelling here: its folder's, once that is found.
+    const save = followed && (saves.find(({ account }) => sameAccount(account, followed.account)) ?? followed);
+    const own = copy && save && sameAccount(copy.account, save.account);
     return {
       state,
       stale,
-      copy: copy && { account: copy.account, savedAt: copy.payload.savedAt, clockOffset: copy.payload.clockOffset, seq: copy.payload.seq },
+      copy: copy && { account: own ? save.account : copy.account, savedAt: copy.payload.savedAt, clockOffset: copy.payload.clockOffset, seq: copy.payload.seq },
       backupPending,
-      save,
+      save: save && { account: save.account, file: save.file },
       saves: saves.map(({ account, file }) => ({ account, file })),
       pinned: settings.account !== null,
       wowFolder: folder,

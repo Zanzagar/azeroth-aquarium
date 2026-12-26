@@ -112,15 +112,18 @@ function isOwn(full, entry) {
 
 const entriesOf = (dir) => orElse([], () => fs.readdirSync(dir, { withFileTypes: true }));
 
-// Every file under a folder, by its full path.
-const allFiles = (dir) => entriesOf(dir).flatMap((entry) => {
+// Every file under a folder, by its full path, but for those in the folder except.
+const allFiles = (dir, except) => entriesOf(dir).flatMap((entry) => {
   const full = path.join(dir, entry.name);
-  return entry.isDirectory() ? allFiles(full) : [full];
+  if (full === except) return [];
+  return entry.isDirectory() ? allFiles(full, except) : [full];
 });
 
 // ownFiles(roots) -> a Map from each of the app's own files under these folders to its size and time. It looks three levels
 // deep, and all the way down a data folder of the app's: writing over a file in there does not change the folder itself.
-export function ownFiles(roots) {
+// A checkout below one of them can have the app's own name too. So such a folder is listed without run, where the smoke's files
+// belong. A root inside run is searched all the same.
+export function ownFiles(roots, run = SMOKE) {
   const found = new Map();
   const note = (full) => {
     const entry = orElse(null, () => fs.lstatSync(full));
@@ -131,11 +134,11 @@ export function ownFiles(roots) {
       const full = path.join(dir, entry.name);
       if (isOwn(full, entry)) {
         note(full);
-        if (entry.isDirectory()) allFiles(full).forEach(note);
+        if (entry.isDirectory()) allFiles(full, run).forEach(note);
       } else if (entry.isDirectory() && depth > 1 && entry.name !== 'node_modules') walk(full, depth - 1);
     }
   };
-  for (const root of roots) walk(root, 3);
+  for (const root of roots) walk(orElse(root, () => fs.realpathSync(root)), 3); // written as run is: the way to a root can be a link
   return found;
 }
 

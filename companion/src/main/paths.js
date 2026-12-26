@@ -21,6 +21,9 @@ function saveFile(folder, account, { path = nodePath } = {}) {
   return path.join(accountsFolder(folder, path), account, 'SavedVariables', 'AzerothAquarium.lua');
 }
 
+// Whether two names are one account. An account is a folder, and Windows tells those apart without case.
+const sameAccount = (a, b) => a.toLowerCase() === b.toLowerCase();
+
 function compareSaves(a, b) {
   return b.mtimeMs - a.mtimeMs || (a.account < b.account ? -1 : a.account > b.account ? 1 : 0);
 }
@@ -31,16 +34,20 @@ async function findSaves(folder, files) {
   return (await scanSaves(folder, files)).saves;
 }
 
+const isGone = (error) => error?.code === 'ENOENT' || error?.code === 'ENOTDIR';
+
 // A failed lookup cannot confirm that the active save disappeared.
 // Other unreadable saves are still omitted from the list.
+// refused says that no save was found and that not every place could be looked at. Then there may be one all the same.
 async function scanSaves(folder, { fs = fsPromises, path = nodePath } = {}, watched) {
   let names;
   try {
     names = await fs.readdir(accountsFolder(folder, path));
-  } catch {
-    return { saves: [], uncertain: true };
+  } catch (error) {
+    return { saves: [], uncertain: true, refused: !isGone(error) };
   }
   let uncertain = false;
+  let refused = false;
   const found = [];
   for (const account of names) {
     const file = saveFile(folder, account, { path });
@@ -49,10 +56,11 @@ async function scanSaves(folder, { fs = fsPromises, path = nodePath } = {}, watc
       if (st.isFile()) found.push({ account, file, mtimeMs: st.mtimeMs, size: st.size });
     } catch (error) {
       if (file === watched && error?.code !== 'ENOENT') uncertain = true;
+      if (!isGone(error)) refused = true;
     }
   }
   found.sort(compareSaves);
-  return { saves: found, uncertain };
+  return { saves: found, uncertain, refused: refused && found.length === 0 };
 }
 
-module.exports = { DEFAULT_WOW_FOLDER, wowFolder, saveFile, findSaves, scanSaves, compareSaves };
+module.exports = { DEFAULT_WOW_FOLDER, wowFolder, saveFile, sameAccount, findSaves, scanSaves, compareSaves };

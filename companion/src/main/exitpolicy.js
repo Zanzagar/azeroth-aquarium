@@ -1,6 +1,6 @@
 'use strict';
 // When the running screensaver ends (asap-plan.md section 3.5; screensaver-tech.md section 2.2): on a key, a click, the
-// wheel or a touch in any of its windows, on a mouse that moved more than 12 px from where any of them first saw it, and
+// wheel or a touch in any of its windows, on a mouse that moved more than 12 px from where it lay when they were shown, and
 // on input elsewhere. Pure: the caller passes the time, the input events its windows get, and the system's idle time.
 //
 // Input elsewhere is what no window of ours saw, such as a key typed into a program that kept the focus. Only the
@@ -19,13 +19,14 @@ const GRAIN_MS = 100; // more than the idle clock and ours can differ by in a fe
 // Electron's names for input events (its InputEvent structure) that end it at once.
 const ENDS = new Set(['rawKeyDown', 'keyDown', 'mouseDown', 'mouseWheel', 'touchStart', 'pointerDown']);
 
-// createExitPolicy({ startedAt }) -> { sawInput, sawIdle, nextDelay }. The two saw* calls say when to end. Times
+// createExitPolicy({ startedAt }) -> { sawInput, sawIdle, sawRest, nextDelay }. sawInput and sawIdle say when to end. Times
 // are in milliseconds on one clock.
 //   sawInput(event, at)   Electron's input event in any window. For a mouseMove, x and y are the mouse's place on the desktop
 //                         in real pixels, for a window's own place starts anew on each display.
 //   sawIdle(seconds, at)  powerMonitor.getSystemIdleTime(), the whole seconds since the last input anywhere.
+//   sawRest(seconds, place)  the same seconds. place() asks the desktop for the mouse, in the same pixels as x and y.
 function createExitPolicy({ startedAt }) {
-  let first = null; // where the mouse was when a window of ours first saw it
+  let first = null; // where the mouse was before it moved, as far as we can know
   let seenAt = -Infinity; // when a window of ours last saw any input
   let before = null; // the idle time at the last look
 
@@ -34,6 +35,13 @@ function createExitPolicy({ startedAt }) {
     if (type !== 'mouseMove') return ENDS.has(type);
     first ??= { x, y };
     return Math.hypot(x - first.x, y - first.y) > JITTER_PX;
+  }
+
+  // To ask the desktop is no input, so seenAt stays. After a click on Windows' Preview button the hand may go on for a moment.
+  // So the answer counts only once nothing was touched for as long as the grace. Until then the start is where a window of ours
+  // first sees the mouse, however far the hand has come by then.
+  function sawRest(seconds, place) {
+    if (first === null && seconds * 1000 >= GRACE_MS) first = place();
   }
 
   function sawIdle(seconds, at) {
@@ -61,7 +69,7 @@ function createExitPolicy({ startedAt }) {
     return Math.min(LOOK_MS, Math.max(1, Math.ceil(target - at)));
   }
 
-  return { sawInput, sawIdle, nextDelay };
+  return { sawInput, sawIdle, sawRest, nextDelay };
 }
 
 module.exports = { LOOK_MS, createExitPolicy };

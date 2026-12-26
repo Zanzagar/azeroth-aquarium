@@ -132,6 +132,29 @@ test('the app\'s own files are found by name wherever they were left, and only w
   assert.deepEqual([...ownFiles([path.join(root, 'nowhere')]).keys()], []);
 });
 
+test('the run\'s own folder is no stray where the checkout lies in a folder that is searched, but its empty home and all around it still count', async (t) => {
+  const { ownFiles, added } = await load();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-strays-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const link = `${root}-link`; // as a ~/.cache that is on another disk
+  fs.symlinkSync(root, link);
+  t.after(() => fs.unlinkSync(link));
+  for (const checkout of ['azeroth-aquarium/companion', 'companion', 'work/companion']) { // the first is taken for a data folder of the app's by its name
+    const at = (name) => path.join(root, checkout, name);
+    const put = (name) => { fs.mkdirSync(path.dirname(at(name)), { recursive: true }); fs.writeFileSync(at(name), '{"noFocus":false}'); };
+    const run = at('out/smoke');
+    const look = () => ownFiles([link, at(''), at('out/smoke/home')], run);
+    put('out/smoke/home/fontconfig/CACHEDIR.TAG');
+    put('package.json');
+    const before = look();
+    for (const name of ['app.asar', 'netlog.json', 'data/settings.json', 'data/last-good.json', 'data/viewer/Preferences']) put(`out/smoke/${name}`);
+    assert.deepEqual(added(before, look()), [], checkout);
+    put('last-good.json');
+    put('out/smoke/home/.config/AzerothAquarium/Cookies');
+    assert.deepEqual(added(before, look()).sort(), ['last-good.json', 'out/smoke/home/.config/AzerothAquarium', 'out/smoke/home/.config/AzerothAquarium/Cookies'].map(at), checkout);
+  }
+});
+
 test('what other programs left in those folders cannot end the search: a link that leads nowhere, or a file or folder that nobody may read', async (t) => {
   const { ownFiles } = await load();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-strays-'));

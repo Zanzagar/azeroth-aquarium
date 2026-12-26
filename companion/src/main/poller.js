@@ -6,6 +6,7 @@
 // last good copy in the companion's own folder (store.js). fs, the clock and the timers are injected.
 const { decode } = require('../shared/aaq1.js');
 const { judge, accepts } = require('../shared/snapshot.js');
+const { sameAccount } = require('./paths.js');
 
 const POLL_MS = 2000; // K404: how often it looks
 const QUIET_MS = 1500; // K402: how long the file must have stayed the same before it is read
@@ -30,8 +31,9 @@ const GONE = 'gone';
 //   onStatus    (view) called after every read, whenever another save is watched, and when backupPending changes;
 //   warn        (text) told when a look failed for a reason of our own, such as a listener that threw, and when backupPending
 //               becomes true.
-// watch(save) watches { account, file }, or nothing when null. The copy stays, whichever account it is of, until the save
-// watched now has been read well once. seq counts saves within one account, so only that account's copy is compared with it.
+// watch(save, none) watches { account, file }, or nothing when null. none is the state to tell of then: 'missing' unless the
+// caller knows better. The copy stays, whichever account it is of, until the save watched now has been read well once. seq
+// counts saves within one account, so only that account's copy is compared with it.
 // stop() ends it all, for Quit: a copies.save that does not wait has made its last try by the time it returns.
 // view() -> { save, state, stale, copy, backupPending }: state is aaq1.js's status for the save as last read, plus
 // 'unreadable', or null before the first read. stale says the save on disk is older than the copy shown (snapshot.js).
@@ -71,7 +73,7 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
   }
 
   function apply(result, account) {
-    const own = copy && copy.account === account ? copy.payload : null;
+    const own = copy && sameAccount(copy.account, account) ? copy.payload : null;
     const verdict = result.status === 'ok' ? judge(own, result.payload) : null;
     state = result.status;
     stale = verdict === 'stale';
@@ -158,9 +160,9 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
     keep();
   }
 
-  function watch(save) {
+  function watch(save, none = 'missing') {
     leave();
-    state = save ? null : 'missing';
+    state = save ? null : none;
     stale = false;
     run = { save };
     step(run); // its first look is under way before anyone is told, so no listener can stop it

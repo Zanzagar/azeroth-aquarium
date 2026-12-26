@@ -199,12 +199,12 @@ function createElectron({ isPackaged = true, lock = true, displays, primaryId, a
       win.webContents.emit('input-event', {}, { type, ...rest });
     },
     // The mouse goes to a real pixel of the desktop, and the window there is told, in units of its own display. told: by that
-    // scale instead, as for a window that has not heard yet which display it is on.
+    // scale instead, as for a window that has not heard yet which display it is on. Before there is a window nobody is told.
     moveMouse(x, y, { told } = {}) {
       mouse = { x, y };
       const d = nearest(mouse, pixelsOf);
       const at = carry(mouse, pixelsOf(d), { x: 0, y: 0 }, 1 / (told ?? d.scaleFactor));
-      alive().find((w) => overlap(w.bounds, d.bounds) > 0).webContents.emit('input-event', {}, { type: 'mouseMove', ...at, globalX: d.bounds.x + at.x, globalY: d.bounds.y + at.y });
+      alive().find((w) => overlap(w.bounds, d.bounds) > 0)?.webContents.emit('input-event', {}, { type: 'mouseMove', ...at, globalX: d.bounds.x + at.x, globalY: d.bounds.y + at.y });
     },
     // A call from a window's page, as the preload sends it.
     ask: (win, name, ...args) => handlers.get(`aaq:${name}`)({ senderFrame: win.webContents.mainFrame, sender: win.webContents }, ...args),

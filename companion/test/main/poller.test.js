@@ -356,6 +356,15 @@ test('the same seq and time in two accounts are two saves: the other account\'s 
   assert.deepEqual([t.snapshots.at(-1), t.kept.at(-1)], [other, { account: 'SECOND', payload: other }]);
 });
 
+test('an account whose folder is spelled in other letters, large or small, is the same one: an older save there is older', async () => {
+  const copy = { account: 'keeper', payload: payloadOf(7, 1795000007) };
+  const t = setUp({ copy });
+  t.file.write(fileOf(payloadOf(6, 1795000006)));
+  t.start();
+  await t.time.advance(1500);
+  assert.deepEqual([t.poller.view(), t.snapshots, t.kept], [{ save: SAVE, state: 'ok', stale: true, copy, backupPending: false }, [], []]);
+});
+
 test('another account\'s save that does not read keeps the tank on show and stores nothing; a later good one replaces it', async () => {
   const copy = { account: 'KEEPER', payload: payloadOf(500, 1795000000) };
   const good = payloadOf(3, 1794000000);

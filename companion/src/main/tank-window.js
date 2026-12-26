@@ -35,9 +35,11 @@ function createTankWindow({ openPage, screen, timers, settings, keepWindow, hide
 
   function make(bounds) {
     const { borderless, noFocus, alwaysOnTop } = settings();
-    // The page is told to let its water drag the window when there is no title bar.
+    // The page is told to let its water drag the window when there is no title bar. A page counts as visible, and draws, in a
+    // window that was never shown, unless paintWhenInitiallyHidden is false (Electron's documentation; measured headless on
+    // 45.6.1, 2026-12-26).
     const win = openPage(borderless ? 'index.html?drag=1' : 'index.html', { ...bounds, minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height,
-      frame: !borderless, alwaysOnTop, focusable: !noFocus }, onLoad);
+      frame: !borderless, alwaysOnTop, focusable: !noFocus, paintWhenInitiallyHidden: false }, onLoad);
     // Again, now that the window is on its display: Electron may size a new window by another display's scale [L].
     win.setBounds(bounds);
     for (const moved of ['move', 'resize']) {

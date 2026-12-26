@@ -14,6 +14,7 @@ const setUp = () => {
     input: (type, ms, rest = {}) => policy.sawInput({ type, ...rest }, START + ms),
     move: (x, y, ms = 100) => policy.sawInput({ type: 'mouseMove', x, y }, START + ms),
     idle: (seconds, ms) => policy.sawIdle(seconds, START + ms),
+    rest: policy.sawRest,
   };
 };
 
@@ -56,6 +57,25 @@ test('the 12 px are from the first position, not the last, so a slow hand ends i
   const ends = [];
   for (let x = 100; x <= 113; x += 1) ends.push(move(x, 100, x * 10));
   assert.deepEqual(ends.indexOf(true), 13);
+});
+
+test('where the desktop says that the mouse lies counts after 2 s without input, unless a window saw the mouse before, and is asked once', () => {
+  let asked = 0;
+  const place = () => { asked += 1; return { x: 100, y: 100 }; };
+  for (const [seconds, ends] of [[0, false], [1, false], [2, true], [60, true]]) {
+    const { rest, move } = setUp();
+    rest(seconds, place);
+    assert.equal(move(145, 100), ends, `${seconds} s of rest`);
+  }
+  const { rest, move } = setUp();
+  move(145, 100);
+  asked = 0;
+  rest(60, place);
+  assert.deepEqual([move(150, 100), asked], [false, 0]);
+  const again = setUp();
+  again.rest(60, place);
+  again.rest(61, place);
+  assert.equal(asked, 1);
 });
 
 test('input elsewhere, at any moment after the grace, ends it at the next look: the idle time drops', () => {

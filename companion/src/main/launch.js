@@ -10,7 +10,7 @@ const { modeOf } = require('./mode.js');
 const { wowFolder } = require('./paths.js');
 const { createPrograms } = require('./programs.js');
 const { startScreensaver } = require('./screensaver.js');
-const { parseSettings } = require('./settings.js');
+const { namedFolder, parseSettings } = require('./settings.js');
 const { startShell } = require('./shell.js');
 const { smokeFile, runSmoke } = require('./smoke.js');
 const { SETTINGS, createStore } = require('./store.js');
@@ -54,7 +54,7 @@ function launch(electron, {
     const settingsReadOnly = !firstRun && parsed === null;
     const settings = parsed ?? parseSettings(null, path);
     const folder = wowFolder(settings.wowFolder);
-    wowFolders = [folder];
+    wowFolders = [...new Set([folder, namedFolder(text, path) ?? folder])];
 
     // Everything down to whenReady() happens at once, while Electron still takes it. Its folder must exist first
     // (Electron's documentation of setPath).

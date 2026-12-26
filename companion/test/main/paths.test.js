@@ -115,7 +115,7 @@ test('POSIX paths work the same (a Wine prefix, or the headless smoke on Linux)'
 
 test('a failed account listing cannot establish whether the watched save is missing', async () => {
   const fs = { readdir: async () => { throw new Error('folder is busy'); } };
-  assert.deepEqual(await scanSaves(FF, { fs, path: W }, save(FF, 'ACTIVE')), { saves: [], uncertain: true });
+  assert.deepEqual(await scanSaves(FF, { fs, path: W }, save(FF, 'ACTIVE')), { saves: [], uncertain: true, refused: true });
 });
 
 test('a successful listing distinguishes a missing save from an unreadable one', async () => {
@@ -123,7 +123,7 @@ test('a successful listing distinguishes a missing save from an unreadable one',
   const files = { [save(FF, 'OTHER')]: { mtimeMs: 2000, size: 20 } };
   const base = fakeFs(W, files, [W.join(FF, 'WTF', 'Account', 'ACTIVE')]);
   const others = [{ account: 'OTHER', file: save(FF, 'OTHER'), mtimeMs: 2000, size: 20 }];
-  assert.deepEqual(await scanSaves(FF, { fs: base, path: W }, current), { saves: others, uncertain: false });
+  assert.deepEqual(await scanSaves(FF, { fs: base, path: W }, current), { saves: others, uncertain: false, refused: false });
   const fs = {
     readdir: base.readdir,
     async stat(file) {
@@ -131,6 +131,18 @@ test('a successful listing distinguishes a missing save from an unreadable one',
       return base.stat(file);
     },
   };
-  assert.deepEqual(await scanSaves(FF, { fs, path: W }, current), { saves: others, uncertain: true });
-  assert.deepEqual(await scanSaves(FF, { fs, path: W }, save(FF, 'OTHER')), { saves: others, uncertain: false });
+  assert.deepEqual(await scanSaves(FF, { fs, path: W }, current), { saves: others, uncertain: true, refused: false });
+  assert.deepEqual(await scanSaves(FF, { fs, path: W }, save(FF, 'OTHER')), { saves: others, uncertain: false, refused: false });
+});
+
+test('no save found is a refusal when a place could not be looked at, and none at all when nothing is there', async () => {
+  const none = fakeFs(W, {}, [W.join(FF, 'WTF', 'Account', 'FIRST'), W.join(FF, 'WTF', 'Account', 'SECOND')]);
+  assert.deepEqual(await scanSaves(FF, { fs: none, path: W }), { saves: [], uncertain: false, refused: false });
+  assert.deepEqual(await scanSaves('E:\\Nowhere', { fs: none, path: W }), { saves: [], uncertain: true, refused: false });
+  for (const [code, refused] of [['EACCES', true], ['EPERM', true], ['EIO', true], ['ENOTDIR', false], ['ENOENT', false]]) {
+    const failing = async () => { throw Object.assign(new Error(code), { code }); };
+    const second = async (file) => (file === save(FF, 'SECOND') ? failing() : none.stat(file));
+    assert.equal((await scanSaves(FF, { fs: { readdir: none.readdir, stat: second }, path: W })).refused, refused, code);
+    assert.equal((await scanSaves(FF, { fs: { readdir: failing, stat: none.stat }, path: W })).refused, refused, code);
+  }
 });

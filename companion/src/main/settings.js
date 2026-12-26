@@ -41,15 +41,26 @@ function windowOf(value) {
   return { display: isDisplay(display) ? display : null, bounds };
 }
 
+// What the text of the file says, whatever that is, or null when it is no JSON.
+function jsonIn(text) {
+  try {
+    return JSON.parse(text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text); // a byte-order mark, which some editors put first, goes too
+  } catch {
+    return null;
+  }
+}
+
+// namedFolder(text) -> the WoW folder that the file names, or null. A file of another version says so too: this version uses
+// none of its settings, and still writes nothing in that folder.
+function namedFolder(text, path = nodePath) {
+  const folder = get(jsonIn(text), 'wowFolder');
+  return isFolder(folder, path) ? folder : null;
+}
+
 // parseSettings(text) -> the settings; text is the file's, or null when there is no file. When it holds no settings at
 // all (a typing slip in a file changed by hand, say), return the supplied fallback (even null), or defaults when omitted.
 function parseSettings(text, path = nodePath, known) {
-  let file;
-  try {
-    file = JSON.parse(text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text); // a byte-order mark, which some editors put first, goes too
-  } catch {
-    file = null;
-  }
+  let file = jsonIn(text);
   // Files created by hand may omit v. Never downgrade another
   // version by rewriting the fields we happen to recognize.
   if (isObject(file) && file.v !== undefined && file.v !== VERSION) file = null;
@@ -86,4 +97,4 @@ const withAccount = (settings, account) => ({ ...settings, account });
 const withWindow = (settings, window) => ({ ...settings, window });
 const optionsOf = (settings) => Object.fromEntries(OPTIONS.map((name) => [name, settings[name]]));
 
-module.exports = { MIN_SIZE, parseSettings, formatSettings, checkOption, withOption, withAccount, withWindow, optionsOf };
+module.exports = { MIN_SIZE, namedFolder, parseSettings, formatSettings, checkOption, withOption, withAccount, withWindow, optionsOf };
