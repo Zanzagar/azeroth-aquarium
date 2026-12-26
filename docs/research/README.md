@@ -69,6 +69,7 @@ These came after the critic's pass. Each one's own V/L/I tags stand until a late
 | `R/companion-assets.md` | WoW-looking fish and backdrops for a desktop companion, outside the client. | Desktop companion, wf_31ef91ee-083 |
 | `R/screensaver-tech.md` | Building the Windows screensaver/companion from this WSL machine (webview host, cross-build, Lua 5.1 in WASM). | Desktop companion, wf_31ef91ee-083 |
 | `R/curator-standalone-client.md` | Curator's standalone client (the "Curator Forever" app): a tray sync-and-install tool that polls Curator's SavedVariables and rewrites a Feed.lua stub; never touches the running game; licences allow ideas only. | owner-forks.md#decided-companion-order-2026-12-07 (round3-apply wf_b760f538-b2f) |
+| [Original 3D fish for Spyglass](spyglass-3d-tools.md) | Blender, local and hosted tools, catalog variety and two offline model studies. | [Desktop art decision](../design/owner-forks.md#decided-spyglass-original-3d-2026-12-18) |
 
 ## Premise errors (the brief versus the evidence)
 
