@@ -9,11 +9,10 @@ One page, current truth. Correct a line where it stands; history lives in git.
   Keep watch is display-only. The full-screen view still needs client verification.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
-  1. **DC1 Spyglass**, the Windows viewer and screensaver, is on `side/dc1-spyglass` at `c8606bb`. A
+  1. **DC1 Spyglass**, the Windows viewer and screensaver, is on `side/dc1-spyglass` at `fe3ab5c`. A
      [full run on the owner's PC](docs/handoffs/2026-12-25-windows-run.md#the-full-run-with-the-new-file-name)
      passed at `4174403`: tank, saved settings, the start by itself, an update and Remove.
-     - Left: account selection (**Newest save** and pins), cleanup of a settings lock left behind, and an honest
-       backup copy. The owner's [controls](docs/design/owner-forks.md#decided-spyglass-controls-2026-12-18) and
+     - Account selection is done. Left: an honest backup copy, and a settings lock that a crash cannot leave behind. The owner's [controls](docs/design/owner-forks.md#decided-spyglass-controls-2026-12-18) and
        [verified handle](docs/design/owner-forks.md#decided-spyglass-cleanup-handle-2026-12-18) decisions bind them.
        The large [trials of December 18 and 19](docs/handoffs/2026-12-18-spyglass.md) are leads, never patches to apply.
      - Then both merge reviews, the full gate and the merge. Before a beta tag run the manual workflow on main and
@@ -23,7 +22,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
        and [the player deletes the file](docs/design/owner-forks.md#decided-spyglass-explorer-2026-12-18).
      - Work in the worktree `dc1-winfix`. The worktree `spyglass` is behind and keeps four earlier unstaged drafts.
      - **DC2:** [Moonbell HD](docs/design/owner-forks.md#decided-spyglass-moonbell-hd-2026-12-25) is on
-       `side/dc2-moonbell`. Its swimming fish wait for a review, then for the
+       `side/dc2-moonbell`, its swimming fish approved. It waits for a last check with WoW closed, then for the
        [allowed run](docs/design/owner-forks.md#decided-moonbell-run-2026-12-25) on the owner's PC. Every other
        desktop test stays on hold. DC1 ships in 2D.
      - **Built ahead** under the [overnight decision](docs/design/owner-forks.md#decided-overnight-build-2026-12-25):
