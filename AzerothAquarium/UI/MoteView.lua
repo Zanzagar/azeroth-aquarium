@@ -49,9 +49,10 @@ local view -- the last one
 local residents = {} -- its fish on display, by id
 local due = 0 -- seconds until the next look at the view
 local anew = false -- whether this frame has looked, so that what the tooltip says may have changed
--- The motes in the water, the oldest first: { button =, id =, from = its fish, value =, x =, y =, steps =, since = }. x and y
--- are parts of the water, where it began. steps: the seconds the sim has let it fall, or nil until the step that shed it is
--- over. since: those of the frames since the last step, or nil before its first frame.
+local ticks = 0 -- the seconds that the sim has run
+-- The motes in the water, the oldest first: { button =, id =, from = its fish, value =, x =, y =, shedAt =, steps =, since = }. x
+-- and y are parts of the water, where it began. shedAt: ticks when it was shed. steps: the seconds the sim has let it fall, or
+-- nil until the step that shed it is over. since: those of the frames since the last step, or nil before its first frame.
 local flight = {}
 local spare = {} -- those out of use
 local glints = {}
@@ -122,7 +123,7 @@ local function onShed(list)
       if #flight >= TUNABLE.motes then leave(flight[1]) end
       local mote = table.remove(spare) or newMote()
       mote.id, mote.from, mote.value, mote.x, mote.y = shed.id, shed.from, shed.value, s.x, s.y
-      mote.steps, mote.since = nil, nil
+      mote.shedAt, mote.steps, mote.since = ticks, nil, nil
       local size = TUNABLE.moteSize + (shed.value - 1) * TUNABLE.moteGrows
       mote.button:SetSize(size, size)
       flight[#flight + 1] = mote
@@ -132,16 +133,18 @@ end
 
 local function within(v, half, length) return math.max(half, math.min(length - half, v)) end
 
+-- Hears each second of the sim as it passes, just before LIVING_MOTES tells what it shed. ns.Living.Step says only how many
+-- there were, when all of them are over.
+local function onTick(_, sec) ticks = ticks + sec end
+
 -- After each ns.Living.Step: the sim's seconds, by which a mote settles (Sim/Motes.lua, fly), so that what is seen in the water
--- is what a click pays for. The step that shed a mote is none of its own.
--- Accepted: after a hitch one step can bring 5 s (Adapters/Ticker.lua), and LIVING_MOTES does not say in which of them a mote
--- was shed. Such a one can be seen for up to 4 s after it has settled. A click then only takes it out of sight, and its Glimmer
--- lies on the floor.
-local function onStep(sec)
+-- is what a click pays for. The second that shed a mote is none of its own, but those after it are: a hitch can bring several in
+-- one step (Adapters/Ticker.lua).
+local function onStep()
   for i = #flight, 1, -1 do
     local mote = flight[i]
     if mote.since then mote.since = 0 end
-    mote.steps = mote.steps and mote.steps + sec or 0
+    mote.steps = ticks - mote.shedAt
     if mote.steps >= ns.Motes.TUNABLE.flightSec then leave(mote) end
   end
 end
@@ -381,6 +384,7 @@ function MoteView.Attach(tankWindow)
   heart:SetAlpha(TUNABLE.pairAlpha)
   heart:Hide()
   ns.bus:On("LIVING_MOTES", onShed)
+  hooksecurefunc(ns.Game, "Tick", onTick)
   hooksecurefunc(ns.Living, "Step", onStep)
   ns.bus:On("LIVING_CHANGED", function() due, changed = 0, true end)
   meet()

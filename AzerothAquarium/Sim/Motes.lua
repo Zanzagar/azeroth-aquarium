@@ -90,11 +90,16 @@ function Motes.click(chamber, flight, id)
   end
 end
 
+-- The Glimmer on the floor that has settled: all but what is in flight.
+function Motes.landed(chamber, flight)
+  local landed = chamber.floor
+  for _, mote in ipairs(flight) do landed = landed - mote.value end
+  return landed
+end
+
 -- Takes all that has settled, at its plain worth. Returns the Glimmer paid. What is in flight can still be clicked.
 function Motes.sweep(chamber, flight)
-  local flying = 0
-  for _, mote in ipairs(flight) do flying = flying + mote.value end
-  local paid = chamber.floor - flying
-  chamber.floor = flying
+  local paid = Motes.landed(chamber, flight)
+  chamber.floor = chamber.floor - paid
   return paid
 end

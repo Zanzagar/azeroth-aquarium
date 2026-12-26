@@ -14,7 +14,8 @@ local function view(changes)
   for id = 5, 7 do reserve[#reserve + 1] = { id = id, item = 990000 + id } end
   local v = {
     chamber = { id = "brook", name = "Brookwater", frame = "Rain Barrel", level = 1, capacity = 4 }, display = rows,
-    reserve = { slots = 10, rows = reserve }, released = {}, glimmer = 120, floor = { glimmer = 87, cap = 480, full = false },
+    reserve = { slots = 10, rows = reserve }, released = {}, glimmer = 120,
+    floor = { glimmer = 87, landed = 87, cap = 480, full = false },
     keeper = { level = 2, xp = 18, need = 92, total = 83, capped = false,
       next = { level = 3, reward = "companion slot 1 and the turtle steward (arrives with R2)", rung = 2 } },
     rested = { centiHours = 400, max = 800, active = false }, fishing = false, hungry = 0,
@@ -591,12 +592,26 @@ T.describe("Sweep (ui-style.md section 5)", function()
     c.sounds, c.refuses = {}, true
     c.bar.sweep:Click()
     c.refuses = nil
-    T.deepEq(c.sounds, { CLICK }, "all of it was still in flight")
+    T.deepEq(c.sounds, { CLICK }, "refused after all")
+  end)
+
+  -- living-barrel.md section 3, floor.landed: what a sweep takes now. The rest is in flight for up to 8 seconds more.
+  T.it("tells what has landed from what still falls, and waits while nothing has landed", function()
+    local c = shared
+    shows(c, { floor = { glimmer = 1087, landed = 1080, cap = 1480, full = false } })
+    T.deepEq(tip(c, c.bar.sweep), { "title: Sweep", "normal: 1,080 Glimmer on the floor, 7 still falling" })
+    T.eq(c.bar.sweep:IsEnabled(), true)
+    shows(c, { floor = { glimmer = 7, landed = 0, cap = 480, full = false } })
+    T.deepEq(tip(c, c.bar.sweep), { "title: Sweep", "normal: 0 Glimmer on the floor, 7 still falling",
+      "error: The motes are still falling" })
+    c.sounds, c.done = {}, {}
+    c.bar.sweep:Click()
+    T.deepEq({ c.sounds, c.done }, { {}, {} })
   end)
 
   T.it("says when a full floor holds the tank up", function()
     local c = shared
-    shows(c, { floor = { glimmer = 1480, cap = 1480, full = true } })
+    shows(c, { floor = { glimmer = 1480, landed = 1480, cap = 1480, full = true } })
     T.deepEq(tip(c, c.bar.sweep), { "title: Sweep", "normal: 1,480 Glimmer on the floor",
       "highlight: The floor is full: sweep to go on" })
     T.eq(c.bar.sweep:IsEnabled(), true)
@@ -604,7 +619,7 @@ T.describe("Sweep (ui-style.md section 5)", function()
 
   T.it("has nothing to do on an empty floor", function()
     local c = shared
-    shows(c, { floor = { glimmer = 0, cap = 480, full = false } })
+    shows(c, { floor = { glimmer = 0, landed = 0, cap = 480, full = false } })
     c.sounds, c.done = {}, {}
     c.bar.sweep:Click()
     T.deepEq({ c.sounds, c.done }, { {}, {} })
@@ -740,7 +755,7 @@ T.describe("The button bar at every width the window can have", function()
       for i = #calls, 1, -1 do if calls[i][1] == "SetDesaturated" then return calls[i][2] end end
       return false
     end
-    shows(c, { hungry = 0, floor = { glimmer = 0, cap = 480, full = false } })
+    shows(c, { hungry = 0, floor = { glimmer = 0, landed = 0, cap = 480, full = false } })
     T.deepEq({ grey("buy"), grey("feed"), grey("sweep"), grey("trip"), grey("codex") }, { true, true, true, false, false })
     shows(c, { hungry = 1, nextFrame = CAN })
     T.deepEq({ grey("buy"), grey("feed"), grey("sweep") }, { false, false, false })
@@ -841,6 +856,26 @@ T.describe("With the real tank behind it", function()
     T.deepEq(look(), { "Banded Cask", "1/6", "30" })
     T.eq(c.bar.buy:GetText(), "Glass Tank  |cffff2020900|r " .. GLIMMER)
     T.deepEq(c.sounds, { CLICK, CLICK, COINS, CLICK, COINS })
+    T.eq(#c.ctl.errors, 0)
+  end)
+
+  -- The sim gives a mote 8 seconds in the water after the one that sheds it (Sim/Motes.lua, flightSec).
+  T.it("lights Sweep with the first frame after a mote has landed, and not before", function()
+    local c = client({ real = true })
+    c.ns.bus:Emit("CATCH_CONFIRMED", { itemID = 6291, qty = 1, mapID = 1429 })
+    frame(c, 0.01)
+    c.ns.game.db.aquarium.residents[1].acc = 3600000 - 1 -- its next second finishes a mote
+    local lit = {}
+    for second = 1, 9 do
+      c.ns.Living.Step(1)
+      frame(c, 0.01)
+      lit[second] = c.bar.sweep:IsEnabled()
+    end
+    T.deepEq(lit, { false, false, false, false, false, false, false, false, true })
+    c.sounds = {}
+    c.bar.sweep:Click()
+    frame(c, 0.01)
+    T.deepEq({ c.sounds, c.bar.sweep:IsEnabled() }, { { CLICK, COINS }, false })
     T.eq(#c.ctl.errors, 0)
   end)
 end)

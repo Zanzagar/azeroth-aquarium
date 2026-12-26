@@ -11,7 +11,7 @@ local WIDTH, HEIGHT = 400, 300
 -- whole fields.
 local function view(rows, changes)
   local v = { chamber = { id = "brook", name = "Brookwater", frame = "Rain Barrel", level = 1, capacity = 4 }, display = rows,
-    reserve = { slots = 10, rows = {} }, released = {}, glimmer = 120, floor = { glimmer = 0, cap = 480, full = false },
+    reserve = { slots = 10, rows = {} }, released = {}, glimmer = 120, floor = { glimmer = 0, landed = 0, cap = 480, full = false },
     keeper = { level = 2, xp = 18, need = 92, total = 83, capped = false, next = { level = 3, reward = "a slot", rung = 2 } },
     rested = { centiHours = 400, max = 800, active = false }, fishing = false, hungry = 0, live = 12, fast = false }
   for key, value in pairs(changes or {}) do v[key] = value end
@@ -432,35 +432,6 @@ T.describe("The water as time goes by", function()
       frame(c, 0)
       T.eq(#floor(c), 1)
     end
-  end)
-
-  -- Against Sim/Motes itself, which says what a click still pays for. Seeded, so it is the same run each time: a fight stops the
-  -- tank between two steps, and a frame takes what it takes.
-  T.it("shows just the motes that can still be taken, through fights and frames of any length", function()
-    local c = clear(shared)
-    local Motes, random, chamber, flight = c.ns.Motes, c.ns.Motion.newRng(7), { floor = 0, half = 0 }, {}
-    local fight, taken, seen, fish = 0, 0, 0, { { id = 1, x = 0.5, y = 0.5 } }
-    for _ = 1, 150 do
-      for _ = 1, 3 do frame(c, 0.1 + 0.4 * random()) end
-      if fight > 0 then fight = fight - 1 elseif random() < 0.1 then fight = 3 end
-      if fight == 0 then
-        local new = random() < 0.4 and { { from = 1, value = 1 } } or {}
-        chamber.floor = chamber.floor + #new
-        Motes.fly(flight, new, 1)
-        if new[1] then c.ns.bus:Emit("LIVING_MOTES", new) end
-        c.ns.Living.Step(1)
-      end
-      shows(c, fish, { floor = { glimmer = chamber.floor, cap = 480 }, paused = fight > 0 and "restricted" or nil })
-      frame(c, 0)
-      T.eq(#motes(c), #flight)
-      seen = seen + #flight
-      if motes(c)[1] and random() < 0.1 then
-        click(motes(c)[1])
-        taken = taken + 1
-        T.truthy(Motes.click(chamber, flight, c.clicks[taken]), "paid")
-      end
-    end
-    T.truthy(taken > 5 and seen > 100, taken .. " taken, " .. seen .. " seen")
   end)
 
   T.it("draws a step of several seconds at once", function()
@@ -1159,6 +1130,70 @@ T.describe("The water on the running sim", function()
     T.eq(c.ns.Living.Sweep(), true)
     frame(c)
     T.eq(#floor(c), c.ns.Living.View().floor.glimmer - #motes(c), "bare but for what still falls")
+  end)
+
+  -- Has this fish finish a mote in the nth of its next seconds.
+  local function finish(c, id, n)
+    local row = c.ns.Living.View().display[id]
+    c.ns.game.db.aquarium.residents[id].acc = 3600000 - math.floor((n - 0.5) * row.perHour * 1000)
+  end
+  local function falling(c)
+    local on = c.ns.Living.View().floor
+    return on.glimmer - on.landed
+  end
+
+  -- After a hitch one step brings up to 5 s (Adapters/Ticker.lua), and a mote can be shed in any of them. The sim gives it 8 more.
+  T.it("has a mote that was shed early in a long step where the sim has it, and no longer than the sim does", function()
+    local c = client({ real = true })
+    c.ns.Living.Pause(nil)
+    smallfish(c, 1)
+    for _, two in ipairs({ { 1, 1 }, { 2, 1 }, { 5, 5 }, { 5, 3 }, { 5, 1 } }) do
+      local step, shedIn = two[1], two[2]
+      local gone, what = step - shedIn, "second " .. shedIn .. " of a step of " .. step
+      finish(c, 1, shedIn)
+      c.ns.Living.Step(step)
+      c.ns.tank.swimmers[1].y = 0.5
+      frame(c, 0)
+      T.eq(#motes(c), 1, what)
+      T.near(select(2, at(motes(c)[1])), 12 + (150 - 12) * (1 - gone / 8), 1e-6, what)
+      for second = gone + 1, 8 do
+        T.eq(#motes(c) .. " " .. falling(c), "1 1", what .. ", after " .. second - 1)
+        c.ns.Living.Step(1)
+        frame(c, 0)
+      end
+      T.eq(#motes(c) .. " " .. falling(c), "0 0", what)
+    end
+  end)
+
+  -- The view says how much still falls, a click what it pays. Seeded, so it is the same run each time: a fight stops the tank
+  -- between two steps, a hitch makes one longer, and a frame takes what it takes. Each of these motes is worth 1.
+  T.it("shows just the motes that can still be taken, through fights, hitches and frames of any length", function()
+    local c, random = client({ real = true }), shared.ns.Motion.newRng(7)
+    c.ns.Living.Pause(nil)
+    for slot = 1, 4 do smallfish(c, slot) end
+    local fight, taken, seen, long = 0, 0, 0, 0
+    for _ = 1, 150 do
+      for _ = 1, 3 do frame(c, 0.1 + 0.4 * random()) end
+      if fight > 0 then fight = fight - 1 elseif random() < 0.1 then fight = 3 end
+      c.ns.Living.Pause(fight > 0 and "restricted" or nil)
+      if fight == 0 then
+        local step = random() < 0.2 and 2 + math.floor(4 * random()) or 1
+        if random() < 0.4 then finish(c, 1 + math.floor(4 * random()), 1 + math.floor(step * random())) end
+        c.ns.Living.Step(step)
+        if step > 1 then long = long + 1 end
+      end
+      frame(c, 0)
+      T.eq(#motes(c), falling(c))
+      seen = seen + #motes(c)
+      if motes(c)[1] and random() < 0.1 then
+        local before, flying = c.ns.Living.View().glimmer, falling(c)
+        click(motes(c)[1])
+        taken = taken + 1
+        T.truthy(c.ns.Living.View().glimmer > before, "paid")
+        T.eq(falling(c), flying - 1)
+      end
+    end
+    T.truthy(taken > 5 and seen > 100 and long > 10, taken .. " taken, " .. seen .. " seen, " .. long .. " long steps")
   end)
 
   T.it("begins a mote where its fish was, when that has left before the next frame", function()

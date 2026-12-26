@@ -585,6 +585,17 @@ T.describe("The released", function()
       "Raw Brilliant Smallfish | Sound · 0.88 lb (rolled) | Released: 22 h left | Common | [Bring back]" })
   end)
 
+  -- The question before a release calls the fish by that name, and says that this list can bring it back.
+  T.it("keep the names the player gave them", function()
+    local c = client({ { name = "Ann" }, {} })
+    c.ns.Living.Release(1)
+    c.ns.Living.Release(2)
+    c.roster.Show()
+    local lines = read(c)
+    T.eq(lines[4], "Ann | Sound · 0.88 lb (rolled) | Released: 24 h left | Common | [Bring back]")
+    T.eq(lines[5], "Raw Brilliant Smallfish | Sound · 0.88 lb (rolled) | Released: 24 h left | Common | [Bring back]")
+  end)
+
   -- The button of the first released fish of this name.
   local function back(c, name)
     local found, highest
@@ -842,7 +853,7 @@ T.describe("Following the tank", function()
     T.deepEq(c.opened, {})
     T.deepEq(read(c), { "In the tank | 2/4", "Ann | Sound · 0.88 lb (rolled) | Common | (content)",
       "Cid | Sound · 0.88 lb (rolled) | Common | (peckish)", "Reserve | 0/10", "Released | 1",
-      "Raw Brilliant Smallfish | Sound · 0.88 lb (rolled) | Released: 24 h left | Common | [Bring back]" })
+      "Bob | Sound · 0.88 lb (rolled) | Released: 24 h left | Common | [Bring back]" })
     click(c, row(c, "Cid"))
     T.deepEq(c.opened, { 3 })
   end)

@@ -278,7 +278,7 @@ local function rowOf(id, r, facts)
   return { id = id, item = r.item, name = r.name, grade = r.grade, w = r.w, q = facts.q, score = facts.score,
     parts = copy(facts.parts), perHour = 0, hardy = facts.hardy, temperament = facts.temperament, sheen = facts.sheen,
     mark = facts.mark, carrier = facts.carrier, style = facts.style, lunker = facts.lunker, bloated = facts.bloated,
-    seasonal = facts.seasonal, at = r.at, origin = copy(r.origin) }
+    seeded = facts.seeded, unreadable = facts.unreadable, seasonal = facts.seasonal, at = r.at, origin = copy(r.origin) }
 end
 
 -- The released fish that ns.Aquarium.undo would bring back, and the seconds left of their 24 hours (K60). While the server's
@@ -288,7 +288,8 @@ local function releasedRows(game, serverTime)
   for _, row in ipairs(game.db.aquarium.released) do
     local r, passed = row.r, row.at > 0 and max(0, serverTime - row.at) or 0
     if passed < hours and isPlace(r.at) then
-      rows[#rows + 1] = { id = row.id, item = r.item, q = factsOf(game, r).q, grade = r.grade, w = r.w, left = hours - passed }
+      rows[#rows + 1] = { id = row.id, item = r.item, name = r.name, q = factsOf(game, r).q, grade = r.grade, w = r.w,
+        left = hours - passed }
     end
   end
   return rows
@@ -339,7 +340,7 @@ end
 function Game:View(serverTime)
   local db = self.db
   local aq, clock, rested = db.aquarium, db.clock, db.rested
-  local residents, lying, fishing = aq.residents, aq.chambers.brook.floor, ns.Clock.isFishing(clock)
+  local chamber, residents, fishing = aq.chambers.brook, aq.residents, ns.Clock.isFishing(clock)
   local active = fishing and rested.centiHours > 0
 
   local tank, display = look(self, fishing, active and ns.K.K32.production or 1), {}
@@ -356,7 +357,8 @@ function Game:View(serverTime)
     chamber = { id = "brook", name = ns.K.K26.chambers[1].name, frame = frame, level = level, capacity = ns.Aquarium.capacity(aq) },
     display = display, reserve = { slots = aq.reserve.slots, rows = kept },
     released = serverTime and releasedRows(self, serverTime) or {},
-    glimmer = db.wallet.glimmer, floor = { glimmer = lying, cap = tank.cap, full = isFull(tank, lying) }, keeper = ns.Keeper.view(db.keeper),
+    glimmer = db.wallet.glimmer, keeper = ns.Keeper.view(db.keeper),
+    floor = { glimmer = chamber.floor, landed = ns.Motes.landed(chamber, self.flight), cap = tank.cap, full = isFull(tank, chamber.floor) },
     rested = { centiHours = rested.centiHours, max = ns.K.K31.cap * 100, active = active }, fishing = fishing,
     paused = self.paused, hungry = tank.hungry, nextFrame = ns.Aquarium.nextFrame(aq, db.wallet, db.keeper.level),
     courting = courting(display, residents), live = db.counts.live, fast = self.fast,
@@ -381,7 +383,7 @@ local function step(game, factor, out)
   local clock, chamber, rested = db.clock, db.aquarium.chambers.brook, db.rested
   local now, hours, fishing = clock.played, rested.centiHours, ns.Clock.isFishing(clock)
   local tank = look(game, fishing, ns.Rested.spend(rested, 1, fishing))
-  local full = isFull(tank, chamber.floor)
+  local full, landed = isFull(tank, chamber.floor), ns.Motes.landed(chamber, game.flight)
 
   local motes = ns.Motes.shed(chamber, tank.fish, 1, tank.cap)
   ns.Motes.fly(game.flight, motes, 1)
@@ -392,8 +394,8 @@ local function step(game, factor, out)
   -- From here on it is the next second, and what can be seen in it is what the caller is told of.
   local still = ns.Clock.isFishing(clock)
   if still ~= game.fishing then game.fishing, out.fishing, out.changed = still, still, true end
-  if #motes > 0 or rested.centiHours ~= hours or isFull(tank, chamber.floor) ~= full
-    or fishing and ranOut(db.kinship, now, clock.played) then out.changed = true end
+  if #motes > 0 or ns.Motes.landed(chamber, game.flight) ~= landed or rested.centiHours ~= hours
+    or isFull(tank, chamber.floor) ~= full or fishing and ranOut(db.kinship, now, clock.played) then out.changed = true end
   for _, one in ipairs(tank.fish) do
     local mood = ns.Care.mood(one.r, clock.played)
     if mood ~= one.mood then out.changed = true end

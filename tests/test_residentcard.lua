@@ -310,13 +310,15 @@ T.describe("The card of a fish", function()
     end
   end)
 
-  -- The first four fish of an old account (gdd.md:249, K70). Only they have catch number 0 (living-barrel.md section 7).
-  T.it("says of a seeded fish that it is from before the Living Barrel", function()
+  -- The first four fish of an old account (gdd.md:249, K70), whatever their old captures still knew. Flag 2 marks them. Without it
+  -- a catch number of 0 is only a damaged one (living-barrel.md sections 1 and 7).
+  T.it("says of a seeded fish, and of no other, that it is from before the Living Barrel", function()
     local c = client({ { flags = 2, origin = { map = ELWYNN, ts = CAUGHT, n = 0, who = 0, slot = 1 } },
-      { flags = 2, origin = { map = 0, ts = CAUGHT, n = 0, who = 0, slot = 1 } } })
-    for id = 1, 2 do
+      { flags = 2, origin = { map = 0, ts = 0, n = 0, who = 0, slot = 1 } },
+      { origin = { map = ELWYNN, ts = CAUGHT, n = 0, who = 0 } } })
+    for id, says in ipairs({ "From before the Living Barrel", "From before the Living Barrel", "Caught in Elwynn Forest, 11/14/26" }) do
       c.card.Open(id)
-      shows(c, "From before the Living Barrel")
+      shows(c, says)
     end
   end)
 
@@ -327,14 +329,14 @@ T.describe("The card of a fish", function()
     shows(c, "Uncommon 1 = Slight 1 + Bloated 0")
   end)
 
-  -- Its saved quality stays, and what gave it is lost (ns.Resident.facts). "Rare 3 = Hefty 3" would be a wrong sum.
+  -- Its saved quality stays, and what gave it is lost (ns.Resident.facts). "Rare 3 = Hefty 3" would be a wrong sum, and "Common
+  -- 1 = Slight 1" may be one: a Hardy fish would be Common 2.
   T.it("does not add up a fish whose traits cannot be read, and still shows it", function()
     local c = client({ { grade = HEFTY, q = 3, traits = "not a bloodline" }, { grade = LUNKER, q = 5, flags = 1, traits = "" },
       { grade = SLIGHT, q = 1, traits = "x" }, { grade = SLIGHT, q = 2, flags = 1, traits = "x" } })
-    for id, says in ipairs({ "Rare: some of its traits are lost", "Legendary: some of its traits are lost", "Common 1 = Slight 1",
-      "Uncommon 1 = Slight 1 + Bloated 0" }) do
+    for id, quality in ipairs({ "Rare", "Legendary", "Common", "Uncommon" }) do
       c.card.Open(id)
-      shows(c, says)
+      shows(c, quality .. ": some of its traits are lost")
       T.eq(traitRows(c)[1], "Hardiness: Delicate")
     end
   end)
@@ -1124,6 +1126,16 @@ T.describe("Following the tank", function()
   end)
 end)
 
+-- Every text of the card, the words of its buttons, and the tooltip of each of its frames.
+local function reads(c)
+  local all = texts(c)
+  for _, frame in ipairs(c.frames) do
+    if frame:GetObjectType() == "Button" and frame:IsVisible() and rawget(frame, "__text") then all[#all + 1] = frame:GetText() end
+    if frame:IsVisible() and frame:GetScript("OnEnter") then all[#all + 1] = table.concat(tip(c, frame) or {}, " ") end
+  end
+  return all
+end
+
 T.describe("Hidden traits", function()
   -- Two fish that look alike, but for what is hidden (gdd.md:300: "Hidden traits, carriers included, never count toward
   -- quality"). Only Glimmer an hour may tell of Bounty. In the Reserve there is none, so the two cards must read the same to
@@ -1138,20 +1150,39 @@ T.describe("Hidden traits", function()
       local c = client({ { w = 81, genes = genes }, { w = 82, genes = genes }, { w = 83, genes = genes }, { w = 84, genes = genes },
         { at = "reserve", genes = genes } })
       c.card.Open(5)
-      read[i] = texts(c)
-      for _, frame in ipairs(c.frames) do
-        if frame:GetObjectType() == "Button" and frame:IsVisible() and rawget(frame, "__text") then
-          read[i][#read[i] + 1] = frame:GetText()
-        end
-        if frame:IsVisible() and frame:GetScript("OnEnter") then
-          read[i][#read[i] + 1] = table.concat(tip(c, frame) or {}, " ")
-        end
-      end
+      read[i] = reads(c)
       press(c, "Swap in?")
       for _, entry in ipairs(c.ctl.menu().entries) do read[i][#read[i] + 1] = entry.text end
     end
     T.truthy(#read[1] > 30, "all of the card")
     T.deepEq(read[2], read[1])
+  end)
+
+  -- The gdd's own rule, as living-barrel.md section 3 has it. gdd.md:300: they "change only production (Bounty) and breeding,
+  -- which the card shows in Glimmer per hour". gdd.md:418: "carriers glint at night". K8: a yield of 0.9 to 1.3, here on 30 an hour.
+  T.it("are told on the card of a fish on display by two things alone: its Glimmer an hour, and a carrier's glint at night", function()
+    local plain, hardy, glint = {}, { hardiness = { "Hardy", "Hardy" } }, "? Hidden > A glint at night"
+    local pairsOf = { { plain, { growth1 = { "3", "3" } } }, { plain, { growth2 = { "0", "3" } } }, { plain, { growth3 = { "3", "3" } } },
+      { plain, { bounty1 = { "2", "2" } }, "30 > 33" }, { plain, { bounty2 = { "2", "2" } }, "30 > 36" },
+      { hardy, { hardiness = { "Hardy", "Delicate" } } }, { plain, { temperament = { "Curious", "Ornery" } } },
+      { plain, { sheen = { "Plain", "Ghost" } } }, { plain, { mark = { "none", "Starlit" } }, glint },
+      { plain, { mark = { "m2", "Starlit" } }, glint }, { plain, { fertility = { "2", "2" } } }, { plain, { tempo = { "2", "2" } } },
+      { plain, { water = { "salt", "twilight" } } } }
+    local fish = {}
+    for i, two in ipairs(pairsOf) do fish[2 * i - 1], fish[2 * i] = { genes = two[1] }, { genes = two[2] } end
+    local c = client(fish)
+    local function card(id)
+      c.card.Open(id)
+      return reads(c)
+    end
+    for i, two in ipairs(pairsOf) do
+      local one, other, differs = card(2 * i - 1), card(2 * i), {}
+      T.eq(#other, #one)
+      for line, says in ipairs(other) do
+        if says ~= one[line] then differs[#differs + 1] = one[line] .. " > " .. says end
+      end
+      T.deepEq(differs, { two[3] }, "the hidden " .. next(two[2]))
+    end
   end)
 end)
 

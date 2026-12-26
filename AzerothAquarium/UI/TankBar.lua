@@ -43,8 +43,9 @@ local L = {
   OPENS = "Opens at Keeper %d",
   FEED = "Feed all", HUNGRY = "%d fish are hungry", HUNGRY_ONE = "1 fish is hungry", FREE = "Food is free",
   FED = "The tank is fed",
-  SWEEP = "Sweep", FLOOR = "%s Glimmer on the floor", FULL = "The floor is full: sweep to go on",
-  EMPTY = "The floor is empty",
+  SWEEP = "Sweep", FLOOR = "%s Glimmer on the floor", FALLING = "%s Glimmer on the floor, %s still falling",
+  FULL = "The floor is full: sweep to go on",
+  EMPTY = "The floor is empty", WAIT = "The motes are still falling",
 }
 
 -- TUNABLE: numbers and small rules that no document gives. Provisional defaults.
@@ -137,9 +138,15 @@ function TIPS.feed(tooltip)
 end
 
 function TIPS.sweep(tooltip)
+  local floor = view.floor
+  local falling = floor.glimmer - floor.landed
   title(tooltip, L.SWEEP)
-  if view.floor.glimmer > 0 then gold(tooltip, L.FLOOR:format(Kit.Number(view.floor.glimmer))) end
-  if view.floor.full then white(tooltip, L.FULL) end
+  if falling > 0 then
+    gold(tooltip, L.FALLING:format(Kit.Number(floor.landed), Kit.Number(falling)))
+  elseif floor.landed > 0 then
+    gold(tooltip, L.FLOOR:format(Kit.Number(floor.landed)))
+  end
+  if floor.full then white(tooltip, L.FULL) end
 end
 
 -- Until the first view there is nothing to say.
@@ -199,9 +206,6 @@ local function makeWell()
   end))
   Kit.Tooltip(well, TIPS.well)
   TankBar.well = well
-  -- The count as it read before this well, for tests/test_wiring.lua:62 alone, which the slice that built the well could not
-  -- change. It goes with that line.
-  window.countText = { GetText = function() return ("%d / %d fish"):format(window.tank:Count(), window.tank.capacity) end }
 end
 
 -- The coin box counts up when Glimmer comes in (docs/design/ui-style.md section 5). What was spent is gone at once.
@@ -288,7 +292,7 @@ local function draw()
   TankBar.coins:Set(view.glimmer)
   drawBuy(view.nextFrame)
   allow(TankBar.feed, view.hungry == 0 and L.FED or nil)
-  allow(TankBar.sweep, view.floor.glimmer == 0 and L.EMPTY or nil)
+  allow(TankBar.sweep, view.floor.landed == 0 and (view.floor.glimmer > 0 and L.WAIT or L.EMPTY) or nil)
   -- A tooltip under the mouse says it anew. A button's does so with its reason.
   for _, name in ipairs({ "keeper", "rested", "well" }) do Kit.Tooltip(TankBar[name], TIPS[name]) end
 end

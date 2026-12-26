@@ -361,19 +361,10 @@ local function drawTraits(row)
   end
 end
 
--- Whether the parts of a fish add up to its quality (docs/design/gdd.md:193, K14; :271, a Bloated one is at least Uncommon). They
--- do not when its saved traits cannot be read: then its quality is the saved one (ns.Resident.facts), and nobody knows its sum.
-local UNCOMMON = 2
-local function addsUp(row)
-  local q = row.bloated and UNCOMMON or 1
-  for tier, from in ipairs(ns.K.K14.tierFrom) do
-    if row.score >= from then q = math.max(q, tier) end
-  end
-  return q == row.q
-end
-
+-- The quality of a fish as the sum of its parts (docs/design/gdd.md:300). Of one whose traits cannot be read only the quality is
+-- left, as it was saved (ns.Resident.facts): nobody knows its sum, even where the parts that are left would give that quality.
 local function sumOf(row)
-  if not addsUp(row) then return L.LOST:format(Kit.QualityWord(row.q)) end
+  if row.unreadable then return L.LOST:format(Kit.QualityWord(row.q)) end
   return ns.Resident.sum(row.q, row.score, row.parts)
 end
 
@@ -388,11 +379,9 @@ local function zoneOf(map)
   return info and info.name or nil
 end
 
--- A live catch has a number from 1 up. 0 is a fish seeded from the old captures, or one whose origin was damaged, and then
--- nothing else of it is known either (docs/design/living-barrel.md section 7).
-local function originOf(origin)
-  if origin.n == 0 and (origin.map > 0 or origin.ts > 0) then return L.SEEDED end
-  local zone, day = zoneOf(origin.map), dayOf(origin.ts)
+local function originOf(row)
+  if row.seeded then return L.SEEDED end
+  local zone, day = zoneOf(row.origin.map), dayOf(row.origin.ts)
   if zone and day then return L.CAUGHT:format(zone, day) end
   return zone and L.CAUGHT_IN:format(zone) or day and L.CAUGHT_ON:format(day) or L.CAUGHT_SOMEWHERE
 end
@@ -415,7 +404,7 @@ function draw()
   frame.Glimmer:SetText(resting and L.RESTING or L.PER_HOUR)
   frame.PerHour:SetShown(not resting)
   frame.PerHour:SetAmount(row.perHour)
-  frame.Origin:SetText(originOf(row.origin))
+  frame.Origin:SetText(originOf(row))
   local label, reason, onClick = moveOf(view, row)
   frame.Move:SetText(label)
   frame.Move:SetReason(reason)

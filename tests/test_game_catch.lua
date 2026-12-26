@@ -713,7 +713,8 @@ T.describe("The view", function()
   T.it("of a new account is an empty Rain Barrel", function()
     T.deepEq(newGame():View(1766600000), {
       chamber = { id = "brook", name = "Brookwater", frame = "Rain Barrel", level = 1, capacity = 4 },
-      display = {}, reserve = { slots = 10, rows = {} }, released = {}, glimmer = 0, floor = { glimmer = 0, cap = 0, full = false },
+      display = {}, reserve = { slots = 10, rows = {} }, released = {}, glimmer = 0,
+      floor = { glimmer = 0, landed = 0, cap = 0, full = false },
       keeper = { level = 1, xp = 0, need = 65, total = 0, capped = false, rank = "Apprentice",
         next = { level = 2, reward = "naming your residents" } },
       rested = { centiHours = 400, max = 800, active = false }, fishing = false, hungry = 0,
@@ -734,13 +735,13 @@ T.describe("The view", function()
     T.eq(#view.display, 4)
     T.deepEq(view.display[1], { id = 1, item = SMALLFISH, name = "Ondra", grade = SOUND, w = 50, q = 1, score = 2,
       parts = { { "Sound", 2 } }, mood = "content", moodLeft = 500, perHour = view.display[1].perHour, hardy = false,
-      temperament = "Flighty", carrier = false, style = "darter", lunker = false, bloated = false, seasonal = false, at = "brook",
-      origin = { map = NO_PAGE, ts = 1766600002, n = 1, who = 1004 } })
+      temperament = "Flighty", carrier = false, style = "darter", lunker = false, bloated = false, seeded = false,
+      unreadable = false, seasonal = false, at = "brook", origin = { map = NO_PAGE, ts = 1766600002, n = 1, who = 1004 } })
     T.near(view.display[1].perHour, 30 * ns.Resident.facts(db.aquarium.residents[1]).yield)
     T.deepEq(view.reserve, { slots = 10, rows = { { id = 5, item = SMALLFISH, grade = LUNKER, w = 249, q = 4, score = 11,
       parts = { { "Lunker", 10 }, { "Hardy", 1 }, { "Bloated", 0 } }, perHour = 0, hardy = true, temperament = "Ornery",
-      carrier = false, style = "lurker", lunker = true, bloated = true, seasonal = false, at = "reserve",
-      origin = { map = NO_PAGE, ts = 1766600002, n = 5, who = 1004, slot = 3 } } } })
+      carrier = false, style = "lurker", lunker = true, bloated = true, seeded = false, unreadable = false,
+      seasonal = false, at = "reserve", origin = { map = NO_PAGE, ts = 1766600002, n = 5, who = 1004, slot = 3 } } } })
     T.eq(view.live, 5)
     T.eq(view.glimmer, db.wallet.glimmer)
     T.eq(view.keeper.xp, db.keeper.xp)
@@ -755,6 +756,19 @@ T.describe("The view", function()
     local rows = game:View().display
     T.eq(rows[1].sheen .. " " .. rows[1].mark .. " " .. tostring(rows[1].carrier), "Ghost Starlit false")
     T.eq(rows[2].sheen .. " " .. tostring(rows[2].mark) .. " " .. tostring(rows[2].carrier), "Opaline nil true")
+  end)
+
+  -- living-barrel.md section 3. Flag 2 marks a fish from the old captures; a string that is no genome is a damaged save's.
+  T.it("tells a fish from the old captures, and one whose traits nobody can read, wherever they live", function()
+    local game, db = fullBarrel()
+    local residents = db.aquarium.residents
+    residents[2].flags, residents[3].traits, residents[4].flags, residents[4].traits = 2, "not a bloodline", 3, ""
+    residents[4].at = "reserve"
+    local view, says = game:View(), {}
+    for _, rows in ipairs({ view.display, view.reserve.rows }) do
+      for _, row in ipairs(rows) do says[row.id] = tostring(row.seeded) .. " " .. tostring(row.unreadable) end
+    end
+    T.deepEq(says, { "false false", "true false", "false true", "true true" })
   end)
 
   -- K1 to K4: 20 minutes of the first meal, then an hour peckish at half, then a sulk that makes nothing.
@@ -839,7 +853,7 @@ T.describe("The view", function()
     local game, db = fullBarrel()
     local floor, cap = db.aquarium.chambers.brook, game:View().floor.cap
     floor.floor = cap - 1
-    T.deepEq(game:View().floor, { glimmer = cap - 1, cap = cap, full = false })
+    T.deepEq(game:View().floor, { glimmer = cap - 1, landed = cap - 1, cap = cap, full = false })
     floor.floor = cap
     T.eq(game:View().floor.full, true)
     -- A fish that makes 130 an hour sheds motes of 4: at 2 below the limit they no longer fit.
@@ -869,6 +883,9 @@ T.describe("The view", function()
       return table.concat(out, " ")
     end
     T.deepEq(game:View(1500).released[2], { id = 2, item = SMALLFISH, q = 1, grade = SOUND, w = 50, left = 85900 })
+    aq.released[2].r.name = "Ondra"
+    T.eq(game:View(1500).released[2].name, "Ondra")
+    T.eq(game:View(1500).released[1].name, nil)
     T.eq(left(2000), "1:86400 2:85400")
     T.eq(left(1000 + 86399), "1:1001 2:1")
     T.eq(left(1000 + 86400), "1:1000")

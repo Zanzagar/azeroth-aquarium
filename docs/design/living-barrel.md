@@ -61,12 +61,17 @@ reward here is ns.KeeperPath.line(level), everything the level brings. keeper.ne
 The sim has no clock of its own: Living passes the server time, and `released` lists only fish that can still come back.
 
 { chamber = { id = "brook", name = "Brookwater", frame, level, capacity }, display = { row, ... }, reserve = { slots =, rows = { row, ... } },
-  released = { { id, item, q, grade, w, left = seconds }, ... }, glimmer, floor = { glimmer, cap, full },
+  released = { { id, item, name, q, grade, w, left = seconds }, ... }, glimmer, floor = { glimmer, landed, cap, full },
   keeper = { level, xp, need, total, capped, next = { level, reward, rung }, or nil when capped },
   rested = { centiHours, max = 800, active }, fishing, paused = nil or "away" | "instance" | "restricted", hungry = count,
   nextFrame = nil or { level, name, cost, keeper, capacity, can, why = "glimmer" | "keeper" }, courting = nil or { idA, idB }, live, fast }
 row = { id, item, name, grade, w, q, score, parts, mood = "content" | "making" | "peckish" | "sulking", moodLeft = seconds, perHour,
-  hardy, temperament, sheen, mark, carrier, style, lunker, bloated, seasonal, at, origin }
+  hardy, temperament, sheen, mark, carrier, style, lunker, bloated, seeded, unreadable, seasonal, at, origin }
+floor.landed: what a sweep takes now, which is floor.glimmer without the motes still in flight.
+seeded: from the old captures (flag 2). unreadable: nobody can read its traits any more, so those of the row are plain ones, and its
+parts need not add up to q (section 7).
+A card tells no hidden trait but two: Bounty, in its Glimmer an hour (gdd.md:300), and the carrier of a Mark, by "A glint at night"
+(gdd.md:418). The row brings nothing of any other.
 
 ## 4. ns.Living (Adapters/Living.lua): the only door from the client to the sim. Call with a dot.
 
@@ -79,7 +84,7 @@ The Codex calls return ns.Codex.pageView, speciesView and summary on the running
 ## 5. Bus events on ns.bus
 
 LIVING_CATCH(result)      after the unit is saved, one per unit
-LIVING_CHANGED()          anything the view shows has changed
+LIVING_CHANGED()          anything the view shows has changed; a mote that settles changes floor.landed
 LIVING_LEVELS(levels)     levels gained by a catch (then after its LIVING_CATCH) or by Feed all
 LIVING_MOTES(list)        { { id, from = resident id, value }, ... } shed this second
 LIVING_FISHING(on)        "while fishing" (K46) began or lapsed
