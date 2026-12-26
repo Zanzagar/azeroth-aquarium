@@ -265,13 +265,22 @@ T.describe("Quality", function()
   end)
 end)
 
-T.describe("Kit.Weight and Kit.Ago", function()
+T.describe("Kit.Weight, Kit.Number and Kit.Ago", function()
   T.it("reads hundredths of a pound, with the badge of a rolled weight (gdd.md:470)", function()
     local c = client()
     for w, text in pairs({ [5] = "0.05 lb", [99] = "0.99 lb", [100] = "1.00 lb", [124] = "1.24 lb", [6435] = "64.35 lb" }) do
       T.eq(c.Kit.Weight(w), text .. " (rolled)")
       T.eq(c.Kit.Weight(w, true), text, "for a window that draws its own tag")
     end
+  end)
+
+  T.it("reads a whole number with the client's own separator, past what a C integer holds too", function()
+    local c = client()
+    for n, text in pairs({ [0] = "0", [999] = "999", [1000] = "1,000", [12340] = "12,340", [5000000000] = "5,000,000,000" }) do
+      T.eq(c.Kit.Number(n), text)
+    end
+    c.env.LARGE_NUMBER_SEPERATOR = "."
+    T.eq(c.Kit.Number(12340), "12.340")
   end)
 
   T.it("reads seconds as whole minutes, hours or days", function()

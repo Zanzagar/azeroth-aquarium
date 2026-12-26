@@ -127,6 +127,7 @@ end
 -- The resize grip keeps the corner.
 -- The subheader is level with the window, as the Inset is (useParentLevel), so what it draws in the lower layers stays
 -- under the window's own text and the lantern.
+local BAR_END = 22 -- how far the button bar ends before the window's right side: the grip's 16, its margin of 4, and 2 between
 local function makeBands(f, parts)
   local subheader, bar = CreateFrame("Frame", nil, f), CreateFrame("Frame", nil, f)
   subheader:SetFrameLevel(f:GetFrameLevel())
@@ -134,7 +135,7 @@ local function makeBands(f, parts)
   subheader:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", -parts.left, 2 - TUNABLE.wellTop)
   bar:SetHeight(22)
   bar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", parts.left, 4)
-  bar:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -22, 4)
+  bar:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -BAR_END, 4)
   return subheader, bar
 end
 
@@ -344,6 +345,17 @@ function TankWindow:SetCompact(compact)
   if not ok then error(err, 0) end
 end
 
+-- How wide the button bar is, for what stands in it.
+function TankWindow:BarWidth() return self.frame:GetWidth() - self.parts.left - BAR_END end
+
+-- The paused line's row, PAUSED_ROW below the window's top: beside the lantern, under the water's name (UI/TankBar.lua). It
+-- ends `right` before the window's right side, where that has something of its own.
+local LANTERN_ROW, PAUSED_ROW = 40, 47 -- where the middle of each lies
+function TankWindow:PlacePausedLine(right)
+  self.pausedText:SetPoint("LEFT", self.lantern, "RIGHT", 6, LANTERN_ROW - PAUSED_ROW)
+  self.pausedText:SetPoint("RIGHT", self.frame, "TOPRIGHT", -right, -PAUSED_ROW)
+end
+
 -- What others put on the window ---------------------------------------------------------------------------------------
 -- UI/TankBar.lua and UI/MoteView.lua build their parts in Attach(TankWindow), at the end of Create: on frame, subheader,
 -- buttonBar and layer, the water. A part that fails is recorded and told to the client's error handler, and costs the
@@ -532,18 +544,17 @@ function TankWindow:Create(tank)
   self.compactButton = compactButton
   placeWell(self, TUNABLE.wellTop, INSET_BOTTOM)
 
-  -- The paused line (asap-plan.md section 2.5; idle-progression.md section 2.1, Pause the tank) in the subheader, level with
+  -- The paused line (asap-plan.md section 2.5; idle-progression.md section 2.1, Pause the tank) in the subheader, beside
   -- the lantern, in Blizzard's disabled font object, on one line. OnUpdate shows it and says why (pausedLine). It and the
   -- lantern belong to the window, not to the subheader: that one hides under the Watch view, which the lantern closes.
   -- The fish keep swimming while it shows.
   local paused = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  paused:SetPoint("LEFT", lantern, "RIGHT", 6, 0)
-  paused:SetPoint("RIGHT", f, "TOPRIGHT", -10, -24 - 16) -- the lantern's middle
   paused:SetJustifyH("LEFT")
   paused:SetWordWrap(false)
   paused:SetText(AWAY_LINE)
   paused:Hide()
   self.pausedText = paused
+  self:PlacePausedLine(10)
 
   f:SetScript("OnUpdate", function(_, elapsed) self:OnUpdate(elapsed) end)
   -- Hidden windows hold no models (docs/design/gdd.md §7: "models clear on hide"), hidden with the whole UI too.

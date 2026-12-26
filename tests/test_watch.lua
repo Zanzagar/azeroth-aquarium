@@ -1393,9 +1393,9 @@ T.describe("The paused line (asap-plan.md section 2.5; idle-progression.md secti
     T.truthy(x >= 57, "right of the portrait, which ends at x 57 (SharedUIPanelTemplates.xml:581-584): " .. x)
     local height = 32 -- SquareIconButtonTemplate's own size (IconButtonTemplate.xml:44)
     T.truthy(y <= -21 and y - height >= -60, "between the title bar (to y -21) and the Watch view's well (from y -60): " .. y)
-    -- Element by element: a widget's child keys point back at it, so deepEq would never end. Its two ends are level: the
-    -- lantern's middle is where the second one is, below the window's top.
-    local want = { { "LEFT", lantern, "RIGHT", 6, 0 }, { "RIGHT", c.frame, "TOPRIGHT", -10, y - height / 2 } }
+    -- Element by element: a widget's child keys point back at it, so deepEq would never end. Its two ends are level: 7 below the
+    -- lantern's middle, which leaves the row above it to the water's name (tests/test_tankbar.lua has both).
+    local want = { { "LEFT", lantern, "RIGHT", 6, -7 }, { "RIGHT", c.frame, "TOPRIGHT", -10, y - height / 2 - 7 } }
     T.eq(#paused.__points, #want, "two anchors")
     for i, w in ipairs(want) do
       for k = 1, 5 do T.truthy(paused.__points[i][k] == w[k], ("anchor %d, value %d"):format(i, k)) end

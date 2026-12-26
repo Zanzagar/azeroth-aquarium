@@ -811,7 +811,8 @@ T.describe("What a fish in the water shows of itself", function()
       genome.mark, genome.sheen = mark, { "Plain", "Plain" }
       residents[id].traits = Genetics.serialize(defs, genome)
     end
-    local c = client({ account = saved.ns.db }) -- its own login: these three are the save's
+    -- Its own login: these three are the save's. Without the bar, which asks for the view on its own account.
+    local c = client({ account = saved.ns.db, loaded = function(ns) ns.TankBar = nil end })
     local made, asked, view = watchTheWater(c), 0, c.ns.Living.View
     c.ns.Living.View = function() asked = asked + 1; return view() end
     c.win.layer:SetSize(1000, 1000)

@@ -10,7 +10,7 @@
 --   Atlas(texture, name, fallbackFile, useSize)          -> whether it is the atlas, or else the file
 --   Sound(kit)                                           plays it, unless the Sounds setting is off
 --   QualityColor(q) -> r, g, b;  QualityWord(q)          q: 1 Common to 5 Legendary
---   Weight(w, plain) -> "1.24 lb (rolled)", or without the badge;  Ago(seconds) -> "12 min"
+--   Weight(w, plain) -> "1.24 lb (rolled)", or without the badge;  Ago(seconds) -> "12 min";  Number(n) -> "12,340"
 --   Tooltip(owner, fill)                                 our tooltip while the mouse is over owner
 --   FavorLines(tooltip, rows)                            Tide's Favor in a tooltip, the one place it shows
 --   Button(parent, text, onClick)                        :SetReason(text or nil)
@@ -125,6 +125,7 @@ local function grouped(n)
   local head = (#digits - 1) % 3 + 1
   return digits:sub(1, head) .. digits:sub(head + 1):gsub("%d%d%d", function(three) return separator .. three end)
 end
+Kit.Number = grouped
 
 -- w: hundredths of a pound. A rolled weight carries its badge wherever it shows (gdd.md:470), but for a window that draws a
 -- tag of its own (plain).
