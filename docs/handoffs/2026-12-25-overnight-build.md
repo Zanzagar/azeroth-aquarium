@@ -10,9 +10,9 @@ Codex ran out of quota at about 10:07 that morning. The owner bought credits, an
 
 | Branch | Holds | State |
 |---|---|---|
-| `side/dc1-spyglass` `fe3ab5c` | the repairs from the Windows runs, a tank that stays until another save is read, and **Newest save** in Status | approved; the last full Windows run was at `4174403`. *Being built*: an honest backup copy (`dc1-winfix`). The settings lock comes next |
+| `side/dc1-spyglass` `8397c38` | everything DC1 needs: the repairs from the Windows runs, a tank that stays until another save is read, **Newest save**, the backup warning and the settings lock | approved slice by slice; the last full Windows run was at `4174403`. Independent checks and both merge reviews are left |
 | `side/dc2-moonbell` `fbdbc1f` | the Moonbell reef, 41 fish shapes that swim, the Look choice in Status (2D stays the default), on DC1 as of `0d61887` | approved, WSL-verified with pictures; never run on Windows. One independent check and the full picture check are left |
-| `rung/r1-living-barrel` `1cdf543` | every engine and the module that joins them, the first tank for a new save, the shared window parts, catch toasts and level banner | approved; 2,106 tests. *Being built*: account schema 5, then the connection to WoW (`r1`), and the trip panel (`r1-t`) |
+| `rung/r1-living-barrel` `b1762fc` | every engine, account schema 5, confirmed catches in the saved tank, played time, the shared window parts, toasts and banner | approved; 2,201 tests. *Being built*: the export of the saved tank (`r1`) and the trip panel (`r1-t`). Then the windows |
 | `rung/r3-guild-waters` `0481367` | guild judging, derby, boards, messages, text codes, looks and the 3D gate | approved; engines only, no sending and no windows |
 | `main` `69db4e7` | the recorder keeps a fish that the first loot message does not list, and stores loot once | approved on the third review; **installed on December 25**. `evidence/empty-read` was its draft |
 | `pending/fishing-trace` | the same repair in full, and a permanent fishing record | *pending*: six reviews, none approving |
@@ -39,11 +39,11 @@ where the pinned review reads it. After an approval, commit it there and delete 
 1. The owner's fishing session can go ahead on the installed build. Its catch list may miss or repeat a
    fish, but the raw loot windows hold everything, so run `make captures` right after the session, before
    400 more loot windows push them out.
-2. Living Barrel: finish wave 4 (account schema 5, the connection to WoW, the trip panel), then wave 5 (the windows). `Game.repair` mends what is broken where it stands and rebuilds
+2. Living Barrel: finish wave 4 (the export and the trip panel), then wave 5 (the windows). `Game.repair` mends what is broken where it stands and rebuilds
    nothing: six reviews of a larger version kept finding faults that the rebuilding itself had made.
 3. Moonbell, with WoW closed: the check that was cut off, the full picture check, a build, then the allowed run on the
    owner's PC in both looks.
-4. DC1: the backup copy and the settings lock (decided and measured on December 25), then both merge reviews.
+4. DC1: the independent checks of its last slices, then both merge reviews and the merge.
 5. After R1: **the Line Home** ([decided](../design/owner-forks.md#decided-line-home-2026-12-25)), its words first.
 
 Private notes, plans, briefs and run files are in `session-1225/` under the project's scratch folder:
