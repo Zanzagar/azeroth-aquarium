@@ -9,11 +9,10 @@ One page, current truth. Correct a line where it stands; history lives in git.
   Keep watch is display-only. The full-screen view still needs client verification.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** (DC1 and study details in `docs/handoffs/2026-12-13-codex-takeover.md`)
-  1. **DC1 Spyglass**, the Windows viewer and screensaver, is on `side/dc1-spyglass` at `c8606bb`. A
+  1. **DC1 Spyglass**, the Windows viewer and screensaver, is on `side/dc1-spyglass` at `fe3ab5c`. A
      [full run on the owner's PC](docs/handoffs/2026-12-25-windows-run.md#the-full-run-with-the-new-file-name)
      passed at `4174403`: tank, saved settings, the start by itself, an update and Remove.
-     - Left: account selection (**Newest save** and pins), cleanup of a settings lock left behind, and an honest
-       backup copy. The owner's [controls](docs/design/owner-forks.md#decided-spyglass-controls-2026-12-18) and
+     - Account selection is done. Left: an honest backup copy, and [the settings lock that Windows holds](docs/design/owner-forks.md#decided-spyglass-lock-2026-12-25). The owner's [controls](docs/design/owner-forks.md#decided-spyglass-controls-2026-12-18) and
        [verified handle](docs/design/owner-forks.md#decided-spyglass-cleanup-handle-2026-12-18) decisions bind them.
        The large [trials of December 18 and 19](docs/handoffs/2026-12-18-spyglass.md) are leads, never patches to apply.
      - Then both merge reviews, the full gate and the merge. Before a beta tag run the manual workflow on main and
@@ -22,13 +21,14 @@ One page, current truth. Correct a line where it stands; history lives in git.
        Remove only checks and explains: [Windows owns the selection](docs/design/owner-forks.md#decided-spyglass-windows-selection-2026-12-18)
        and [the player deletes the file](docs/design/owner-forks.md#decided-spyglass-explorer-2026-12-18).
      - Work in the worktree `dc1-winfix`. The worktree `spyglass` is behind and keeps four earlier unstaged drafts.
-     - **DC2:** [Moonbell HD](docs/design/owner-forks.md#decided-spyglass-moonbell-hd-2026-12-25) is on
-       `side/dc2-moonbell`. Its swimming fish wait for a review, then for the
-       [allowed run](docs/design/owner-forks.md#decided-moonbell-run-2026-12-25) on the owner's PC. Every other
-       desktop test stays on hold. DC1 ships in 2D.
+     - **DC2:** Moonbell is on `side/dc2-moonbell`, its swimming fish approved. It waits for a last check with WoW closed,
+       then for the [allowed run](docs/design/owner-forks.md#decided-moonbell-run-2026-12-25) on the owner's PC. Every
+       other desktop test stays on hold. Then: Moonbell as [the standard look](docs/design/owner-forks.md#decided-moonbell-standard-2026-12-25)
+       and [one tank across both monitors](docs/design/owner-forks.md#decided-both-monitors-2026-12-25) as an option. DC1 ships in 2D.
      - **Built ahead** under the [overnight decision](docs/design/owner-forks.md#decided-overnight-build-2026-12-25):
        R1 on `rung/r1-living-barrel`, guild engines on `rung/r3-guild-waters`. Nothing there is merged or deployed
-       before its gate. [What exists, and what waits for review](docs/handoffs/2026-12-25-overnight-build.md).
+       before its gate. Right after R1 comes [the Line Home](docs/design/owner-forks.md#decided-line-home-2026-12-25),
+       our own fishing screen. [What exists, and what waits for review](docs/handoffs/2026-12-25-overnight-build.md).
      - The recorder lost a fish whose window opened empty. `69db4e7` repairs it and is installed. No fish was missed:
        the rise to Fishing 4 came from a Legacy talent. Pull the save right after the fishing session, before 400
        more loot windows.
@@ -105,7 +105,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
   every milestone, client-verified item or release. It says "not ready to download" until the owner gives the word.
 - **Target client** is WoW Forever 1.60.1, build 71427 in the December 16–17 saves.
   Research used 71139 and the API dump uses 70862. One unsuffixed TOC declares `## Interface: 16001`.
-- **Research:** `docs/research/`: 18 studies, all indexed in its README (the critic's review covers the first seven).
+- **Research:** `docs/research/`: 19 studies, all indexed in its README (the critic's review covers the first seven).
 - **Tooling:**
   - `make setup` builds Lua 5.1.5 and luacheck, and generates the lint globals from ForeverAPI (not distributed).
   - `make check`; `make package`; `make deploy`; `make captures`.

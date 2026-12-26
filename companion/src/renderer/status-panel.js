@@ -103,7 +103,7 @@ export function createPanel(document, host) {
   for (const [name, colour] of Object.entries(COLOURS)) document.documentElement.style.setProperty(name, colour);
   get('show-tank').addEventListener('click', () => host.showTank());
   get('open-folder').addEventListener('click', () => host.openSaveFolder());
-  get('account').addEventListener('change', ({ target }) => ask(host.chooseSave(target.value)));
+  get('account').addEventListener('change', ({ target }) => ask(host.chooseSave(target.value || null))); // '' is Newest save
   for (const name of OPTIONS) get(name).addEventListener('change', ({ target }) => ask(host.setOption(name, target.checked)));
   // A click, not a change: choosing the look that is chosen already is how a player tries it again after an error. The keys
   // that move between the two give a click as well.

@@ -24,6 +24,7 @@ const WOW = 'C:\\Program Files (x86)\\World of Warcraft\\_forever_';
 const EXE = 'C:\\Apps\\AzerothAquarium\\AzerothAquarium.exe';
 const SCR = 'C:\\Apps\\AzerothAquarium\\AzerothAquarium.scr';
 const APP = 'C:\\Apps\\AzerothAquarium\\resources\\app.asar';
+const LOCK = `${HOME}\\settings.lock`; // what a save of the settings has open, alone (store.js)
 const saveOf = (account) => `${WOW}\\WTF\\Account\\${account}\\SavedVariables\\AzerothAquarium.lua`;
 const fileOf = (payload) => clientFile(frame(JSON.stringify(payload)));
 const payloadOf = (seq, savedAt = 1795000000 + seq) => ({ ...G2.payload, seq, savedAt });
@@ -459,10 +460,10 @@ for (const [problem, bytes] of [['malformed', '{'], ['newer', '{"v":2}'], ['bad 
 test('a failed first save cannot recreate settings seen during a failed edit', async () => {
   const t = setUp({ args: ['--status'] });
   const file = HOME + '\\settings.json';
-  t.memory.fail('linkSync', 'EIO');
+  t.memory.fail('renameSync', 'EIO');
   await t.start();
   await t.load(t.panel());
-  t.memory.fail('linkSync', null);
+  t.memory.fail('renameSync', null);
   t.memory.put(file, '{"account":"SECOND"}');
   t.memory.fail('renameSync', 'EIO');
   await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
@@ -803,13 +804,20 @@ test('a place stored late is still that of the display the window was on, though
   assert.deepEqual(t.settingsNow().window, { display: '1', bounds: { 1: left, 5: right } });
 });
 
-test('a lock on settings.json that cannot be removed is reported, and the change it was for is stored', async () => {
+test('a lock that cannot be closed is reported, and the change it was for is stored and not made again', async () => {
   const t = setUp({ args: ['--status'] });
   await t.start();
-  t.memory.fail('rmdirSync', 'EPERM');
+  await t.load(t.panel());
+  const { openSync, closeSync } = t.memory.fs;
+  let lock = null;
+  t.memory.fs.openSync = (name, ...args) => { const fd = openSync(name, ...args); if (name === LOCK) lock = fd; return fd; };
+  t.memory.fs.closeSync = (fd) => { closeSync(fd); if (fd === lock) throw new Error('EIO: closeSync'); };
   assert.equal(await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true), true);
-  assert.equal(t.settingsNow().alwaysOnTop, true);
-  assert.deepEqual(t.warnings, [`${HOME}\\settings.json.lock could not be removed: EPERM: rmdirSync`]);
+  assert.deepEqual([t.settingsNow().alwaysOnTop, t.sentTo(t.panel(), 'aaq:status').at(-1).settingsPending], [true, false]);
+  t.memory.put(`${HOME}\\settings.json`, JSON.stringify({ ...t.settingsNow(), alwaysOnTop: false }));
+  await t.time.advance(60000);
+  assert.equal(t.settingsNow().alwaysOnTop, false, 'another copy changed it since');
+  assert.deepEqual(t.warnings, ['settings.lock could not be closed: EIO: closeSync']);
 });
 
 test('a late word from a window that was replaced does not lose the new one', async () => {
@@ -930,6 +938,32 @@ test('the last good copy shows before the save is read, and a new one replaces i
   assert.ok(t.memory.changes.every(([, p]) => p === HOME || p.startsWith(`${HOME}\\`)), JSON.stringify(t.memory.changes));
 });
 
+test('Status says that the backup of the tank on show could not be stored, until it is', async () => {
+  const { panelText } = await import('../../src/renderer/status-text.js');
+  const t = setUp({ args: ['--status'], saves: { KEEPER: payloadOf(8) }, lastGood: { v: 1, account: 'KEEPER', payload: payloadOf(7) }, settings: {} });
+  await t.start();
+  await t.load(t.panel());
+  // The save on show, the one in the backup, how Status colours it, and whether it says so.
+  const now = () => {
+    const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+    const { export: words, tone } = panelText(status);
+    return [status.copy.seq, JSON.parse(t.memory.text(`${HOME}\\last-good.json`)).payload.seq, tone, /could not be stored yet/.test(words)];
+  };
+  const drafts = () => t.memory.list().filter((file) => file.endsWith('.tmp')).length;
+  assert.deepEqual(now(), [7, 7, 'info', false]);
+  t.memory.fail('renameSync', 'EPERM'); // as a program that holds last-good.json
+  await t.time.advance(1500);
+  assert.deepEqual([now(), drafts()], [[8, 7, 'warn', true], 1]);
+  await t.time.advance(60000);
+  assert.equal(t.warnings.filter((w) => /EPERM/.test(w)).length, 1, t.warnings.join('; '));
+  t.memory.put(saveOf('KEEPER'), fileOf(payloadOf(9)));
+  await t.time.advance(3500);
+  assert.deepEqual([now(), drafts()], [[9, 7, 'warn', true], 1]);
+  t.memory.fail('renameSync', null);
+  await t.time.advance(2000);
+  assert.deepEqual([now(), drafts()], [[9, 9, 'info', false], 0]);
+});
+
 test('a last-good.json that is damaged, or not a tank, is ignored', async () => {
   for (const lastGood of ['{', '[]', { v: 2, account: 'KEEPER', payload: payloadOf(7) }, { v: 1, account: 7, payload: payloadOf(7) },
     { v: 1, account: 'KEEPER', payload: { ...payloadOf(7), residents: 'none' } }, { v: 1, account: 'KEEPER' }]) {
@@ -958,6 +992,9 @@ test('a torn save never blanks the tank, in this run or the next', async () => {
   assert.deepEqual(again.sentTo(again.tank(), 'aaq:status').at(-1), { state: 'torn', battery: false });
 });
 
+// The seq of every tank the page was told to show; null where it was told that there is none.
+const seqsOf = (t) => t.sentTo(t.tank(), 'aaq:snapshot').map((payload) => payload && payload.seq);
+
 test('with several accounts the newest save shows, until the player picks one; the pick is kept', async () => {
   const t = setUp({ args: ['--status'], saves: { FIRST: payloadOf(500) } });
   await t.time.advance(1000);
@@ -967,7 +1004,7 @@ test('with several accounts the newest save shows, until the player picks one; t
   await t.time.advance(1500);
   assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 3);
   assert.equal(await t.ask(t.panel(), 'chooseSave', saveOf('FIRST')), true);
-  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1), null, 'the other account\'s tank is taken down');
+  assert.deepEqual(seqsOf(t), [null, 3], 'the tank on show stays until the picked save has been read');
   await t.time.advance(1500);
   assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 500);
   assert.equal(t.settingsNow().account, 'FIRST');
@@ -977,6 +1014,455 @@ test('with several accounts the newest save shows, until the player picks one; t
   assert.equal(await t.ask(t.panel(), 'chooseSave', saveOf('THIRD')), false);
   assert.equal(await t.ask(t.panel(), 'chooseSave', 'C:\\Windows\\win.ini'), false);
   assert.equal(t.settingsNow().account, 'FIRST');
+});
+
+const lastStatus = (t) => t.sentTo(t.panel(), 'aaq:status').at(-1);
+
+// From here on nothing can look up or read FIRST's save.
+function denyFirst(t) {
+  const fs = t.memory.fs.promises;
+  for (const call of ['stat', 'readFile']) {
+    const real = fs[call];
+    fs[call] = async (file, ...rest) => {
+      if (file === saveOf('FIRST')) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      return real(file, ...rest);
+    };
+  }
+}
+
+// FIRST is picked and its tank is on show. SECOND saved later. THIRD comes last in a listing, and nothing watches it.
+async function pickFirst(options = {}) {
+  const t = setUp({ args: ['--status'], settings: { account: 'FIRST' }, saves: { FIRST: payloadOf(500), SECOND: payloadOf(2), THIRD: payloadOf(1) }, ...options });
+  await t.time.advance(1000);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+  await t.start();
+  await t.load(t.tank());
+  await t.load(t.panel());
+  await t.time.advance(1500);
+  return t;
+}
+
+// From here on a listing looks up the other saves when it starts, stops at THIRD's, which must be the last, and ends when the test lets it
+// go: held[0]() for the first. goOn() leaves the listings that start after it alone.
+function holdListings(t) {
+  const fs = t.memory.fs.promises;
+  const { stat } = fs;
+  const held = [];
+  fs.stat = async (file) => {
+    const seen = await stat(file);
+    if (file === saveOf('THIRD')) await new Promise((resolve) => { held.push(resolve); });
+    return seen;
+  };
+  return { held, goOn() { fs.stat = stat; } };
+}
+
+async function openStatusAgain(t) {
+  t.panel().close();
+  t.trays[0].pick('Status');
+  await t.load(t.panel());
+}
+
+const chosen = (t) => [lastStatus(t).pinned, lastStatus(t).save?.account ?? null];
+const listed = (t) => lastStatus(t).saves.map((s) => s.account);
+
+for (const later of ['Status opened again', 'Newest save chosen']) {
+  test('only the latest listing counts: an older one that ends last changes nothing, not even when the next one starts; ' + later, async () => {
+    const t = await pickFirst(later === 'Newest save chosen' ? {} : { settings: undefined });
+    const { held, goOn } = holdListings(t);
+    await t.time.advance(60000); // the listing of every minute: it sees that SECOND saved last
+    assert.equal(held.length, 1);
+    goOn();
+    t.memory.put(saveOf('FIRST'), fileOf(payloadOf(501)));
+    if (later === 'Newest save chosen') assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+    else await openStatusAgain(t);
+    await t.time.settle();
+    const at = t.memory.listings.at(-1);
+    const right = [[false, 'FIRST'], ['FIRST', 'SECOND', 'THIRD']];
+    assert.deepEqual([chosen(t), listed(t)], right);
+    await t.time.advance(5000);
+    held[0]();
+    await t.time.settle();
+    assert.deepEqual([chosen(t), listed(t)], right);
+    await t.time.advance(56000);
+    assert.deepEqual(t.memory.listings.filter((when) => when > at).map((when) => when - at), [60000]);
+  });
+}
+
+test('Newest save is stored at once, and the tank goes on as it is until the listing asked for is in', async () => {
+  const t = await pickFirst();
+  const { held } = holdListings(t);
+  assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+  assert.deepEqual([t.settingsNow().account, chosen(t), listed(t)], [null, [false, 'FIRST'], ['SECOND', 'FIRST', 'THIRD']]);
+  t.memory.put(saveOf('FIRST'), fileOf(payloadOf(501)));
+  await t.time.advance(1000);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(4)));
+  await t.time.advance(120000);
+  assert.equal(held.length, 2, 'the listing of every minute hangs too');
+  assert.deepEqual([chosen(t), seqsOf(t)], [[false, 'FIRST'], [null, 500, 501]]);
+  held[1]();
+  await t.time.advance(1500);
+  assert.deepEqual([chosen(t), seqsOf(t)], [[false, 'SECOND'], [null, 500, 501, 4]]);
+});
+
+test('a slow listing after Newest save costs no backup: a save that is not the newest after all is not read', async () => {
+  for (const ms of [0, 1700]) {
+    // The backup of FIRST is newer than its file.
+    const t = await pickFirst({ saves: { FIRST: payloadOf(499) }, lastGood: { v: 1, account: 'FIRST', payload: payloadOf(500) } });
+    assert.deepEqual(listed(t), ['SECOND', 'FIRST']);
+    t.memory.put(saveOf('FIRST'), fileOf(payloadOf(499)));
+    const fs = t.memory.fs.promises;
+    const { readdir } = fs;
+    fs.readdir = async (p) => { const names = await readdir(p); await new Promise((resolve) => { t.time.timers.setTimeout(resolve, ms); }); return names; };
+    assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+    await t.time.advance(130000);
+    const { account, payload } = JSON.parse(t.memory.text(`${HOME}\\last-good.json`));
+    assert.deepEqual([account, payload.seq, chosen(t), seqsOf(t)], ['FIRST', 500, [false, 'FIRST'], [500]], `${ms} ms`);
+  }
+});
+
+test('picking the account that is already followed pins it: Status says so at once, and a later save of another account changes nothing', async () => {
+  const t = setUp({ args: ['--status'], saves: { SECOND: payloadOf(3) } });
+  await t.time.advance(1000);
+  t.memory.put(saveOf('FIRST'), fileOf(payloadOf(500)));
+  await t.start();
+  await t.load(t.tank());
+  await t.load(t.panel());
+  await t.time.advance(1500);
+  assert.deepEqual([lastStatus(t).pinned, lastStatus(t).save.account], [false, 'FIRST']);
+  assert.equal(await t.ask(t.panel(), 'chooseSave', saveOf('FIRST')), true);
+  assert.deepEqual([lastStatus(t).pinned, lastStatus(t).save.account, t.settingsNow().account], [true, 'FIRST', 'FIRST']);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(4)));
+  await t.time.advance(120000);
+  assert.deepEqual([lastStatus(t).pinned, lastStatus(t).save.account], [true, 'FIRST']);
+  assert.deepEqual(seqsOf(t), [null, 500]);
+});
+
+test('a lone picked account whose save disappears stays picked and keeps its tank until the player chooses Newest save, after a restart too', async () => {
+  const { panelText } = await import('../../src/renderer/status-text.js');
+  let t = setUp({ args: ['--status'], settings: { account: 'FIRST' }, saves: { FIRST: payloadOf(500) } });
+  const start = async () => {
+    await t.start();
+    await t.load(t.tank());
+    await t.load(t.panel());
+    await t.time.advance(1500);
+  };
+  const restart = async () => {
+    t.trays[0].pick('Quit');
+    t = setUp({ args: ['--status'], time: t.time, memory: t.memory });
+    await start();
+  };
+  // What is on show, what Status says of the choice, and the picker's entries with their marks.
+  const now = () => {
+    const { pinned, save } = lastStatus(t);
+    return [seqsOf(t), pinned, save.account, panelText(lastStatus(t)).accounts.map(({ name, chosen }) => (chosen ? `*${name}` : name))];
+  };
+  await start();
+  t.memory.remove(saveOf('FIRST'));
+  await t.time.advance(120000);
+  assert.deepEqual(now(), [[null, 500], true, 'FIRST', ['Newest save', '*FIRST']]);
+  await restart();
+  await t.time.advance(120000);
+  assert.deepEqual(now(), [[500], true, 'FIRST', ['Newest save', '*FIRST']]);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+  await t.time.advance(60000);
+  assert.deepEqual(now(), [[500], true, 'FIRST', ['Newest save', '*FIRST', 'SECOND']]);
+
+  assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+  assert.equal(t.settingsNow().account, null);
+  await t.time.settle();
+  assert.deepEqual(now(), [[500], false, 'SECOND', []], 'the tank stays until the other save has been read');
+  await t.time.advance(1500);
+  assert.deepEqual(now(), [[500, 3], false, 'SECOND', []]);
+  await restart();
+  assert.deepEqual(now(), [[3], false, 'SECOND', []]);
+});
+
+test('choosing Newest save lists the folders again, so a save made since the last listing is followed at once', async () => {
+  const t = setUp({ args: ['--status'], settings: { account: 'FIRST' }, saves: { FIRST: payloadOf(500) } });
+  await t.time.advance(1000);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+  await t.start();
+  await t.load(t.tank());
+  await t.load(t.panel());
+  await t.time.advance(1500);
+  t.memory.put(saveOf('THIRD'), fileOf(payloadOf(8)));
+  assert.deepEqual(lastStatus(t).saves.map((s) => s.account), ['SECOND', 'FIRST'], 'not listed yet');
+  assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+  await t.time.settle();
+  assert.deepEqual([lastStatus(t).pinned, lastStatus(t).save.account, lastStatus(t).saves.map((s) => s.account)],
+    [false, 'THIRD', ['THIRD', 'SECOND', 'FIRST']]);
+  await t.time.advance(1500);
+  assert.deepEqual(seqsOf(t), [null, 500, 8]);
+});
+
+for (const seen of [true, false]) {
+  test('choosing Newest save leaves a picked account whose save cannot be opened, ' + (seen ? 'as the last listing saw' : 'though the last listing still had it'), async () => {
+    const t = setUp({ args: ['--status'], settings: { account: 'FIRST' }, saves: { SECOND: payloadOf(3) } });
+    await t.time.advance(1000);
+    t.memory.put(saveOf('FIRST'), fileOf(payloadOf(500)));
+    await t.start();
+    await t.load(t.tank());
+    await t.load(t.panel());
+    await t.time.advance(1500);
+    denyFirst(t);
+    if (seen) await t.time.advance(60000);
+    assert.deepEqual([lastStatus(t).pinned, lastStatus(t).save.account, lastStatus(t).saves.map((s) => s.account)],
+      [true, 'FIRST', seen ? ['SECOND'] : ['FIRST', 'SECOND']]);
+    assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+    await t.time.settle();
+    assert.deepEqual([lastStatus(t).pinned, lastStatus(t).save.account], [false, 'SECOND']);
+    await t.time.advance(60000);
+    assert.deepEqual([lastStatus(t).pinned, lastStatus(t).save.account, seqsOf(t)], [false, 'SECOND', [null, 500, 3]]);
+  });
+}
+
+const NOT_LISTED = {
+  'the folder cannot be listed any more': { fails: (t) => t.memory.fail('readdir', 'EACCES'), at: 1500 },
+  'the folder could not be listed since the start': { fails: (t) => t.memory.fail('readdir', 'EACCES'), at: 1500, fromStart: true },
+  'the folder could not be listed since the start, and the save has not been read yet': { fails: (t) => t.memory.fail('readdir', 'EACCES'), at: 1499, fromStart: true },
+  'the only save cannot be looked up at that moment': { fails: denyFirst, at: 1500, alone: true },
+};
+for (const [problem, { fails, at, fromStart, alone }] of Object.entries(NOT_LISTED)) {
+  test('a listing that finds no save does not end the watch of a picked save that reads well: ' + problem, async () => {
+    const t = setUp({ args: ['--status'], settings: { account: 'FIRST' }, saves: { FIRST: payloadOf(500) } });
+    await t.time.advance(1000);
+    if (!alone) t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+    const { stat, readFile } = t.memory.fs.promises;
+    if (fromStart) fails(t);
+    await t.start();
+    await t.load(t.tank());
+    await t.load(t.panel());
+    await t.time.advance(at);
+    if (!fromStart) fails(t);
+    assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+    await t.time.settle();
+    assert.deepEqual([chosen(t), listed(t)], [[false, 'FIRST'], []]);
+    if (alone) Object.assign(t.memory.fs.promises, { stat, readFile });
+    await t.time.advance(1500);
+    t.memory.put(saveOf('FIRST'), fileOf(payloadOf(501)));
+    await t.time.advance(3500);
+    assert.deepEqual([chosen(t), seqsOf(t)], [[false, 'FIRST'], [null, 500, 501]]);
+    t.memory.fail('readdir', null);
+    t.memory.put(saveOf('SECOND'), fileOf(payloadOf(4)));
+    await t.time.advance(60000);
+    assert.deepEqual([chosen(t), seqsOf(t)], [[false, 'SECOND'], [null, 500, 501, 4]]);
+  });
+}
+
+test('picking an account goes to its save at once, also when the last listing failed', async () => {
+  const t = setUp({ args: ['--status'], settings: { account: 'FIRST' }, saves: { FIRST: payloadOf(500), SECOND: payloadOf(3) } });
+  t.memory.fail('readdir', 'EACCES');
+  await t.start();
+  await t.load(t.panel());
+  await t.time.advance(1500);
+  t.memory.fail('readdir', null);
+  assert.deepEqual([lastStatus(t).saves, lastStatus(t).save.account], [[], 'FIRST']);
+  assert.equal(await t.ask(t.panel(), 'chooseSave', saveOf('SECOND')), true);
+  assert.deepEqual([lastStatus(t).pinned, lastStatus(t).save.account], [true, 'SECOND']);
+});
+
+test('choosing Newest save lets go of a lone picked save that is missing, and finds the next one within seconds', async () => {
+  const t = setUp({ args: ['--status'], settings: { account: 'FIRST' } });
+  await t.start();
+  await t.load(t.panel());
+  await t.time.advance(10000);
+  assert.deepEqual([chosen(t), listed(t), lastStatus(t).state], [[true, 'FIRST'], [], 'missing']);
+  // The folder is there, and FIRST's save is not in it.
+  t.memory.put(`${WOW}\\WTF\\Account\\FIRST\\SavedVariables\\Another.lua`, '');
+  assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+  await t.time.settle();
+  assert.deepEqual([chosen(t), lastStatus(t).state], [[false, null], 'missing']);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+  await t.time.advance(2000);
+  assert.deepEqual(chosen(t), [false, 'SECOND']);
+});
+
+test('a lone picked save that cannot be opened is watched on after Newest save, until there is another to go to', async () => {
+  const t = setUp({ args: ['--status'], settings: { account: 'FIRST' }, saves: { FIRST: payloadOf(500) } });
+  denyFirst(t);
+  await t.start();
+  await t.load(t.panel());
+  await t.time.advance(10000);
+  assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+  await t.time.advance(180000);
+  assert.deepEqual([chosen(t), listed(t), lastStatus(t).state], [[false, 'FIRST'], [], 'unreadable']);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+  await t.time.advance(60000);
+  assert.deepEqual(chosen(t), [false, 'SECOND']);
+});
+
+test('once a listing has followed the newest save, one that cannot be looked up is held as before', async () => {
+  for (const newest of ['FIRST', 'SECOND']) { // the save that was picked, or another
+    const t = await pickFirst(newest === 'FIRST' ? {} : { settings: { account: 'THIRD' } });
+    t.memory.put(saveOf('FIRST'), fileOf(payloadOf(501)));
+    assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+    await t.time.settle();
+    assert.deepEqual(chosen(t), [false, 'FIRST']);
+    denyFirst(t);
+    await t.time.advance(120000);
+    assert.deepEqual([chosen(t), listed(t)], [[false, 'FIRST'], ['SECOND', 'THIRD']], newest);
+  }
+});
+
+test('after Quit, Newest save is refused and changes nothing; no timer is left, also when Quit comes during the listing after a choice', async () => {
+  for (const early of [true, false]) {
+    const t = setUp({ args: ['--status'], settings: { account: 'FIRST' }, saves: { FIRST: payloadOf(500), SECOND: payloadOf(3) } });
+    await t.start();
+    await t.load(t.panel());
+    const panel = t.panel();
+    const { listings } = t.memory;
+    let release;
+    t.memory.fs.promises.readdir = () => { listings.push('held'); return new Promise((resolve) => { release = resolve; }); };
+    if (!early) assert.equal(await t.ask(panel, 'chooseSave', null), true);
+    assert.equal(listings.filter((at) => at === 'held').length, early ? 0 : 1);
+    t.trays[0].pick('Quit');
+    release?.(['FIRST', 'SECOND']);
+    await t.time.settle();
+    assert.equal(await t.ask(panel, 'chooseSave', null), false);
+    await t.time.settle();
+    assert.equal(listings.filter((at) => at === 'held').length, early ? 0 : 1, 'a refused choice lists nothing');
+    assert.equal(t.settingsNow().account, early ? 'FIRST' : null);
+    assert.equal(t.time.pending(), 0);
+  }
+});
+
+test('a pick made while the listing after Newest save is under way goes to its save at once, and holds', async () => {
+  const t = await pickFirst();
+  const { held, goOn } = holdListings(t);
+  assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+  await t.time.settle();
+  goOn();
+  assert.equal(await t.ask(t.panel(), 'chooseSave', saveOf('THIRD')), true);
+  assert.deepEqual(chosen(t), [true, 'THIRD']);
+  held[0]();
+  await t.time.advance(120000);
+  assert.deepEqual([chosen(t), t.settingsNow().account], [[true, 'THIRD'], 'THIRD']);
+});
+
+// Newest save, an account, and Newest save again: listing 0, the pick's own lookup 1 and listing 2.
+for (const account of ['FIRST', 'SECOND']) {
+  for (const order of ['0 1 2', '0 2 1', '1 0 2', '1 2 0', '2 0 1', '2 1 0', 'picked, 0 2', 'picked, 2 0']) {
+    test(`Newest save, ${account} and Newest save again follow what the last listing found, whichever ends first: ${order}`, async () => {
+      const t = await pickFirst();
+      const { held, goOn } = holdListings(t);
+      const answers = [t.ask(t.panel(), 'chooseSave', null)]; // its listing sees that SECOND saved last
+      await t.time.settle();
+      answers.push(t.ask(t.panel(), 'chooseSave', saveOf(account)));
+      await t.time.settle();
+      if (order.startsWith('picked')) {
+        held[1]();
+        await t.time.settle();
+        assert.deepEqual(chosen(t), [true, account]);
+      }
+      t.memory.put(saveOf('FIRST'), fileOf(payloadOf(501)));
+      answers.push(t.ask(t.panel(), 'chooseSave', null));
+      await t.time.settle();
+      assert.equal(held.length, 3);
+      const before = chosen(t);
+      goOn();
+      let ended = false;
+      for (const i of order.match(/\d/g)) {
+        held[i]();
+        await t.time.settle();
+        ended ||= i === '2';
+        assert.deepEqual(chosen(t), ended ? [false, 'FIRST'] : before);
+      }
+      await t.time.advance(120000);
+      assert.deepEqual([chosen(t), listed(t), t.settingsNow().account], [[false, 'FIRST'], ['FIRST', 'SECOND', 'THIRD'], null]);
+      assert.deepEqual(await Promise.all(answers), [true, true, true]);
+    });
+  }
+}
+
+test('an old listing that still saw the former pick does not bring it back once it cannot be opened', async () => {
+  const t = await pickFirst();
+  t.memory.put(saveOf('FIRST'), fileOf(payloadOf(501)));
+  const { held, goOn } = holdListings(t);
+  assert.equal(await t.ask(t.panel(), 'chooseSave', null), true); // its listing has seen FIRST, and hangs
+  await t.time.settle();
+  goOn();
+  assert.equal(await t.ask(t.panel(), 'chooseSave', saveOf('FIRST')), true);
+  denyFirst(t);
+  assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+  await t.time.settle();
+  assert.deepEqual(chosen(t), [false, 'SECOND']);
+  held[0]();
+  await t.time.settle();
+  assert.deepEqual([chosen(t), listed(t)], [[false, 'SECOND'], ['SECOND', 'THIRD']]);
+  await t.time.advance(300000);
+  assert.deepEqual(chosen(t), [false, 'SECOND']);
+});
+
+test('when Status is opened again during the listing after Newest save, its own listing does for the choice too', async () => {
+  const t = await pickFirst();
+  const { held } = holdListings(t);
+  denyFirst(t);
+  assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+  await openStatusAgain(t);
+  assert.equal(held.length, 2);
+  held[0]();
+  await t.time.settle();
+  assert.deepEqual(chosen(t), [false, 'FIRST']);
+  held[1]();
+  await t.time.settle();
+  assert.deepEqual(chosen(t), [false, 'SECOND']);
+});
+
+test('Newest save works while the first listing of a start hangs, which then changes nothing', async () => {
+  const t = setUp({ args: ['--status'], settings: { account: 'FIRST' }, saves: { FIRST: payloadOf(499), SECOND: payloadOf(3), THIRD: payloadOf(1) } });
+  await t.time.advance(1000);
+  t.memory.put(saveOf('FIRST'), fileOf(payloadOf(500)));
+  const { held, goOn } = holdListings(t);
+  await t.start();
+  await t.load(t.panel());
+  assert.equal(held.length, 1);
+  goOn();
+  await t.time.advance(1000);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(4)));
+  assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+  await t.time.settle();
+  const timers = t.time.pending();
+  held[0]();
+  await t.time.settle();
+  assert.deepEqual([chosen(t), listed(t), t.time.pending()], [[false, 'SECOND'], ['SECOND', 'FIRST', 'THIRD'], timers]);
+});
+
+for (const order of ['Quit 0 1', 'Quit 1 0', '0 Quit 1', '1 Quit 0']) {
+  test('Quit leaves no timer when two listings are under way, whichever ends first: ' + order, async () => {
+    const t = await pickFirst();
+    const { held } = holdListings(t);
+    await t.time.advance(60000); // the listing of every minute
+    assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+    await t.time.settle();
+    assert.equal(held.length, 2);
+    for (const step of order.split(' ')) {
+      if (step === 'Quit') t.trays[0].pick('Quit');
+      else held[step]();
+      await t.time.settle();
+    }
+    assert.deepEqual([t.time.pending(), t.settingsNow().account], [0, null]);
+  });
+}
+
+test('with settings that cannot be read, choosing Newest save holds for the session and the file stays untouched', async () => {
+  for (const since of ['launch', 'later']) {
+    const t = setUp({ args: ['--status'], settings: since === 'launch' ? '{' : { account: 'FIRST' }, saves: { FIRST: payloadOf(500), SECOND: payloadOf(3) } });
+    const file = `${HOME}\\settings.json`;
+    await t.start();
+    await t.load(t.panel());
+    if (since === 'launch') assert.equal(await t.ask(t.panel(), 'chooseSave', saveOf('FIRST')), true);
+    else t.memory.put(file, '{"v":2,"account":"FIRST"}');
+    const before = t.memory.text(file);
+    assert.deepEqual([lastStatus(t).pinned, lastStatus(t).save.account], [true, 'FIRST'], since);
+    await t.time.advance(1000);
+    t.memory.put(saveOf('SECOND'), fileOf(payloadOf(4)));
+    assert.equal(await t.ask(t.panel(), 'chooseSave', null), true);
+    await t.time.advance(120000);
+    const { settingsReadOnly, settingsPending, pinned, save } = lastStatus(t);
+    assert.deepEqual([settingsReadOnly, settingsPending, pinned, save.account], [true, false, false, 'SECOND'], since);
+    t.trays[0].pick('Quit');
+    assert.equal(t.memory.text(file), before);
+  }
 });
 
 test('a save that has gone since the panel offered it is refused', async () => {
@@ -994,10 +1480,70 @@ test('without a pick, the tank follows the account that saved last', async () =>
   await t.time.advance(1500);
   t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
   await t.time.advance(60000 + 1500);
-  assert.equal(t.sentTo(t.tank(), 'aaq:snapshot').at(-1).seq, 3);
+  assert.deepEqual(seqsOf(t), [null, 500, 3], 'the first tank stays until the second save has been read');
 });
 
-test('a picked account whose save is not there yet is waited for; another\'s is never shown in its place', async () => {
+test('a newer save of another account that does not read leaves the last good tank on show, after a restart too; Status names its account', async () => {
+  const t = setUp({ args: ['--status'], saves: { FIRST: payloadOf(500) } });
+  const sees = (app, seqs, status) => {
+    assert.deepEqual(seqsOf(app), seqs);
+    const { copy, save, state } = app.sentTo(app.panel(), 'aaq:status').at(-1);
+    assert.deepEqual([copy.account, copy.seq, save.account, state], status);
+    assert.deepEqual(JSON.parse(t.memory.text(`${HOME}\\last-good.json`)), { v: 1, account: 'FIRST', payload: payloadOf(status[1]) });
+  };
+  await t.start();
+  await t.load(t.tank());
+  await t.load(t.panel());
+  await t.time.advance(1500);
+  t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)).slice(0, -40));
+  await t.time.advance(60000 + 1500 + 5000);
+  sees(t, [null, 500], ['FIRST', 500, 'SECOND', 'torn']);
+  t.trays[0].pick('Quit');
+
+  const again = setUp({ args: ['--status'], time: t.time, memory: t.memory });
+  await again.start();
+  await again.load(again.tank());
+  await again.load(again.panel());
+  await again.time.advance(1500 + 5000);
+  sees(again, [500], ['FIRST', 500, 'SECOND', 'torn']);
+  t.memory.put(saveOf('FIRST'), fileOf(payloadOf(501)));
+  await again.time.advance(60000 + 1500);
+  sees(again, [500, 501], ['FIRST', 501, 'FIRST', 'ok']);
+});
+
+test('a start shows the last good tank at once, whoever\'s it is, and the save to show 1.5 s later', async () => {
+  for (const account of [null, 'SECOND']) {
+    const t = setUp({ settings: { account }, saves: { FIRST: payloadOf(500) }, lastGood: { v: 1, account: 'FIRST', payload: payloadOf(500) } });
+    await t.time.advance(1000);
+    t.memory.put(saveOf('SECOND'), fileOf(payloadOf(3)));
+    await t.start();
+    await t.load(t.tank());
+    await t.time.advance(1499);
+    assert.deepEqual(seqsOf(t), [500]);
+    await t.time.advance(1);
+    assert.deepEqual(seqsOf(t), [500, 3]);
+    assert.deepEqual(JSON.parse(t.memory.text(`${HOME}\\last-good.json`)), { v: 1, account: 'SECOND', payload: payloadOf(3) });
+  }
+});
+
+test('in Newest save the tank stays when the only save goes away: then nothing is watched, and Status says whose tank it is', async () => {
+  const { panelText } = await import('../../src/renderer/status-text.js');
+  const t = setUp({ args: ['--status'], saves: { FIRST: payloadOf(500) } });
+  await t.start();
+  await t.load(t.tank());
+  await t.load(t.panel());
+  await t.time.advance(1500);
+  t.memory.remove(saveOf('FIRST'));
+  await t.time.advance(60000);
+  assert.deepEqual(seqsOf(t), [null, 500]);
+  const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
+  assert.deepEqual([status.save, status.saves, status.state, status.copy.account], [null, [], 'missing', 'FIRST']);
+  const words = panelText(status);
+  assert.match(words.asOf, /^As of \d\d:\d\d \(save 500\), from account FIRST$/);
+  assert.match(words.export, /^No export there now: keeping the copy from \d\d:\d\d\. Log out or \/reload with the new addon to save again\.$/);
+});
+
+test('a picked account whose save is not there yet is waited for: with no earlier copy the tank stays empty, and no other save is read instead', async () => {
   const t = setUp({ settings: { account: 'SECOND' }, saves: { FIRST: payloadOf(500) } });
   await t.start();
   await t.load(t.tank());
@@ -1058,9 +1604,11 @@ test('the status panel is told all it shows when it loads', async () => {
   assert.deepEqual(t.sentTo(t.panel(), 'aaq:status').at(-1), {
     state: 'ok',
     stale: false,
-    copy: { savedAt: 1795000007, clockOffset: -3, seq: 7 },
+    copy: { account: 'KEEPER', savedAt: 1795000007, clockOffset: -3, seq: 7 },
+    backupPending: false,
     save: { account: 'KEEPER', file: saveOf('KEEPER') },
     saves: [{ account: 'KEEPER', file: saveOf('KEEPER') }],
+    pinned: false,
     wowFolder: WOW,
     settingsFile: `${HOME}\\settings.json`,
     settingsReadOnly: false,
@@ -1475,7 +2023,7 @@ test('nothing is ever written outside the companion\'s folder, whatever happens 
   t.trays[0].pick('Quit');
   assert.ok(t.memory.changes.length > 0);
   for (const [what, p] of t.memory.changes) assert.ok(p === HOME || p.startsWith(`${HOME}\\`), `${what} ${p}`);
-  assert.deepEqual(t.memory.list(), [...before, `${HOME}\\last-good.json`, `${HOME}\\settings.json`].sort());
+  assert.deepEqual(t.memory.list(), [...before, `${HOME}\\last-good.json`, `${HOME}\\settings.json`, LOCK].sort());
 });
 
 test('a start that fails says why and ends with code 1', async () => {
@@ -1586,30 +2134,81 @@ test('a failed read while creating defaults protects the file through retries an
   }
 });
 
-test('unsupported settings links put both first-run modes in session-only mode', async () => {
+test('a first save that Windows refuses once is pending in Status, in both modes, and the retry stores it', async () => {
   for (const execPath of [EXE, SCR]) {
     const t = setUp({ execPath, args: execPath === SCR ? ['/c'] : ['--status'] });
-    t.memory.fail('linkSync', 'ENOTSUP');
+    t.memory.fail('renameSync', 'EPERM');
     await t.start();
     await t.load(t.panel());
-    const status = t.sentTo(t.panel(), 'aaq:status')[0];
-    assert.equal(status.settingsReadOnly, true);
-    t.memory.fail('linkSync', null);
-    await t.ask(t.panel(), 'setOption', 'noFocus', true);
+    const status = () => t.sentTo(t.panel(), 'aaq:status').at(-1);
+    assert.deepEqual([status().settingsReadOnly, status().settingsPending, t.memory.text(HOME + '\\settings.json')], [false, true, null]);
+    t.memory.fail('renameSync', null);
     await t.time.advance(60000);
-    assert.equal(t.memory.list().includes(HOME + '\\settings.json'), false);
+    assert.deepEqual([status().settingsReadOnly, status().settingsPending, t.settingsNow()], [false, false, DEFAULTS]);
+    await t.ask(t.panel(), 'setOption', 'noFocus', true);
+    assert.equal(t.settingsNow().noFocus, true);
   }
+});
+
+// What may stand at the name of the lock, put there and taken away again.
+for (const [what, put, remove] of [
+  ['a folder', (t) => t.memory.fs.mkdirSync(LOCK), (t) => t.memory.fs.rmdirSync(LOCK)],
+  ['a link', (t) => {
+    t.memory.put(LOCK, 'theirs');
+    const { lstatSync } = t.memory.fs;
+    t.memory.fs.lstatSync = (name, ...args) => (name === LOCK && t.memory.text(LOCK) !== null ? { isFile: () => false } : lstatSync(name, ...args));
+  }, (t) => t.memory.remove(LOCK)],
+  ['a file that may not be opened', (t) => { t.memory.put(LOCK, 'theirs'); t.memory.fail('openSync', 'EPERM', LOCK); }, (t) => t.memory.fail('openSync', null)],
+]) {
+  test(`${what} at the name of the lock is left alone: Status says that the settings are not saved yet, and a retry saves them once it can`, async () => {
+    const { panelText } = await import('../../src/renderer/status-text.js');
+    for (const settings of [undefined, DEFAULTS]) {
+      const t = setUp({ args: ['--status'], settings });
+      put(t);
+      const there = () => [t.memory.text(LOCK), t.memory.hasFolder(LOCK), t.memory.changes.filter(([, name]) => name === LOCK).length];
+      const before = there();
+      await t.start();
+      await t.load(t.panel());
+      await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
+      const warning = () => panelText(t.sentTo(t.panel(), 'aaq:status').at(-1)).settingsWarning;
+      assert.match(warning(), /^Settings are not saved yet\. Spyglass will retry within a minute\./);
+      assert.deepEqual([there(), t.tank().onTop, t.memory.text(HOME + '\\settings.json')], [before, true, settings ? JSON.stringify(settings) : null]);
+      remove(t);
+      await t.time.advance(60000);
+      assert.deepEqual([warning(), t.settingsNow().alwaysOnTop], ['', true]);
+    }
+  });
+}
+
+test('a viewer that was ended in the middle of a save does not block the next one', async () => {
+  const time = createTime(1000000);
+  const memory = createMemoryFs(time.clock);
+  const program = memory.program();
+  const ended = setUp({ args: ['--status'], time, memory: { ...memory, fs: program.fs } });
+  await ended.start();
+  const { fsyncSync } = memory.fs;
+  memory.fs.fsyncSync = () => program.end();
+  await ended.ask(ended.panel(), 'setOption', 'alwaysOnTop', true);
+  memory.fs.fsyncSync = fsyncSync;
+  const next = setUp({ args: ['--status'], time, memory });
+  await next.start();
+  await next.load(next.panel());
+  await next.ask(next.panel(), 'setOption', 'borderless', true);
+  assert.deepEqual([next.settingsNow().alwaysOnTop, next.settingsNow().borderless], [false, true]);
+  assert.equal(next.sentTo(next.panel(), 'aaq:status').at(-1).settingsPending, false);
+  // Both copies run in this one process here, so the second finds the temporary file of the first at its own name.
+  assert.deepEqual(next.warnings, [`${HOME}\\settings.json.${process.pid}.0.tmp was there already and was left alone`]);
 });
 
 test('a Status send failure cannot turn startup protection into a retry', async () => {
   const t = setUp();
-  t.memory.fail('linkSync', 'EIO');
+  t.memory.fail('renameSync', 'EIO');
   await t.start();
   // Offset the periodic Status refresh from the storage retry.
   await t.time.advance(1000);
   t.trays[0].pick('Status');
   await t.load(t.panel());
-  t.memory.fail('linkSync', null);
+  t.memory.fail('renameSync', null);
   const file = HOME + '\\settings.json';
   t.memory.put(file, '{');
   const page = t.panel().webContents;
@@ -1644,10 +2243,10 @@ test('a lost panel at first load warns and leaves the startup file intact', asyn
 
 test('a delayed startup failure shows the display available to the separate saver', async () => {
   const t = setUp({ args: ['--status'] });
-  t.memory.fail('linkSync', 'EIO');
+  t.memory.fail('renameSync', 'EIO');
   await t.start();
   await t.load(t.panel());
-  t.memory.fail('linkSync', null);
+  t.memory.fail('renameSync', null);
   t.memory.put(HOME + '\\settings.json', '{');
   await t.ask(t.panel(), 'setOption', 'screensaverDisplay', '1');
   const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
@@ -1658,8 +2257,7 @@ test('a delayed startup failure shows the display available to the separate save
 test('Status distinguishes an outstanding save from a session-only edit and clears it on retry', async () => {
   for (const creating of [true, false]) {
     const t = setUp(creating ? {} : { settings: DEFAULTS });
-    const operation = creating ? 'linkSync' : 'renameSync';
-    t.memory.fail(operation, 'EIO');
+    t.memory.fail('renameSync', 'EIO');
     await t.start();
     await t.time.advance(1000);
     t.trays[0].pick('Status');
@@ -1672,7 +2270,7 @@ test('Status distinguishes an outstanding save from a session-only edit and clea
     assert.equal(status().settingsPending, true);
     assert.equal(status().settingsReadOnly, false);
     assert.deepEqual(chosenOf(t), ['1']);
-    t.memory.fail(operation, null);
+    t.memory.fail('renameSync', null);
     await t.time.advance(60000);
     assert.equal(status().settingsPending, false);
     assert.equal(t.settingsNow().screensaverDisplay, '1');
@@ -1828,13 +2426,13 @@ for (const problem of ['denied', 'missing', 'newer']) {
     const file = HOME + '\\settings.json';
     await t.start();
     await t.load(t.panel());
-    t.memory.fail('mkdirSync', 'EACCES');
+    t.memory.fail('openSync', 'EACCES', LOCK);
     if (problem === 'denied') t.memory.fail('readFileSync', 'EACCES');
     if (problem === 'missing') t.memory.remove(file);
     if (problem === 'newer') t.memory.put(file, '{"v":2}');
     await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
     const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
-    t.memory.fail('mkdirSync', null);
+    t.memory.fail('openSync', null);
     t.memory.fail('readFileSync', null);
     t.memory.put(file, '{"account":"SECOND"}');
     await t.time.advance(60000);
@@ -1848,11 +2446,11 @@ test('a lock failure with readable settings keeps the retry and merges the later
   const t = setUp({ args: ['--status'], settings: { account: 'FIRST' } });
   await t.start();
   await t.load(t.panel());
-  t.memory.fail('mkdirSync', 'EACCES');
+  t.memory.fail('openSync', 'EACCES', LOCK);
   await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
   const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
   assert.deepEqual([status.settingsReadOnly, status.settingsPending], [false, true]);
-  t.memory.fail('mkdirSync', null);
+  t.memory.fail('openSync', null);
   t.memory.put(HOME + '\\settings.json', '{"account":"SECOND"}');
   await t.time.advance(60000);
   assert.deepEqual([t.settingsNow().account, t.settingsNow().alwaysOnTop], ['SECOND', true]);
@@ -1861,14 +2459,14 @@ test('a lock failure with readable settings keeps the retry and merges the later
 test('the retry check remembers a file seen during a failed first-run save', async () => {
   const t = setUp({ args: ['--status'] });
   const file = HOME + '\\settings.json';
-  t.memory.fail('linkSync', 'EIO');
+  t.memory.fail('renameSync', 'EIO');
   await t.start();
   await t.load(t.panel());
-  t.memory.fail('linkSync', null);
+  t.memory.fail('renameSync', null);
   t.memory.put(file, '{}');
-  t.memory.fail('mkdirSync', 'EACCES');
+  t.memory.fail('openSync', 'EACCES', LOCK);
   await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
-  t.memory.fail('mkdirSync', null);
+  t.memory.fail('openSync', null);
   t.memory.remove(file);
   await t.time.advance(60000);
   const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
@@ -1877,10 +2475,10 @@ test('the retry check remembers a file seen during a failed first-run save', asy
 
 test('a failed first save cannot recreate settings lost during the failed rename itself', async () => {
   const t = setUp({ args: ['--status'] });
-  t.memory.fail('linkSync', 'EIO');
+  t.memory.fail('renameSync', 'EIO');
   await t.start();
   await t.load(t.panel());
-  t.memory.fail('linkSync', null);
+  t.memory.fail('renameSync', null);
   const file = HOME + '\\settings.json';
   t.memory.put(file, '{}');
   const { renameSync } = t.memory.fs;
@@ -1899,10 +2497,10 @@ test('a failed first save cannot recreate settings lost during the failed rename
 test('a first-run lock failure that finds completed settings leaves no pending edit', async () => {
   const t = setUp({ args: ['--status'] });
   const file = HOME + '\\settings.json';
-  const { mkdirSync } = t.memory.fs;
-  t.memory.fs.mkdirSync = (folder, ...args) => {
-    if (folder !== file + '.lock') return mkdirSync(folder, ...args);
-    t.memory.fs.mkdirSync = mkdirSync;
+  const { openSync } = t.memory.fs;
+  t.memory.fs.openSync = (name, ...args) => {
+    if (name !== LOCK) return openSync(name, ...args);
+    t.memory.fs.openSync = openSync;
     t.memory.put(file, '{"account":"SECOND"}');
     throw Object.assign(new Error('busy'), { code: 'EACCES' });
   };
@@ -1923,7 +2521,7 @@ test('a repair during a retry check cannot hide a missing established file', asy
   const repaired = '{"account":"SECOND"}';
   await t.start();
   await t.load(t.panel());
-  t.memory.fail('mkdirSync', 'EACCES');
+  t.memory.fail('openSync', 'EACCES', LOCK);
   t.memory.remove(file);
   const { lstatSync } = t.memory.fs;
   t.memory.fs.lstatSync = (target, ...args) => {
@@ -1932,7 +2530,7 @@ test('a repair during a retry check cannot hide a missing established file', asy
   };
   await t.ask(t.panel(), 'setOption', 'alwaysOnTop', true);
   const status = t.sentTo(t.panel(), 'aaq:status').at(-1);
-  t.memory.fail('mkdirSync', null);
+  t.memory.fail('openSync', null);
   await t.time.advance(60000);
   t.trays[0].pick('Quit');
   assert.deepEqual([status.settingsReadOnly, status.settingsPending, t.memory.text(file)], [true, false, repaired]);

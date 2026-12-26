@@ -59,16 +59,47 @@ test('chooseSave takes a save that paths.js finds, and passes on its account, no
   assert.deepEqual(did, [['chooseAccount', 'SECOND']]);
 });
 
-test('chooseSave refuses any other path, and anything that is not a path', async () => {
+test('chooseSave refuses any other path, and anything that is neither a path nor null', async () => {
   const { did, warnings, ask } = setUp();
   for (const bad of ['C:\\WoW\\WTF\\Account\\THIRD\\SavedVariables\\AzerothAquarium.lua', SAVES[0].file.toLowerCase(), `${SAVES[0].file} `,
-    'C:\\WoW\\WTF\\Account\\KEEPER\\SavedVariables\\..\\SavedVariables\\AzerothAquarium.lua', 'KEEPER', '', null, undefined, 0, SAVES[0], [SAVES[0].file]]) {
+    'C:\\WoW\\WTF\\Account\\KEEPER\\SavedVariables\\..\\SavedVariables\\AzerothAquarium.lua', 'KEEPER', '', undefined, 0, SAVES[0], [SAVES[0].file]]) {
     assert.equal(await ask('chooseSave', bad), false, JSON.stringify(bad));
   }
   assert.deepEqual(did, []);
-  assert.equal(warnings.length, 11);
+  assert.equal(warnings.length, 10);
   assert.ok(warnings.every((w) => /chooseSave refused/.test(w)), warnings[0]);
 });
+
+test('chooseSave takes null for the newest save: there is no file to look for or to check', async () => {
+  const looked = [];
+  const { did, warnings, ask } = setUp({ findSaves: async () => { looked.push('findSaves'); return SAVES; },
+    checkSave: async () => { looked.push('checkSave'); return { isFile: () => true }; } });
+  assert.equal(await ask('chooseSave', null), true);
+  assert.deepEqual([did, looked, warnings], [[['chooseAccount', null]], [], []]);
+});
+
+for (const waiting of ['listing', 'last check']) {
+  test('Newest save holds against a pick still waiting for its ' + waiting + ', and a pick made after it wins', async () => {
+    const pending = [];
+    const wait = (result) => new Promise((resolve) => { pending.push(() => resolve(result)); });
+    const { did, warnings, ask } = setUp(waiting === 'listing' ? { findSaves: () => wait(SAVES) } : { checkSave: () => wait({ isFile: () => true }) });
+    const settle = () => new Promise(setImmediate);
+    const answers = [ask('chooseSave', SAVES[1].file)];
+    await settle();
+    answers.push(ask('chooseSave', null));
+    await settle();
+    assert.deepEqual([pending.length, did], [1, [['chooseAccount', null]]], 'Newest save itself waits for nothing');
+    pending[0]();
+    await settle();
+    assert.deepEqual(did, [['chooseAccount', null]]);
+    answers.push(ask('chooseSave', SAVES[0].file));
+    await settle();
+    pending[1]();
+    await settle();
+    assert.deepEqual(did, [['chooseAccount', null], ['chooseAccount', 'KEEPER']]);
+    assert.deepEqual([await Promise.all(answers), warnings], [[true, true, true], []], 'the older pick is no refusal');
+  });
+}
 
 test('of two saves chosen one after the other, the later holds, whichever is looked up first; the earlier is no refusal', async () => {
   for (const order of [[0, 1], [1, 0]]) {

@@ -19,10 +19,10 @@ async function chosenSave({ account, folder, files }) {
 }
 
 // readTank({ account, folder, copy, files }) -> { payload, state }: the AAQ 1 payload to show, or null, and how the save
-// read, by the same rules as poller.js. copy is the last good one, { account, payload }, or null.
+// read, by the same rules as poller.js. copy is the last good one, { account, payload }, or null, whichever account it is of.
 async function readTank({ account, folder, copy, files }) {
   const save = await chosenSave({ account, folder, files });
-  const last = copy && (save === null || copy.account === save.account) ? copy.payload : null;
+  const last = copy && copy.payload;
   if (save === null) return { payload: last, state: 'missing' };
   let result;
   try {
@@ -30,7 +30,8 @@ async function readTank({ account, folder, copy, files }) {
   } catch (err) {
     return { payload: last, state: err.code === 'ENOENT' ? 'missing' : 'unreadable' };
   }
-  const better = result.status === 'ok' && accepts(judge(last, result.payload));
+  const own = copy && copy.account === save.account ? last : null; // seq counts within one account
+  const better = result.status === 'ok' && accepts(judge(own, result.payload));
   return { payload: better ? result.payload : last, state: result.status };
 }
 

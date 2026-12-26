@@ -74,7 +74,8 @@ Why this order:
 - **W2 after R2.** Reflection needs Keeper XP (R1). The night line folds into R2's login ledger, and the Night Log lives
   in R2's Codex journal. The night table already drops entries that are impossible (idle-progression.md §2.3, step 3),
   so W2 starts with what R1-R2 can fill and R10 adds the rest. That keeps every bound in idle-progression.md §1.
-- **Unchanged:** the span probe on a free evening and the in-game second screen right after R1
+- **Right after R1:** the Line Home, its words first ([owner, 2026-12-25](owner-forks.md#decided-line-home-2026-12-25)). Then
+  the in-game second screen, and the span probe on a free evening
   (`#decided-companion-order-2026-12-07`, kept by the ASAP decision); art from the install stays off until opted in;
   the watch log comes with R10, wherever R10 lands (Q4's default, kept by the ASAP decision); v1.0 is still R1-R7
   (`#decided-depths-after-v1-2026-12-07`).
@@ -213,6 +214,7 @@ with `export` (§5).
   Any other error keeps the old line and `seq`, including a failed AAQ 1 login vector.
 - If the saved catches are not a dense list of records, keep that list intact for recovery. Skip restoration,
   record the damage and show new catches for this session only. Keep the last good export (owner, 2026-12-13).
+  From R1 on new fish are saved, and only the export pauses ([owner, 2026-12-25](owner-forks.md#decided-small-answers-2026-12-25)).
   At login and with `/aquarium capture`, warn that new fish are session-only and export is paused.
   The ON/OFF status still describes recording other evidence, including AFK.
   Missing history counts as damage if a previous export or a positive sequence exists. First use and a
@@ -294,6 +296,9 @@ with `export` (§5).
   - a lower and older one is stale.
 
   The last good snapshot lives in `%LOCALAPPDATA%\AzerothAquarium\last-good.json`, so the screensaver has a fallback.
+- **Its own files** (`settings.json` and `last-good.json`) are replaced in one step, and Spyglass deletes none of them. Two
+  copies that change the settings take turns through `settings.lock`, an empty file that Windows frees when a copy ends, also
+  after a crash ([the lock](owner-forks.md#decided-spyglass-lock-2026-12-25)).
 - **Freshness**, honestly labelled:
   - exact with WoW closed;
   - with WoW running, "as of" the last logout or `/reload`.

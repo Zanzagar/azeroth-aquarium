@@ -31,7 +31,9 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   brings it back, and *Quit* ends the app. It looks at your save every 2 seconds, and shows a new one once the file
   has been quiet for 1.5 seconds. When a save is damaged or only half written, the last good copy stays.
 - **The status panel** (the tray icon's *Status*) says what is on show and why, whether WoW is running, and which
-  version of the addon is installed. With several accounts it lets you pick one; until you do, the newest save shows.
+  version of the addon is installed. With several accounts, *Newest save* follows the one that saved last, within about
+  a minute. Picking an account keeps to it, even if its save disappears, until you choose *Newest save* again. The tank
+  on show stays until the other save has been read.
   It also holds the window's three options:
   - *Always on top*. The panel then stays on top too, so the tank never covers it.
   - *Borderless*. Drag the window by its water.
@@ -45,12 +47,15 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   to a tank opened from the screensaver settings. You can still save *Borderless* and *Do not
   take focus* for the next viewer with a tray icon.
 - **Its own files** are in `%LOCALAPPDATA%\AzerothAquarium\`: `settings.json`, `last-good.json` (the last good copy of
-  your tank) and one folder of Chromium's data per mode. Elsewhere it makes the screensaver, beside the `.exe`. While it
+  your tank) and one folder of Chromium's data per mode. `settings.lock` is always empty and belongs there. A failed or
+  interrupted write can leave a small file such as `last-good.json.1234.0.tmp`. Later runs leave it alone, and you can
+  delete it once all copies are closed. A save that was cut off can also leave a file such as `settings.json.1234.0.tmp`,
+  and the same goes for that. Elsewhere it makes the screensaver, beside the `.exe`. While it
   replaces an older one, that file is kept there as `AzerothAquarium.scr.previous`. Making, replacing or
   checking one also leaves a copy of a small helper in Windows' temporary folder, which Electron makes to load it.
 - **If a settings save is pending**, Status shows a warning. Spyglass retries within a minute,
   on your next edit and when you quit. Until the save succeeds, the separate screensaver uses
-  the last saved display or the primary display.
+  the last saved account and the last saved display, or the primary display.
 - **Before editing `settings.json`**, select **Quit** in each viewer’s tray menu.
   Close all Status and tank windows, including any opened from screensaver settings.
   Close screensaver settings too.
@@ -67,7 +72,6 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   Otherwise, repair the JSON or restore access. Then show file name extensions in File Explorer and
   restart with `AzerothAquarium.exe`.
   In a new file, omit "v" or use the number 1, without quotes.
-  If the drive lacks hard links and there is no settings file, create it with `{}` first.
   Use a UTF-8 JSON object with at most one leading byte-order mark. If the file is a link, check
   that its target still exists. Only changes made after a successful restart are saved.
 - **On battery** the tank draws 10 frames a second instead of 30. A change shows within a minute, in the screensaver

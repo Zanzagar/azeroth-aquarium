@@ -35,7 +35,7 @@ const CALLS = 'onSnapshot onStatus showTank openStatus quit chooseSave openSaveF
 const ANSWERS = 'true false false';
 const REMADE = 'app://aquarium/index.html?drag=1'; // the tank's window, made again by the change main allowed: borderless
 const WATER = 'none, then drag'; // only a window with no title bar is dragged by its water
-const KEPT = ['last-good.json', 'settings.json', 'viewer']; // its two files and the viewer's Chromium data: no lock, no half-written file
+const KEPT = ['last-good.json', 'settings.json', 'settings.lock', 'viewer']; // its two files, the empty lock and the viewer's Chromium data: no half-written file
 const PANEL = [/\bAs of \d\d:\d\d \(save 7\)/, /Not affiliated with or endorsed by Blizzard Entertainment\./];
 
 const lineOf = (stdout, name) => stdout.split('\n').find((line) => line.startsWith(`${name}: `))?.slice(name.length + 2) ?? '';
@@ -94,10 +94,10 @@ export function networkUse(text) {
   return [...new Set(found)];
 }
 
-// The app's own files by name: its two, their temporary ones, and a data folder that carries its name.
+// The app's own files by name: its two, their temporary ones, the lock, and a data folder that carries its name.
 function isOwn(full, entry) {
   if (entry.isDirectory()) return /^azeroth[ -]?aquarium(?:-companion)?$/i.test(entry.name);
-  if (/^(?:last-good|settings)\.json\.\d+\.tmp$/.test(entry.name) || entry.name === 'last-good.json') return true;
+  if (/^(?:last-good|settings)\.json\.\d+(?:\.\d+)?\.tmp$/.test(entry.name) || ['last-good.json', 'settings.lock'].includes(entry.name)) return true;
   return entry.name === 'settings.json' && fs.readFileSync(full, 'utf8').includes('"noFocus"');
 }
 

@@ -49,6 +49,10 @@ The gold fish among the icons at the clock brings it back, and has Status and Qu
 "Look" in Status can show your fish in the Moonbell reef, which is still a preview.
 If this PC is too slow for the reef, the tank goes back to 2D and Status says so.
 
+With several accounts, "Newest save" follows the one that saved last, within about a minute. Picking
+an account keeps to it, even if its save disappears, until you choose "Newest save" again. The tank
+on show stays until the other save has been read.
+
 Before editing settings.json, use Quit in each viewer's tray menu. Close all Status and tank
 windows, including any opened from screensaver settings. Close screensaver settings too.
 For a newer settings file, update Spyglass instead of changing its version.
@@ -144,7 +148,8 @@ In the shared data folder or any mixed folder, remove only this copy's installed
 in the zip. Leave all other files in place.
 
 All copies share your settings and the last saved tank.
-Only if this was your last copy, you can also remove settings.json and last-good.json from
+Only if this was your last copy, you can also remove settings.json, settings.lock, last-good.json
+and any .tmp file beside them from
 %LOCALAPPDATA%\AzerothAquarium
 
 

@@ -13,9 +13,10 @@ const FILE = 'C:\\WoW\\WTF\\Account\\KEEPER\\SavedVariables\\AzerothAquarium.lua
 const STATUS = {
   state: 'ok',
   stale: false,
-  copy: { savedAt: 1795010703, clockOffset: 3, seq: 12 }, // the PC's clock read 1795010700, 14:05 UTC on 2026-11-18
+  copy: { account: 'KEEPER', savedAt: 1795010703, clockOffset: 3, seq: 12 }, // the PC's clock read 1795010700, 14:05 UTC on 2026-11-18
   save: { account: 'KEEPER', file: FILE },
   saves: [{ account: 'KEEPER', file: FILE }],
+  pinned: false,
   wowFolder: 'C:\\WoW',
   settingsFile: 'C:\\Users\\Keeper\\AppData\\Local\\AzerothAquarium\\settings.json',
   wow: true,
@@ -23,18 +24,29 @@ const STATUS = {
   options: { alwaysOnTop: false, borderless: true, noFocus: false },
   screensaver: { displays: [{ id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }], folder: 'D:\\AzerothAquarium', outcome: null },
 };
+const TIMELESS = { ...STATUS.copy, savedAt: 8640000000001, clockOffset: 0 }; // a time no clock can show
 
 test.before(() => { process.env.TZ = 'UTC'; });
 
 test('"As of" is the PC\'s own clock at the save: the server\'s time less the offset between them', async () => {
   const { panelText } = await load();
   assert.equal(panelText(STATUS).asOf, 'As of 14:05 (save 12)');
-  assert.equal(panelText({ ...STATUS, copy: { savedAt: 1795010700, clockOffset: -3600, seq: 1 } }).asOf, 'As of 15:05 (save 1)');
+  assert.equal(panelText({ ...STATUS, copy: { ...STATUS.copy, savedAt: 1795010700, clockOffset: -3600, seq: 1 } }).asOf, 'As of 15:05 (save 1)');
   process.env.TZ = 'Asia/Kolkata';
   assert.equal(panelText(STATUS).asOf, 'As of 19:35 (save 12)');
   process.env.TZ = 'UTC';
   assert.equal(panelText({ ...STATUS, copy: null }).asOf, 'No save read yet');
-  assert.equal(panelText({ ...STATUS, copy: { savedAt: 8640000000001, clockOffset: 0, seq: 4 } }).asOf, 'Save 4', 'a time no clock can show is left out');
+  assert.equal(panelText({ ...STATUS, copy: { ...TIMELESS, seq: 4 } }).asOf, 'Save 4', 'a time no clock can show is left out');
+});
+
+test('"As of" names the account of the copy on show when that is not the save being watched', async () => {
+  const { panelText } = await load();
+  const copy = { ...STATUS.copy, account: 'FIRST' };
+  for (const save of [STATUS.save, null]) { // another account's save, or none at all
+    assert.equal(panelText({ ...STATUS, save, copy }).asOf, 'As of 14:05 (save 12), from account FIRST');
+    assert.equal(panelText({ ...STATUS, save, copy: { ...TIMELESS, account: 'FIRST' } }).asOf, 'Save 12, from account FIRST');
+    assert.equal(panelText({ ...STATUS, save, copy: null }).asOf, 'No save read yet');
+  }
 });
 
 test('every export status has its plain words', async () => {
@@ -43,7 +55,11 @@ test('every export status has its plain words', async () => {
   assert.equal(words({}), 'Up to date. It changes each time you log out or /reload.');
   assert.equal(words({ state: null, copy: null }), 'Reading the save...');
   assert.equal(words({ state: 'missing', copy: null }), 'No export yet: log out or /reload once with the new addon.');
-  assert.equal(words({ state: 'missing' }), 'No export yet: log out or /reload once with the new addon.');
+  for (const change of [{}, { save: null, saves: [] }, { copy: { ...STATUS.copy, account: 'FIRST' } }]) { // whoever's copy is on show
+    assert.equal(words({ ...change, state: 'missing' }), 'No export there now: keeping the copy from 14:05. Log out or /reload with the new addon to save again.');
+  }
+  assert.equal(words({ state: 'missing', copy: TIMELESS }),
+    'No export there now: keeping the copy. Log out or /reload with the new addon to save again.');
   for (const state of ['torn', 'checksum', 'corrupt']) {
     assert.equal(words({ state }), 'Damaged: keeping the copy from 14:05.', state);
     assert.equal(words({ state, copy: null }), 'Damaged, and there is no earlier copy to show. Log out or /reload to save again.', state);
@@ -59,6 +75,18 @@ test('each status is calm, a warning or an error, so colour never speaks alone',
   const tones = { ok: 'info', missing: 'warn', newer: 'warn', unreadable: 'error', torn: 'error', checksum: 'error', corrupt: 'error' };
   for (const [state, tone] of Object.entries(tones)) assert.equal(panelText({ ...STATUS, state }).tone, tone, state);
   assert.equal(panelText({ ...STATUS, state: null }).tone, 'info');
+  assert.equal(panelText({ ...STATUS, state: 'missing', copy: null }).tone, 'warn');
+});
+
+test('a backup that could not be stored is said after the export\'s own words, and is never calm', async () => {
+  const { panelText } = await load();
+  const said = ' The backup of this tank (last-good.json) could not be stored yet. If the save cannot be read after a restart, an older tank may show, or none.';
+  for (const [change, tone] of [[{}, 'warn'], [{ state: null }, 'warn'], [{ stale: true }, 'warn'], [{ state: 'missing' }, 'warn'], [{ state: 'newer' }, 'warn'], [{ state: 'torn' }, 'error'],
+    [{ state: 'unreadable' }, 'error']]) {
+    const plain = panelText({ ...STATUS, ...change });
+    assert.deepEqual(panelText({ ...STATUS, ...change, backupPending: true }), { ...plain, export: plain.export + said, tone }, JSON.stringify(change));
+    assert.deepEqual(panelText({ ...STATUS, ...change, backupPending: false }), plain, JSON.stringify(change));
+  }
 });
 
 test('the save file is named in full, or where it was looked for and how to look elsewhere', async () => {
@@ -69,15 +97,38 @@ test('the save file is named in full, or where it was looked for and how to look
     + '"wowFolder": "D:/World of Warcraft/_forever_". Then show file name extensions in File Explorer and start AzerothAquarium.exe again.');
 });
 
-test('the account picker shows when there is a choice: several saves, or one that is not the save shown', async () => {
+test('the account picker starts with Newest save, chosen until the player picks an account; then that account is the chosen one', async () => {
   const { panelText } = await load();
   const other = { account: 'SECOND', file: FILE.replace('KEEPER', 'SECOND') };
-  assert.deepEqual(panelText(STATUS).accounts, []);
-  assert.deepEqual(panelText({ ...STATUS, saves: [other, STATUS.save] }).accounts,
-    [{ file: other.file, name: 'SECOND', chosen: false }, { file: FILE, name: 'KEEPER', chosen: true }]);
-  assert.deepEqual(panelText({ ...STATUS, saves: [other] }).accounts,
-    [{ file: FILE, name: 'KEEPER', chosen: true }, { file: other.file, name: 'SECOND', chosen: false }], 'the one shown has no save file now');
+  const saves = [other, STATUS.save];
+  assert.deepEqual(panelText({ ...STATUS, saves }).accounts, [{ file: '', name: 'Newest save', chosen: true },
+    { file: other.file, name: 'SECOND', chosen: false }, { file: FILE, name: 'KEEPER', chosen: false }], 'the account that is followed is not marked as picked');
+  assert.equal(panelText({ ...STATUS, saves }).save, FILE, 'the line "Save file" names it');
+  assert.deepEqual(panelText({ ...STATUS, saves, pinned: true }).accounts, [{ file: '', name: 'Newest save', chosen: false },
+    { file: other.file, name: 'SECOND', chosen: false }, { file: FILE, name: 'KEEPER', chosen: true }]);
+  assert.deepEqual(panelText({ ...STATUS, saves: [other], pinned: true }).accounts, [{ file: '', name: 'Newest save', chosen: false },
+    { file: FILE, name: 'KEEPER', chosen: true }, { file: other.file, name: 'SECOND', chosen: false }], 'the picked one has no save file now');
+});
+
+test('a lone picked account keeps the picker, its file there or not; without a pick one account is no choice', async () => {
+  const { panelText } = await load();
+  for (const saves of [STATUS.saves, []]) {
+    assert.deepEqual(panelText({ ...STATUS, saves, pinned: true }).accounts,
+      [{ file: '', name: 'Newest save', chosen: false }, { file: FILE, name: 'KEEPER', chosen: true }], `${saves.length} saves found`);
+    assert.deepEqual(panelText({ ...STATUS, saves }).accounts, [], `${saves.length} saves found`);
+  }
   assert.deepEqual(panelText({ ...STATUS, save: null, saves: [] }).accounts, []);
+  // Before the picked save is watched the way back is there too.
+  assert.deepEqual(panelText({ ...STATUS, save: null, saves: [], pinned: true }).accounts, [{ file: '', name: 'Newest save', chosen: false }]);
+  assert.deepEqual(panelText({ ...STATUS, save: null, pinned: true }).accounts,
+    [{ file: '', name: 'Newest save', chosen: false }, { file: FILE, name: 'KEEPER', chosen: false }]);
+});
+
+test('while a settings save is pending, Status says what the separate screensaver goes by: the last saved account and display', async () => {
+  const { panelText } = await load();
+  assert.equal(panelText({ ...STATUS, settingsPending: true }).settingsWarning, 'Settings are not saved yet. Spyglass will retry within a minute. '
+    + 'Until then the screensaver uses the last saved account and the last saved display, or the primary display.');
+  assert.equal(panelText({ ...STATUS, settingsPending: false }).settingsWarning, '');
 });
 
 test('WoW running, not running or unknown, and the addon\'s version, dev or not found', async () => {

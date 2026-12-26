@@ -171,7 +171,7 @@ test('removing a second installation starts the right copy and preserves shared 
     'In the shared data folder or any mixed folder, remove only', 'Only if this was your last copy']);
   assert.match(removal, /Do not delete the shared data folder as part of removing the app/);
   assert.match(removal, /Delete that folder only if it contains just this copy of the app\. In the shared data folder or any mixed folder, remove only this copy's installed files listed in the zip\. Leave all other files in place\./);
-  assert.match(removal, /Only if this was your last copy, you can also remove settings\.json and last-good\.json from %LOCALAPPDATA%\\AzerothAquarium$/);
+  assert.match(removal, /Only if this was your last copy, you can also remove settings\.json, settings\.lock, last-good\.json and any \.tmp file beside them from %LOCALAPPDATA%\\AzerothAquarium$/);
 });
 
 test('the licence texts are the ones their owners wrote, and the notices quote the same', async () => {
@@ -387,6 +387,26 @@ test('the download explains how to avoid losing an external settings edit', asyn
   assert.match(guide, /Close screensaver settings too\./);
   assert.ok(guide.includes('Spyglass replaces the complete file in one step. If an external editor changes or deletes it '
     + 'between the final read and the rename, Spyglass can overwrite the change or recreate the file.'));
+});
+
+test('both guides explain how the account is chosen, and the README what the screensaver goes by while a settings save is pending', async () => {
+  const { texts } = await load();
+  const choice = 'With several accounts, Newest save follows the one that saved last, within about a minute. Picking an account keeps to it, '
+    + 'even if its save disappears, until you choose Newest save again. The tank on show stays until the other save has been read.';
+  const plain = (text) => text.replace(/[*`"]/g, '').replace(/\s+/g, ' ');
+  const readme = plain(read(COMPANION, 'README.md'));
+  assert.ok(plain(section(texts().get('README-FIRST.txt'), 'The tank, and its status')).includes(choice));
+  assert.ok(readme.includes(choice));
+  assert.ok(readme.includes('Until the save succeeds, the separate screensaver uses the last saved account and the last saved display, or the primary display.'));
+});
+
+test('the README says what a failed write can leave beside the app\'s own files, and when it can go', () => {
+  const files = read(COMPANION, 'README.md').split('- **Its own files**')[1].split('\n- **')[0].replace(/`/g, '').replace(/\s+/g, ' ');
+  assert.ok(files.includes('A failed or interrupted write can leave a small file such as last-good.json.1234.0.tmp. Later runs leave it alone, '
+    + 'and you can delete it once all copies are closed.'));
+  assert.ok(files.includes('settings.lock is always empty and belongs there.'));
+  assert.ok(files.includes('A save that was cut off can also leave a file such as settings.json.1234.0.tmp'));
+  assert.doesNotMatch(read(COMPANION, 'README.md'), /hard link/i, 'settings need none, and a drive without them needs no advice');
 });
 
 test('both guides explain the optional numeric settings version without suggesting a downgrade', async () => {

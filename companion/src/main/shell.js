@@ -222,14 +222,22 @@ async function startShell(electron, {
     poller.watch(save ? { account: save.account, file } : null);
   }
 
+  let listings = 0; // the searches started. One that is no longer the latest when it ends does nothing
+  let leaving = false; // Newest save was just chosen: a save that cannot be looked up is then left for any that can
+
   async function search() {
+    const mine = ++listings;
     const file = watched;
     const { saves: found, uncertain } = await scanSaves(folder, files, file);
-    if (quitting) return;
+    if (quitting || mine !== listings) return;
     // Status can offer readable alternatives even when we cannot tell
-    // whether the current save still wins. Keep polling it in that case.
+    // whether the current save still wins. Keep polling it in that case,
+    // unless the player wants the newest instead and there is one.
     saves = found;
-    if (file === watched && (!file || !uncertain)) watchChosen();
+    if (file === watched && (!file || !uncertain || (leaving && found.length > 0))) {
+      leaving = false;
+      watchChosen();
+    }
     tellPanel();
     timers.clearTimeout(nextSearch);
     // With nothing to watch yet, the first save shows within seconds.
@@ -241,10 +249,15 @@ async function startShell(electron, {
     return files.fs.stat(save.file);
   }
 
+  // The account to pin, or null for the newest save. The list can be a minute old, so the watch moves to the newest once a
+  // new one is in.
   function chooseAccount(account) {
     if (quitting) throw new Error('cannot select a save during shutdown');
     change((s) => withAccount(s, account));
-    watchChosen();
+    leaving = account === null;
+    if (leaving) search();
+    else watchChosen();
+    tellPanel(); // the watch may stay where it is, or move later
   }
 
   // --- The tank window.
@@ -305,13 +318,15 @@ async function startShell(electron, {
 
   // --- The status panel. What it is told; renderer/status-text.js puts it in words.
   function panelStatus() {
-    const { save, state, stale, copy } = poller.view();
+    const { save, state, stale, copy, backupPending } = poller.view();
     return {
       state,
       stale,
-      copy: copy && { savedAt: copy.payload.savedAt, clockOffset: copy.payload.clockOffset, seq: copy.payload.seq },
+      copy: copy && { account: copy.account, savedAt: copy.payload.savedAt, clockOffset: copy.payload.clockOffset, seq: copy.payload.seq },
+      backupPending,
       save,
       saves: saves.map(({ account, file }) => ({ account, file })),
+      pinned: settings.account !== null,
       wowFolder: folder,
       settingsFile: path.join(dir, SETTINGS),
       settingsReadOnly,

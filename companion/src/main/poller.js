@@ -18,47 +18,38 @@ const RETRIED = new Set(['torn', 'checksum', 'unreadable']);
 
 const GONE = 'gone';
 
-// createPoller({ fs, clock, timers, copies, copy, onSnapshot, onStatus, warn }) -> { watch, stop, view, lastSeen, lastAccessError }
+// createPoller({ fs, clock, timers, copies, copy, onSnapshot, onStatus, warn }) -> { watch, stop, view }
 //   fs          { stat, readFile }, as fs.promises;
 //   clock       () -> milliseconds, never going back (performance.now);
 //   timers      { setTimeout, clearTimeout };
 //   copies      { save(copy) } -> a promise. A copy that could not be kept is tried again at every look;
 //   copy        the last good copy from an earlier run, { account, payload }, or null;
-//   onSnapshot  (payload) called when the tank to show changes: an AAQ 1 payload, or null when it is taken down;
-//   onStatus    (view) called after every read and whenever another save is watched;
-//   warn        (text) told when a look failed for a reason of our own, such as a listener that threw.
-// watch(save) watches { account, file }, or nothing when null. A copy belongs to one account: seq counts saves within an
-// account, so another account's copy is dropped rather than compared.
-// view() -> { save, state, stale, copy }: state is aaq1.js's status for the save as last read, plus 'unreadable', or
-// null before the first read. stale says the save on disk is older than the copy shown (snapshot.js).
-// lastSeen() gives account discovery the last successful stat of the current file,
-// even when it did not change. Failed checks leave that observation intact.
-// lastAccessError() gives the time of the last failed lookup or read
-// for this watch, excluding missing paths. A later miss cannot erase it.
+//   onSnapshot  (payload) called when the tank to show changes, with its AAQ 1 payload. No tank is ever taken down here;
+//   onStatus    (view) called after every read, whenever another save is watched, and when backupPending changes;
+//   warn        (text) told when a look failed for a reason of our own, such as a listener that threw, and when backupPending
+//               becomes true.
+// watch(save) watches { account, file }, or nothing when null. The copy stays, whichever account it is of, until the save
+// watched now has been read well once. seq counts saves within one account, so only that account's copy is compared with it.
+// view() -> { save, state, stale, copy, backupPending }: state is aaq1.js's status for the save as last read, plus
+// 'unreadable', or null before the first read. stale says the save on disk is older than the copy shown (snapshot.js).
+// backupPending says that copies.save could not store the copy shown yet, whichever save is watched since.
 function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSnapshot, onStatus, warn }) {
   let run = null; // the watch under way. Each watch() makes a new one, and work still in flight for an old one is dropped.
   let copy = firstCopy;
   let toKeep = null; // the accepted copy that copies.save has not stored yet
+  let backupPending = false;
   let state = null;
   let stale = false;
 
-  const view = () => ({ save: run && run.save, state, stale, copy });
-
-  function recordFailure(mine, error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return true;
-    mine.accessError = clock();
-    return false;
-  }
+  const view = () => ({ save: run && run.save, state, stale, copy, backupPending });
 
   // What tells one state of the file from another: its size and time, or why they cannot be read.
   async function marksOf(mine) {
     try {
-      const stat = await fs.stat(mine.save.file);
-      const { size, mtimeMs } = stat;
-      if (stat.isFile()) mine.seen = { at: clock(), mtimeMs };
+      const { size, mtimeMs } = await fs.stat(mine.save.file);
       return `${size} bytes at ${mtimeMs}`;
     } catch (err) {
-      return recordFailure(mine, err) ? GONE : `error ${err?.code}`;
+      return err?.code === 'ENOENT' || err?.code === 'ENOTDIR' ? GONE : `error ${err?.code}`;
     }
   }
 
@@ -66,22 +57,22 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
     let bytes;
     try {
       bytes = await fs.readFile(mine.save.file);
-    } catch (err) {
-      recordFailure(mine, err);
+    } catch {
       return { status: 'unreadable' };
     }
     return decode(bytes);
   }
 
   function apply(result, account) {
-    const verdict = result.status === 'ok' ? judge(copy && copy.payload, result.payload) : null;
+    const own = copy && copy.account === account ? copy.payload : null;
+    const verdict = result.status === 'ok' ? judge(own, result.payload) : null;
+    state = result.status;
+    stale = verdict === 'stale';
     if (accepts(verdict)) {
       copy = { account, payload: result.payload };
       toKeep = copy;
       onSnapshot(copy.payload);
     }
-    state = result.status;
-    stale = verdict === 'stale';
     onStatus(view());
   }
 
@@ -89,11 +80,19 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
     const mine = toKeep;
     if (mine === null) return;
     toKeep = null;
+    let why;
     try {
       await copies.save(mine);
-    } catch {
+    } catch (err) {
+      why = err?.message;
       if (mine === copy) toKeep = mine;
     }
+    if (mine !== copy) return; // a newer one came meanwhile, and its own attempt decides
+    const pending = toKeep !== null;
+    if (pending === backupPending) return;
+    backupPending = pending;
+    if (pending) warn(`the last good copy could not be stored yet: ${why}`);
+    onStatus(view());
   }
 
   // One look at the file. Returns how long to wait before the next.
@@ -123,8 +122,11 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
   async function step(mine) {
     let wait = POLL_MS;
     try {
-      wait = await look(mine);
-      await keep();
+      try {
+        wait = await look(mine);
+      } finally {
+        if (mine === run) await keep(); // also when a listener threw: the copy it was told of is still to be stored
+      }
     } catch (err) {
       warn(`a look at the save failed: ${err.message}`);
     }
@@ -138,22 +140,14 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
 
   function watch(save) {
     stop();
-    const another = Boolean(save && copy) && copy.account !== save.account;
-    if (another) {
-      copy = null;
-      toKeep = null;
-    }
     state = save ? null : 'missing';
     stale = false;
     if (save) run = { save };
     if (run) step(run); // its first look is under way before anyone is told, so no listener can stop it
-    if (another) onSnapshot(null);
     onStatus(view());
   }
 
-  const lastSeen = () => run?.seen ? { ...run.seen } : null;
-  const lastAccessError = () => run?.accessError ?? null;
-  return { watch, stop, view, lastSeen, lastAccessError };
+  return { watch, stop, view };
 }
 
 module.exports = { POLL_MS, createPoller };

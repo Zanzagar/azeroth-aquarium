@@ -7,7 +7,7 @@
 //   onStatus(cb)    cb(status): { state, battery } for the tank page, and with a look other than 2D also { look, lookPick },
 //                   its name and how often the player has picked one, and { asleep: true } while the PC sleeps; the whole of
 //                   shell.js's panelStatus for the panel.
-//   chooseSave(path)          one of the status panel's saves, by its file.
+//   chooseSave(path)          one of the status panel's saves, by its file, or null for the newest save.
 //   setOption(name, value)    alwaysOnTop, borderless or noFocus, true or false; screensaverDisplay, a display's id; or
 //                             look, 2d or moonbell.
 //   installScreensaver(), removeScreensaver()  for the .scr. How that went comes with the panel's next status.
