@@ -1,7 +1,7 @@
 'use strict';
 // When the running screensaver ends (src/main/exitpolicy.js; asap-plan.md section 3.5): a key, a click, the wheel or a
 // touch, a mouse that moved more than 12 px, and input that none of its windows saw, told by the system's idle time. The
-// events have the shape a real Electron 45.6.1 gave on this box. Evidence: WSL-verified logic; that Windows sends these
+// events are Electron's, with the mouse's place on the desktop (main/screensaver.js, onDesktop). Evidence: WSL-verified logic; that Windows sends these
 // events to these windows is desktop-verified only by the owner.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -11,9 +11,8 @@ const START = 5000000;
 const setUp = () => {
   const policy = createExitPolicy({ startedAt: START });
   return {
-    input: (type, ms, { window = 'left', ...rest } = {}) => policy.sawInput(window, { type, ...rest }, START + ms),
-    move: (x, y, ms = 100, window = 'left') => policy.sawInput(window, { type: 'mouseMove', clickCount: 0, movementX: 0, movementY: 0, button: 'left',
-      globalX: x - 2560, globalY: y + 226, x, y }, START + ms),
+    input: (type, ms, rest = {}) => policy.sawInput({ type, ...rest }, START + ms),
+    move: (x, y, ms = 100) => policy.sawInput({ type: 'mouseMove', x, y }, START + ms),
     idle: (seconds, ms) => policy.sawIdle(seconds, START + ms),
   };
 };
@@ -30,10 +29,10 @@ function watch({ inputs, until, jitter = [], first = 500, lag = 0, drift = 0, po
   return null;
 }
 
-test('a key, a click, the wheel or a touch ends it at once, in any window, from the first moment', () => {
+test('a key, a click, the wheel or a touch ends it at once, from the first moment', () => {
   for (const type of ['rawKeyDown', 'keyDown', 'mouseDown', 'mouseWheel', 'touchStart', 'pointerDown']) {
     assert.equal(setUp().input(type, 1), true, type);
-    assert.equal(setUp().input(type, 3600000, { window: 'right' }), true, type);
+    assert.equal(setUp().input(type, 3600000), true, type);
   }
 });
 
@@ -57,15 +56,6 @@ test('the 12 px are from the first position, not the last, so a slow hand ends i
   const ends = [];
   for (let x = 100; x <= 113; x += 1) ends.push(move(x, 100, x * 10));
   assert.deepEqual(ends.indexOf(true), 13);
-});
-
-test('each window has a first position of its own, so a pointer on the line between two displays does not end it', () => {
-  const { move } = setUp();
-  assert.equal(move(2559, 700, 100, 'left'), false);
-  assert.equal(move(0, 474, 200, 'right'), false);
-  assert.equal(move(2556, 700, 300, 'left'), false);
-  assert.equal(move(3, 474, 400, 'right'), false);
-  assert.equal(move(13, 474, 500, 'right'), true);
 });
 
 test('input elsewhere, at any moment after the grace, ends it at the next look: the idle time drops', () => {

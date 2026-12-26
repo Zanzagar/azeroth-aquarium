@@ -79,6 +79,9 @@ const WENT = {
   installation: () => ['Spyglass could not verify this installation. '
     + 'Leave the files and Windows selection alone. Quit all copies. Startup can replace the screensaver. '
     + 'Show file name extensions in File Explorer. Before restarting, check that the screensaver belongs to this app. If unsure, stop.', 'error'],
+  // It comes with settingsWarning (panelText), which says what to do.
+  settings: () => ['Spyglass cannot make or update the screensaver while it cannot use settings.json, because that file says where WoW is, and Spyglass never writes there. '
+    + 'Do what the settings warning at the top of Status says. Then try "Use as screensaver" again.', 'error'],
   folder: (folder) => [`Spyglass could not install the screensaver in ${folder}. `
     + 'Quit the app. Extract a fresh copy into an empty writable folder outside WoW, on an NTFS drive of this PC, with a short path. '
     + 'A folder that OneDrive or a similar service keeps in sync may not work. %LOCALAPPDATA%\\Programs does. Start it there and try again.', 'error'],

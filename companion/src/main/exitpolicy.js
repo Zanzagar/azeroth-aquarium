@@ -1,6 +1,6 @@
 'use strict';
 // When the running screensaver ends (asap-plan.md section 3.5; screensaver-tech.md section 2.2): on a key, a click, the
-// wheel or a touch in any of its windows, on a mouse that moved more than 12 px from where that window first saw it, and
+// wheel or a touch in any of its windows, on a mouse that moved more than 12 px from where any of them first saw it, and
 // on input elsewhere. Pure: the caller passes the time, the input events its windows get, and the system's idle time.
 //
 // Input elsewhere is what no window of ours saw, such as a key typed into a program that kept the focus. Only the
@@ -21,18 +21,18 @@ const ENDS = new Set(['rawKeyDown', 'keyDown', 'mouseDown', 'mouseWheel', 'touch
 
 // createExitPolicy({ startedAt }) -> { sawInput, sawIdle, nextDelay }. The two saw* calls say when to end. Times
 // are in milliseconds on one clock.
-//   sawInput(window, event, at)  window: any name for the window that got Electron's input event.
-//   sawIdle(seconds, at)         powerMonitor.getSystemIdleTime(), the whole seconds since the last input anywhere.
+//   sawInput(event, at)   Electron's input event in any window. For a mouseMove, x and y are the mouse's place on the desktop
+//                         in real pixels, for a window's own place starts anew on each display.
+//   sawIdle(seconds, at)  powerMonitor.getSystemIdleTime(), the whole seconds since the last input anywhere.
 function createExitPolicy({ startedAt }) {
-  const firstSeen = new Map(); // where each window first saw the mouse
+  let first = null; // where the mouse was when a window of ours first saw it
   let seenAt = -Infinity; // when a window of ours last saw any input
   let before = null; // the idle time at the last look
 
-  function sawInput(window, { type, x, y }, at) {
+  function sawInput({ type, x, y }, at) {
     seenAt = at;
     if (type !== 'mouseMove') return ENDS.has(type);
-    if (!firstSeen.has(window)) firstSeen.set(window, { x, y });
-    const first = firstSeen.get(window);
+    first ??= { x, y };
     return Math.hypot(x - first.x, y - first.y) > JITTER_PX;
   }
 

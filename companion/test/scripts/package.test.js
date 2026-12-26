@@ -171,7 +171,8 @@ test('removing a second installation starts the right copy and preserves shared 
     'In the shared data folder or any mixed folder, remove only', 'Only if this was your last copy']);
   assert.match(removal, /Do not delete the shared data folder as part of removing the app/);
   assert.match(removal, /Delete that folder only if it contains just this copy of the app\. In the shared data folder or any mixed folder, remove only this copy's installed files listed in the zip\. Leave all other files in place\./);
-  assert.match(removal, /Only if this was your last copy, you can also remove settings\.json, settings\.lock, last-good\.json and any \.tmp file beside them from %LOCALAPPDATA%\\AzerothAquarium$/);
+  // Exactly what the store makes there (main/store.js), for the folder can hold other files too.
+  assert.match(removal, /Only if this was your last copy, you can also open %LOCALAPPDATA%\\AzerothAquarium and remove these files: - settings\.json and last-good\.json - settings\.lock, but only if it is empty \(0 KB\) - files named after the first two with one or two numbers and \.tmp, such as settings\.json\.1234\.0\.tmp and last-good\.json\.1234\.0\.tmp Leave everything else there in place, also any other \.tmp file\.$/);
 });
 
 test('the licence texts are the ones their owners wrote, and the notices quote the same', async () => {
@@ -402,11 +403,17 @@ test('both guides explain how the account is chosen, and the README what the scr
 
 test('the README says what a failed write can leave beside the app\'s own files, and when it can go', () => {
   const files = read(COMPANION, 'README.md').split('- **Its own files**')[1].split('\n- **')[0].replace(/`/g, '').replace(/\s+/g, ' ');
-  assert.ok(files.includes('A failed or interrupted write can leave a small file such as last-good.json.1234.0.tmp. Later runs leave it alone, '
-    + 'and you can delete it once all copies are closed.'));
+  assert.ok(files.includes('A failed or interrupted write can leave a small file named after one of the first two with one or two numbers and .tmp, '
+    + 'such as settings.json.1234.0.tmp or last-good.json.1234.0.tmp. Later runs leave it alone, and you can delete it once all copies are closed.'));
   assert.ok(files.includes('settings.lock is always empty and belongs there.'));
-  assert.ok(files.includes('A save that was cut off can also leave a file such as settings.json.1234.0.tmp'));
+  assert.ok(files.includes('Leave anything else in that folder alone, also another .tmp file or a settings.lock that is not empty.'));
   assert.doesNotMatch(read(COMPANION, 'README.md'), /hard link/i, 'settings need none, and a drive without them needs no advice');
+});
+
+test('the README names what the screensaver does not do yet when displays change', () => {
+  const about = read(COMPANION, 'README.md').split('## The screensaver')[1].split('## ')[0].replace(/\s+/g, ' ');
+  assert.ok(about.includes('**Known limit:** when a display is added or removed while it runs, the screensaver does not adjust, so a new display stays uncovered '
+    + 'and the tank is gone if its display is, until the screensaver starts again.'));
 });
 
 test('both guides explain the optional numeric settings version without suggesting a downgrade', async () => {

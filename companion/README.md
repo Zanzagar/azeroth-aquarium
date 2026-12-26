@@ -44,9 +44,10 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   take focus* for the next viewer with a tray icon.
 - **Its own files** are in `%LOCALAPPDATA%\AzerothAquarium\`: `settings.json`, `last-good.json` (the last good copy of
   your tank) and one folder of Chromium's data per mode. `settings.lock` is always empty and belongs there. A failed or
-  interrupted write can leave a small file such as `last-good.json.1234.0.tmp`. Later runs leave it alone, and you can
-  delete it once all copies are closed. A save that was cut off can also leave a file such as `settings.json.1234.0.tmp`,
-  and the same goes for that. Elsewhere it makes the screensaver, beside the `.exe`. While it
+  interrupted write can leave a small file named after one of the first two with one or two numbers and `.tmp`, such as
+  `settings.json.1234.0.tmp` or `last-good.json.1234.0.tmp`. Later runs leave it alone, and you can delete it once all
+  copies are closed. Leave anything else in that folder alone, also another `.tmp` file or a `settings.lock` that is not
+  empty. Elsewhere it makes the screensaver, beside the `.exe`. While it
   replaces an older one, that file is kept there as `AzerothAquarium.scr.previous`. Making, replacing or
   checking one also leaves a copy of a small helper in Windows' temporary folder, which Electron makes to load it.
 - **If a settings save is pending**, Status shows a warning. Spyglass retries within a minute,
@@ -117,6 +118,8 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   stalls, a key pressed just as the two seconds end can look like the click that started the preview.
   Press another key or move the mouse to close the screensaver.
 - **It does not keep the displays on.** Your power plan decides that.
+- **Known limit:** when a display is added or removed while it runs, the screensaver does not adjust, so a new display
+  stays uncovered and the tank is gone if its display is, until the screensaver starts again.
 - **In Windows' dialog**, *Settings* opens the status panel, and the small preview stays blank. An option changed in
   that panel reaches a tank window that is already open when the app starts next.
 

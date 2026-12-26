@@ -157,6 +157,8 @@ test('how the screensaver went has its plain words, and what to do next; before 
   assert.deepEqual(went('installation'), { tone: 'error', text: 'Spyglass could not verify this installation. '
     + 'Leave the files and Windows selection alone. Quit all copies. Startup can replace the screensaver. '
     + 'Show file name extensions in File Explorer. Before restarting, check that the screensaver belongs to this app. If unsure, stop.' });
+  assert.deepEqual(went('settings'), { tone: 'error', text: 'Spyglass cannot make or update the screensaver while it cannot use settings.json, because that file says '
+    + 'where WoW is, and Spyglass never writes there. Do what the settings warning at the top of Status says. Then try "Use as screensaver" again.' });
   assert.deepEqual(went('folder'), { tone: 'error', text: 'Spyglass could not install the screensaver in D:\\AzerothAquarium. '
     + 'Quit the app. Extract a fresh copy into an empty writable folder outside WoW, on an NTFS drive of this PC, with a short path. '
     + 'A folder that OneDrive or a similar service keeps in sync may not work. %LOCALAPPDATA%\\Programs does. Start it there and try again.' });
@@ -210,7 +212,7 @@ test('a kept older screensaver is named, with advice that fits what is beside it
   };
   for (const [earlier, note] of Object.entries(notes)) {
     assert.deepEqual(went(null, earlier), { text: note, tone: 'warn' });
-    for (const outcome of ['dialog', 'dialogSpace', 'noDialog', 'occupied', 'inUse', 'helper', 'denied', 'blocked']) assert.deepEqual(went(outcome, earlier), joined(outcome, note), outcome);
+    for (const outcome of ['dialog', 'dialogSpace', 'noDialog', 'settings', 'occupied', 'inUse', 'helper', 'denied', 'blocked']) assert.deepEqual(went(outcome, earlier), joined(outcome, note), outcome);
     // After a failed check nobody is told to delete what may be the only screensaver that works.
     const keep = ['unknown', 'unread', 'unseen'].includes(earlier) ? note : earlier === 'waiting'
       ? `${file} in D:\\AzerothAquarium may be your earlier screensaver, so keep it, but not there. ${makeRoom}`
@@ -234,7 +236,7 @@ test('a kept older screensaver is named, with advice that fits what is beside it
 
 // Every outcome there is. The last test compares this list with the code that tells of them.
 const OUTCOMES = ['absent', 'atWork', 'backup', 'blocked', 'denied', 'dialog', 'dialogSpace', 'folder', 'gone', 'held', 'helper', 'inUse', 'installation', 'localFile', 'missing',
-  'missingPolicy', 'missingRegistry', 'noDialog', 'occupied', 'outdated', 'policy', 'ready', 'registry', 'restart', 'restored', 'selected', 'unverified', 'windowsOnly'];
+  'missingPolicy', 'missingRegistry', 'noDialog', 'occupied', 'outdated', 'policy', 'ready', 'registry', 'restart', 'restored', 'selected', 'settings', 'unverified', 'windowsOnly'];
 
 test('what is not a plain file, or could not be looked at, is never called an earlier screensaver, whatever was just said', async () => {
   const { panelText } = await load();

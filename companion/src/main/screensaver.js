@@ -59,6 +59,10 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
   const tellTank = ({ win, tank }) => { if (tank && shown) tell(win, 'aaq:snapshot', shown.payload); };
   const tellStatus = ({ win, tank }) => tell(win, 'aaq:status', { state: tank && shown ? shown.state : null, battery });
 
+  // An input event as the exit policy takes it. Electron tells the mouse's place in units of the display it is on, so two
+  // pixels on the line between displays of different scales can be hundreds of units apart. Hence the real pixels.
+  const onDesktop = ({ type }) => (type === 'mouseMove' ? { type, ...screen.dipToScreenPoint(screen.getCursorScreenPoint()) } : { type });
+
   function cover({ bounds, tank }) {
     const page = { tank, win: null };
     page.win = openPage(tank ? 'index.html?night=1' : 'index.html?night=1&water=1', { ...bounds, frame: false, roundedCorners: false, skipTaskbar: true }, () => {
@@ -70,7 +74,7 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
     win.setBounds(bounds);
     win.setAlwaysOnTop(true, 'screen-saver');
     win.setFullScreen(true);
-    win.webContents.on('input-event', (_event, input) => { if (policy.sawInput(win, input, clock())) end(); });
+    win.webContents.on('input-event', (_event, input) => { if (policy.sawInput(onDesktop(input), clock())) end(); });
     win.on('closed', end);
     return page;
   }

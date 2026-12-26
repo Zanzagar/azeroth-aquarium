@@ -213,7 +213,7 @@ function createInstaller({
   // The helper writes in the physical folder of the launch. The path it was started by may lead elsewhere by now.
   function checkFolder() {
     const wow = wowFolder();
-    if (wow === null) throw stop('installation', 'The settings do not say where WoW is, so this folder could be its own');
+    if (wow === null) throw stop('settings', 'The settings do not say where WoW is, so this folder could be its own');
     try {
       for (const place of [home.location, folder]) {
         if (wowFolderAround(wow, place, { fs, path })) throw new Error(`${place} is inside the WoW folder, where the companion never writes`);

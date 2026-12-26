@@ -132,6 +132,38 @@ test('the app\'s own files are found by name wherever they were left, and only w
   assert.deepEqual([...ownFiles([path.join(root, 'nowhere')]).keys()], []);
 });
 
+test('what other programs left in those folders cannot end the search: a link that leads nowhere, or a file or folder that nobody may read', async (t) => {
+  const { ownFiles } = await load();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-strays-'));
+  const at = (...names) => path.join(root, ...names);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const dir of ['dangling', 'linked', 'closed', 'folder/settings.json', 'AzerothAquarium/private', 'AzerothAquarium/viewer']) fs.mkdirSync(at(dir), { recursive: true });
+  fs.symlinkSync('nowhere', at('dangling', 'settings.json'));
+  fs.symlinkSync('nowhere', at('dangling', 'last-good.json'));
+  fs.symlinkSync(at('settings.json'), at('linked', 'settings.json')); // the app makes no links
+  fs.writeFileSync(at('closed', 'settings.json'), '{"noFocus":false}');
+  fs.writeFileSync(at('AzerothAquarium', 'viewer', 'Preferences'), '');
+  fs.writeFileSync(at('settings.json'), '{"noFocus":false}');
+  for (const [call, closed] of [['readFileSync', at('closed', 'settings.json')], ['readdirSync', at('AzerothAquarium', 'private')]]) {
+    const real = fs[call];
+    t.mock.method(fs, call, (name, ...rest) => { if (name === closed) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return real(name, ...rest); });
+  }
+  // What the app itself left there is still found, beside them.
+  assert.deepEqual([...ownFiles([root]).keys()].sort(), [at('AzerothAquarium'), at('AzerothAquarium', 'viewer', 'Preferences'), at('dangling', 'last-good.json'), at('settings.json')]);
+});
+
+test('a file that goes while the search looks at it does not end it', async (t) => {
+  const { ownFiles } = await load();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-strays-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const name of ['last-good.json', 'settings.json', 'settings.lock']) fs.writeFileSync(path.join(root, name), '{"noFocus":false}');
+  const { lstatSync, readFileSync } = fs;
+  const gone = (real, name) => (file, ...rest) => { if (file === path.join(root, name)) fs.unlinkSync(file); return real(file, ...rest); };
+  t.mock.method(fs, 'lstatSync', gone(lstatSync, 'last-good.json'));
+  t.mock.method(fs, 'readFileSync', gone(readFileSync, 'settings.json'));
+  assert.deepEqual([...ownFiles([root]).keys()], [path.join(root, 'settings.lock')]);
+});
+
 test('the command is the one this box allows: no display to reach, headless, the app from its asar, the save by its full path', async () => {
   const { commandLine } = await load();
   assert.deepEqual(commandLine({ electron: '/e/electron', asar: ASAR, save: '/repo/companion/test/fixtures/sv-g2.lua', netlog: '/repo/companion/out/smoke/netlog.json' }), ['env',

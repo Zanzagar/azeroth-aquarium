@@ -251,9 +251,45 @@ test('a mouse that moves 12 px or less does not end it, in the first seconds or 
     await t.time.advance(3000);
     assert.deepEqual(t.exits, [], `${ms} ms later`);
   }
-  t.input(t.water()[0], 'mouseMove', { x: 2000, y: 100 });
-  assert.deepEqual(t.exits, [], 'the other window has seen nothing of it yet');
-  t.input(t.water()[0], 'mouseMove', { x: 2013, y: 100 });
+  t.input(t.tank(), 'mouseMove', { x: 417, y: 300 });
+  assert.deepEqual(t.exits, [0]);
+});
+
+test('a mouse that goes from one display to the next ends it as soon as it is more than 12 px from where it was first', async () => {
+  const t = setUp();
+  await t.start();
+  for (const x of [10, 4, 0, -1, -2]) {
+    t.moveMouse(x, 700);
+    assert.deepEqual(t.exits, [], `at ${x}`);
+  }
+  t.moveMouse(-3, 700);
+  assert.deepEqual(t.exits, [0]);
+});
+
+// Two displays of different scales, as Electron gives them on Windows: side by side in both units, with the same top edge.
+const MIXED = [
+  { id: 5, label: '', scaleFactor: 2, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, pixelBounds: { x: 0, y: 0, width: 3840, height: 2160 } },
+  { id: 1, label: '', scaleFactor: 1, bounds: { x: -2560, y: 0, width: 2560, height: 1440 }, pixelBounds: { x: -2560, y: 0, width: 2560, height: 1440 } },
+];
+
+test('a mouse that rests on the line between two displays of different scales does not end it, and a move there does', async () => {
+  const t = setUp({ displays: MIXED });
+  await t.start();
+  for (const x of [0, -1, 1, -2, 0]) { // 1200 px down is 600 units down on the one, and 1200 on the other
+    t.moveMouse(x, 1200);
+    assert.deepEqual(t.exits, [], `at ${x}`);
+  }
+  t.moveMouse(-13, 1200);
+  assert.deepEqual(t.exits, [0]);
+});
+
+test('a resting mouse does not end it when its window hears of the display\'s scale only after the first look at the mouse', async () => {
+  const t = setUp({ displays: MIXED });
+  await t.start();
+  t.moveMouse(2000, 1200, { told: 1 });
+  t.moveMouse(2000, 1200);
+  assert.deepEqual(t.exits, []);
+  t.moveMouse(2014, 1200);
   assert.deepEqual(t.exits, [0]);
 });
 

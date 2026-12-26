@@ -2061,17 +2061,17 @@ for (const [problem, put] of [
   ['is of a newer version', (t, file) => t.memory.put(file, '{"v":2,"wowFolder":"C:/Apps"}')],
   ['is damaged', (t, file) => t.memory.put(file, '{"wowFolder":"C:/Apps"')],
 ]) {
-  test(`while settings.json ${problem}, no start updates the screensaver, and the button refuses for as long as the app runs`, async () => {
+  test(`while settings.json ${problem}, no start updates the screensaver, the button refuses for as long as the app runs, and Status says why`, async () => {
     const t = withOldSaver({ settings: { wowFolder: 'C:/Apps' } });
     const file = `${HOME}\\settings.json`;
     put(t, file);
     await t.start();
     await t.load(t.panel());
-    assert.equal(t.memory.text(SCR), 'the old app');
+    assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome], ['the old app', 'settings']);
     t.memory.fail('readFileSync', null);
     t.memory.put(file, '{}'); // mended, but this copy goes on without it
     assert.equal(await t.ask(t.panel(), 'installScreensaver'), false);
-    assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome, t.ran], ['the old app', 'installation', []]);
+    assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome, t.ran], ['the old app', 'settings', []]);
     assert.match(await settingsWarningOf(t), /^Settings unavailable at /);
   });
 
@@ -2083,7 +2083,7 @@ for (const [problem, put] of [
     assert.equal(await settingsWarningOf(t), '');
     put(t, `${HOME}\\settings.json`);
     assert.equal(await t.ask(t.panel(), 'installScreensaver'), false);
-    assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome, t.ran], [null, 'installation', []]);
+    assert.deepEqual([t.memory.text(SCR), saverOf(t).outcome, t.ran], [null, 'settings', []]);
     assert.match(await settingsWarningOf(t), /^Settings unavailable at /);
   });
 }

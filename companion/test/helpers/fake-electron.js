@@ -128,10 +128,23 @@ function createElectron({ isPackaged = true, lock = true, displays, primaryId, a
     * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
   const display = (id, label, x, y, width, height, taskbar) => ({ id, label, scaleFactor: 1, bounds: { x, y, width, height }, size: { width, height },
     workArea: { x, y, width, height: height - taskbar } });
+  // The mouse in the desktop's real pixels, as Windows counts them. Electron gives it in whole units of the display it is on, and
+  // turns such a place back into pixels by the display that has it (its documentation of screen, Windows). A display has the
+  // same place in both, unless a test gives it pixelBounds.
+  let mouse = { x: 0, y: 0 };
+  const pixelsOf = (d) => d.pixelBounds ?? d.bounds;
+  const away = (v, from, length) => Math.max(from - v, v - (from + length - 1), 0);
+  const nearest = (p, areaOf) => screen.displays.toSorted((a, b) => {
+    const [first, second] = [a, b].map(areaOf).map((r) => Math.hypot(away(p.x, r.x, r.width), away(p.y, r.y, r.height)));
+    return first - second;
+  })[0];
+  const carry = (p, from, to, scale) => ({ x: Math.floor(to.x + (p.x - from.x) * scale), y: Math.floor(to.y + (p.y - from.y) * scale) });
   const screen = Object.assign(new EventEmitter(), {
     displays: displays ?? [display(5, '', 0, 0, 1920, 1080, 40), display(1, 'DELL S2721DGF', -2560, 226, 2560, 1440, 0)],
     getAllDisplays: () => screen.displays,
     getPrimaryDisplay: () => screen.displays.find((d) => d.id === (primaryId ?? 5)),
+    getCursorScreenPoint: () => { const d = nearest(mouse, pixelsOf); return carry(mouse, pixelsOf(d), d.bounds, 1 / d.scaleFactor); },
+    dipToScreenPoint(point) { const d = nearest(point, ({ bounds }) => bounds); return carry(point, d.bounds, pixelsOf(d), d.scaleFactor); },
     getDisplayMatching: (rect) => screen.displays.toSorted((a, b) => overlap(rect, b.workArea) - overlap(rect, a.workArea))[0],
   });
 
@@ -179,8 +192,20 @@ function createElectron({ isPackaged = true, lock = true, displays, primaryId, a
     ready: () => openReady(),
     // A page's request, answered as Electron would: true when it went through.
     request: (url) => { let answer; onBeforeRequest({ url }, (a) => { answer = a; }); return !answer.cancel; },
-    // Input for a window, as Electron tells main of it: a type, and for the mouse a place in the window.
-    input: (win, type, rest = {}) => win.webContents.emit('input-event', {}, { type, ...rest }),
+    // Input for a window, as Electron tells main of it: a type, and for the mouse a place in the window, where it is then.
+    input(win, type, rest = {}) {
+      const { bounds } = win;
+      if (type === 'mouseMove') mouse = screen.dipToScreenPoint({ x: bounds.x + rest.x, y: bounds.y + rest.y });
+      win.webContents.emit('input-event', {}, { type, ...rest });
+    },
+    // The mouse goes to a real pixel of the desktop, and the window there is told, in units of its own display. told: by that
+    // scale instead, as for a window that has not heard yet which display it is on.
+    moveMouse(x, y, { told } = {}) {
+      mouse = { x, y };
+      const d = nearest(mouse, pixelsOf);
+      const at = carry(mouse, pixelsOf(d), { x: 0, y: 0 }, 1 / (told ?? d.scaleFactor));
+      alive().find((w) => overlap(w.bounds, d.bounds) > 0).webContents.emit('input-event', {}, { type: 'mouseMove', ...at, globalX: d.bounds.x + at.x, globalY: d.bounds.y + at.y });
+    },
     // A call from a window's page, as the preload sends it.
     ask: (win, name, ...args) => handlers.get(`aaq:${name}`)({ senderFrame: win.webContents.mainFrame, sender: win.webContents }, ...args),
     answers: () => [...handlers.keys()],
