@@ -3,6 +3,7 @@
 -- docs/design/brief.md#decided-gdd-plan-2026-12-01 ("a committed pacing simulator in R1": gdd.md:53, :403).
 --
 -- Usage, from the repository root:  tools/lua51/bin/lua tools/pacing.lua
+--   With --r1 it plays the addon's own Sim/Game.lua instead, by many seeds, for Living Barrel's targets (P.living, below).
 -- Under dofile (tests/test_pacing.lua) it returns the module and prints nothing.
 --
 -- Time. One tick is one played minute. A server day is one session of K35's 2 h, then 22 h logged out. Every
@@ -38,7 +39,7 @@ P.INTERIM = {
   visitorGlimmerPerHour = 30, visitorXPPerHour = 10,
 }
 
--- TUNABLE: a small rule no document gives. Provisional default.
+-- TUNABLE: small rules and numbers no document gives. Provisional defaults.
 P.TUNABLE = {
   provisional = true,
   -- When a page beyond the starter page is in reach (the codex term): from this edge of K35's account catches, 200,
@@ -46,6 +47,13 @@ P.TUNABLE = {
   -- so from there K35 itself has the player fishing other pages. They last: every Codex page takes 300 h or more
   -- (gdd.md:395).
   nextPageFromBaseEdge = 1,
+  -- The --r1 table alone (P.living):
+  livingSeeds = 20, -- players in each column: enough that one lucky or unlucky one does not move the median
+  livingMaxHours = 40, -- a player who has not reached every row by then stops: far more than Keeper 10 takes at C = 30
+  livingStart = 1766600000, -- the server time at which play begins. It goes into the rolls alone, so any whole number does
+  -- The page made up for the tool. Its fish are tier I, as on the starter pages: Raw Brilliant Smallfish, Raw Loch Frenzy
+  -- and Raw Rainbow Fin Albacore (Data/Species.lua).
+  threeSpecies = { 6291, 6317, 6361 },
 }
 
 local STEWARD, GLEANER = "Turtle steward", "Murloc gleaner"
@@ -85,7 +93,9 @@ P.GOALS = {
 -- K113's targets 1 and 6, which are set on K101; this tool checks them with release off (keepers-path.md:339,
 -- consolidation D55). Target 1 (:331): "Level 5 ... by 30 min at C = 40 and by 40 min at C = 30". Target 6 (:336): "The cap comes in
 -- 120-170 days at 2 h a day for C = 30-40 ... At no C does it come before every one-time sink is bought".
-local K113 = { keeper5MaxMin = { [30] = 40, [40] = 30 }, capDays = { 120, 170 }, capDaysC = { 30, 40 } }
+-- Target 2 (:332), for P.livingReport alone: "At least five levels gained in the first 2-h session at every C from 30".
+local K113 = { keeper5MaxMin = { [30] = 40, [40] = 30 }, firstSessionLevels = 5, capDays = { 120, 170 },
+  capDaysC = { 30, 40 } }
 
 -- A goal's value in a run, in the goal's unit (nil if the run never reached it).
 function P.measure(goal, r)
@@ -123,11 +133,16 @@ local function resolveModel(model, overrides)
   return terms
 end
 
--- The K-table, loaded the way the tests load the addon (tests/stubs/wow_env.lua): K, then the owner decisions, then
--- the keepers-path block (K101 up).
+-- A new copy of the addon, loaded the way the tests load it. The stubs are the slow part, so they are read once.
+local stubs
+local function loadAddon()
+  stubs = stubs or dofile("tests/stubs/wow_env.lua")
+  return (stubs.loadAddon((stubs.new())))
+end
+
+-- The K-table: K, then the owner decisions, then the keepers-path block (K101 up).
 function P.constants()
-  local W = dofile("tests/stubs/wow_env.lua")
-  local ns = W.loadAddon((W.new()))
+  local ns = loadAddon()
   return ns.K, ns.Decided, ns.KP
 end
 
@@ -888,16 +903,303 @@ local function attributionReport(K, Cs)
   return table.concat(out, "\n") .. "\n"
 end
 
+-- Living Barrel (R1) -----------------------------------------------------------------------------------------------
+
+P.THREE_SPECIES = { required = P.TUNABLE.threeSpecies }
+
+-- The addon and the page to fish. A page of the caller's own takes the place of Elwynn's in a copy of the addon that no other
+-- run sees, so home waters, stars and rewards follow it as they follow Data/Pages.lua in the game.
+local shipped
+local function waters(page)
+  if type(page) == "table" then
+    local ns = loadAddon()
+    ns.Pages.byID.elwynn.required = page.required
+    return ns, ns.Pages.byID.elwynn
+  end
+  shipped = shipped or loadAddon()
+  return shipped, assert(shipped.Pages.byID[page], "no page " .. page .. " in Data/Pages.lua")
+end
+
+local EPIC = 4 -- its place in K14's tiers
+
+-- P.run above models the rules; P.living plays them: Sim/Game.lua itself, one second at a time, by its public calls
+-- alone (docs/design/gdd.md:403, :789). One player, who never stops fishing. opts:
+--   C        catches per fishing hour, every one a fish (required). They come 3600 / C seconds apart. He casts at the start and
+--            right after each catch
+--   hours    played hours to stop at (required)
+--   enough   function(r) -> true to stop sooner, asked once a minute
+--   seed     the player (default 1): the same seed plays the same game
+--   page     where he fishes: an id of Data/Pages.lua (default "elwynn"), or a page of the caller's own, { required =
+--            species }. TUNABLE, no document says it: he catches only the fish its star asks for, each as often as the others
+--   sweepEvery       seconds between two sweeps of the floor (default 60, P.run's minute; false: never). He clicks no mote in
+--                    flight, as in P.run
+--   feedWhenHungry   true (default): Feed all in the second a fish turns hungry. false: nobody feeds
+--   buy              true (default): the next frame as soon as it can be bought. false: nobody buys
+-- The record it returns has times in played seconds and nil for what never happened. frame, keeper and star hold when each
+-- was reached; keeperCatch, sheenCatch and reserveFullCatch at which live catch; firstEpic, the first fish of that quality or
+-- better; caught, by species, how many and when first; fed, how many fish ate; swept, the Glimmer of the sweeps; residents,
+-- the fish in the tank and the Reserve.
+function P.living(opts)
+  local C, seed = assert(opts.C, "opts.C (catches per fishing hour) is required"), opts.seed or 1
+  local seconds = floor(assert(opts.hours, "opts.hours (played hours to stop at) is required") * 3600 + 0.5)
+  local sweepEvery = opts.sweepEvery
+  if sweepEvery == nil then sweepEvery = 60 end
+  local ns, page = waters(opts.page or "elwynn")
+  local game, bite = ns.Game.new(ns.Game.newState()), ns.Rolls.newStream(ns.Rolls.seedFrom("pacing", seed))
+  local r = { C = C, seed = seed, species = #page.required, seconds = 0, catches = 0, residents = 0, kept = 0, restocked = 0,
+    fed = 0, swept = 0, caught = {}, frame = {}, keeper = {}, keeperCatch = {}, star = {} }
+
+  local function noteLevels(t, levels)
+    for _, gained in ipairs(levels) do
+      r.keeper[gained.level], r.keeperCatch[gained.level] = t, game:View().live
+    end
+  end
+  local function noteCatch(t, caught)
+    local species = r.caught[caught.item] or { n = 0, first = t }
+    r.caught[caught.item], species.n = species, species.n + 1
+    if caught.id then r.kept = r.kept + 1 end
+    if caught.action == "restock" then r.restocked = r.restocked + 1 end
+    if caught.sheen then r.sheenCatch = r.sheenCatch or caught.n end
+    if caught.q >= EPIC then r.firstEpic = r.firstEpic or t end
+    if caught.page then
+      for star = caught.page.from + 1, caught.page.to do r.star[star] = t end
+    end
+    if caught.action == "reserve" and not r.reserveFullCatch then
+      local reserve = game:View().reserve
+      if #reserve.rows >= reserve.slots then r.reserveFullCatch = caught.n end
+    end
+    noteLevels(t, caught.levels)
+  end
+
+  local function count()
+    local view = game:View()
+    r.catches, r.residents = view.live, #view.display + #view.reserve.rows
+  end
+
+  game:Cast()
+  for t = 1, seconds do
+    r.seconds = t
+    if game:Tick(1).reminder then
+      r.firstPeckish = r.firstPeckish or t
+      if opts.feedWhenHungry ~= false then
+        local fed, _, levels = game:FeedAll()
+        r.fed = r.fed + fed
+        noteLevels(t, levels)
+      end
+    end
+    for _ = 1, floor(C * t / 3600) - floor(C * (t - 1) / 3600) do
+      local item = page.required[floor(bite() * #page.required) + 1]
+      noteCatch(t, game:Catch({ itemID = item, qty = 1, kind = "fish", map = page.maps[1], ts = P.TUNABLE.livingStart + t,
+        slot = 1, character = "Seed" .. seed })[1])
+      game:Cast()
+    end
+    if sweepEvery and t % sweepEvery == 0 then r.swept = r.swept + game:Sweep() end
+    if opts.buy ~= false and game:Buy() then r.frame[game:View().chamber.level] = t end
+    if t == 30 * 60 then
+      local view = game:View()
+      r.at30 = { glimmer = view.glimmer, level = view.keeper.level }
+    end
+    if t % 60 == 0 and opts.enough then
+      count()
+      if opts.enough(r) then break end
+    end
+  end
+  count()
+  return r
+end
+
+-- What the table shows of a run. at gives seconds for the units "min" and "h".
+P.LIVING_ROWS = {
+  { label = "Banded Cask", unit = "min", at = function(r) return r.frame[2] end },
+  { label = "Keeper 2", unit = "min", at = keeperAt(2) },
+  { label = "Keeper 3", unit = "min", at = keeperAt(3) },
+  { label = "Keeper 4", unit = "min", at = keeperAt(4) },
+  { label = "Keeper 5", unit = "min", at = keeperAt(5) },
+  { label = "Keeper 10", unit = "h", at = keeperAt(10) },
+  { label = "First sheen", unit = "catch", at = function(r) return r.sheenCatch end },
+  { label = "First Epic", unit = "h", at = function(r) return r.firstEpic end },
+  { label = "Second star of the page", unit = "min", at = function(r) return r.star[2] end },
+  { label = "First Peckish fish", unit = "min", at = function(r) return r.firstPeckish end },
+  { label = "Reserve full", unit = "catch", at = function(r) return r.reserveFullCatch end },
+  { label = "Glimmer in hand at 30 min", unit = "", at = function(r) return r.at30 and r.at30.glimmer end },
+  { label = "Keeper level at 30 min", unit = "", at = function(r) return r.at30 and r.at30.level end },
+}
+
+-- R1's targets. most: the limit in the row's unit, or one for each C that has one. onAverage: K69 states an expected value.
+local function livingTargets(K)
+  return {
+    { label = "Banded Cask", source = "K69", unit = "min", at = function(r) return r.frame[2] end,
+      most = K.K69.firstUpgradeMaxMin },
+    { label = "First sheen", source = "K15", unit = "catch", at = function(r) return r.sheenCatch end,
+      most = K.K15.newAccountSheenBy },
+    { label = "First Epic", source = "K69", unit = "h", at = function(r) return r.firstEpic end,
+      most = K.K69.firstEpicMaxHours, onAverage = true },
+    { label = "Keeper 2", source = "K113", unit = "catch", at = function(r) return r.keeperCatch[2] end, most = 1 },
+    { label = "Keeper 5", source = "K113", unit = "min", at = keeperAt(5), most = K113.keeper5MaxMin },
+    { label = "Keeper " .. 1 + K113.firstSessionLevels, source = "K113", unit = "min",
+      at = keeperAt(1 + K113.firstSessionLevels), most = K.K35.hoursPerDay * 60 },
+    { label = "Keeper 10", source = "K69", unit = "h", at = keeperAt(10), most = K.K69.journeymanMaxDays * K.K35.hoursPerDay },
+  }
+end
+
+local SECONDS = { min = 60, h = 3600 }
+
+local function showLiving(unit, value)
+  if value == nil or value == math.huge then return "-" end
+  if SECONDS[unit] then return ("%.1f %s"):format(value / SECONDS[unit], unit) end
+  return (unit == "" and "" or unit .. " ") .. ("%g"):format(value)
+end
+
+-- The values of every seed, ascending; math.huge for a seed that never got there.
+local function spread(at, runs)
+  local values = {}
+  for i, r in ipairs(runs) do values[i] = at(r) or math.huge end
+  table.sort(values)
+  return values
+end
+
+local function median(values)
+  local half = #values / 2
+  return half % 1 == 0 and (values[half] + values[half + 1]) / 2 or values[half + 0.5]
+end
+
+-- One run in one line, exactly: times are seconds.
+function P.livingLine(r)
+  local parts = {}
+  for i, row in ipairs(P.LIVING_ROWS) do parts[i] = row.label .. " " .. tostring(row.at(r) or "-") end
+  return ("Seed %d at C = %g, %d species, %d s: %d catches, %d kept, %d put back, %d residents, %d meals, "
+    .. "%d Glimmer swept; %s."):format(r.seed, r.C, r.species, r.seconds, r.catches, r.kept, r.restocked, r.residents,
+    r.fed, r.swept, table.concat(parts, "; "))
+end
+
+-- The table for columns = { { C, species, runs = one P.living record a seed }, ... }, then every target against them. sample:
+-- the one run that the test suite plays again.
+function P.livingReport(K, columns, sample)
+  local out = {}
+  local function line(fmt, ...) out[#out + 1] = select("#", ...) > 0 and fmt:format(...) or fmt end
+  local function cells(label, cell)
+    local text = ("%-28s"):format(label)
+    for _, column in ipairs(columns) do text = text .. ("%12s"):format(cell(column)) end
+    line(text)
+  end
+  line("Living Barrel (R1) pacing: tools/pacing.lua --r1 plays AzerothAquarium/Sim/Game.lua itself, second by second.")
+  line("The player never stops fishing, and every catch is a fish. He sweeps the floor every minute, feeds a fish in the")
+  line("second it turns hungry and buys each frame as soon as he can. He clicks no mote in flight, and moves and releases no fish.")
+  line("Each figure is the median of %d seeds, or a dash where half of them or more never got there.", #columns[1].runs)
+  line("C is catches per fishing hour. Times are played time.")
+  line("")
+  cells("", function(column) return "C = " .. column.C end)
+  cells("Species on the page", function(column) return tostring(column.species) end)
+  for _, row in ipairs(P.LIVING_ROWS) do
+    cells(row.label, function(column) return showLiving(row.unit, median(spread(row.at, column.runs))) end)
+  end
+  line("")
+  line("Targets. HIT: every seed meets it, or their average where the target says so. The Keeper targets were set on a model")
+  line("that also counts further pages, orders, breeding, visitors, skill points and Feats (keepers-path.md:78). Living Barrel")
+  line("pays none of these yet.")
+  local columnsOfTarget = "%-43s %-5s %-9s %-12s %-12s %-12s %-17s %s"
+  line(columnsOfTarget, "Target", "C", "species", "median", "average", "slowest", "in time", "verdict")
+  for _, target in ipairs(livingTargets(K)) do
+    for _, column in ipairs(columns) do
+      local most = type(target.most) == "table" and target.most[column.C] or type(target.most) == "number" and target.most
+      if most then
+        local values, met, sum = spread(target.at, column.runs), 0, 0
+        local limit = most * (SECONDS[target.unit] or 1)
+        for _, value in ipairs(values) do
+          sum = sum + value
+          if value <= limit then met = met + 1 end
+        end
+        local average, hit = sum / #values, met == #values
+        if target.onAverage then hit = average <= limit end
+        local time = SECONDS[target.unit] and target.unit
+        line(columnsOfTarget, ("%s: %s %g%s%s (%s)"):format(target.label, time and "within" or "by " .. target.unit, most,
+          time and " " .. time or "", target.onAverage and " on average" or "", target.source), column.C, column.species,
+          showLiving(target.unit, median(values)), showLiving(target.unit, average), showLiving(target.unit, values[#values]),
+          ("%d of %d seeds"):format(met, #values), hit and "HIT" or "MISS")
+      end
+    end
+  end
+  line("")
+  line("One seed, which the test suite plays again (tests/test_pacing.lua). Times in seconds.")
+  line(P.livingLine(sample))
+  return table.concat(out, "\n") .. "\n"
+end
+
+-- What differs between two texts, line by line. Empty when nothing does.
+function P.differences(old, new)
+  local function split(text)
+    local lines = {}
+    for one in text:gmatch("[^\n]*\n?") do
+      if one ~= "" then lines[#lines + 1] = (one:gsub("\n$", "")) end
+    end
+    return lines
+  end
+  local before, after, out = split(old), split(new), {}
+  for i = 1, math.max(#before, #after) do
+    if before[i] ~= after[i] then
+      out[#out + 1] = "line " .. i
+      out[#out + 1] = "- " .. (before[i] or "(none)")
+      out[#out + 1] = "+ " .. (after[i] or "(none)")
+    end
+  end
+  if #out == 0 and old ~= new then out[1] = "the last line break" end
+  return out
+end
+
+-- The whole table: the seeds at each C on Elwynn, and at the owner's C = 40 on a page of three species.
+local function livingTable(K)
+  local function reached(r)
+    for _, row in ipairs(P.LIVING_ROWS) do
+      if row.at(r) == nil then return false end
+    end
+    return true
+  end
+  local columns = { { C = 30 }, { C = 40 }, { C = 80 }, { C = 120 }, { C = 40, page = P.THREE_SPECIES } }
+  for _, column in ipairs(columns) do
+    column.runs = {}
+    for seed = 1, P.TUNABLE.livingSeeds do
+      column.runs[seed] = P.living({ C = column.C, page = column.page, seed = seed, hours = P.TUNABLE.livingMaxHours,
+        enough = reached })
+    end
+    column.species = column.runs[1].species
+  end
+  return P.livingReport(K, columns, P.living({ C = 40, hours = 40 / 60, seed = 1 }))
+end
+
+local USAGE = "usage: tools/pacing.lua [--golden] [--gdd] [--attribution], or --r1 [--golden | --check]"
+local LIVING_GOLDEN = "fixtures/pacing/r1.txt"
+
+-- --r1 prints Living Barrel's table, which takes 5 to 10 minutes. --golden prints the same: the golden copy holds all of
+-- it. --check compares it with that copy, and exits 1 when they differ.
+local function livingMain(K, mode, more)
+  if more or mode and mode ~= "--golden" and mode ~= "--check" then error(USAGE) end
+  if mode ~= "--check" then
+    io.write(livingTable(K))
+    return
+  end
+  local f = assert(io.open(LIVING_GOLDEN, "r"))
+  local golden = f:read("*a")
+  f:close()
+  local different = P.differences(golden, livingTable(K))
+  if #different == 0 then
+    io.write(LIVING_GOLDEN, " is up to date\n")
+    return
+  end
+  io.write(LIVING_GOLDEN, " differs from this run (- the copy, + the run):\n", table.concat(different, "\n"), "\n")
+  os.exit(1)
+end
+
 -- The command line (only when run as a script: under dofile, arg[0] names the caller).
 local function main(args)
   local K = P.constants()
   local Cs, model, attribute = { 30, 40, 80, 120 }, "k", false
   local golden = false -- the golden file keeps release's line at the owner's C = 40 only, so that the test suite stays quick
+  if args[1] == "--r1" then return livingMain(K, args[2], args[3]) end
   for _, a in ipairs(args) do
     if a == "--golden" then Cs, golden = { 40, 80, 120 }, true
     elseif a == "--gdd" then model = "gdd"
     elseif a == "--attribution" then attribute = true
-    else error("usage: tools/pacing.lua [--golden] [--gdd] [--attribution]") end
+    else error(USAGE) end
   end
   if attribute then
     io.write(attributionReport(K, Cs))

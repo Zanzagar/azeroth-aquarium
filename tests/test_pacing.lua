@@ -4,6 +4,8 @@
 --
 -- Seams (fixed by the slice briefs): P.constants() (ns.K, ns.Decided and ns.KP through the addon loader), P.run (one
 -- simulated player), P.sinks (the one-time sinks in their order) and P.report (the printed table, also the golden file).
+-- For Living Barrel: P.living (one seed on the real Sim/Game.lua), P.livingLine (that run in one line), P.livingReport (the
+-- table of many seeds) and P.differences (what --r1 --check says).
 local T = ...
 local P = dofile("tools/pacing.lua")
 local K, Decided, KP = P.constants()
@@ -724,5 +726,169 @@ T.describe("what the report says of itself", function()
     local gdd = P.report(K, { run(40, "gdd") })
     T.truthy(gdd:find("Levels follow K27 as published, without purses.", 1, true), gdd:sub(1, 900))
     T.falsy(gdd:find("F-21", 1, true), "section 6.4 pays the rate throughout")
+  end)
+end)
+
+-- Living Barrel: the tool plays Sim/Game.lua itself (gdd.md:403, :789), one second at a time.
+T.describe("Living Barrel, played on the real sim", function()
+  -- The owner's C = 40: a catch every 90 seconds, so 26 in 40 minutes.
+  local r = P.living({ C = 40, hours = 40 / 60, seed = 1 })
+
+  -- K69 (gdd.md:248), K113's target 1 (keepers-path.md:331) and K15's early sheen (gdd.md:194).
+  T.it("gives a new player at C = 40 the Cask within 25 minutes, Keeper 2 on catch 1 and a sheen by catch 12", function()
+    T.truthy(r.frame[2] and r.frame[2] <= 25 * 60, "the Banded Cask at second " .. tostring(r.frame[2]))
+    T.eq(r.keeper[2], 90, "Keeper 2, in seconds")
+    T.eq(r.keeperCatch[2], 1, "the catch that brought it")
+    T.truthy(r.sheenCatch and r.sheenCatch <= 12, "the first sheen at catch " .. tostring(r.sheenCatch))
+  end)
+
+  -- The Keep rule keeps a fish or puts it back (gdd.md:277-281), and what it keeps stays (owner-forks.md,
+  -- #decided-fish-care-2026-12-01): each of the 26 is one or the other, and all that were kept are still there.
+  T.it("loses no fish", function()
+    T.eq(r.catches, 26, "catches in 40 minutes")
+    T.eq(r.kept + r.restocked, 26, "each kept or put back")
+    T.truthy(r.kept >= 6, "a full Banded Cask")
+    T.eq(r.residents, r.kept, "in the tank and the Reserve at the end")
+  end)
+
+  -- K4: catch 1 comes at 1:30 and is fed for 20 minutes. gdd.md:464: a second star is a Hefty or better, 30 % of catches
+  -- (K13), of the page's one species.
+  T.it("tells of the first peckish fish, the page's stars, the first Epic, and the player's state at 30 minutes", function()
+    T.eq(r.firstPeckish, 90 + 20 * 60, "peckish, in seconds")
+    T.eq(r.star[1], 90, "one star with catch 1")
+    T.truthy(r.star[2] > 90 and r.star[2] % 90 == 0, "two stars with a later catch, at " .. tostring(r.star[2]))
+    -- Seed 6's first fish is Hefty or better, so it brings both.
+    T.deepEq(P.living({ C = 120, hours = 1 / 60, seed = 6 }).star, { 30, 30 }, "both at once")
+    local level = r.at30.level
+    T.truthy(r.keeper[level] <= 1800 and (r.keeper[level + 1] or 1801) > 1800, "the level at 30:00: " .. level)
+    T.truthy(r.at30.glimmer > 0 and r.at30.glimmer < 300, "after the Cask, in hand: " .. r.at30.glimmer)
+    T.eq(r.firstEpic, nil, "no Epic yet")
+    -- With a catch a second, seed 37's third and fifth fish are Epic.
+    T.eq(P.living({ C = 3600, hours = 5 / 3600, seed = 37 }).firstEpic, 3, "the first of two Epics, in seconds")
+  end)
+
+  T.it("plays the same game for the same seed, and another one for another", function()
+    local function play(seed) return P.living({ C = 120, hours = 0.1, seed = seed }) end
+    local two = play(2)
+    T.deepEq(play(2), two, "seed 2 twice")
+    local three = play(3)
+    three.seed = 2
+    T.raises(function() T.deepEq(three, two) end, "deepEq", "seed 3 plays its own game")
+  end)
+
+  -- K4: at C = 80 the first fish comes at 0:45 and is hungry at 20:45.
+  T.it("feeds, sweeps and buys, each of them only as the caller asks", function()
+    local function done(opts)
+      opts.C, opts.hours = 80, 21.5 / 60
+      local so = P.living(opts)
+      T.eq(so.firstPeckish, 45 + 20 * 60, "a fish did turn peckish")
+      return (so.fed > 0 and "fed" or "hungry") .. (so.swept > 0 and ", swept" or ", unswept")
+        .. (so.frame[2] and ", a Cask" or ", a Barrel")
+    end
+    T.eq(done({ feedWhenHungry = false }), "hungry, swept, a Cask")
+    T.eq(done({ sweepEvery = false }), "fed, unswept, a Cask")
+    T.eq(done({ buy = false }), "fed, swept, a Barrel")
+  end)
+
+  -- gdd.md:464: a page's star asks for every fish on its list.
+  T.it("fishes a page of Data/Pages, Elwynn unless told, or one of its own whose star asks for all of its species", function()
+    local own = P.living({ C = 3600, hours = 1 / 60, page = P.THREE_SPECIES }) -- a catch a second, for a minute
+    local species, last = 0, 0
+    for _, id in ipairs(P.THREE_SPECIES.required) do
+      T.truthy(own.caught[id], "species " .. id .. " was caught")
+      species, last = species + own.caught[id].n, math.max(last, own.caught[id].first)
+    end
+    T.eq(#P.THREE_SPECIES.required, 3, "species on it")
+    T.eq(species, 60, "nothing else was")
+    T.truthy(last > 1, "the third species came after catch 1")
+    T.eq(own.star[1], last, "the star, with the last of the three")
+    -- Three species bring many firsts to keep, until the Cask's 6 places and the Reserve's 10 (K24) are full.
+    T.eq(own.kept .. " " .. own.reserveFullCatch, "16 46", "fish kept, and the catch that filled the Reserve")
+    T.eq(r.reserveFullCatch, nil, "with the 26 fish of 40 minutes in Elwynn it still has room")
+    local after = P.living({ C = 120, hours = 1 / 60 })
+    T.deepEq(after.caught, { [6291] = { n = 2, first = 30 } }, "Elwynn is still Smallfish alone (Data/Pages)")
+    T.eq(P.living({ C = 120, hours = 1 / 60, page = "durotar" }).caught[6303].n, 2, "Durotar's Mackerel")
+    T.raises(function() P.living({ C = 120, hours = 1 / 60, page = "nowhere" }) end, "no page")
+  end)
+
+  T.it("stops early once the caller knows enough", function()
+    -- a catch every 36 seconds: catch 12, with the sheen, comes at 7:12
+    local short = P.living({ C = 100, hours = 1, enough = function(so) return so.sheenCatch end })
+    T.eq(short.sheenCatch .. " " .. short.seconds, "12 480", "at the next full minute")
+    short = P.living({ C = 120, hours = 1, enough = function(so) return so.catches == 4 and so.residents == 4 end })
+    T.eq(short.seconds, 120, "it can ask for the catches and residents so far")
+    T.truthy(P.livingLine(P.living({ C = 40, hours = 0 })):find("0 s: 0 catches", 1, true), "a player who has not begun")
+  end)
+
+  -- The table of many seeds, on runs with these records in place of their own.
+  local function column(C, records)
+    local runs = {}
+    for i, record in ipairs(records) do
+      runs[i] = setmetatable(record, { __index = { seed = i, C = C, species = 1, caught = {}, frame = {}, keeper = {},
+        keeperCatch = {}, star = {} } })
+    end
+    return { C = C, species = 1, runs = runs }
+  end
+  local function row(text, label) return text:match("\n" .. label:gsub("%p", "%%%0") .. "  +([^\n]*)") end
+
+  T.it("prints the median of the seeds, and a dash where half of them or more never got there", function()
+    local text = P.livingReport(K, {
+      column(40, { { frame = { [2] = 1200 }, sheenCatch = 9 }, { frame = { [2] = 660 }, sheenCatch = 12 }, { sheenCatch = 4 },
+        { frame = { [2] = 720 }, sheenCatch = 7 } }),
+      column(80, { { frame = { [2] = 60 } }, {}, { frame = { [2] = 60 } }, {} }),
+      column(120, { { frame = { [2] = 90 } }, { frame = { [2] = 480 } }, {} }),
+    }, r)
+    T.eq(row(text, "Banded Cask"), "16.0 min           -     8.0 min", "(720 + 1200) / 2, none, 480")
+    T.eq(row(text, "First sheen"), "catch 8           -           -", "(7 + 9) / 2")
+  end)
+
+  -- K69 (gdd.md:248): 25 minutes at C = 40, 30 at C = 30, a first long weekend for Keeper 10. K15 (gdd.md:194): a sheen by
+  -- catch 12. K113 (keepers-path.md:331-332): Keeper 2 on catch 1, 5 within 30 minutes at C = 40 and 40 at C = 30, and five
+  -- levels in the first 2 hours. K69 also expects a first Epic within 7 played hours, which is an average.
+  T.it("holds every seed to R1's targets: one late seed is a miss", function()
+    local function verdicts(C, cask, sheen, two, five, six, ten)
+      local text = P.livingReport(K, { column(C, {
+        { frame = { [2] = 1 }, sheenCatch = 1, keeperCatch = { [2] = 1 }, keeper = { [5] = 1, [6] = 1, [10] = 1 } },
+        { frame = { [2] = cask }, sheenCatch = sheen, keeperCatch = { [2] = two },
+          keeper = { [5] = five, [6] = six, [10] = ten } },
+      }) }, r)
+      local out = {}
+      for target, seeds, verdict in text:gmatch("\n(%u[^\n]-)  [^\n]-(%d) of 2 seeds +(%u+)%f[\n]") do
+        if not target:find("Epic") then out[#out + 1] = verdict:sub(1, 1) .. seeds end
+      end
+      return table.concat(out, " ")
+    end
+    T.eq(verdicts(40, 1500, 12, 1, 1800, 7200, 21600), "H2 H2 H2 H2 H2 H2", "C = 40, each on its limit")
+    T.eq(verdicts(40, 1501, 13, 2, 1801, 7201, 21601), "M1 M1 M1 M1 M1 M1", "C = 40, each just past it")
+    T.eq(verdicts(30, 1800, 12, 1, 2400, 7200, 21600), "H2 H2 H2 H2 H2 H2", "C = 30, each on its limit")
+    T.eq(verdicts(30, 1801, nil, nil, 2401, nil, nil), "M1 M1 M1 M1 M1 M1", "C = 30, past it or never")
+    T.eq(verdicts(80, 9000, 12, 1, 9000, 7200, 21600), "H2 H2 H2 H2", "C = 80 has no limit for the Cask or Keeper 5")
+  end)
+
+  T.it("holds the average of the seeds to K69's first Epic within 7 h", function()
+    local function epic(last)
+      return P.livingReport(K, { column(80, { { firstEpic = 3600 }, { firstEpic = last }, { firstEpic = 3 * 3600 } }) }, r)
+        :match("\nFirst Epic: within 7 h on average %(K69%) +80 +1 +(%C-)%f[\n]"):gsub(" +", " ")
+    end
+    T.eq((epic(17 * 3600)), "3.0 h 7.0 h 17.0 h 2 of 3 seeds HIT", "median, average, slowest: (1 + 3 + 17) / 3")
+    T.eq((epic(17 * 3600 + 1)), "3.0 h 7.0 h 17.0 h 2 of 3 seeds MISS", "a second more")
+    T.eq((epic(nil)), "3.0 h - - 2 of 3 seeds MISS", "one that never came")
+  end)
+
+  -- The whole table takes 5 to 10 minutes, so the suite plays one seed of it. When a rule or a K value of Living Barrel
+  -- changes, regenerate it from the repository root, and look at what moved:
+  --   tools/lua51/bin/lua tools/pacing.lua --r1 --golden > fixtures/pacing/r1.txt
+  -- tools/pacing.lua --r1 --check compares all of it.
+  T.it("plays the golden table's one seed again (fixtures/pacing/r1.txt)", function()
+    local f = assert(io.open("fixtures/pacing/r1.txt", "r"))
+    local golden = f:read("*a")
+    f:close()
+    T.eq(golden:match("\n(Seed 1 [^\n]*)\n"), P.livingLine(r))
+  end)
+
+  T.it("names each line in which two tables differ", function()
+    T.deepEq(P.differences("a\nb\nc\n", "a\nb\nc\n"), {}, "the same")
+    T.deepEq(P.differences("a\nb\nc\n", "a\nx\nc\nd\n"), { "line 2", "- b", "+ x", "line 4", "- (none)", "+ d" })
+    T.deepEq(P.differences("a\n", "a"), { "the last line break" }, "an unfinished last line")
   end)
 end)
