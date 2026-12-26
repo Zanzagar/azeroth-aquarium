@@ -9,6 +9,8 @@
 --   "models"  the hybrid look with one PlayerModel per fish.
 -- In both 3D modes a fish keeps its icon sprite while its model loads, when no body fits it, when
 -- its model fails, or past the model cap (UI/Renderer3D.lua).
+-- A sprite shows what its fish is: grade, mood, sheen and mark (docs/design/gdd.md:675-692). Compact mode leaves the title
+-- band and the water.
 local _, ns = ...
 
 local TankWindow = {}
@@ -30,6 +32,7 @@ local PORTRAIT, PORTRAIT_FALLBACK = 136245, 133888
 -- (UI/Blizzard_SharedXML/Mainline/SoundKitConstants.lua:36-37), as Forever's Legacy window plays them
 -- (UI/Blizzard_LegacySystem/Blizzard_LegacySystem.lua:23,54).
 local SOUND_OPEN, SOUND_CLOSE = 839, 840
+local SOUND_COMPACT = 856 -- in and out of compact mode (row 4): IG_MAINMENU_OPTION_CHECKBOX_ON (:48)
 -- The lantern, the Watch view's toggle (ui-style.md row 36): INV_Misc_Lantern_01, fileID 134249
 -- (docs/research/wow-assets.md:340).
 local LANTERN_ICON = 134249
@@ -37,6 +40,7 @@ local GRABBER = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up"
 local GRABBER_DOWN = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down"
 local GRABBER_HL = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight"
 local FALLBACK_ICON = "Interface\\Icons\\INV_Misc_Fish_02"
+local GLINT = 131010 -- Interface\Cooldown\star4, a star of four points (docs/research/wow-assets.md:213)
 
 -- TUNABLE: numbers and small rules that no document gives. Provisional defaults.
 local TUNABLE = {
@@ -47,12 +51,23 @@ local TUNABLE = {
   -- What the paused line says while a restriction alone holds the tank, a fight outside an instance: nothing. A fight is
   -- short, and the line would only flicker.
   fightLine = false,
+  -- The colour of a fish that makes up after a sulk, by K50's name for it. It makes half, as a peckish one does
+  -- (docs/design/gdd.md:318-320, where its "colour returns").
+  makingUp = "Peckish",
+  -- Where each grade from Runt to Colossal lies between the sizes that K68 gives those two: in even steps, so that each looks
+  -- as much larger than the last.
+  gradeStep = { 0, 0.2, 0.4, 0.6, 0.8, 1 },
+  -- A glint's size as a part of its sprite's: large enough to see on a small fish, and the icon stays easy to read.
+  glint = 0.5,
 }
 TankWindow.TUNABLE = TUNABLE
 
 -- How far below the window's top ButtonFrameTemplate begins its Inset (SharedUIPanelTemplates.xml:714-718), and the Watch
--- view its well.
-local INSET_TOP = 60
+-- view its well. In compact mode the well begins where Blizzard has it without its attic (PANEL_INSET_TOP_OFFSET,
+-- SharedUIPanelTemplates.lua:8), under the title in the classic box too.
+local INSET_TOP, COMPACT_TOP = 60, 24
+-- How far above the window's bottom the well ends: where the template's Inset does, over the button bar.
+local INSET_BOTTOM = 26
 
 -- The water tint, our one own-drawn layer (ui-style.md section 4, item 5.2; Rule 3): a vertical gradient, deep at the
 -- bottom to shallow at the top. The Watch view shows it at night (idle-progression.md section 2.1: night is a state, not
@@ -76,14 +91,15 @@ local DIALOG_FILL = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark"
 -- button and Inset. A client without it gets the classic dialog box instead, with a title, a well where the template
 -- has its Inset, and Blizzard's close button when it has one (Rule 7: older Blizzard art, never our own). Returns the
 -- frame and its parts: the well, the close button (or nil), the well's own border (or nil), the frame that holds the
--- title, how far the title reaches down, and how far the well stays from the window's left side.
+-- title, how far the title reaches down, how far the well stays from the window's left and right side, and from its bottom
+-- without a button bar, and whether it has Blizzard's portrait.
 local function makeWindow()
   local f = Kit.Make("Frame", FRAME_NAME, UIParent, "ButtonFrameTemplate")
   if f then
     f:SetTitle(TITLE) -- TitledPanelMixin (UI/Blizzard_SharedXML/PortraitFrame.lua:12)
     f:SetPortraitToAsset(Kit.HasFile(PORTRAIT) and PORTRAIT or PORTRAIT_FALLBACK) -- PortraitFrameMixin (:47)
     return f, { well = f.Inset, close = f.CloseButton, border = f.Inset.NineSlice, title = f.TitleContainer,
-      titleEnds = 20, left = 4 }
+      titleEnds = 20, left = 4, right = 6, bottom = 4, portrait = true } -- SharedUIPanelTemplates.lua:4-6
   end
   f = Kit.Make("Frame", FRAME_NAME, UIParent, "BackdropTemplate")
   if f then
@@ -102,9 +118,7 @@ local function makeWindow()
   band:SetHeight(17)
   band:SetPoint("TOPLEFT", f, "TOPLEFT", 30, -7)
   band:SetPoint("TOPRIGHT", f, "TOPRIGHT", -30, -7)
-  local well = CreateFrame("Frame", nil, f)
-  well:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -7, 26)
-  return f, { well = well, close = close, title = band, titleEnds = 24, left = 7 }
+  return f, { well = CreateFrame("Frame", nil, f), close = close, title = band, titleEnds = 24, left = 7, right = 7, bottom = 7 }
 end
 
 -- The two frames round the well that others fill (UI/TankBar.lua). The subheader lies between the title and the well, as the
@@ -124,10 +138,34 @@ local function makeBands(f, parts)
   return subheader, bar
 end
 
--- The well begins that far below the window's top: TUNABLE.wellTop beside the subheader, INSET_TOP under the Watch view.
--- An anchor takes the place of the last one at its own corner, as MagicButton_OnLoad moves its button
--- (SharedUIPanelTemplates.lua:32-39), so the well is never without a place.
-local function beginWell(self, top) self.well:SetPoint("TOPLEFT", self.frame, "TOPLEFT", self.wellLeft, -top) end
+-- Where the well begins below the window's top and ends above its bottom. An anchor takes the place of the last one at its own
+-- corner, as MagicButton_OnLoad moves its button (SharedUIPanelTemplates.lua:32-39), so the well is never without a place.
+local function placeWell(self, top, bottom)
+  local f, parts = self.frame, self.parts
+  self.well:SetPoint("TOPLEFT", f, "TOPLEFT", parts.left, -top)
+  self.well:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -parts.right, bottom)
+end
+
+-- Blizzard's window whole, as it comes, or without its portrait and the streaks under the title, whose width the title then
+-- has to itself: by Blizzard's own functions, those for a window with two buttons in its corner (SharedUIPanelTemplates.lua:
+-- 74-88, 101-109, 127-135). They move the Inset too, so the well is placed after them. What fails here is told and tried
+-- again as any other part is (restoreAppearance). A window without compact mode, or not yet in it, needs none of this.
+local CHROME = {
+  [true] = { "ButtonFrameTemplateMinimizable_ShowPortrait", "ButtonFrameTemplate_ShowAttic" },
+  [false] = { "ButtonFrameTemplateMinimizable_HidePortrait", "ButtonFrameTemplate_HideAttic" },
+}
+local function wearChrome(self, whole)
+  if self.whole == whole or not self.parts.portrait then return end
+  local f, title = self.frame, self.parts.title
+  self.whole = nil -- neither, if one of these fails
+  for _, name in ipairs(CHROME[whole]) do
+    local change = ns.Env.resolve(name)
+    if change then change(f) end
+  end
+  title:SetPoint("TOPLEFT", f, "TOPLEFT", whole and 58 or 0, -1)
+  title:SetPoint("TOPRIGHT", f, "TOPRIGHT", whole and -24 or 0, -1)
+  self.whole = whole
+end
 
 -- The lantern's tooltip, in Blizzard's tooltip helpers (ui-style.md row 13: UI/Blizzard_SharedXML/
 -- SharedTooltipTemplates.lua:128-166): the view's name, the "When AFK" choice (UI/Options.lua) and where to change it,
@@ -268,20 +306,42 @@ function TankWindow:ApplyRenderMode()
   end
 end
 
--- What the Watch view took away. Each part comes back whatever happens to the others, and the next open mends what failed.
+-- The window's own look, full or compact, after the Watch view or after the other one. Each part takes it whatever happens to
+-- the others, and the next open mends what failed.
 local function restoreAppearance(self)
+  local compact = self:IsCompact()
   local restored, firstError = true, nil
   local function try(fn, ...)
     local ok, err = pcall(fn, ...)
     if not ok and restored then restored, firstError = false, err end
   end
   try(self.grip.Show, self.grip)
+  if self.compactButton then try(self.compactButton.Show, self.compactButton) end
   try(tintWater, self.water, DAY_SHADE)
-  try(beginWell, self, TUNABLE.wellTop)
-  try(self.subheader.Show, self.subheader)
-  try(self.buttonBar.Show, self.buttonBar)
+  try(wearChrome, self, not compact)
+  if compact then
+    try(placeWell, self, COMPACT_TOP, self.parts.bottom)
+  else
+    try(placeWell, self, TUNABLE.wellTop, INSET_BOTTOM)
+  end
+  for _, part in ipairs({ self.subheader, self.buttonBar, self.lantern }) do try(part.SetShown, part, not compact) end
   self.appearancePending = not restored
   return restored, firstError
+end
+
+-- Compact mode (docs/design/ui-style.md section 4, item 9): the title band and the water, which takes the room of the
+-- subheader and the button bar. It lasts for the session, whatever closes the window or fills the screen meanwhile. Without
+-- Blizzard's button for it there is none, for nothing else could end it.
+function TankWindow:IsCompact() return self.compact == true end
+
+function TankWindow:SetCompact(compact)
+  local button = self.compactButton
+  if not button then return end
+  self.compact = compact == true
+  if compact then button:Minimize() else button:Maximize() end
+  if self.watching then return end -- the view has its own look, and leaving it brings this one
+  local ok, err = restoreAppearance(self)
+  if not ok then error(err, 0) end
 end
 
 -- What others put on the window ---------------------------------------------------------------------------------------
@@ -333,12 +393,15 @@ function TankWindow:Create(tank)
   self.tank = tank
   self.sprites = {}  -- swimmer id -> texture
   self.free = {}     -- hidden textures for reuse (WoW never frees textures)
+  self.glints = {}   -- sprite -> the star that is pooled with it, once it has had one
+  self.marked = {}   -- fish id -> whether it shows a matched mark, once it was asked for
 
   -- Keep the controls usable even if the probe failed to load.
   local guard = ns.Probe and ns.Probe.Guard or function(_, fn) return fn end
   local f, parts = makeWindow()
   local well, close, border = parts.well, parts.close, parts.border
-  self.frame, self.well, self.wellLeft = f, well, parts.left
+  self.frame, self.well, self.parts = f, well, parts
+  self.whole, self.compact = true, false -- as it comes (wearChrome, SetCompact)
   local layout = savedLayout() or {}
   f:SetSize(layout.w or DEFAULT_W, layout.h or DEFAULT_H)
   -- Any place the client's layout cache gave the window when it was made is cleared first (see SetUserPlaced below).
@@ -367,7 +430,6 @@ function TankWindow:Create(tank)
   table.insert(UISpecialFrames, FRAME_NAME) -- Escape closes it
 
   self.subheader, self.buttonBar = makeBands(f, parts)
-  beginWell(self, TUNABLE.wellTop)
 
   -- The water well is the template's Inset (ui-style.md section 4, item 5). Its first layer of ours is the water
   -- tint (item 5.2): a vertical gradient, darker at depth, drawn in the Inset over the Inset's own background
@@ -410,6 +472,7 @@ function TankWindow:Create(tank)
   if border then border:SetFrameLevel(layer:GetFrameLevel() + 3) end
 
   local grip = CreateFrame("Button", nil, f)
+  grip:SetFrameLevel(layer:GetFrameLevel() + 4) -- in compact mode the well reaches under it, border and all
   grip:SetSize(16, 16)
   grip:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -4, 4)
   grip:SetNormalTexture(GRABBER)
@@ -439,7 +502,35 @@ function TankWindow:Create(tank)
   end))
   lantern:SetScript("OnEnter", showLanternTooltip)
   lantern:SetScript("OnLeave", function() ns.Env.call("GameTooltip_Hide") end) -- GameTooltip.lua:618-622
+  -- Closing the view into compact mode hides it under the mouse, and no source says whether it then hears OnLeave.
+  lantern:SetScript("OnHide", function(button)
+    local tooltip = ns.Env.resolve("GameTooltip")
+    if tooltip and tooltip:IsOwned(button) then tooltip:Hide() end
+  end)
   self.lantern = lantern
+
+  -- Blizzard's two buttons for compact mode, left of the red X (row 4; UI/Blizzard_Communities/CommunitiesFrame.xml:354-357).
+  -- Their own scripts play 856 with no mute (SharedUIPanelTemplates.xml:1070-1095; ui-style.md Rule 5), so ours replace both.
+  local compactButton = Kit.Make("Frame", nil, f, "MaximizeMinimizeButtonFrameTemplate")
+  if compactButton then
+    if close then
+      compactButton:SetPoint("RIGHT", close, "LEFT", 0, 0)
+    else
+      compactButton:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2) -- where the classic box has its red X
+    end
+    for part, compact in pairs({ MinimizeButton = true, MaximizeButton = false }) do
+      compactButton[part]:SetScript("OnClick", guard("Tank:compact", function()
+        present()
+        Kit.Sound(SOUND_COMPACT)
+        self:SetCompact(compact)
+      end))
+    end
+    -- The border whose corner has room for two buttons, which ButtonFrameTemplateMinimizable wears (SharedUIPanelTemplates.xml:
+    -- 731-735). Without the compact button the window keeps the one it came with.
+    if parts.portrait then ns.Env.call("ButtonFrameTemplateMinimizable_ShowPortrait", f) end
+  end
+  self.compactButton = compactButton
+  placeWell(self, TUNABLE.wellTop, INSET_BOTTOM)
 
   -- The paused line (asap-plan.md section 2.5; idle-progression.md section 2.1, Pause the tank) in the subheader, level with
   -- the lantern, in Blizzard's disabled font object, on one line. OnUpdate shows it and says why (pausedLine). It and the
@@ -539,6 +630,33 @@ function TankWindow:Create(tank)
   return f
 end
 
+-- What a fish shows of itself in the icon tank, one meaning for each channel (docs/design/gdd.md:675-692, K50 and K68). A
+-- fish that its model draws has UI/Renderer3D.lua's look instead.
+local COLOUR = { content = "Content", making = TUNABLE.makingUp, peckish = "Peckish", sulking = "Sulking" } -- names of K50
+
+-- How many times its usual size a fish of this grade is, 1 to 7 as ns.Resident.GRADES has them. A catch that is no resident
+-- has none.
+local function gradeScale(grade)
+  if not grade then return 1 end
+  local K68, step = ns.K.K68, TUNABLE.gradeStep[grade]
+  if not step then return K68.lunkerScale end
+  return K68.gradeScale.Runt + (K68.gradeScale.Colossal - K68.gradeScale.Runt) * step
+end
+
+-- What shines: a Gleam, an Opaline or a matched mark (docs/design/gdd.md:683). A Ghost only lets the water through.
+-- What swims carries no mark (Sim/Tank.lua copies none), so the view is asked for it, once for each fish: a mark never changes,
+-- and play gives no id twice (takeId, Sim/Aquarium.lua).
+local SHINES = { Gleam = true, Opaline = true }
+local function shines(self, swimmer)
+  if SHINES[swimmer.sheen] then return true end
+  local marked, id = self.marked, swimmer.id
+  if marked[id] == nil then
+    marked[id] = false
+    for _, row in ipairs(ns.Living.View().display) do marked[row.id] = row.mark ~= nil end
+  end
+  return marked[id]
+end
+
 function TankWindow:SpriteFor(swimmer)
   local sprite = self.sprites[swimmer.id]
   if sprite then return sprite end
@@ -548,8 +666,31 @@ function TankWindow:SpriteFor(swimmer)
   return sprite
 end
 
+-- A fish that shines wears a glint: Blizzard's star, steady, for nothing of ours pulses (docs/design/ui-style.md section 5).
+-- White, because the gold ones are motes. x, y: the middle of the sprite's upper edge in the water. A fish near the surface has
+-- that edge above the glass, so there the star stays just below it.
+local function showGlint(self, sprite, x, y, size, waterHeight)
+  local glint = self.glints[sprite]
+  if not glint then
+    glint = self.layer:CreateTexture(nil, "ARTWORK", nil, 1) -- over every fish, below OVERLAY
+    glint:SetTexture(GLINT)
+    glint:SetBlendMode("ADD")
+    local white = ns.Env.resolve("HIGHLIGHT_FONT_COLOR")
+    if white then glint:SetVertexColor(white:GetRGB()) end
+    self.glints[sprite] = glint
+  end
+  glint:SetSize(size, size)
+  glint:ClearAllPoints()
+  glint:SetPoint("CENTER", self.layer, "BOTTOMLEFT", x, math.min(y, waterHeight - size / 2))
+  glint:Show()
+end
+
+local function hideGlint(self, sprite)
+  if self.glints[sprite] then self.glints[sprite]:Hide() end
+end
+
 function TankWindow:OnUpdate(elapsed)
-  local line = not self.watching and pausedLine()
+  local line = not self.watching and not self:IsCompact() and pausedLine() -- the water has its place in both
   if line then self.pausedText:SetText(line) end
   self.pausedText:SetShown(line ~= false)
   local tank = self.tank
@@ -566,11 +707,19 @@ function TankWindow:OnUpdate(elapsed)
       local sprite = self:SpriteFor(s)
       live[s.id] = true
       -- Nearer fish (smaller z) draw larger; size scales with the window (Renderer3D.SlotFraction).
-      local size = math.floor(math.min(w, h) * (0.10 + 0.06 * (1 - s.z)))
+      local size = ns.Util.round(math.floor(math.min(w, h) * (0.10 + 0.06 * (1 - s.z))) * gradeScale(s.grade))
       sprite:SetSize(size, size)
       sprite:ClearAllPoints()
       sprite:SetPoint("CENTER", self.layer, "BOTTOMLEFT", s.x * w, s.y * h)
       if s.facing < 0 then sprite:SetTexCoord(1, 0, 0, 1) else sprite:SetTexCoord(0, 1, 0, 1) end
+      -- Each with every frame, so that nothing stays of the fish that wore this sprite before.
+      sprite:SetDesaturation(ns.K.K50[COLOUR[s.mood] or "Content"])
+      sprite:SetAlpha(ns.K.K68.alpha[s.sheen] or 1)
+      if shines(self, s) then
+        showGlint(self, sprite, s.x * w, s.y * h + size / 2, size * TUNABLE.glint, h)
+      else
+        hideGlint(self, sprite)
+      end
       sprite:Show()
     end
   end
@@ -578,6 +727,7 @@ function TankWindow:OnUpdate(elapsed)
   for id, sprite in pairs(self.sprites) do
     if not live[id] then
       sprite:Hide()
+      hideGlint(self, sprite)
       self.sprites[id] = nil
       self.free[#self.free + 1] = sprite
     end
@@ -693,10 +843,14 @@ local function showWatch(self, how)
   f:SetAllPoints(UIParent)
   f:SetFrameStrata("HIGH")
   self.grip:Hide() -- no resizing, dragging or layout saving while it fills the screen
-  -- The view only displays the tank, whose clock stands still (docs/design/milestone-readiness.md:16).
-  beginWell(self, INSET_TOP)
+  -- The view only displays the tank, whose clock stands still (docs/design/milestone-readiness.md:16). It looks the same
+  -- whether the window was in compact mode or not.
+  if self.compactButton then self.compactButton:Hide() end
+  wearChrome(self, true)
+  placeWell(self, INSET_TOP, INSET_BOTTOM)
   self.subheader:Hide()
   self.buttonBar:Hide()
+  self.lantern:Show() -- it closes the view
   tintWater(self.water, NIGHT_SHADE)
   f:Show()
   Kit.Sound(SOUND_OPEN) -- 839 as the view opens (ui-style.md row 36), over a hidden window or an open one

@@ -609,7 +609,7 @@ T.describe("Tank window chrome (Rule 7): probe each template, then fall back to 
   end)
 
   local EVERY = { "ButtonFrameTemplate", "BackdropTemplate", "UIPanelCloseButtonNoScripts", "ShadowOverlayTemplate",
-    "PanelDragBarTemplate", "SquareIconButtonTemplate" }
+    "PanelDragBarTemplate", "SquareIconButtonTemplate", "MaximizeMinimizeButtonFrameTemplate" }
   T.it("opens, moves and closes on a client that lacks any one of them, and on one that lacks all and cannot say so", function()
     local clients = { ["all of them"] = function(ctl)
       ctl.lacks = {}
@@ -685,5 +685,505 @@ T.describe("Tank window chrome (M7): open and close sounds behind the Sounds set
       c.ctl.slash("")
       T.deepEq(c.ctl.sounds, {})
     end
+  end)
+end)
+
+-- docs/design/gdd.md:675-692: one meaning for each channel, and what each is in the icon tank.
+T.describe("What a fish in the water shows of itself", function()
+  -- One frame of a tank with these fish: { id =, what ns.Living says of the resident }. The water is 1000 by 1000 and every
+  -- fish at its far side, where a sprite is a tenth of that. No time goes by, so none of them moves.
+  local function draw(c, rows)
+    for _, row in ipairs(rows) do
+      row.style, row.itemID, row.icon = "midwater", row.itemID or 990000 + row.id, 991000 + row.id
+    end
+    c.ns.tank:Sync(rows, 12)
+    for _, s in ipairs(c.ns.tank.swimmers) do s.z = 1 end
+    c.win.layer:SetSize(1000, 1000)
+    c.frame:GetScript("OnUpdate")(c.frame, 0)
+  end
+  local function desaturation(sprite) return lastCall(sprite, "SetDesaturation")[1] end
+
+  -- The glint is Interface\Cooldown\star4, fileID 131010 (docs/research/wow-assets.md:213). Every texture made in the water from
+  -- now on is noted with its draw layer, so that a test can find those.
+  local STAR = 131010
+  local function watchTheWater(c)
+    local layer, made = c.win.layer, {}
+    local create = layer.CreateTexture
+    rawset(layer, "CreateTexture", function(self, name, drawLayer, template, sublevel)
+      local region = create(self, name, drawLayer, template, sublevel)
+      made[#made + 1] = { region = region, layer = drawLayer, sublevel = sublevel or 0 }
+      rawset(region, "CreateAnimationGroup", function() error("nothing of ours pulses", 2) end) -- ui-style.md section 5
+      return region
+    end)
+    return made
+  end
+  -- The stars that show, each as its record in made.
+  local function stars(made)
+    local out = {}
+    for _, m in ipairs(made) do
+      if m.region:GetTexture() == STAR and m.region:IsShown() then out[#out + 1] = m end
+    end
+    return out
+  end
+
+  -- A login takes 25 ms, so most of these share one. Each draws a tank of its own.
+  local shared = client()
+  local regions = watchTheWater(shared)
+  shared.env.HIGHLIGHT_FONT_COLOR = shared.env.CreateColor(1, 1, 0.75) -- not quite white, to tell it from a texture's own colour
+
+  T.it("its mood in how much colour it has left", function()
+    local c = shared
+    local moods = { { "content", 0 }, { "making", 0.4 }, { "peckish", 0.4 }, { "sulking", 0.85 } } -- K50 (gdd.md:229)
+    for _, want in ipairs(moods) do
+      draw(c, { { id = 1, mood = want[1] } })
+      T.eq(desaturation(c.win.sprites[1]), want[2], want[1])
+    end
+    draw(c, { { id = 1 } })
+    T.eq(desaturation(c.win.sprites[1]), 0, "a catch that is no resident has no mood")
+  end)
+
+  -- K68 (gdd.md:247): Runt 0.85 to Colossal 1.35, here in even steps, and a Lunker 1.5.
+  T.it("its grade in its size", function()
+    local c = shared
+    local sizes, rows = { 85, 95, 105, 115, 125, 135, 150 }, {}
+    for grade = 1, 7 do rows[grade] = { id = grade, grade = grade, lunker = grade == 7 } end
+    rows[8] = { id = 8 }
+    sizes[8] = 100 -- a catch that is no resident has no grade
+    draw(c, rows)
+    for id, size in ipairs(sizes) do T.deepEq({ c.win.sprites[id]:GetSize() }, { size, size }, "grade " .. id) end
+  end)
+
+  -- K68: Ghost 0.55, Opaline 0.8. gdd.md:683, :692: what shines has a glint, Gleam and Opaline.
+  T.it("its sheen in how much shows through it, and in a glint", function()
+    local c, made = shared, regions
+    for _, want in ipairs({ { nil, 1, 0 }, { "Opaline", 0.8, 1 }, { "Ghost", 0.55, 0 }, { "Gleam", 1, 1 } }) do
+      local sheen, alpha, glints = unpack(want, 1, 3)
+      draw(c, { { id = 1, sheen = sheen } })
+      T.eq(c.win.sprites[1]:GetAlpha(), alpha, tostring(sheen))
+      T.eq(#stars(made), glints, tostring(sheen))
+    end
+  end)
+
+  -- ui-style.md section 5: "Pulsing" stands under "Never". White, because a gold star is a mote (section 4, item 10).
+  T.it("its glint as a steady white star on its upper edge", function()
+    local c, made = shared, regions
+    draw(c, { { id = 1, sheen = "Gleam", mood = "sulking", grade = 6 } })
+    local fish, sprite, star = c.ns.tank.swimmers[1], c.win.sprites[1], stars(made)[1]
+    T.deepEq(lastCall(star.region, "SetBlendMode"), { "ADD" })
+    T.deepEq(lastCall(star.region, "SetVertexColor"), { 1, 1, 0.75 })
+    T.eq(star.region:GetAlpha(), 1)
+    T.eq(star.layer, "ARTWORK", "under whatever else the water shows, which draws in the layers above")
+    T.truthy(star.sublevel > 0, "over every fish")
+    -- Where the star is: its middle from the water's bottom left corner, and half its size.
+    local function place()
+      local points = star.region.__points
+      T.eq(#points, 1, "anchored once per frame")
+      local point, rel, corner, x, y = unpack(points[1])
+      T.truthy(point == "CENTER" and rel == c.win.layer and corner == "BOTTOMLEFT")
+      return x, y, star.region:GetHeight() / 2
+    end
+    fish.x, fish.y = 0.25, 0.5
+    c.frame:GetScript("OnUpdate")(c.frame, 0)
+    local x, y, half = place()
+    T.eq(sprite:GetHeight(), 135)
+    T.deepEq({ x, y }, { 250, 567.5 }, "the middle of the sprite's upper edge")
+    T.eq(star.region:GetWidth(), 2 * half)
+    T.truthy(half >= 135 / 6 and half <= 135 / 3, "a part of the fish: " .. half)
+    fish.y = 0.95 -- as high as a fish swims (ns.Motion), where the water's edge cuts its sprite
+    c.frame:GetScript("OnUpdate")(c.frame, 0)
+    x, y, half = place()
+    T.deepEq({ x, y + half }, { 250, 1000 }, "whole, just under the water's edge")
+    -- Nothing about it changes with time.
+    fish.y = 0.5
+    local calls, count = #star.region.__calls, #made
+    for _ = 1, 60 do
+      step(c)
+      T.deepEq({ #star.region.__calls, star.region:GetAlpha(), #stars(made), #made }, { calls, 1, 1, count })
+    end
+  end)
+
+  -- gdd.md:683: a matched pair of a mythic mark shines too. Of the carrier of one mark nothing shows (living-barrel.md section 3).
+  T.it("a matched mark in a glint, as the saved fish has it", function()
+    local saved = client({ account = withFish({ schema = 4, settings = { afk = "pause", sound = true } }) })
+    local Genetics, defs, residents = saved.ns.Genetics, saved.ns.Genes.defs, saved.ns.db.aquarium.residents
+    for id, mark in ipairs({ { "none", "none" }, { "Starlit", "Starlit" }, { "Starlit", "none" } }) do
+      local genome = Genetics.deserialize(defs, residents[id].traits)
+      genome.mark, genome.sheen = mark, { "Plain", "Plain" }
+      residents[id].traits = Genetics.serialize(defs, genome)
+    end
+    local c = client({ account = saved.ns.db }) -- its own login: these three are the save's
+    local made, asked, view = watchTheWater(c), 0, c.ns.Living.View
+    c.ns.Living.View = function() asked = asked + 1; return view() end
+    c.win.layer:SetSize(1000, 1000)
+    for _, s in ipairs(c.ns.tank.swimmers) do s.x = s.id / 4 end
+    c.frame:GetScript("OnUpdate")(c.frame, 0)
+    T.eq(#stars(made), 1)
+    T.eq(stars(made)[1].region.__points[1][4], 500, "the second fish")
+    step(c, 30)
+    T.eq(asked, 1, "a mark never changes, so the view is asked once for them all")
+    T.truthy(c.ns.tank:AddFromCatch({ itemID = 990004 }, "fish"), "a catch that is no resident, which the view does not know")
+    step(c, 30)
+    T.eq(asked, 2)
+    T.eq(#stars(made), 1)
+    T.eq(#c.ctl.errors, 0)
+  end)
+
+  -- UI/Renderer3D.lua has a look of its own, by the species. Until a model has loaded, the fish wears its sprite, star and all.
+  T.it("nothing of this while its model draws it, which keeps the renderer's own look", function()
+    for _, mode in ipairs({ "scene", "models" }) do
+      local c = client()
+      local made, twins = watchTheWater(c), {}
+      c.win:SetRenderMode(mode)
+      draw(c, { { id = 1, itemID = 6291, mood = "sulking", grade = 7, lunker = true, sheen = "Opaline" },
+        { id = 2, itemID = 6291, mood = "content" } })
+      T.deepEq({ c.win.sprites[1]:IsShown(), #stars(made) }, { true, 1 }, "still loading")
+      canShowModels(c)
+      for _, s in ipairs(c.ns.tank.swimmers) do s.x, s.y, s.facing = 0.5, 0.5, 1 end
+      c.win.renderer:ReleaseAll()
+      c.frame:GetScript("OnUpdate")(c.frame, 0)
+      T.deepEq({ next(c.win.sprites) == nil, #stars(made) }, { true, 0 }, "no sprite and no star")
+      for i = 1, 2 do
+        local widget = c.win.renderer:WidgetFor(i)
+        twins[i] = { calls = widget.__calls, alpha = widget:GetAlpha(), w = widget.__w, h = widget.__h }
+      end
+      T.deepEq(twins[1], twins[2], mode .. ": two of one species look alike")
+      T.eq(#c.ctl.errors, 0)
+    end
+  end)
+
+  T.it("nothing of the fish that wore its sprite before", function()
+    local c, made = shared, regions
+    draw(c, { { id = 1, mood = "sulking", grade = 7, lunker = true, sheen = "Opaline" } })
+    local sprite, star = c.win.sprites[1], stars(made)[1].region
+    draw(c, {})
+    T.deepEq({ sprite:IsShown(), #stars(made) }, { false, 0 }, "the star leaves with its fish")
+    draw(c, { { id = 2, mood = "content", grade = 1 } })
+    T.eq(c.win.sprites[2], sprite)
+    T.deepEq({ desaturation(sprite), sprite:GetAlpha(), sprite:GetWidth(), #stars(made) }, { 0, 1, 85, 0 })
+    draw(c, {})
+    draw(c, { { id = 3, sheen = "Gleam" } })
+    T.eq(c.win.sprites[3], sprite)
+    T.eq(stars(made)[1].region, star, "and the star is pooled with the sprite")
+    draw(c, { { id = 3 } })
+    T.eq(#stars(made), 0, "a fish that shines no more")
+  end)
+end)
+
+-- docs/design/ui-style.md section 4, item 9, and row 4: "Minimized, only the title band and the well remain".
+T.describe("Compact mode", function()
+  local TEMPLATE = "MaximizeMinimizeButtonFrameTemplate"
+  -- What Blizzard does to its own window with two buttons in the corner (SharedUIPanelTemplates.lua:74-88, 127-135), noted.
+  local function blizzard(ctl)
+    ctl.chrome = { attic = true } -- as the template comes
+    for name, what in pairs({ ButtonFrameTemplateMinimizable_ShowPortrait = { "portrait", true },
+      ButtonFrameTemplateMinimizable_HidePortrait = { "portrait", false },
+      ButtonFrameTemplate_ShowAttic = { "attic", true }, ButtonFrameTemplate_HideAttic = { "attic", false } }) do
+      ctl.api(name, function(frame) ctl.chrome[what[1]], ctl.chrome.frame = what[2], frame end)
+    end
+    -- The Watch view opens only out of a fight and outside instances.
+    ctl.api("InCombatLockdown", function() return false end)
+    ctl.api("IsInInstance", function() return ctl.inside == true, ctl.inside and "party" or "none" end)
+  end
+  -- What shows round the water, and how far the well lies from the window's left, top, right and bottom.
+  local function look(c)
+    local win, at = c.win, {}
+    for _, p in ipairs(win.well.__points) do
+      T.truthy(p[2] == c.frame and p[1] == p[3], "corner on corner")
+      at[p[1]] = { p[4], p[5] }
+    end
+    return { subheader = win.subheader:IsShown(), buttonBar = win.buttonBar:IsShown(), lantern = win.lantern:IsShown(),
+      grip = win.grip:IsShown(), button = win.compactButton ~= nil and win.compactButton:IsShown(),
+      portrait = c.ctl.chrome.portrait, attic = c.ctl.chrome.attic,
+      well = { at.TOPLEFT[1], -at.TOPLEFT[2], -at.BOTTOMRIGHT[1], at.BOTTOMRIGHT[2] } }
+  end
+  local FULL = { subheader = true, buttonBar = true, lantern = true, grip = true, button = true, portrait = true, attic = true,
+    well = { 4, 78, 6, 26 } }
+  local COMPACT = { subheader = false, buttonBar = false, lantern = false, grip = true, button = true, portrait = false,
+    attic = false, well = { 4, 24, 6, 4 } }
+  -- Whether an anchor is this one. (T.deepEq would walk from a frame to its parent and back for ever.)
+  local function isAnchor(point, ...)
+    for i = 1, 5 do if point[i] ~= select(i, ...) then return false end end
+    return true
+  end
+  local function minimize(c) click(c.win.compactButton.MinimizeButton) end
+  local function maximize(c) click(c.win.compactButton.MaximizeButton) end
+
+  T.it("leaves the title band and the water, which takes the room, and gives everything back", function()
+    local c = client({ stubs = blizzard })
+    c.ctl.slash("")
+    local w, h = c.frame:GetSize()
+    for _ = 1, 2 do
+      T.deepEq(look(c), FULL)
+      minimize(c)
+      T.deepEq(look(c), COMPACT)
+      T.eq(c.win:IsCompact(), true)
+      maximize(c)
+      T.eq(c.win:IsCompact(), false)
+    end
+    T.deepEq(look(c), FULL)
+    T.deepEq({ c.frame:GetSize() }, { w, h }, "the window keeps its size")
+    T.eq(#c.ctl.errors, 0)
+  end)
+
+  local shared = client({ stubs = blizzard }) -- for the tests that leave it as they found it
+  T.it("is Blizzard's own pair of buttons beside the red X, over the band that drags", function()
+    local c = shared
+    local made = madeWith(c, TEMPLATE)
+    T.eq(#made, 1)
+    T.truthy(made[1].frame == c.win.compactButton and made[1].parent == c.frame)
+    T.eq(#c.win.compactButton.__points, 1)
+    T.truthy(isAnchor(c.win.compactButton.__points[1], "RIGHT", c.frame.CloseButton, "LEFT", 0, 0))
+    T.truthy(c.win.compactButton:GetFrameLevel() > c.win.titleBand:GetFrameLevel())
+    T.eq(c.ctl.chrome.frame, c.frame, "the border with room for two buttons")
+  end)
+
+  -- Without the portrait the title has the whole width, as in Blizzard's windows without one (SharedUIPanelTemplates.lua:101-117).
+  T.it("gives the title band the portrait's place", function()
+    local c = shared
+    local title = c.frame.TitleContainer
+    local function runs(left, right) -- its last two anchors, which take the place of any before
+      local n = #title.__points
+      return isAnchor(title.__points[n - 1], "TOPLEFT", c.frame, "TOPLEFT", left, -1)
+        and isAnchor(title.__points[n], "TOPRIGHT", c.frame, "TOPRIGHT", right, -1)
+    end
+    minimize(c)
+    T.truthy(runs(0, 0))
+    T.truthy(fills(c.win.titleBand, title), "and it still drags by all of it")
+    maximize(c)
+    T.truthy(runs(58, -24), "as the template has it")
+  end)
+
+  T.it("keeps the resize grip over the water, whose corner it shares", function()
+    T.truthy(shared.win.grip:GetFrameLevel() > shared.frame.Inset.NineSlice:GetFrameLevel(), "the topmost of the well's own frames")
+  end)
+
+  -- ui-style.md Rule 5. The template's own scripts play 856 with no mute (SharedUIPanelTemplates.xml:1070-1095).
+  T.it("plays 856 on either button, and nothing while Sounds is off; a click on one is presence", function()
+    local c = client() -- which has none of Blizzard's functions for the portrait either
+    local presence = {}
+    c.ns.Away.Presence = function(kind) presence[#presence + 1] = kind end
+    minimize(c)
+    T.deepEq(c.ctl.sounds, { 856 })
+    maximize(c)
+    T.deepEq(c.ctl.sounds, { 856, 856 })
+    T.deepEq(presence, { "click", "click" })
+    c.ns.db.settings.sound = false
+    minimize(c)
+    maximize(c)
+    T.eq(#c.ctl.sounds, 2)
+  end)
+
+  T.it("has no paused line, and shows it again after", function()
+    local c = client({ stubs = blizzard })
+    c.ctl.slash("")
+    c.ctl.inside = true
+    c.ctl.advance(1)
+    step(c)
+    T.eq(c.win.pausedText:IsShown(), true)
+    minimize(c)
+    step(c)
+    T.eq(c.win.pausedText:IsShown(), false, "its place is the water's now")
+    maximize(c)
+    step(c)
+    T.eq(c.win.pausedText:IsShown(), true)
+  end)
+
+  -- docs/design/consolidation.md:793: a saved key would need a new character schema.
+  T.it("lasts for the session, whatever closes the window, and saves nothing", function()
+    local c = client({ stubs = blizzard, char = { schema = 2, ui = { tank = { w = 600, h = 400, x = 10, y = -20 } } } })
+    local function saved()
+      local keys = {}
+      for _, t in ipairs({ c.env.AzerothAquariumCharDB, c.env.AzerothAquariumCharDB.ui, c.env.AzerothAquariumCharDB.ui.tank }) do
+        for k in pairs(t) do keys[#keys + 1] = tostring(k) end
+      end
+      table.sort(keys)
+      return table.concat(keys, " ")
+    end
+    local before = saved()
+    c.ctl.slash("")
+    minimize(c)
+    for how, close in pairs({ Escape = function() pressEscape(c.env) end, ["the red X"] = function() click(c.frame.CloseButton) end,
+      ["/aquarium"] = function() c.ctl.slash("") end }) do
+      close()
+      T.eq(c.frame:IsShown(), false, how)
+      c.ctl.slash("")
+      T.deepEq(look(c), COMPACT, how)
+    end
+    dragStop(c.win.titleBand)
+    T.eq(saved(), before)
+    local again = client({ stubs = blizzard, account = c.ns.db, char = c.env.AzerothAquariumCharDB })
+    T.eq(again.win:IsCompact(), false, "after the next login")
+    T.eq(again.win.compactButton.MinimizeButton:IsShown(), true)
+  end)
+
+  local WATCH = { subheader = false, buttonBar = false, lantern = true, grip = false, button = false, portrait = true, attic = true,
+    well = { 4, 60, 6, 26 } }
+  T.it("steps aside for the Watch view, which looks as it always does, and comes back after it", function()
+    local c = client({ stubs = blizzard })
+    c.ctl.slash("")
+    local function watch() c.ctl.slash("watch") end
+    for _, mode in ipairs({ { minimize, COMPACT }, { maximize, FULL } }) do
+      mode[1](c)
+      for how, leave in pairs({ ["the lantern"] = function() click(c.win.lantern) end, Escape = function() pressEscape(c.env) end,
+        ["/aquarium watch"] = watch }) do
+        watch()
+        T.eq(c.win:IsWatching(), true, how)
+        T.deepEq(look(c), WATCH, how)
+        leave()
+        T.eq(c.win:IsWatching(), false, how)
+        T.deepEq(look(c), mode[2], how)
+        T.eq(c.frame:IsShown(), true, how)
+      end
+    end
+    T.eq(#c.ctl.errors, 0)
+  end)
+
+  T.it("waits for the end of a Watch view that is up when it is chosen", function()
+    local c = client({ stubs = blizzard })
+    c.ctl.slash("")
+    c.ctl.slash("watch")
+    c.win:SetCompact(true)
+    T.deepEq(look(c), WATCH)
+    c.ctl.slash("watch")
+    T.deepEq(look(c), COMPACT)
+  end)
+
+  -- Whether the client tells a frame that hides under the mouse that the mouse has left is not known here.
+  T.it("takes the lantern's tooltip away with the lantern, and nobody else's", function()
+    local c = client({ stubs = blizzard })
+    local tooltip, owner = W.newWidget("GameTooltip", "GameTooltip", c.env.UIParent), nil
+    rawset(tooltip, "SetOwner", function(_, frame) owner = frame end)
+    rawset(tooltip, "IsOwned", function(_, frame) return owner == frame end)
+    c.env.GameTooltip = tooltip
+    c.ctl.slash("")
+    minimize(c)
+    c.ctl.slash("watch")
+    c.win.lantern:GetScript("OnEnter")(c.win.lantern)
+    T.eq(tooltip:IsShown(), true)
+    click(c.win.lantern)
+    T.eq(tooltip:IsShown(), false)
+    tooltip:SetOwner(c.frame)
+    tooltip:Show()
+    c.ctl.slash("watch")
+    c.ctl.slash("watch")
+    T.eq(tooltip:IsShown(), true)
+  end)
+
+  -- What a client without these templates shows. Blizzard's functions are for its own window alone.
+  local function without(...)
+    local lacks = lacking(...)
+    return client({ stubs = function(ctl) lacks(ctl); blizzard(ctl) end })
+  end
+  local function but(base, changes)
+    local out = {}
+    for k, v in pairs(base) do out[k] = v end
+    for k, v in pairs(changes) do out[k] = v end
+    return out
+  end
+
+  T.it("is not there on a client without its template, which loses nothing else", function()
+    local c = without(TEMPLATE)
+    T.eq(bootStep(c, "tank"), "ok")
+    T.eq(c.win.compactButton, nil)
+    local full, watch = but(FULL, { button = false }), but(WATCH, { button = false })
+    full.portrait, watch.portrait = nil, nil -- never touched: the border it came with has room for one button
+    c.ctl.slash("")
+    T.deepEq(look(c), full)
+    c.win:SetCompact(true)
+    T.eq(c.win:IsCompact(), false)
+    T.deepEq(look(c), full)
+    c.ctl.slash("watch")
+    T.deepEq(look(c), watch)
+    c.ctl.slash("watch")
+    T.deepEq(look(c), full)
+    T.eq(#c.ctl.errors, 0)
+  end)
+
+  T.it("works in the classic dialog box too, with or without a red X", function()
+    for _, x in ipairs({ true, false }) do
+      local c = x and without("ButtonFrameTemplate") or without("ButtonFrameTemplate", "UIPanelCloseButtonNoScripts")
+      local button = c.win.compactButton
+      local place = button.__points[1]
+      T.eq(#button.__points, 1)
+      if x then
+        T.truthy(isAnchor(place, "RIGHT", madeWith(c, "UIPanelCloseButtonNoScripts")[1].frame, "LEFT", 0, 0))
+      else
+        T.truthy(isAnchor(place, "TOPRIGHT", c.frame, "TOPRIGHT", -2, -2), "in its place")
+      end
+      c.ctl.slash("")
+      minimize(c)
+      T.deepEq(look(c).well, { 7, 24, 7, 7 }, "inside the box's edge")
+      T.deepEq({ c.win.subheader:IsShown(), c.win.buttonBar:IsShown(), c.win.lantern:IsShown() }, { false, false, false })
+      maximize(c)
+      T.deepEq(look(c).well, { 7, 78, 7, 26 })
+      T.eq(c.ctl.chrome.frame, nil, "it has no portrait and no attic")
+      T.eq(#c.win.titleBand.__points, 1, "and its title band stays")
+      T.eq(#c.ctl.errors, 0)
+    end
+  end)
+
+  T.it("costs the other parts nothing when one fails, and the next open mends it", function()
+    local c = client({ stubs = blizzard })
+    c.ctl.slash("")
+    local hide = c.win.subheader.Hide
+    rawset(c.win.subheader, "Hide", function() error("no hiding", 0) end)
+    T.eq(T.raises(function() minimize(c) end), "no hiding")
+    T.deepEq(look(c), but(COMPACT, { subheader = true }))
+    local errors = c.ns.db.capture.errors
+    T.deepEq({ #errors, errors[1].where, errors[1].msg }, { 1, "Tank:compact", "no hiding" })
+    rawset(c.win.subheader, "Hide", hide)
+    c.ctl.slash("")
+    c.ctl.slash("")
+    T.deepEq(look(c), COMPACT)
+  end)
+
+  -- Codex pass 1 (major, reproduced red first): asking the button can fail, and then the view stayed on the screen.
+  T.it("gives the window back from the Watch view when Blizzard's button answers nothing", function()
+    local c = client({ stubs = blizzard })
+    c.ctl.slash("")
+    minimize(c)
+    c.ctl.slash("watch")
+    T.eq(c.frame:GetFrameStrata(), "HIGH")
+    rawset(c.win.compactButton, "IsMinimized", function() error("no answer", 0) end)
+    c.ctl.slash("watch")
+    T.deepEq({ c.win:IsWatching(), c.frame:GetFrameStrata(), c.frame:IsShown() }, { false, "MEDIUM", true })
+    T.deepEq(look(c), COMPACT)
+  end)
+
+  -- Codex pass 1 (minor, reproduced red first): the portrait stayed over the water, and nothing tried again.
+  T.it("tells of a failure in Blizzard's own functions too, and mends it with the next open", function()
+    for name, part in pairs({ ButtonFrameTemplateMinimizable_HidePortrait = "portrait", ButtonFrameTemplate_HideAttic = "attic" }) do
+      local c = client({ stubs = blizzard })
+      c.ctl.slash("")
+      local hide = c.env[name]
+      c.env[name] = function() error("not now", 0) end
+      T.eq(T.raises(function() minimize(c) end), "not now")
+      T.deepEq(look(c).well, COMPACT.well, "the other parts are there")
+      T.eq(look(c)[part], true)
+      c.env[name] = hide
+      c.ctl.slash("")
+      c.ctl.slash("")
+      T.deepEq(look(c), COMPACT, name)
+      -- Half done, then the other way at once.
+      maximize(c)
+      c.env[name] = function() error("not now", 0) end
+      T.raises(function() minimize(c) end)
+      maximize(c)
+      T.deepEq(look(c), FULL, name)
+    end
+  end)
+
+  -- The window as it comes needs none of them, so they cannot cost it the Watch view.
+  T.it("leaves Blizzard's functions alone while the window was never compact", function()
+    local c = client({ stubs = blizzard })
+    for _, name in ipairs({ "ButtonFrameTemplateMinimizable_ShowPortrait", "ButtonFrameTemplate_ShowAttic" }) do
+      c.env[name] = function() error("never", 0) end
+    end
+    c.ctl.slash("")
+    c.ctl.slash("watch")
+    T.eq(c.win:IsWatching(), true)
+    c.ctl.slash("watch")
+    T.deepEq(look(c), FULL)
+    T.eq(#c.ctl.errors, 0)
   end)
 end)

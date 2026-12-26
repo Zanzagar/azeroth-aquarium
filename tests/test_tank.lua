@@ -418,6 +418,7 @@ T.describe("Tank window render modes", function()
   T.it("starts in the 2D look and draws sprites only, creating no model widgets", function()
     local c = boot()
     T.eq(c.win:GetRenderMode(), "2d")
+    for _, s in ipairs(c.ns.tank.swimmers) do s.grade = nil end -- what a grade adds: tests/test_tankwindow.lua
     c.step(5)
     T.eq(c.liveSprites(), 3)
     for _, s in ipairs(c.ns.tank.swimmers) do
