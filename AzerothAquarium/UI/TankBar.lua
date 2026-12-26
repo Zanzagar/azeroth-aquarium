@@ -270,8 +270,7 @@ end
 -- The question goes with the button that asked it, with the frame that it is about, and when a fight begins.
 local ASK = "AZEROTHAQUARIUM_BUY"
 local asked -- the level of the frame that the open question is about, or nil
--- .luacheckrc names the dialogs that the addon may add. This one belongs in that list, and then the note to luacheck can go.
-StaticPopupDialogs.AZEROTHAQUARIUM_BUY = { -- luacheck: ignore 142
+StaticPopupDialogs.AZEROTHAQUARIUM_BUY = {
   text = L.ASK_BUY, button1 = L.YES, button2 = L.NO,
   timeout = 0, whileDead = true, hideOnEscape = true,
   OnAccept = function(_, level) buy(level) end,

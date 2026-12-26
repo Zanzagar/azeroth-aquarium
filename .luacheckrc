@@ -33,8 +33,9 @@ local addonGlobals = {
   "SLASH_AZEROTHAQUARIUM1", "SLASH_AZEROTHAQUARIUM2",
   "AzerothAquarium_OnAddonCompartmentClick",
   SlashCmdList = { fields = { "AZEROTHAQUARIUM" } },
-  -- Our two dialogs only: the table itself is Blizzard's, and replacing it would lose every dialog of the client.
+  -- Our three dialogs only: the table itself is Blizzard's, and replacing it would lose every dialog of the client.
   StaticPopupDialogs = { read_only = true, fields = {
+    AZEROTHAQUARIUM_BUY = { read_only = false, other_fields = true },
     AZEROTHAQUARIUM_RELEASE = { read_only = false, other_fields = true },
     AZEROTHAQUARIUM_RENAME = { read_only = false, other_fields = true } } },
 }
