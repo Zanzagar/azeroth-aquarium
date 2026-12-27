@@ -61,4 +61,4 @@ function displayChoices({ displays: all, primaryId, saved }) {
 // tankPlaces(displays) -> what the panel can ask for: every display, by its id, and all of them where they can hold one tank.
 const tankPlaces = (all) => [...there(all), ...(areSideBySide(there(all)) ? [{ id: ALL }] : [])];
 
-module.exports = { ALL, planWindows, displayChoices, areStacked, tankPlaces };
+module.exports = { ALL, there, planWindows, displayChoices, areStacked, tankPlaces };

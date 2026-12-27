@@ -138,8 +138,8 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 - **It does not keep the displays on.** Your power plan decides that.
 - **When a display comes or goes** while it runs, the screensaver adjusts. Some displays also go away for Windows when they
   switch off. A new display is covered at once. If the tank's display goes, the tank moves to the primary one, and back
-  once its own is there again. The other displays keep their picture. One tank across your displays is arranged anew on
-  all of them. Wherever the tank is made anew, your fish start at new places.
+  once its own is there again. One tank across your displays is arranged anew over those that are there. The picture
+  starts again on all of them then, with your fish at new places.
 - **In Windows' dialog**, *Settings* opens the status panel, and the small preview stays blank. An option changed in
   that panel reaches a tank window that is already open when the app starts next.
 

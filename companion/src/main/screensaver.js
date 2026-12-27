@@ -11,7 +11,7 @@
 const { decode } = require('../shared/aaq1.js');
 const { judge, accepts } = require('../shared/snapshot.js');
 const { createPaneCalls, registerBridge } = require('./bridge.js');
-const { planWindows } = require('./displays.js');
+const { there, planWindows } = require('./displays.js');
 const { createExitPolicy } = require('./exitpolicy.js');
 const { readCopy } = require('./last-good.js');
 const { saveFile, sameAccount, scanSaves } = require('./paths.js');
@@ -115,8 +115,8 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
 
   // An input event as the exit policy takes it. Electron tells the mouse's place in units of the display it is on, so two
   // pixels on the line between displays of different scales can be hundreds of units apart. Hence the real pixels.
-  // While Windows reports no display, the mouse has no place.
-  const hasDisplay = () => screen.getAllDisplays().length > 0;
+  // While Windows reports no display, or only some without a size, the mouse has no place.
+  const hasDisplay = () => there(screen.getAllDisplays()).length > 0;
   const mouse = () => screen.dipToScreenPoint(screen.getCursorScreenPoint());
   const onDesktop = ({ type }) => (type === 'mouseMove' && hasDisplay() ? { type, ...mouse() } : { type });
 
@@ -161,33 +161,33 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
     for (const { win, tank } of pages) if (!tank) tell(win, 'aaq:scene', scene);
   }
 
-  // Covers every display, and does so again when Windows adds, removes or moves one, or switches it off to sleep. A window with the same
-  // place as before stays as it is, so its picture does too. Only the pages of one tank across all displays are all new then, for each
-  // shows a part of what has changed. The new windows are there before the old ones go, so nothing is bare for a moment and
-  // the last window never closes.
-  const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // Covers every display, and does so again, with new windows on all of them, when Windows adds, removes or moves one, or switches it
+  // off to sleep. No old window stays: Windows minimises those of a display that goes and may move others along with theirs, and a
+  // display can take the place of one that went, so a window's old place does not tell where it is now. The new ones are there before
+  // the old ones go, so nothing is bare for a moment and the last window never closes.
   function arrange() {
     const next = ended ? [] : planWindows({ displays: screen.getAllDisplays(), primaryId: screen.getPrimaryDisplay()?.id, saved: settings.screensaverDisplay });
-    if (next.length === 0 || isSame(next, plan)) return; // Windows may have none for a moment
+    if (next.length === 0) return; // Windows may have none for a moment
     const old = pages;
     [allReady, gaveUp] = [false, false];
     plan = next;
-    pages = plan.map((place) => (!place.part && old.find((page) => isSame(page.place, place))) || cover(place));
-    for (const page of pages) if (!old.includes(page)) reveal(page.win, page.tank); // the tank's window takes the keys
+    pages = plan.map(cover);
+    for (const { win, tank } of pages) reveal(win, tank); // the tank's window takes the keys
     if (!isHeard && plan.some(({ part }) => part)) {
       isHeard = true;
       registerBridge(electron.ipcMain, createPaneCalls({ sawLook, sawScene }), warn, { saysWho: true });
     }
-    for (const page of old) {
-      if (pages.includes(page)) continue;
-      page.win.off('closed', end);
-      page.win.destroy();
+    for (const { win } of old) {
+      win.off('closed', end);
+      win.destroy();
     }
   }
   arrange();
   for (const change of ['display-added', 'display-removed', 'display-metrics-changed']) {
+    // What changed is what the event says. By the time that it comes all can look as before, as for a display that slept for a moment.
     screen.on(change, (_event, _display, metrics) => {
-      if (!metrics || metrics.some((metric) => metric !== 'workArea')) policy.sawDisplays(); // a taskbar that hides moves no mouse
+      if (metrics?.length === 1 && metrics[0] === 'workArea') return; // a taskbar that hides moves no window and no mouse
+      policy.sawDisplays();
       arrange();
     });
   }

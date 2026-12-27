@@ -378,9 +378,9 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
 - **Screensaver windows:** one frameless, full-screen, always-on-top window per display, including negative x
   (screensaver-tech.md §2.2). It quits on a key, a click, the wheel, a mouse move over 12 px, or a drop in
   `powerMonitor.getSystemIdleTime()` after a 2 s grace (GetLastInputInfo [L]). When Windows adds, removes or moves a
-  display meanwhile, main arranges the windows anew for the displays that are there, whatever the player picked. A window
-  whose display and content stay the same is kept, and new ones are there before old ones go. The mouse's 12 px then
-  count from where it is next.
+  display meanwhile, main makes all windows anew for the displays that are there, whatever the player picked. No old one is
+  kept, because Windows may have minimised it or moved it along with its display. The new ones are there before the old
+  ones go. The mouse's 12 px then count from where it is next.
 - **The look** ([owner, 2026-12-25](owner-forks.md#decided-moonbell-standard-2026-12-25)): the window and every display
   of the screensaver show the Moonbell reef, unless the player picked 2D in Status.
   - `settings.json` names a look only once the player picked one. Everybody else gets the standard look.
