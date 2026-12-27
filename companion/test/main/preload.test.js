@@ -70,7 +70,7 @@ test('each call goes to its own channel with its own arguments, and extra ones a
 });
 
 test('onSnapshot, onStatus and onScene hand the page the value alone, never Electron\'s event', () => {
-  const { exposed: { aaq }, listeners } = load();
+  const { exposed: { aaq }, listeners, sent } = load();
   const got = [];
   const scene = Float64Array.of(1, 2);
   assert.equal(aaq.onSnapshot((...args) => got.push(['snapshot', args])), undefined);
@@ -79,6 +79,14 @@ test('onSnapshot, onStatus and onScene hand the page the value alone, never Elec
   assert.deepEqual([...listeners.keys()], ['aaq:snapshot', 'aaq:status', 'aaq:scene']);
   for (const [channel, value] of [['aaq:snapshot', { v: 1 }], ['aaq:status', { state: 'ok' }], ['aaq:scene', scene]]) listeners.get(channel)({ sender: 'ipcRenderer' }, value);
   assert.deepEqual(got, [['snapshot', [{ v: 1 }]], ['status', [{ state: 'ok' }]], ['scene', [scene]]]);
+  assert.deepEqual(sent, [['aaq:tookScene']], 'main hears that a scene was taken, for it sends the next one only then');
+});
+
+test('main hears that a scene was taken also when the page fails over it', () => {
+  const { exposed: { aaq }, listeners, sent } = load();
+  aaq.onScene(() => { throw new Error('a page that fails'); });
+  assert.throws(() => listeners.get('aaq:scene')({}, Float64Array.of(1)), /a page that fails/);
+  assert.deepEqual(sent, [['aaq:tookScene']]);
 });
 
 test('onSnapshot, onStatus and onScene take a function only', () => {

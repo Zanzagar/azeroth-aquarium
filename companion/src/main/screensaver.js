@@ -65,7 +65,9 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
   let gaveUp = false;
   let crashed = false; // whether any page did. From then on all draw in 2D as if one had given up, whatever the player picked
   let plan = []; // what stands on which display (displays.js)
-  let pages = []; // a window for each: { place, win, tank, ready }, where place is its part of the plan
+  // A window for each: { place, win, tank, ready, isReading, next }. place is its part of the plan. isReading: it was sent a scene of the
+  // tank and has not taken it yet, and next is the newest one since, or null.
+  let pages = [];
   let isHeard = false; // whether the pages can say anything
   let nextLook = null;
   let ended = false;
@@ -131,8 +133,9 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
 
   function cover(place) {
     const { bounds, tank, part } = place;
-    const page = { place, tank, win: null, ready: false };
+    const page = { place, tank, win: null, ready: false, isReading: false, next: null };
     page.win = openPage(addressOf({ tank, part }), { ...bounds, frame: false, roundedCorners: false, skipTaskbar: true }, () => {
+      page.isReading = false; // what was sent to it before may be lost
       if (part) setReady(page, false); // also when it loads again
       tellTank(page);
       tellStatus(page);
@@ -176,7 +179,20 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
   // Only the page that runs the tank tells of it, and all others hear that as it is.
   function sawScene(sender, scene) {
     if (!pageOf(sender).tank) throw new TypeError('not the page that runs the tank');
-    for (const { win, tank } of pages) if (!tank) tell(win, 'aaq:scene', scene);
+    for (const page of pages) if (!page.tank) tellScene(page, scene);
+  }
+  // One at a time, for Electron keeps all that a page has not read: 30 scenes a second, to a page that hangs all night. Of those that
+  // come meanwhile only the newest counts.
+  function tellScene(page, scene) {
+    page.next = page.isReading ? scene : null;
+    if (page.isReading) return;
+    page.isReading = true;
+    tell(page.win, 'aaq:scene', scene);
+  }
+  function tookScene(sender) {
+    const page = pageOf(sender);
+    page.isReading = false;
+    if (page.next) tellScene(page, page.next);
   }
 
   // Covers every display, and does so again, with new windows on all of them, when Windows adds, removes or moves one, or switches it
@@ -193,7 +209,7 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
     for (const { win, tank } of pages) reveal(win, tank); // the tank's window takes the keys
     if (!isHeard && plan.some(({ part }) => part)) {
       isHeard = true;
-      registerBridge(electron.ipcMain, createPaneCalls({ sawLook, sawScene }), warn, { saysWho: true });
+      registerBridge(electron.ipcMain, createPaneCalls({ sawLook, sawScene, tookScene }), warn, { saysWho: true });
     }
     for (const { win } of old) {
       win.off('closed', end);

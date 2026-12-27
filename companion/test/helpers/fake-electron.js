@@ -63,6 +63,8 @@ function createElectron({ isPackaged = true, lock = true, displays, primaryId, a
         send: (channel, value) => {
           if (this.destroyed) throw new Error('Object has been destroyed');
           this.webContents.sent.push([channel, structuredClone(value)]);
+          // The preload says so for the page, unless a test lets it hang.
+          if (channel === 'aaq:scene' && !this.hangs) handlers.get('aaq:tookScene')({ senderFrame: this.webContents.mainFrame, sender: this.webContents });
         },
         setWindowOpenHandler: (handler) => { this.openHandler = handler; },
         // What the window's page would answer; a test gives the pages.

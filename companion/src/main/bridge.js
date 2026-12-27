@@ -83,9 +83,9 @@ function isScene(value) {
   return fish.length === SCENE_FISH.length * count && !(waterOnly && count > 0) && fish.every((number, i) => SCENE_FISH[i % SCENE_FISH.length](number));
 }
 
-// createPaneCalls({ sawLook, sawScene }) -> the two calls that the pages of one tank across several displays have in the
+// createPaneCalls({ sawLook, sawScene, tookScene }) -> the calls that the pages of one tank across several displays have in the
 // screensaver (screensaver.js). There it matters which page says it, so its web contents come first: registerBridge's saysWho.
-function createPaneCalls({ sawLook, sawScene }) {
+function createPaneCalls({ sawLook, sawScene, tookScene }) {
   return {
     reportLook(sender, word) {
       if (!DRAWN.includes(word)) throw new TypeError('not a word for what the tank draws');
@@ -95,6 +95,7 @@ function createPaneCalls({ sawLook, sawScene }) {
       if (!isScene(scene)) throw new TypeError('not a scene of the tank');
       return sawScene(sender, scene);
     },
+    tookScene: (sender) => tookScene(sender),
   };
 }
 

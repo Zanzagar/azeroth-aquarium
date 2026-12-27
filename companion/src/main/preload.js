@@ -8,7 +8,8 @@
 //                   its name and how often the player has picked one, and { asleep: true } while the PC sleeps; the whole of
 //                   shell.js's panelStatus for the panel.
 //   onScene(cb)     cb(scene): how the tank is right now, for the pages that show their part of one tank across several
-//                   displays (renderer/look/scene.js). Only the screensaver sends it.
+//                   displays (renderer/look/scene.js). Only the screensaver sends it, the next one once the page took the last:
+//                   that is said here, on tookScene.
 //   chooseSave(path)          one of the status panel's saves, by its file, or null for the newest save.
 //   setOption(name, value)    alwaysOnTop, borderless or noFocus, true or false; screensaverDisplay, a display's id or
 //                             all; or look, 2d or moonbell.
@@ -17,15 +18,18 @@
 //   reportScene(scene)        from the page that runs such a tank, in every frame, for the other pages' onScene.
 const { contextBridge, ipcRenderer } = require('electron');
 
-const listen = (channel) => (cb) => {
+const listen = (channel, took = () => {}) => (cb) => {
   if (typeof cb !== 'function') throw new TypeError(`${channel} takes a function`);
-  ipcRenderer.on(channel, (_event, value) => cb(value));
+  ipcRenderer.on(channel, (_event, value) => {
+    took();
+    cb(value);
+  });
 };
 
 contextBridge.exposeInMainWorld('aaq', {
   onSnapshot: listen('aaq:snapshot'),
   onStatus: listen('aaq:status'),
-  onScene: listen('aaq:scene'),
+  onScene: listen('aaq:scene', () => ipcRenderer.invoke('aaq:tookScene')),
   showTank: () => ipcRenderer.invoke('aaq:showTank'),
   openStatus: () => ipcRenderer.invoke('aaq:openStatus'),
   quit: () => ipcRenderer.invoke('aaq:quit'),

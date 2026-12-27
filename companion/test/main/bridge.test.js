@@ -181,22 +181,25 @@ function setUpPanes() {
   const did = [];
   const warnings = [];
   const handlers = new Map();
-  const calls = createPaneCalls({ sawLook: (...args) => did.push(['sawLook', ...args]), sawScene: (...args) => did.push(['sawScene', ...args]) });
+  const calls = createPaneCalls({ sawLook: (...args) => did.push(['sawLook', ...args]), sawScene: (...args) => did.push(['sawScene', ...args]),
+    tookScene: (...args) => did.push(['tookScene', ...args]) });
   registerBridge({ handle: (channel, handler) => handlers.set(channel, handler) }, calls, (text) => warnings.push(text), { saysWho: true });
   const pageOf = () => { const mainFrame = { url: 'app://aquarium/index.html?night=1' }; return { mainFrame }; };
   const [one, two] = [pageOf(), pageOf()];
   return { did, warnings, handlers, one, two, ask: (sender, name, ...args) => handlers.get(`aaq:${name}`)({ sender, senderFrame: sender.mainFrame }, ...args) };
 }
 
-test('a page of one tank can say what it draws and how the tank is, and nothing else, and main hears which page says it', async () => {
+test('a page of one tank can say what it draws, how the tank is and that it took a scene, and nothing else, and main hears which page says it', async () => {
   const { did, handlers, one, two, ask } = setUpPanes();
-  assert.deepEqual([...handlers.keys()], ['aaq:reportLook', 'aaq:reportScene']);
+  assert.deepEqual([...handlers.keys()], ['aaq:reportLook', 'aaq:reportScene', 'aaq:tookScene']);
   const scene = await sent();
   assert.equal(await ask(one, 'reportLook', 'moonbell', 'x'), true);
   assert.equal(await ask(two, 'reportScene', scene, 'x'), true);
   assert.deepEqual(did.map(([name, , said]) => [name, said]), [['sawLook', 'moonbell'], ['sawScene', scene]]);
   assert.deepEqual(did.map(([, sender]) => sender === one), [true, false]);
   assert.equal(did[1][1], two);
+  assert.equal(await ask(one, 'tookScene', 'x'), true);
+  assert.deepEqual(did.pop(), ['tookScene', one]);
   for (const bad of ['', 'Loading', 1, null, undefined, scene]) assert.equal(await ask(one, 'reportLook', bad), false);
   const { mainFrame } = one;
   for (const senderFrame of [null, { url: 'https://example.com/' }, { url: mainFrame.url }]) assert.equal(await handlers.get('aaq:reportScene')({ sender: one, senderFrame }, scene), false);

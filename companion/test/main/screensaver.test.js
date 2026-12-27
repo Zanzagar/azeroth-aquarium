@@ -857,7 +857,7 @@ test('with all displays picked, each is covered as ever and gets its part of one
     const also = look === '2d' ? {} : REEF;
     assert.deepEqual(t.windows[0].webContents.sent, [['aaq:snapshot', payloadOf(7)], ['aaq:status', { state: 'ok', battery: false, ...also }]]);
     for (const win of t.windows.slice(1)) assert.deepEqual(win.webContents.sent, [['aaq:status', { state: null, battery: false, ...also }]]);
-    assert.deepEqual(t.answers(), ['aaq:reportLook', 'aaq:reportScene'], 'all that its pages can say');
+    assert.deepEqual(t.answers(), ['aaq:reportLook', 'aaq:reportScene', 'aaq:tookScene'], 'all that its pages can say');
   }
 });
 
@@ -921,6 +921,28 @@ test('what the first page says of the tank goes to every other page as it is, an
     assert.equal(await t.ask(first, 'reportScene', scene), true);
     for (const win of others) assert.deepEqual(win.webContents.sent.at(-1), ['aaq:scene', scene]);
     assert.equal(first.webContents.sent.length, before);
+  }
+});
+
+test('a page that hangs gets one scene, not all of a night; once it goes on, or loads again, it gets the newest one and all that follow', async () => {
+  for (const [what, goesOn] of [['it goes on', (t, win) => t.ask(win, 'tookScene')], ['it loads again', (t, win) => win.webContents.emit('did-finish-load')]]) {
+    const t = setUp({ settings: ALL, displays: ROW });
+    await t.start();
+    const [first, stuck, other] = t.windows;
+    const good = await sceneOf(2);
+    const clocks = (win) => t.sentTo(win, 'aaq:scene').map((scene) => scene[HEAD - 2]);
+    const run = async (from, to) => { for (let i = from; i <= to; i++) assert.equal(await t.ask(first, 'reportScene', good.with(HEAD - 2, i)), true); };
+    const upTo = (n) => Array.from({ length: n }, (_, i) => i + 1);
+    await run(1, 5);
+    assert.deepEqual([clocks(stuck), clocks(other)], [upTo(5), upTo(5)], 'pages that keep up get each of them');
+    stuck.hangs = true;
+    await run(6, 1800);
+    assert.deepEqual([clocks(stuck), clocks(other)], [upTo(6), upTo(1800)], what);
+    stuck.hangs = false;
+    await goesOn(t, stuck);
+    await run(1801, 1803);
+    assert.deepEqual(clocks(stuck).slice(6), what === 'it goes on' ? [1800, 1801, 1802, 1803] : [1801, 1802, 1803], what);
+    assert.deepEqual([t.exits, t.warnings], [[], []]);
   }
 });
 

@@ -32,14 +32,17 @@ function openPage({ width, height, night, time }, own) {
     for (let frames = 0; frames < 200; frames++) if (painter.paint(canvas.getContext('2d'), frame) || painter.fallback() !== 'loading') break;
     painter.paint(canvas.getContext('2d'), frame);
   }
-  // How many pixels of the page's 60 columns beside the line one fish covers that is alone in the tank.
+  // How many pixels of the page's 60 columns beside the line one fish covers that is alone in the tank: on its own surface, and as well on
+  // the page, or a fish that never got there would count.
   function onLine(residents, positions) {
     paint({ residents, positions });
-    const { data, width: across } = { data: pixelsOf(copyOf(surfaces.findLast((surface) => surface.getContext('2d') === null))), width: canvas.width };
+    const data = pixelsOf(copyOf(surfaces.findLast((surface) => surface.getContext('2d') === null)));
+    const [page, across] = [pixelsOf(canvas), canvas.width];
     let count = 0;
     for (let i = 0; i < data.length; i += 4) {
       const x = i / 4 % across;
-      if (data[i + 3] === 255 && (own === 0 ? x >= across - 60 : x < 60)) count += 1;
+      const isBeside = own === 0 ? x >= across - 60 : x < 60;
+      if (isBeside && data[i + 3] === 255 && [0, 1, 2].every((k) => Math.abs(data[i + k] - page[i + k]) <= 2)) count += 1;
     }
     return count;
   }

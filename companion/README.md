@@ -207,10 +207,11 @@ cites every colour). The page holds no image, sound or font file.
   - The tank page: `sim.js` (the addon's Lua in wasmoon), `draw.js` and `palette.js` (the art), `loop.js` (at most 30
     frames a second, 10 on battery, none while hidden), `banner.js` (the status line), and `tank.js`, which wires them
     to the canvas. `look/painter.js` draws with the look that is on, or in 2D whenever that look cannot, `look/guard.js`
-    notices frames that stay late, and `look/moonbell/` is the Moonbell reef and its fish. The simulation places the
-    fish for every look, so a fish stays where it is when the look changes. For one tank across several displays,
-    `look/panes.js` says which part each page draws, `look/roam.js` lets the fish swim through all of it at their own
-    pace, and `look/scene.js` is what the one page that runs the tank tells the others in every frame.
+    notices frames that stay late, and `look/moonbell/` is the Moonbell reef and its fish. One simulation moves the
+    fish for every look. The reef keeps them a little farther from the sides of the tank, so a fish can shift when the
+    look changes. For one tank across several displays, `look/panes.js` says which part each page draws, `look/roam.js`
+    lets the fish swim through all of it at their own pace, and `look/scene.js` is what the one page that runs the tank
+    tells the others in every frame.
   - The status panel: `status-text.js` (its words), `status-panel.js` (its controls) and `status.js`.
 - `src/cli/read-export.js`: decodes a save file's export line from the command line.
 - `scripts/`: build steps. `copy-lua.mjs` copies the addon's six Lua files into `lua/`; `bundle.mjs` bundles the
