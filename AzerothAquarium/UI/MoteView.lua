@@ -114,9 +114,9 @@ local function swimmer(id)
   for _, s in ipairs(window.tank.swimmers) do if s.id == id then return s end end
 end
 
--- LIVING_MOTES. What is shed while nobody can see it is on the floor already, as the view says.
+-- LIVING_MOTES. What is shed while nobody can see it is on the floor at once.
 local function onShed(list)
-  if window:IsWatching() or not window.frame:IsVisible() then return end
+  if window:IsWatching() or not window.frame:IsVisible() then return ns.Living.Settle(true) end
   for _, shed in ipairs(list) do
     local s = swimmer(shed.from)
     if s then
@@ -346,9 +346,11 @@ local function meet(w, h)
   known, changed = here, false
 end
 
--- The window has closed, or the Watch view has opened: what was still falling is on the floor when the water shows again.
+-- The window has closed, or the Watch view has opened: what was still falling is on the floor now. The sim's own count of it would
+-- stand still in a pause, and Sweep would go on waiting for motes that nobody sees.
 local function clear()
   while flight[1] do leave(flight[1]) end
+  ns.Living.Settle()
   while shines[1] do endShine(1) end
   hush()
   over, due = false, 0 -- a hidden frame may never hear that the mouse has left

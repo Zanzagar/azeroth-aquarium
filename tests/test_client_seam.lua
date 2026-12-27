@@ -27,6 +27,17 @@ local UNLISTED = 990001 -- synthetic, in no table
 -- What C_Item.GetItemInfo answers: name, link, quality (ForeverAPI d7ba56e docs/systems/Item.md:547-549).
 local function info(name, quality) return { info = { name, "|Hitem:1|h[link]|h", quality } } end
 
+T.describe("The stub client's C_Item.GetItemInfo", function()
+  T.it("answers with all 18 values that the client documents, a nil among them too", function()
+    local _, ctl, env = client()
+    local all = { "Name", "link", 1, 5, 0, "type", "subtype", 20, "", 133894, 1, 7, 8, 0, 0, nil, true, "words" }
+    ctl.items[UNLISTED] = { info = all }
+    local got = { env.C_Item.GetItemInfo(UNLISTED) }
+    T.eq(select("#", env.C_Item.GetItemInfo(UNLISTED)), 18)
+    for i = 1, 18 do T.eq(got[i], all[i], "value " .. i) end
+  end)
+end)
+
 T.describe("Env.itemName", function()
   T.it("is the client's own name for the item", function()
     local Env, ctl = client()

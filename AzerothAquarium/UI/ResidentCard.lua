@@ -7,7 +7,8 @@
 -- Evidence: stub-verified only (tests/test_residentcard.lua). How it looks is for ui-style.md section 9's probes.
 --
 -- ns.ResidentCard (call with a dot):
---   Open(id)   the card of this resident, beside the tank window. Nothing for a fish that is gone: a toast can wait for long
+--   Open(id)   the card of this resident, beside the tank window -> whether there is one: a toast can wait for long, and its fish
+--              be gone by then
 --   Close()
 --   Shown()    -> the id of the fish on the card, or nil while it is closed
 local _, ns = ...
@@ -36,7 +37,7 @@ local L = {
   STEPS_BACK = "Who steps back to the Reserve?",
   NO_PAIR = "Spawning arrives with R5",
   NAMING_AT = "Naming begins at Keeper level %d",
-  ASK_RELEASE = "Release %s? You can bring it back for %d hours from the Reserve list.",
+  ASK_RELEASE = "Release %s? For %d hours you can bring it back, from the list of residents.",
   ASK_NAME = "Name your %s. Leave this empty for no name.",
   ACCEPT = "Accept", CANCEL = "Cancel",
   REFUSED = { -- by the reasons of ns.Living (living-barrel.md section 4). Kit.Refuse has the others
@@ -380,13 +381,15 @@ end
 
 function Card.Open(wanted)
   local row = rowOf(ns.Living.View(), wanted)
-  if not row then return end
+  if not row then return false end
   if shown and shown.id ~= wanted then withdraw() end
   frame, shown = frame or build(Env.itemIcon(row.item)), row
   draw()
-  if frame:IsShown() then return end
-  dock()
-  frame:Show()
+  if not frame:IsShown() then
+    dock()
+    frame:Show()
+  end
+  return true
 end
 
 function Card:OnAddonLoaded()

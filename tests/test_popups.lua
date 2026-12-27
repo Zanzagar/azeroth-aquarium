@@ -148,7 +148,8 @@ T.describe("Which catches make a toast (ui-style.md section 3)", function()
     { "an Uncommon with a sheen (gdd.md:642)", { q = 2, sheen = "Gleam", firsts = { sheen = true }, reason = "sheen" }, nil },
     { "a first grade of its species", { firsts = { grade = true }, reason = "grade" }, nil },
     { "a new species", { firsts = { species = true }, reason = "species" }, "New species" },
-    { "the first live catch of a species known from old captures", { paidSpecies = true, reason = "species" }, "New species" },
+    { "the first live catch of a species known from old captures", { firstLive = true, reason = "species" },
+      "First for the Living Barrel" },
     { "a Rare", { q = 3, reason = "rare" }, "Rare catch" },
     { "an Epic", { q = 4, reason = "rare" }, "Epic catch" },
     { "a Legendary", { q = 5, reason = "rare" }, "Legendary catch" },
@@ -204,7 +205,7 @@ T.describe("What a toast says and wears (ui-style.md row 18)", function()
     c.ctl.items[990001] = { instant = { [5] = 134300 } }
     catch(c, { firsts = { species = true }, reason = "species" })
     pass(c, 0.3)
-    T.deepEq(says(c), { "New species", "Test Snapper", "Hefty · 1.24 lb (rolled)", "Common · In the tank" })
+    T.deepEq(says(c), { "New species", "Test Snapper", "Hefty · 1.24 lb (rolled)", "Common · Joined the tank" })
     T.eq(popup(c):GetWidth(), 276)
     T.eq(popup(c):GetHeight(), 80)
     local seen = art(c)
@@ -253,7 +254,7 @@ T.describe("What a toast says and wears (ui-style.md row 18)", function()
     pass(c, 0.3)
     T.truthy(art(c)["LootToast-LessAwesome"])
     T.truthy(art(c)["loottoast-itemborder-green"])
-    T.eq(says(c)[4], "Uncommon · In the tank")
+    T.eq(says(c)[4], "Uncommon · Joined the tank")
   end)
 
   -- Row 18, and the tiers' borders. A Lunker is Epic at least (gdd.md:193).
@@ -277,7 +278,7 @@ T.describe("What a toast says and wears (ui-style.md row 18)", function()
       for _, name in ipairs({ "loottoast-glow", "loottoast-sheen" }) do
         T.deepEq(last(seen[name], "SetBlendMode"), { "ADD" }, name)
       end
-      T.eq(says(c)[4], case[4] .. " · In the tank")
+      T.eq(says(c)[4], case[4] .. " · Joined the tank")
       T.deepEq(c.sounds, { 31578 })
     end)
   end
@@ -360,8 +361,8 @@ T.describe("What a toast says and wears (ui-style.md row 18)", function()
 
   T.it("where the fish went", function()
     for _, case in ipairs({
-      { { action = "display" }, "In the tank" },
-      { { action = "reserve" }, "In the Reserve" },
+      { { action = "display" }, "Joined the tank" },
+      { { action = "reserve" }, "To the Reserve" },
       { { action = "restock", reason = "full", wanted = "rare" }, "No room: restocked" },
     }) do
       local c = client()
@@ -583,6 +584,15 @@ T.describe("The mouse on a toast (ui-style.md section 3)", function()
     result.id = nil
     c.ns.bus:Emit("LIVING_CATCH", result)
     pass(c, 0.3)
+    click(popup(c))
+    T.deepEq(c.opened, { "trip" })
+  end)
+
+  T.it("a left click opens the trip summary for a fish that has been released since", function()
+    local c = client()
+    catch(c, { q = 3, id = 31 })
+    pass(c, 0.3)
+    c.ns.ResidentCard.Open = function() return false end -- as the real one answers for a fish that is not there
     click(popup(c))
     T.deepEq(c.opened, { "trip" })
   end)

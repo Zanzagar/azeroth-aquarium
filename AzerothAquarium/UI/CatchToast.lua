@@ -15,13 +15,16 @@ ns.RegisterModule("CatchToast", CatchToast)
 -- Every text of this file.
 local L = {
   SPECIES = "New species",
+  FIRST = "First for the Living Barrel", -- of a kind that was recorded before it (docs/design/gdd.md:249)
   LUNKER = "Lunker!",
   QUALITY = "%s catch",
   DOT = "%s · %s",
   ONE_MORE = "and 1 more notable catch",
   MORE = "and %d more notable catches",
   CLICK = "Click for the trip summary",
-  PLACE = { display = "In the tank", reserve = "In the Reserve", restock = "No room: restocked" },
+  -- What became of it at the catch, as the trip summary has it (Sim/Trip.lua). A toast can wait for long, and the player may have
+  -- moved the fish or let it go since: this stays true.
+  PLACE = { display = "Joined the tank", reserve = "To the Reserve", restock = "No room: restocked" },
 }
 
 -- TUNABLE: numbers that no document gives. Provisional defaults.
@@ -42,7 +45,7 @@ local LOOT_TOAST = "Interface\\LootFrame\\LootToast" -- fileID 609618: the older
 -- Row 18's borders for the five tiers, each 58 x 58 round an icon of 52.
 local BORDERS = { "gold", "green", "blue", "purple", "orange" }
 
-local function newSpecies(result) return result.firsts.species or result.paidSpecies end
+local function newSpecies(result) return result.firsts.species or result.firstLive end
 local function great(result) return result.lunker or result.q >= RARE end
 local function notable(result) return result.action ~= "log" and (newSpecies(result) or great(result)) end
 
@@ -98,7 +101,7 @@ local function content(data)
   local quality = Kit.QualityWord(data.q)
   local name = data.name ~= "" and data.name or Env.itemName(data.caught)
   return { q = data.q, greater = great(data), item = data.caught, name = name,
-    label = newSpecies(data) and L.SPECIES or data.lunker and L.LUNKER or L.QUALITY:format(quality),
+    label = data.firsts.species and L.SPECIES or data.firstLive and L.FIRST or data.lunker and L.LUNKER or L.QUALITY:format(quality),
     weight = L.DOT:format(ns.Resident.GRADES[data.grade], Kit.Weight(data.w)),
     place = L.DOT:format(quality, L.PLACE[data.action]) }
 end
@@ -134,10 +137,11 @@ local function animate(toast, age)
   toast.Sheen:SetPoint("BOTTOMLEFT", -10 + 165 * math.max(0, math.min(1, (age - 0.1) / 0.425)), 12)
 end
 
--- The fish's own card, or the trip summary for one that was not kept.
+-- The fish's own card, or the trip summary for one that was not kept or has gone since.
 local function click(data)
   local card, trip = ns.ResidentCard.Open, ns.TripSummary.Show
-  if data.id and card then card(data.id) elseif trip then trip() end
+  if data.id and card and card(data.id) ~= false then return end
+  if trip then trip() end
 end
 
 ns.Popups.Define("toast", {

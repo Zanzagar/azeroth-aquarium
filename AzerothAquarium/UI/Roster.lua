@@ -25,7 +25,7 @@ local L = {
   DOT = "%s · %s",
   LEFT = "Released: %s left", BRING_BACK = "Bring back",
   RESTING = "Fish here need nothing and make nothing. %d places.",
-  FULL = "Full. Release a fish or buy a larger frame to make room.",
+  FULL = "Full. Release a fish to make room.", FULL_MOVE = "Full. Move a fish to the tank to make room.",
   REFUSED = { -- by the reasons of ns.Living.Undo (living-barrel.md section 4)
     full = "Make room first",
     late = "Its 24 hours are over",
@@ -187,7 +187,7 @@ local function elementsOf(view)
   end
   group(L.TANK, L.OF:format(#view.display, view.chamber.capacity), view.display)
   group(L.RESERVE, L.OF:format(#view.reserve.rows, view.reserve.slots), view.reserve.rows,
-    noReserve and L.FULL or L.RESTING:format(view.reserve.slots))
+    noReserve and (isFull and L.FULL or L.FULL_MOVE) or L.RESTING:format(view.reserve.slots))
   if #view.released > 0 then group(L.RELEASED, L.COUNT:format(#view.released), view.released) end
   return elements
 end

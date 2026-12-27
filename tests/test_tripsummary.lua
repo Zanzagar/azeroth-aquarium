@@ -330,30 +330,34 @@ local function xpLine(c)
 end
 
 T.describe("The trip panel, open", function()
-  T.it("draws itself again on every tenth catch, and not before", function()
+  -- K48's one line every ten catches is for a text that comes by itself. This is a window that the player looks at.
+  T.it("tells of every catch as it comes", function()
+    local c = client()
+    c.Trip.Show()
+    T.eq(rows(c)[1], "Nothing caught yet")
+    catch(c)
+    T.deepEq(reads(c), { "Test Snapper / Restocked / Common", "Keeper +3 XP · 10 / 128 to level 4", "4" })
+    for n = 2, 11 do
+      catch(c)
+      T.deepEq(reads(c), { "Test Snapper / x" .. n .. " / Restocked / Common", "Keeper +" .. 3 * n .. " XP · 10 / 128 to level 4", tostring(4 * n) })
+    end
+  end)
+
+  T.it("says the Keeper's XP as it is after a meal too, which is no catch", function()
     local c = client()
     catch(c)
     c.Trip.Show()
-    local before = { "Test Snapper / Restocked / Common", "Keeper +3 XP · 10 / 128 to level 4", "4" }
-    T.deepEq(reads(c), before)
-    catch(c, nil, 8)
-    T.deepEq(reads(c), before, "after the ninth")
-    catch(c)
-    local tenth = { "Test Snapper / x10 / Restocked / Common", "Keeper +30 XP · 10 / 128 to level 4", "40" }
-    T.deepEq(reads(c), tenth)
-    catch(c, nil, 9)
-    T.deepEq(reads(c), tenth, "after the nineteenth")
-    catch(c)
-    T.eq(rows(c)[1], "Test Snapper / x20 / Restocked / Common")
+    c.keeper = { level = 3, xp = 11, total = 0 }
+    c.ns.bus:Emit("LIVING_CHANGED")
+    T.eq(xpLine(c), "Keeper +3 XP · 11 / 128 to level 4")
   end)
 
   T.it("draws itself again when fishing stops, and names the next level's reward", function()
     local c = client()
-    catch(c, nil, 3)
+    catch(c, nil, 4)
     c.Trip.Show()
-    catch(c)
     c.ns.bus:Emit("LIVING_FISHING", true)
-    T.eq(xpLine(c), "Keeper +9 XP · 10 / 128 to level 4", "fishing goes on")
+    T.eq(xpLine(c), "Keeper +12 XP · 10 / 128 to level 4", "fishing goes on")
     c.ns.bus:Emit("LIVING_FISHING", false)
     T.deepEq(reads(c), { "Test Snapper / x4 / Restocked / Common",
       "Keeper +12 XP · next: level 4 brings the Glass Tank on sale", "16" })
@@ -365,7 +369,6 @@ T.describe("The trip panel, open", function()
     local gained = { { level = 4, purse = 40, reward = "the Glass Tank on sale" } }
     c.keeper = { level = 4, xp = 2, total = 0 }
     catch(c, { levels = gained, glimmer = 44 })
-    c.ns.bus:Emit("LIVING_LEVELS", gained)
     T.deepEq(reads(c), { "Test Snapper / Restocked / Common", "Keeper +3 XP, level 4 · 2 / 170 to level 5", "44" })
   end)
 
@@ -667,7 +670,7 @@ T.describe("A row of the trip panel", function()
       if bar then bar:SetScrollPercentage((2 * 48 + 10) / (12 * 48 - 2 - 286)) end -- 10 pixels into a row
       local before, place = reads(c), bar and bar:GetScrollPercentage()
       c.ctl.api("ColorManager.GetColorDataForItemQuality", function() return { r = 0.25, g = 0.5, b = 0.75 } end)
-      catch(c, { item = 990010, name = "Fish 10" }) -- in sight. It is the thirteenth: the panel waits for the twentieth
+      c.ns.bus:Emit("LIVING_CHANGED") -- as UI/Kit.lua does then
       T.deepEq(reads(c), before)
       T.eq(#rowFrames(c), bar and 7 or 6)
       for i = 1, #rowFrames(c) do
@@ -987,11 +990,11 @@ T.describe("Tide's Favor on the trip panel", function()
     local footer = footerOf(c)
     footer:GetScript("OnEnter")(footer)
     T.eq(c.made.GameTooltipTemplate:IsShown(), true)
-    T.deepEq(tip(c), { "Tide's Favor", "Sheen within 288 more catches", "Lunker in home waters within 1 more catch",
-      "Legendary within 4,900 more catches" })
+    T.deepEq(tip(c), { "Tide's Favor", "Sheen within 288 more fish", "Lunker in home waters within 1 more fish",
+      "Legendary within 4,900 more fish" })
     c.pity.sheen = 13
     lose(c, "bagsFull")
-    T.eq(tip(c)[2], "Sheen within 287 more catches", "up to date with the panel")
+    T.eq(tip(c)[2], "Sheen within 287 more fish", "up to date with the panel")
     footer:GetScript("OnLeave")(footer)
     T.eq(c.made.GameTooltipTemplate:IsShown(), false)
     for _, text in ipairs(reads(c)) do T.falsy(text:find("Favor") or text:find("within"), text) end

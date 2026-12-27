@@ -473,6 +473,7 @@ T.describe("Buy (gdd.md:702, 922)", function()
 
   T.it("tells what the frame brings", function()
     local c = shared
+    c.ctl.advance(5) -- since the last purchase
     shows(c, { glimmer = 340, nextFrame = CAN })
     T.deepEq(tip(c, c.bar.buy), { "title: Banded Cask", "highlight: 300 Glimmer", "normal: Places for fish: from 4 to 6",
       "normal: Nursery slot 1: spawning arrives with R5" })
@@ -519,8 +520,8 @@ T.describe("Buy (gdd.md:702, 922)", function()
 
   T.it("claims nothing when the purchase is refused after all", function()
     local c = shared
-    shows(c, { nextFrame = CAN })
     c.ctl.advance(5)
+    shows(c, { nextFrame = CAN })
     c.sounds, c.done, c.refuses = {}, {}, true
     c.bar.buy:Click()
     c.refuses = nil
@@ -532,16 +533,28 @@ T.describe("Buy (gdd.md:702, 922)", function()
   -- The next frame of the ladder takes the button's place with the next frame drawn, at a price nobody has read yet.
   T.it("takes a double click for one", function()
     local c = shared
-    shows(c, { glimmer = 5000, nextFrame = CAN })
     c.ctl.advance(5)
+    shows(c, { glimmer = 5000, nextFrame = CAN })
     c.done = {}
     c.bar.buy:Click()
     c.ctl.advance(0.3)
     c.bar.buy:Click()
     T.deepEq(c.done, { "Buy" })
-    c.ctl.advance(1)
+    shows(c, { glimmer = 4700, nextFrame = CAN })
+    T.eq(c.bar.buy:IsEnabled(), false, "it looks as it is")
+    T.eq(tip(c, c.bar.buy)[5], "error: Just bought: one moment")
+    c.ctl.advance(0.6)
+    shows(c, { glimmer = 4700, nextFrame = CAN }) -- another change on the way, such as a sweep
+    c.ctl.advance(0.05)
+    frame(c, 0.05)
+    T.eq(c.bar.buy:IsEnabled(), false, "0.95 s after it")
+    c.ctl.advance(0.1)
+    frame(c, 0.1)
+    T.eq(c.bar.buy:IsEnabled(), true, "as soon as it works")
     c.bar.buy:Click()
     T.deepEq(c.done, { "Buy", "Buy" })
+    c.ctl.advance(1)
+    frame(c, 1)
   end)
 end)
 
@@ -588,6 +601,8 @@ T.describe("Buy as a picture", function()
     T.deepEq(c.done, { "Buy" })
     T.deepEq(c.sounds, { COINS, 851 }, "the coins, and Blizzard's own as the dialog goes")
     T.eq(asks(c), false)
+    shows(c, { glimmer = 5000, nextFrame = CAN })
+    T.eq(c.bar.buy:IsEnabled(), true, "at once, for each click asks")
     c.bar.buy:Click()
     c.done = {}
     c.ctl.popup(1)
@@ -894,6 +909,9 @@ T.describe("Feed all (gdd.md:324)", function()
     c.bar.feed:Click()
     T.deepEq({ c.sounds, c.done }, { {}, {} })
     T.deepEq(tip(c, c.bar.feed), { "title: Feed all", "normal: Food is free", "error: The tank is fed" })
+    shows(c, { display = {} })
+    T.deepEq(tip(c, c.bar.feed), { "title: Feed all", "normal: Food is free", "error: There is no fish in the tank" })
+    T.eq(c.bar.feed:IsEnabled(), false)
   end)
 end)
 
@@ -1074,6 +1092,7 @@ T.describe("The button bar at every width the window can have", function()
     end
     shows(c, { hungry = 0, floor = { glimmer = 0, landed = 0, cap = 480, full = false } })
     T.deepEq({ grey("buy"), grey("feed"), grey("sweep"), grey("trip"), grey("codex") }, { true, true, true, false, false })
+    c.ctl.advance(5) -- since the last purchase
     shows(c, { hungry = 1, nextFrame = CAN })
     T.deepEq({ grey("buy"), grey("feed"), grey("sweep") }, { false, false, false })
     T.eq(c.bar.buy:GetText(), "", "another frame on sale is no text on a small button")

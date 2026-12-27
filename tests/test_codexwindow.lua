@@ -617,11 +617,11 @@ T.describe("A fish in the grid (ui-style.md row 10)", function()
     T.deepEq(tip(c, cells(c)[1].cell), { "title: Raw Brilliant Smallfish", "normal: Caught so far: 3",
       "normal: Best weight: 1.24 lb (rolled)", "normal: Best grade: Hefty", "normal: Grades seen: Runt, Sound, Hefty",
       "normal: Sheens seen: Opaline, Gleam", "normal: First caught in Elwynn Forest, 11/14/26",
-      "normal: Tide's Favor", "white: Prize or better within 18 more catches", "bar: 12 of 30" })
+      "normal: Tide's Favor", "white: Prize or better within 18 more fish", "bar: 12 of 30" })
     choose(c, "Durotar")
     T.deepEq(tip(c, cells(c)[1].cell), { "title: Raw Slitherskin Mackerel", "normal: Caught so far: 1",
       "normal: Best weight: 0.01 lb (rolled)", "normal: Best grade: Runt", "normal: Grades seen: Runt", "normal: Sheens seen: Ghost",
-      "normal: First caught in Elwynn Forest, 11/14/26", "normal: Tide's Favor", "white: Prize or better within 25 more catches",
+      "normal: First caught in Elwynn Forest, 11/14/26", "normal: Tide's Favor", "white: Prize or better within 25 more fish",
       "bar: 5 of 30" })
   end)
 
@@ -640,7 +640,7 @@ T.describe("A fish in the grid (ui-style.md row 10)", function()
     catch(c, SMALLFISH, { live = false })
     c.codex.Show()
     T.deepEq(tip(c, cells(c)[1].cell), { "title: Raw Brilliant Smallfish", "normal: " .. NONE_SINCE,
-      "normal: First caught in Elwynn Forest, 11/14/26", "normal: Tide's Favor", "white: Prize or better within 30 more catches",
+      "normal: First caught in Elwynn Forest, 11/14/26", "normal: Tide's Favor", "white: Prize or better within 30 more fish",
       "bar: 0 of 30" })
     catch(c, SMALLFISH)
     T.eq(tip(c, cells(c)[1].cell)[2], "normal: " .. NONE_SINCE, "until it is drawn again")
@@ -673,7 +673,7 @@ T.describe("A fish in the grid (ui-style.md row 10)", function()
     local c = client({ map = ELWYNN })
     catch(c, SMALLFISH)
     c.codex.Show()
-    for misses, words in pairs({ [0] = "30 more catches", [18] = "12 more catches", [29] = "1 more catch" }) do
+    for misses, words in pairs({ [0] = "30 more fish", [18] = "12 more fish", [29] = "1 more fish" }) do
       c.db.pity["prize:6291"] = misses
       local lines = tip(c, cells(c)[1].cell)
       T.eq(lines[#lines - 1], "white: Prize or better within " .. words)

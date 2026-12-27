@@ -3,9 +3,8 @@
 -- (K48), :259 and :279, and docs/design/keepers-path.md:286-291 (K112). It reads catch results and the Keeper's view
 -- (docs/design/living-barrel.md sections 2 and 3). Pure: it draws, prints and saves nothing.
 --   Trip.new()          -> trip
---   trip:Add(result)    -> true on every tenth catch since the last refresh, when an open window should draw again. Rows and
---       Footer are up to date after every catch, so a window that opens may draw at once.
---   trip:Lost(reason)   one unit without a receipt, with ns.Catch's reason. It pays nothing and is not one of the ten.
+--   trip:Add(result)    one unit that was caught
+--   trip:Lost(reason)   one unit without a receipt, with ns.Catch's reason. It pays nothing.
 --   trip:Stop(keeper)   fishing lapsed (K46). The trip stays as it was until something is caught or lost: that begins a new one.
 --   trip:Active()       -> whether a trip is going on
 --   trip:Rows()         -> { { item, name, kind, q, count, note }, ... }, copies, the group that began last first
@@ -28,7 +27,7 @@ Trip.TUNABLE = {
 local RARE = 3 -- its place in K14's tiers
 
 local function reset(trip)
-  trip.active, trip.waiting = false, 0 -- waiting: catches since the last refresh
+  trip.active = false
   trip.glimmer, trip.xp = 0, 0
   trip.from, trip.to = nil, nil -- the first and the last level that its catches made
   trip.groups, trip.byKey = {}, {}
@@ -50,7 +49,8 @@ local LEAST = 6 -- the weight of the notes that a whole group shares
 local function newsOf(result)
   if result.reason == "full" then return LEAST, "No room: restocked" end -- it is gone, whatever else it was
   local firsts = result.firsts
-  if firsts.species or result.paidSpecies then return 1, "New species" end
+  if firsts.species then return 1, "New species" end
+  if result.firstLive then return 1, "First for the Living Barrel" end -- one of its kind was recorded before (gdd.md:249)
   if firsts.grade then return 2, "Kept: first " .. ns.Resident.GRADES[result.grade] end
   if firsts.sheen then return 3, "Kept: first " .. result.sheen end
   if result.lunker then return 4, "Lunker" end
@@ -84,10 +84,6 @@ function Trip:Add(result)
     { item = result.caught, name = result.name, kind = result.kind, q = result.q, note = note })
   self.glimmer, self.xp = self.glimmer + result.glimmer, self.xp + result.xp
   for _, gained in ipairs(result.levels) do self.from, self.to = self.from or gained.level, gained.level end
-  self.waiting = self.waiting + 1
-  if self.waiting < ns.K.K48.everyCatches then return false end
-  self.waiting = 0
-  return true
 end
 
 -- The two reasons that say where the unit is. Of any other nobody knows it: it may be in the bags (Adapters/Catch.lua).

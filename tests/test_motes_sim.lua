@@ -225,6 +225,19 @@ T.describe("Motes in flight", function()
     T.deepEq(chamber, brook(1, 1), "settled, not gone")
   end)
 
+  T.it("land at once when nobody can see them, and no id comes back", function()
+    local chamber, flight = { level = 1, floor = 3, half = 0 }, {}
+    ns.Motes.fly(flight, { { from = 1, value = 1 }, { from = 2, value = 2 } }, 1)
+    T.eq(ns.Motes.landed(chamber, flight), 0)
+    T.eq(ns.Motes.settle(flight), true)
+    T.deepEq({ ns.Motes.landed(chamber, flight), chamber.floor, #flight }, { 3, 3, 0 })
+    T.eq(ns.Motes.click(chamber, flight, 1), nil, "too late")
+    T.eq(ns.Motes.settle(flight), false, "none was left")
+    local more = { { from = 1, value = 1 } }
+    ns.Motes.fly(flight, more, 1)
+    T.eq(more[1].id, 3)
+  end)
+
   T.it("land in the order they were shed, however long the step, and no id comes back", function()
     local flight = {}
     local function ids()

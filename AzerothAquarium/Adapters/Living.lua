@@ -168,6 +168,13 @@ function Living.Click(moteID)
   return true, glimmer
 end
 
+-- UI/MoteView.lua says that nobody can see the water: what was falling lies on the floor now. isTold: it answers LIVING_MOTES,
+-- behind which LIVING_CHANGED is on its way already.
+function Living.Settle(isTold)
+  if ns.game:Settle() and not isTold then tell({}) end
+  return true
+end
+
 -- Before the client writes the save. 0 is a time that nobody knew.
 function Living.Logout() playing().db.clock.lastLogout = Env.serverTime() end
 

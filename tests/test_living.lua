@@ -530,6 +530,11 @@ T.describe("Played time", function()
     T.eq(db.aquarium.chambers.brook.floor, #motes)
     T.eq(db.clock.played, 400)
     T.truthy(#only(events, "LIVING_CHANGED") < 60)
+    local told = {}
+    for _, e in ipairs(only(events, "LIVING_CHANGED")) do
+      T.eq(told[e[1]], nil, "once a second at most, though nobody sees these motes and they land at once")
+      told[e[1]] = true
+    end
     T.deepEq({ events[1][2], events[2][2] }, { "LIVING_FISHING", "LIVING_CHANGED" }, "the change comes last")
 
     -- docs/design/living-barrel.md section 5: LIVING_MOTES are those "shed this second", and a trip begins and lapses, however
@@ -549,6 +554,7 @@ T.describe("Played time", function()
     T.deepEq(act(c, "Sweep"), { ok = true, more = lying, heard = "LIVING_CHANGED" })
     T.eq(db.wallet.glimmer, before + lying)
     T.deepEq(act(c, "Sweep"), { more = "none", heard = "" })
+    c.ns.TankWindow:Show() -- only one that can be seen can be clicked
     local paid = 0
     for _ = 1, 2 do
       local flying
@@ -559,6 +565,14 @@ T.describe("Played time", function()
       paid = paid + clicked.more
     end
     T.eq(paid, 3, "two motes of 1")
+    -- Only while the water that shows it is open is a mote in flight (docs/design/living-barrel.md section 6).
+    Living.Settle()
+    T.deepEq(act(c, "Settle"), { ok = true, heard = "" }, "nothing was in the water")
+    db.aquarium.residents[1].acc = 3600000 - 1
+    pass(c, 1)
+    T.eq(Living.View().floor.landed, db.aquarium.chambers.brook.floor - 1)
+    T.deepEq(act(c, "Settle"), { ok = true, heard = "LIVING_CHANGED" })
+    T.eq(Living.View().floor.landed, db.aquarium.chambers.brook.floor)
     T.eq(db.wallet.glimmer, before + lying + 3)
   end)
 

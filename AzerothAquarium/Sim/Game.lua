@@ -24,6 +24,7 @@
 --   game:FeedAll()       -> how many fish ate, XP (none under /aquarium fast), levels as in a catch result
 --   game:Click(moteID)   -> Glimmer, or nil when that mote is out of the water
 --   game:Sweep()         -> Glimmer
+--   game:Settle()        nobody sees the water any more, so its motes have landed -> whether there were any
 --   game:Buy(), Move(id, "brook" or "reserve"), Swap(inID, outID), Rename(id, text), Release(id, serverTime), Undo(id, serverTime),
 --   Expire(serverTime)   -> true, or nil and ns.Aquarium's reason, and then nothing has changed. serverTime: 0 when unknown.
 --       Release and Expire write logs.pedigree for the fish whose 24 hours are over. Call Expire at each login.
@@ -166,7 +167,8 @@ local function catchFish(save, ev, mode, out)
   local firsts, paid, page = ns.Codex.record(save.codex, roll, where, true)
   -- TUNABLE, no document says it: the first live catch of a species that was only seeded is kept as a first one too, so the
   -- player's own first fish always is (living-barrel.md section 6).
-  local species = firsts.species or save.codex.species[roll.item].live == 1
+  local isFirstLive = save.codex.species[roll.item].live == 1
+  local species = firsts.species or isFirstLive
   local keep = ns.KeepRule.decide({ firsts = { species = species, grade = firsts.grade, sheen = firsts.sheen }, q = roll.q,
     lunker = roll.lunker }, { display = ns.Aquarium.free(aq, "brook"), reserve = ns.Aquarium.free(aq, "reserve") }, mode)
   if keep.action ~= "restock" then
@@ -180,7 +182,7 @@ local function catchFish(save, ev, mode, out)
   for _, field in ipairs(ROLLED) do out[field] = roll[field] end
   out.unknown = out.unknown or roll.unknown
   out.action, out.reason, out.wanted = keep.action, keep.reason, keep.wanted
-  out.firsts, out.paidSpecies, out.page = firsts, paid, page
+  out.firsts, out.firstLive, out.paidSpecies, out.page = firsts, isFirstLive, paid, page
 
   local K11, K28 = ns.K.K11, ns.K.K28
   local glimmer, xp = ns.Codex.reward(paid, page, roll.item)
@@ -201,7 +203,7 @@ local function catchUnit(save, ev, mode)
   local n = save.counts.live + 1
   local out = { kind = ev.kind, n = n, item = ev.item, caught = ev.item, name = ev.name, map = ev.map, ts = ev.ts,
     bloated = false, home = false, unknown = ev.item ~= nil and not ns.Catalog.byID[ev.item], lunker = false, action = "log",
-    firsts = { species = false, grade = false, sheen = false }, paidSpecies = false }
+    firsts = { species = false, grade = false, sheen = false }, firstLive = false, paidSpecies = false }
   local isFish = ev.kind == "fish"
   local glimmer, xp
   if isFish then glimmer, xp = catchFish(save, ev, mode, out) else glimmer, xp = catchOther(save, ev) end
@@ -438,6 +440,8 @@ function Game:Click(moteID)
   local paid = ns.Motes.click(self.db.aquarium.chambers.brook, self.flight, moteID)
   return paid and earn(self, paid) or nil
 end
+
+function Game:Settle() return ns.Motes.settle(self.flight) end
 
 function Game:Sweep() return earn(self, ns.Motes.sweep(self.db.aquarium.chambers.brook, self.flight)) end
 

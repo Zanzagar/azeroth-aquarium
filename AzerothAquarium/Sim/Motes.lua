@@ -3,7 +3,8 @@
 -- rules are docs/design/gdd.md:188 (K9), :216 (K37), :230 (K51) and :343. Shapes: docs/design/living-barrel.md sections 1 and 5.
 -- chamber is the saved { level, floor, half }. A mote is on its floor from the second it is shed, so nothing that happens to
 -- the window or the client can lose one. flight is only the chance to click it: a list { { id, from, value, left }, ... }
--- that the caller keeps in memory, one for the whole session, and never saves. It begins as {}.
+-- that the caller keeps in memory, one for the whole session, and never saves. It begins as {}. A mote is in it only while the
+-- water that shows it is open (settle): so what the player sees lying there is what a sweep takes, in a pause too.
 -- Nothing here pays the wallet: the caller does, and it answers for ns.readOnly. Only shed(), click() and sweep() write to
 -- the save.
 local _, ns = ...
@@ -75,6 +76,14 @@ function Motes.fly(flight, motes, sec)
     mote.id = flight.lastId
     flight[#flight + 1] = { id = mote.id, from = mote.from, value = mote.value, left = Motes.TUNABLE.flightSec }
   end
+end
+
+-- Nobody can see the water any more: whatever is in flight has settled, and what is on the floor can all be taken. Returns whether
+-- anything was in flight.
+function Motes.settle(flight)
+  local any = #flight > 0
+  for i = #flight, 1, -1 do flight[i] = nil end
+  return any
 end
 
 -- A click on a mote. In flight it pays half as much again (K37), an odd half going to the next click. Returns the Glimmer

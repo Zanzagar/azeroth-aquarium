@@ -494,9 +494,9 @@ T.describe("Kit.FavorLines (Tide's Favor, on hover only)", function()
   T.it("says how many catches a guarantee is away, with a bar when it is the only one", function()
     local c = client()
     for count, lines in pairs({
-      [0] = { "highlight: Prize or better within 30 more catches", "bar: 0 30 0 0 / 30" },
-      [18] = { "highlight: Prize or better within 12 more catches", "bar: 0 30 18 18 / 30" },
-      [29] = { "highlight: Prize or better within 1 more catch", "bar: 0 30 29 29 / 30" },
+      [0] = { "highlight: Prize or better within 30 more fish", "bar: 0 30 0 0 / 30" },
+      [18] = { "highlight: Prize or better within 12 more fish", "bar: 0 30 18 18 / 30" },
+      [29] = { "highlight: Prize or better within 1 more fish", "bar: 0 30 29 29 / 30" },
     }) do
       T.deepEq(says(client(), { { id = "prize", label = "Prize or better", count = count, within = 30 } }), lines)
     end
@@ -506,9 +506,9 @@ T.describe("Kit.FavorLines (Tide's Favor, on hover only)", function()
   T.it("says several as lines alone: the tooltip holds one bar", function()
     local c = client()
     T.deepEq(says(c, c.ns.Pity.view({ firstSheen = 1, sheen = 40, lunker = 249, legendary = 12 }, nil, 60)), {
-      "highlight: Sheen within 260 more catches",
-      "highlight: Lunker in home waters within 1 more catch",
-      "highlight: Legendary within 4,988 more catches",
+      "highlight: Sheen within 260 more fish",
+      "highlight: Lunker in home waters within 1 more fish",
+      "highlight: Legendary within 4,988 more fish",
     })
   end)
 
@@ -519,14 +519,14 @@ T.describe("Kit.FavorLines (Tide's Favor, on hover only)", function()
       c.Kit.FavorLines(t, { { id = "prize", label = "Prize or better", count = 12, within = 30 } })
     end)
     enter(c.parent)
-    T.deepEq(last(tip, "GameTooltip_AddHighlightLine"), { "Prize or better within 18 more catches" })
+    T.deepEq(last(tip, "GameTooltip_AddHighlightLine"), { "Prize or better within 18 more fish" })
     T.eq(last(tip, "GameTooltip_ShowProgressBar"), nil)
   end)
 
   T.it("still says it on a client without the tooltip's bar", function()
     T.deepEq(says(client({ lacks = { "TooltipProgressBarTemplate" } }),
       { { id = "prize", label = "Prize or better", count = 12, within = 30 } }),
-      { "highlight: Prize or better within 18 more catches" })
+      { "highlight: Prize or better within 18 more fish" })
   end)
 end)
 
@@ -1761,7 +1761,7 @@ T.describe("Every piece on a client that cannot say what it has", function()
       Kit.FavorLines(tip, { { id = "prize", label = "Prize or better", count = 12, within = 30 } })
     end)
     enter(button)
-    T.deepEq((tooltip(c)), { "highlight: Prize or better within 18 more catches", "bar: 0 30 12 12 / 30" })
+    T.deepEq((tooltip(c)), { "highlight: Prize or better within 18 more fish", "bar: 0 30 12 12 / 30" })
     for _, template in ipairs({ "UIPanelButtonTemplate", "ColoredProgressBarTemplate", "DefaultPanelFlatTemplate",
       "UIPanelCloseButtonNoScripts", "PortraitFrameTemplate" }) do
       T.eq(#madeWith(c, template), 1, template)

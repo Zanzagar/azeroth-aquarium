@@ -240,16 +240,21 @@ local function groupsIn(rows)
   return last and last.kind == "more" and #rows - 1 + last.name:match("%d+") or #rows
 end
 
-local function draw()
-  local rows, footer = trip:Rows(), trip:Footer(ns.Living.View().keeper)
-  local groups = groupsIn(rows)
-  panel.List:Draw(rows, not toTop and groups - drawn or nil)
-  drawn, toTop = groups, false
-  panel.Empty:SetShown(#rows == 0)
+local function drawFooter()
+  local footer = trip:Footer(ns.Living.View().keeper)
   panel.Line:SetText(footer.line)
   panel.Coins:SetAmount(footer.glimmer)
   -- TUNABLE: the place. gdd.md:302 wants every counter on hover alone, and ui-style.md section 4 none on the button bar.
   Kit.Tooltip(panel.Footer, favor) -- told again, a tooltip on screen says the new numbers too
+end
+
+local function draw()
+  local rows = trip:Rows()
+  local groups = groupsIn(rows)
+  panel.List:Draw(rows, not toTop and groups - drawn or nil)
+  drawn, toTop = groups, false
+  panel.Empty:SetShown(#rows == 0)
+  drawFooter()
 end
 
 local function redraw()
@@ -283,9 +288,9 @@ function TripSummary:OnAddonLoaded()
   trip = ns.Trip.new()
   ns.bus:On("LIVING_CATCH", function(result)
     if not trip:Active() then toTop = true end -- a new trip, with rows of its own
-    if trip:Add(result) then redraw() end
+    trip:Add(result)
+    redraw() -- TUNABLE: K48's one line every ten catches is for a text that comes by itself. Who looks at this one sees each catch
   end)
-  -- With full bags no tenth catch ever comes, so a lost one shows at once.
   ns.bus:On("CATCH_UNCONFIRMED", function(catch)
     for _ = 1, catch.qty do trip:Lost(catch.reason) end
     redraw()
@@ -295,10 +300,10 @@ function TripSummary:OnAddonLoaded()
     trip:Stop()
     redraw()
   end)
-  ns.bus:On("LIVING_LEVELS", redraw)
-  -- A quality's colour may have changed (UI/Kit.lua). No more than that: it comes after each catch too, and with the motes, and the
-  -- trip is told every tenth catch.
+  -- A quality's colour may have changed (UI/Kit.lua), or the Keeper's level or XP by a meal. The rows are the catches' alone.
   ns.bus:On("LIVING_CHANGED", function()
-    if panel and panel:IsShown() then panel.List:Repaint() end
+    if not panel or not panel:IsShown() then return end
+    panel.List:Repaint()
+    drawFooter()
   end)
 end

@@ -450,9 +450,10 @@ local BITES = {
   "READY CLEARED 0.14 CLOSED CLOSED 0.04 RECEIPT 0.07 READY 0.05 CLOSED",
   "EMPTY 0.14 CLOSED CLOSED 0.04 RECEIPT 0.07 READY",
 }
+local function linkTo(item) return ("|cnIQ1:|Hitem:%d::::::::39:1490:::::::::|h[%s]|h|r"):format(item.id, item.name) end
 local function bite(c, events)
   local ctl, item = c.ctl, c.ns.Catalog.byID[SMALLFISH]
-  local link = ("|cnIQ1:|Hitem:%d::::::::39:1490:::::::::|h[%s]|h|r"):format(SMALLFISH, item.name)
+  local link = linkTo(item)
   local slot = { link = link, name = item.name, qty = 1, quality = 1, texture = item.icon,
     sources = { ("GameObject-0-1-2-3-990950-00000B%04d"):format(c.casts), 1 } } -- each cast has a bobber of its own
   local autoLoot, before = not events:find("OPENED"), marks(c)
@@ -491,10 +492,11 @@ local function learns(c, evidence)
   T.deepEq({ evidence.itemInfoPending, evidence.itemInfo == nil }, { true, true }, "not known yet")
   asWritten(c) -- until now it knows nothing of the others either
   local kind = c.ns.Catalog.byID[SMALLFISH]
-  c.ctl.items[SMALLFISH] = { info = { kind.name, "|Hitem:" .. SMALLFISH .. "|h", kind.quality, 5, 0, "Trade Goods", "Cooking", 20, "", kind.icon, 1,
-    kind.classID, kind.subclassID, 0, 0, nil, true } }
+  c.ctl.items[SMALLFISH] = { info = { kind.name, linkTo(kind), kind.quality, 5, 0, "Trade Goods", "Cooking", 20, "", kind.icon, 1,
+    kind.classID, kind.subclassID, 0, 0, nil, true, "" } }
   acts(c, function() c.ctl.fire("GET_ITEM_INFO_RECEIVED", SMALLFISH, true) end)
-  T.deepEq({ evidence.itemInfoPending == nil, evidence.itemInfo.name, evidence.itemInfo.quality }, { true, kind.name, kind.quality }, "known")
+  T.deepEq({ evidence.itemInfoPending == nil, evidence.itemInfo.name, evidence.itemInfo.quality, evidence.itemInfo.isReagent },
+    { true, kind.name, kind.quality, true }, "known")
 end
 
 -- The next catch of a session at 40 an hour (docs/design/gdd.md section 6.4): the n-th fish bites 90 * n seconds after the first login, and
@@ -988,7 +990,7 @@ T.describe("A first session on a fresh install", function()
   T.it("greets the first fish with a toast, a swimmer, the page's first star, Keeper level 2 and 103 Glimmer", function()
     catch(c)
     pass(c, 1)
-    T.deepEq(toast(c, "New species"), { "New species", "Raw Brilliant Smallfish", size(resident(c, 1)), "Common · In the tank" })
+    T.deepEq(toast(c, "New species"), { "New species", "Raw Brilliant Smallfish", size(resident(c, 1)), "Common · Joined the tank" })
     T.deepEq(numbers(c), { "Keeper 2 · 18 / 92", "103", "1/4" })
     -- 30 of its tier, times 0.9 without a gene for Bounty, 1.5 on rested time and 1.08 for one catch of its own kind: 43.74 (gdd.md:185,
     -- :187, :189 and :211).
@@ -1050,9 +1052,7 @@ T.describe("A first session on a fresh install", function()
   end)
 
   T.it("goes on after a /reload in the middle as if there had been none, but for the trip, which is a new one", function()
-    toggleTank(c)
-    for _ = 6, 8 do catch(c) end
-    toggleTank(c)
+    for _ = 6, 8 do catch(c) end -- the tank is open all the while, or no mote would be falling (docs/design/living-barrel.md section 6)
     -- The player makes the window larger by its corner. The client moves that along with the mouse.
     T.truthy(feels(c.win.grip, "Click") and isEnabled(c.win.grip), "the corner feels the mouse")
     c.win.grip:GetScript("OnMouseDown")(c.win.grip, "LeftButton")
@@ -1267,7 +1267,7 @@ T.describe("A first session on a fresh install", function()
     end
     local order, left = swims(c), c.ns.Util.deepCopy(first)
     press(c, button(c, "Release")) -- it waits for an answer
-    T.eq(c.env.StaticPopup1.Text:GetText(), "Release Bubbles? You can bring it back for 24 hours from the Reserve list.")
+    T.eq(c.env.StaticPopup1.Text:GetText(), "Release Bubbles? For 24 hours you can bring it back, from the list of residents.")
     acts(c, function() c.ctl.popup(2) end) -- no is no
     press(c, button(c, "Release"))
     acts(c, function() c.ctl.popup(1) end, function(save)
@@ -1414,7 +1414,8 @@ T.describe("A first session on a save with six recorded fish", function()
   T.it("pays the first live catch in full, though its kind was recorded, and keeps it in the Reserve of the full barrel", function()
     catch(c)
     pass(c, 1)
-    T.deepEq(toast(c, "New species"), { "New species", "Raw Brilliant Smallfish", size(resident(c, 5)), "Common · In the Reserve" })
+    T.deepEq(toast(c, "First for the Living Barrel"),
+      { "First for the Living Barrel", "Raw Brilliant Smallfish", size(resident(c, 5)), "Common · To the Reserve" })
     T.deepEq({ resident(c, 5).at, resident(c, 5).origin.n }, { "reserve", 1 })
     T.deepEq(numbers(c), { "Keeper 2 · 18 / 92", "103", "4/4" })
   end)
@@ -1458,7 +1459,7 @@ T.describe("A first session on a save with six recorded fish", function()
     pass(c, 1)
     local epic
     for _, r in pairs(c.db.aquarium.residents) do if r.origin.n == 12 then epic = r end end
-    T.deepEq(toast(c, "Epic catch"), { "Epic catch", "Raw Brilliant Smallfish", size(epic), "Epic · In the Reserve" })
+    T.deepEq(toast(c, "Epic catch"), { "Epic catch", "Raw Brilliant Smallfish", size(epic), "Epic · To the Reserve" })
     T.eq(c.db.pity.firstSheen, 1, "it is the account's first sheen too")
     while c.caught < 13 do catch(c) end
     pass(c, 1199 - c.db.clock.played) -- the recorded fish were fed for 20 minutes at the login

@@ -746,7 +746,7 @@ T.describe("The head of the Reserve", function()
     local left, right = lies(row(c, "Reserve"))
     T.truthy(right - left > 250, "on the whole of its line")
     c.ns.Living.Move(1, "reserve")
-    local FULL = { "title: Reserve", "normal: Full. Release a fish or buy a larger frame to make room." }
+    local FULL = { "title: Reserve", "normal: Full. Move a fish to the tank to make room." }
     T.deepEq(tip(c, row(c, "Reserve")), FULL)
     pass(c, 1)
     T.deepEq(says(c), FULL)
@@ -760,7 +760,13 @@ T.describe("The head of the Reserve", function()
     tip(c, row(c, "Reserve"))
     c.db.aquarium.reserve.slots = 1
     pass(c, 1)
-    T.eq(says(c)[2], "normal: Full. Release a fish or buy a larger frame to make room.")
+    T.eq(says(c)[2], "normal: Full. Move a fish to the tank to make room.")
+  end)
+
+  T.it("sends nobody to a tank that is full too", function()
+    local c = client({ {}, {}, {}, {}, { at = "reserve" } }, { slots = 1 })
+    c.roster.Show()
+    T.eq(tip(c, row(c, "Reserve"))[2], "normal: Full. Release a fish to make room.")
   end)
 
   T.it("alone has a tooltip", function()

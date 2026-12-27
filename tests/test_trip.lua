@@ -39,35 +39,7 @@ end
 -- What the windows are shown of a Keeper at `level` with `xp` into it (living-barrel.md section 3, `keeper`).
 local function keeper(level, xp) return ns.Keeper.view({ level = level, xp = xp, total = 0 }) end
 
--- The numbers of the catches, from 1 to n, that ask for a refresh: "10 20".
-local function refreshes(trip, n)
-  local at = {}
-  for i = 1, n do
-    local answer = trip:Add(caught())
-    if answer then at[#at + 1] = i end
-  end
-  return table.concat(at, " ")
-end
-
-T.describe("The trip summary's rhythm (K48)", function()
-  T.it("asks for a refresh on every tenth catch", function()
-    T.eq(refreshes(Trip.new(), 25), "10 20")
-  end)
-
-  T.it("counts to ten again after a stop, which is a refresh of its own", function()
-    local trip = Trip.new()
-    refreshes(trip, 17)
-    trip:Stop(keeper(3, 10))
-    T.eq(refreshes(trip, 12), "10")
-  end)
-
-  T.it("does not count a catch that never reached the bags", function()
-    local trip = Trip.new()
-    refreshes(trip, 8)
-    trip:Lost("bagsFull")
-    T.eq(refreshes(trip, 12), "2 12")
-  end)
-
+T.describe("The trip", function()
   T.it("runs from the first catch to the stop", function()
     local trip = Trip.new()
     T.eq(trip:Active(), false, "before the first catch")
@@ -109,7 +81,7 @@ T.describe("The trip summary's rows", function()
     local lunker = { grade = 7, q = 4, lunker = true, reason = "rare" }
     T.eq(note({ firsts = firsts(true, true, true), reason = "species", sheen = "Gleam", q = 3 }), "New species")
     -- The first live catch of a species that only the old captures had: it is paid as a new one (living-barrel.md section 6).
-    T.eq(note({ paidSpecies = true, reason = "species" }), "New species")
+    T.eq(note({ firstLive = true, reason = "species" }), "First for the Living Barrel", "recorded before, so no new one")
     T.eq(note({ firsts = firsts(false, true, true), reason = "grade", grade = 4, sheen = "Gleam", q = 3 }), "Kept: first Hefty")
     T.eq(note({ firsts = firsts(false, false, true), reason = "sheen", sheen = "Gleam", q = 3 }), "Kept: first Gleam")
     T.eq(note(lunker), "Lunker", "a Lunker is always Epic at least, and that alone would hide what it is")

@@ -828,7 +828,7 @@ function M.new()
   end)
   api("C_Item.GetItemInfo", function(item)
     local it = ctl.items[tonumber(item)]
-    if it and it.info and it.cached ~= false then return unpack(it.info, 1, 17) end
+    if it and it.info and it.cached ~= false then return unpack(it.info, 1, 18) end
   end)
   ctl.framerate = 60
   api("GetFramerate", function() return ctl.framerate end)

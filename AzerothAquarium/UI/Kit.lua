@@ -43,8 +43,8 @@ local L = {
   MINUTES = "%d min",
   HOURS = "%d h",
   DAYS = "%d d",
-  FAVOR = "%s within %s more catches",
-  FAVOR_NEXT = "%s within 1 more catch",
+  FAVOR = "%s within %s more fish", -- fish, not catches: a find brings none of it nearer
+  FAVOR_NEXT = "%s within 1 more fish",
   OF = "%s / %s",
   LEFT = "%s left",
   MOOD = { content = "Content", making = "Making up", peckish = "Peckish", sulking = "Sulking" }, -- gdd.md:317-320

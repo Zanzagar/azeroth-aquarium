@@ -43,11 +43,12 @@ local L = {
   OPENS = "Opens at Keeper %d",
   ASK_BUY = "Buy the %s for %s Glimmer?", YES = "Buy", NO = "Cancel",
   FEED = "Feed all", HUNGRY = "%d fish are hungry", HUNGRY_ONE = "1 fish is hungry", FREE = "Food is free",
-  FED = "The tank is fed",
+  FED = "The tank is fed", NOBODY = "There is no fish in the tank",
   SWEEP = "Sweep", FLOOR = "%s Glimmer on the floor", FALLING = "%s Glimmer on the floor, %s still falling",
   FULL = "The floor is full: sweep to go on",
   EMPTY = "The floor is empty", WAIT = "The motes are still falling",
   UNKNOWN = "The tank does not answer yet",
+  BOUGHT = "Just bought: one moment",
 }
 
 -- TUNABLE: numbers and small rules that no document gives. Provisional defaults.
@@ -278,12 +279,18 @@ StaticPopupDialogs.AZEROTHAQUARIUM_BUY = {
 }
 local function withdraw() StaticPopup_Hide(ASK) end
 
+-- How many seconds longer a click would be the second half of a double one, or 0. On a picture each click asks anyway.
+local function rests()
+  if not bought or TankBar.buy.Picture:IsShown() then return 0 end
+  return math.max(0, bought + TUNABLE.buyRest - Env.now())
+end
+
 local function onBuy()
   local offer = onSale
   if not offer then return Kit.Refuse("later") end
   if TankBar.buy.Picture:IsShown() then
     if not asked and Kit.Ask(ASK, offer.name, Kit.Number(offer.cost), offer.level) then asked = offer.level end
-  elseif not bought or Env.now() - bought >= TUNABLE.buyRest then
+  elseif rests() == 0 then
     buy(offer.level)
   end
 end
@@ -311,7 +318,7 @@ local function drawBuy(offer)
   if not offer.can and color then price = color:WrapTextInColorCode(price) end
   TankBar.buy.words, wordsFor = L.BUY:format(offer.name, price, GLIMMER), offer.level
   allow(TankBar.buy, not offer.can and (offer.why == "keeper" and L.OPENS:format(offer.keeper)
-    or L.NEED:format(Kit.Number(offer.cost))) or nil)
+    or L.NEED:format(Kit.Number(offer.cost))) or rests() > 0 and L.BOUGHT or nil)
 end
 
 local function draw()
@@ -328,7 +335,7 @@ local function draw()
   TankBar.well.Count:SetText(L.OF:format(#view.display, view.chamber.capacity))
   TankBar.coins:Set(view.glimmer)
   drawBuy(view.nextFrame)
-  allow(TankBar.feed, view.hungry == 0 and L.FED or nil)
+  allow(TankBar.feed, view.hungry == 0 and (#view.display == 0 and L.NOBODY or L.FED) or nil)
   allow(TankBar.sweep, view.floor.landed == 0 and (view.floor.glimmer > 0 and L.WAIT or L.EMPTY) or nil)
   -- A tooltip under the mouse says it anew. A button's does so with its reason.
   for _, name in ipairs({ "keeper", "rested", "well" }) do Kit.Tooltip(TankBar[name], TIPS[name]) end
@@ -442,5 +449,6 @@ function TankBar.Attach(tankWindow)
     if due > 0 then return end
     due = TUNABLE.refreshEvery
     refresh()
+    if rests() > 0 then due = math.min(due, rests()) end -- so that Buy is lit again as soon as it works
   end)
 end
