@@ -33,7 +33,9 @@ end
 
 function T.near(actual, expected, eps, msg)
   eps = eps or 1e-9
-  if type(actual) ~= "number" or math.abs(actual - expected) > eps then
+  -- Asks what is near, not what is far, for a NaN is neither. Two infinities are the same, but their difference is a NaN.
+  local isNear = type(actual) == "number" and (actual == expected or math.abs(actual - expected) <= eps)
+  if not isNear then
     error((msg or "near") .. ": expected " .. fmt(expected) .. " +/- " .. eps .. ", got " .. fmt(actual), 2)
   end
 end
