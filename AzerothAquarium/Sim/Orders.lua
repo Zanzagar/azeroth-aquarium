@@ -18,6 +18,7 @@
 --   Orders.banked(state)          -> how many dailies are open, of K29.daily.bankDays. It is no streak (ui-style.md:272)
 --   Orders.repair(state)          -> notes. It mends the state where it stands, and grants nothing: an order that nobody
 --       could finish goes, and so does the copy of a weekly one. A false number that could be true stays: nothing tells it.
+--       An order whose template asks for less since an update is brought down to that, and stays unfinished if it was.
 -- XP from an order goes straight to the Keeper (docs/design/keepers-path.md:125), never through the Wayfarer bank.
 local _, ns = ...
 
@@ -25,7 +26,7 @@ local Orders = {}
 ns.Orders = Orders
 
 local ipairs, pairs, type = ipairs, pairs, type
-local floor, min, sort = math.floor, math.min, table.sort
+local floor, huge, min, sort = math.floor, math.huge, math.min, table.sort
 
 function Orders.newState()
   return { weekly = { week = 0, list = {} }, daily = { day = 0, list = {} } }
@@ -216,20 +217,25 @@ function Orders.repair(state)
   end
 
   -- Marks go by what the others prove: a paid order was done, and a done one is at its target. Whether a done one was paid
-  -- is lost with its mark, so it counts as paid.
+  -- is lost with its mark, so it counts as paid. An update can lower what a template asks: a sound count stays then, one short
+  -- of the new target at most, so that only an event finishes the order.
   local function mendOrder(order, path)
     local target = ns.OrdersData.byID[order.t].target
-    if not sound(order.target) or order.target == 0 or order.target > target then mend(order, "target", target, path) end
+    -- What the order asked for while it counted, and so what its count is held against. Nobody knows a lost one.
+    local asked = sound(order.target) and order.target > 0 and order.target or huge
+    if asked > target then mend(order, "target", target, path) end
     if type(order.done) ~= "boolean" then
-      mend(order, "done", order.paid == true or sound(order.n) and order.n >= order.target, path)
+      mend(order, "done", order.paid == true or sound(order.n) and order.n == asked, path)
     elseif order.paid == true and not order.done then
       mend(order, "done", true, path)
     end
     if type(order.paid) ~= "boolean" then mend(order, "paid", order.done, path) end
     if order.done then
       if order.n ~= order.target then mend(order, "n", order.target, path) end
-    elseif not sound(order.n) or order.n >= order.target then
+    elseif not sound(order.n) or order.n >= asked then
       mend(order, "n", 0, path)
+    elseif order.n >= order.target then
+      mend(order, "n", order.target - 1, path)
     end
   end
 

@@ -309,6 +309,20 @@ T.describe("Repair", function()
     end
   end)
 
+  -- An account can come back to a build before rung 6. The time in a slot was earned, so it waits there for that rung.
+  T.it("keeps the croaker's clock when it takes him out of his slot before rung 6", function()
+    for _, slotted in ipairs({ { "croaker" }, { "croaker", "steward" } }) do
+      local state = owning({ "steward", "croaker" })
+      Companions.place(state, slotted, 50, 6)
+      Companions.step(state, 299, TANK)
+      T.eq(#Companions.repair(state, 50, 5), 1, "only the slot")
+      T.deepEq(state.slotted, { slotted[2] })
+      T.deepEq(state.clock, { croaker = 299, seer = 0 })
+      Companions.place(state, { "croaker" }, 50, 6)
+      T.deepEq(Companions.step(state, 1, TANK).extra, { 4, 21 }, "his fifth minute, once he is back")
+    end
+  end)
+
   -- A clock beyond its interval would pay motes and reveals that no time in a slot earned.
   T.it("starts a damaged clock again", function()
     for _, bad in ipairs({ -1, 0.5, "7", 300, 2 ^ 53, 1 / 0, 0 / 0, false }) do

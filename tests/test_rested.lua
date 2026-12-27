@@ -108,6 +108,20 @@ T.describe("A login that no absence came before", function()
     end
   end)
 
+  -- An absence too short for a hundredth is used up all the same: 100 seconds in an inn are 200 of its 288 units.
+  T.it("earns nothing twice after an absence that gained no hundredth", function()
+    for seconds, units in pairs({ [0] = 0, [100] = 200 }) do
+      for _, later in ipairs({ 0, 100, HOUR }) do
+        local r, clock, label = pool(400), ns.Clock.new(), seconds .. " s away, again " .. later .. " s later"
+        Rested.loggedOut(r, clock, NOW, true)
+        T.eq(Rested.loggedIn(r, clock, NOW + seconds), 0, label)
+        T.deepEq(clock, ns.Clock.new(), label .. ": the logout is gone")
+        T.eq(Rested.loggedIn(r, clock, NOW + seconds + later), 0, label)
+        T.deepEq(r, { centiHours = 400, sec = 0, gain = units }, label)
+      end
+    end
+  end)
+
   -- The server's clock can be put back, and a client that does not know the time says 0.
   T.it("earns nothing before the logout, moves nothing back, and leaves the logout for a login with the right time", function()
     for _, wrong in ipairs({ NOW - 1, NOW - 30 * HOUR, 0 }) do

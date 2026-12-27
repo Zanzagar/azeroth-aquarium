@@ -5,12 +5,15 @@
 local T = ...
 
 -- The modules in the TOC's order, Sim before Data, so that a Sim file that reads a Data table at file level fails here.
-local ns = {}
-for _, file in ipairs({ "Sim/Rolls.lua", "Sim/Orders.lua", "Data/Constants.lua", "Data/Species.lua", "Data/Pages.lua",
-  "Data/Orders.lua" }) do
-  assert(loadfile("AzerothAquarium/" .. file))("AzerothAquarium", ns)
+local function modules()
+  local ns = {}
+  for _, file in ipairs({ "Sim/Rolls.lua", "Sim/Orders.lua", "Data/Constants.lua", "Data/Species.lua", "Data/Pages.lua",
+    "Data/Orders.lua" }) do
+    assert(loadfile("AzerothAquarium/" .. file))("AzerothAquarium", ns)
+  end
+  return ns
 end
-local Orders = ns.Orders
+local Orders = modules().Orders
 
 local SMALLFISH, MACKEREL = 6291, 6303 -- Data/Species.lua
 local SEED, WEEK, DAY = 4711, 2900, 20400
@@ -413,6 +416,23 @@ T.describe("An order's pay", function()
     end
   end)
 
+  -- The weekly draw is good here: a roll that saved it at once would lose what the week's old orders earned.
+  T.it("is not lost when only the daily draw fails while the week and the day change together", function()
+    local state, failing = begun(), modules()
+    finishAll(state)
+    local before, seedFrom = copy(state), failing.Rolls.seedFrom
+    failing.Rolls.seedFrom = function(...)
+      if select(3, ...) == "daily" then error("no daily today") end
+      return seedFrom(...)
+    end
+    local ok, why = pcall(failing.Orders.roll, state, at(WEEK + 1, DAY + 1), facts())
+    T.falsy(ok)
+    T.truthy(tostring(why):find("no daily today", 1, true), "the weekly draw did not fail")
+    T.deepEq(state, before)
+    T.deepEq(Orders.roll(state, at(WEEK + 1, DAY + 1), facts()), { WEEKLY, WEEKLY, WEEKLY, DAILY })
+    T.deepEq({ #state.weekly.list, Orders.banked(state) }, { 3, 1 }, "and new ones are there")
+  end)
+
   -- A done daily holds no place in the bank, claimed or not, so nothing earned is lost.
   T.it("comes by itself the next day for a daily that nobody claimed", function()
     local state = begun()
@@ -472,6 +492,24 @@ T.describe("The daily order", function()
     T.eq(Orders.banked(state), 0, "done ones are no longer in the bank")
     Orders.roll(state, at(WEEK + 1, DAY + 11), facts())
     T.eq(Orders.banked(state), 1, "the days that found it full are gone")
+  end)
+
+  -- K29's cap (gdd.md:208). The open ones hold their places, so the oldest of the days away fill what is left.
+  T.it("fills the bank after three days away beside one or two open ones, and the newest days add none", function()
+    for seed = 1, 20 do
+      local here = facts({ seed = seed, pages = MANY })
+      for open = 1, 2 do
+        local state, label = begun(here), open .. " open, account " .. seed
+        if open == 2 then Orders.roll(state, at(WEEK, DAY + 1), here) end
+        T.eq(Orders.banked(state), open, label)
+        local full = copy(state)
+        Orders.roll(full, at(WEEK, DAY + 2), here) -- the day that brings the third
+        T.eq(Orders.banked(full), 3, label)
+        Orders.roll(state, at(WEEK, DAY + open + 2), here) -- three days after the last look
+        T.deepEq(state.daily.list, full.daily.list, label)
+        T.eq(state.daily.day, DAY + open + 2, label)
+      end
+    end
   end)
 
   T.it("goes on where it stood on the days after, in a new week too", function()
@@ -617,6 +655,64 @@ T.describe("A repair of saved orders", function()
       T.deepEq(Orders.repair(state), { "orders.weekly.list.2." .. case[3] }, "case " .. i)
       T.deepEq(state, saved(other, weekly(case[2])), "case " .. i)
       T.deepEq(Orders.repair(state), {}, "case " .. i .. ", once more")
+    end
+  end)
+
+  -- Data/Orders.lua may ask for less in a later version than a saved order does. Only an event finishes an order.
+  T.it("brings an order down to what an update asks for, and keeps its count, one short of that at most", function()
+    local update = modules()
+    update.OrdersData.byID.pageFish.target = 15
+    for _, case in ipairs({ { 17, 14 }, { 19, 14 }, { 15, 14 }, { 14, 14 }, { 7, 7 } }) do
+      local state, label = saved(weekly({ n = case[1] })), case[1] .. " of 20"
+      T.eq(#update.Orders.repair(state), case[1] == case[2] and 1 or 2, label)
+      T.deepEq(state, saved(weekly({ target = 15, n = case[2] })), label)
+      T.deepEq(update.Orders.repair(state), {}, label .. ", once more")
+      T.deepEq(state, saved(weekly({ target = 15, n = case[2] })), label .. ", once more")
+      T.eq(update.Orders.claim(state, "weekly", 1), nil, label .. " pays nothing yet")
+      T.eq(send(state, state.weekly.list[1], 15 - case[2], fish("elwynn")), 1, label .. ", then the rest")
+      T.deepEq(update.Orders.claim(state, "weekly", 1), WEEKLY)
+    end
+  end)
+
+  T.it("leaves a finished order finished when an update asks for less, and paid if it was, and a false count false", function()
+    local update = modules()
+    update.OrdersData.byID.pageFish.target = 15
+    for i, case in ipairs({
+      { { n = 20, done = true, paid = true }, { n = 15, done = true, paid = true }, {} },
+      { { n = 20, done = true }, { n = 15, done = true }, { WEEKLY } },
+      { { n = 20 }, { n = 0 }, {} }, -- not done, so not proven: as before the update
+      { { n = "17" }, { n = 0 }, {} },
+      { { n = 16.5 }, { n = 0 }, {} },
+    }) do
+      local state, mended = saved(weekly(case[1])), saved(weekly(case[2]))
+      mended.weekly.list[1].target = 15
+      T.eq(#update.Orders.repair(state), 2, "case " .. i)
+      T.deepEq(state, mended, "case " .. i)
+      T.deepEq(update.Orders.repair(state), {}, "case " .. i .. ", once more")
+      T.deepEq(state, mended, "case " .. i .. ", once more")
+      T.deepEq(update.Orders.roll(state, at(WEEK + 1, DAY), facts()), case[3], "case " .. i .. ", its pay")
+    end
+  end)
+
+  -- No event counts beyond a target, and 15 of 20 is no finished order when an update asks for 15.
+  T.it("takes an order that lost its done mark for done only when it is paid, or its count is at the target it was kept against", function()
+    local update = modules()
+    update.OrdersData.byID.pageFish.target = 15
+    for i, case in ipairs({
+      { Orders, { n = 21 }, { n = 0 }, {} },
+      { Orders, { n = 20 }, { n = 20, done = true }, { WEEKLY } },
+      { Orders, { n = 7, paid = true }, { n = 20, done = true, paid = true }, {} }, -- only a done one is ever paid
+      { update.Orders, { n = 15 }, { n = 14, target = 15 }, {} },
+      { update.Orders, { n = 20 }, { n = 15, done = true, target = 15 }, { WEEKLY } },
+      { Orders, { n = 20, target = "x" }, { n = 19 }, {} }, -- nobody knows what it asked for
+      { Orders, { n = 1 / 0, target = "x" }, { n = 0 }, {} },
+    }) do
+      local state = saved(weekly(case[2]))
+      state.weekly.list[1].done = nil
+      case[1].repair(state)
+      T.deepEq(state, saved(weekly(case[3])), "case " .. i)
+      T.deepEq(case[1].repair(state), {}, "case " .. i .. ", once more")
+      T.deepEq(case[1].roll(state, at(WEEK + 1, DAY), facts()), case[4], "case " .. i .. ", its pay")
     end
   end)
 
