@@ -170,10 +170,11 @@ local function onLeave(frame)
   if p then p.hovered = false end
 end
 
--- A click on a popup is presence, like one on the tank (docs/design/idle-progression.md section 2.1).
+-- A click on a popup is presence, like one on the tank (docs/design/idle-progression.md section 2.1). One that comes after the
+-- way has closed, before the next frame, finds a popup that should be gone already: it only sends it back to wait.
 local function onClick(frame, button)
   local p = shownOn(frame)
-  if not p then return end
+  if not p or not wayClear() then return end
   ns.Away.Presence("click")
   finish()
   if button == "LeftButton" and p.how.click then p.how.click(p.data) end

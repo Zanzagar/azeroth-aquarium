@@ -727,6 +727,83 @@ T.describe("Buy as a picture", function()
   end)
 end)
 
+-- A click on the price buys nothing in the second after a purchase, so that a double click is one. On a picture each click asks.
+T.describe("Buy in the second after a purchase", function()
+  local shop = client()
+  shop.ns.Living.Pause = function() end -- the Watch view's, which would draw the made-up fish of these views
+  -- Has just bought the frame on sale, with the window this wide.
+  local function bought(from)
+    local c = shop
+    c.ctl.advance(5)
+    resize(c, from)
+    shows(c, { glimmer = 5000, nextFrame = CAN })
+    c.done = {}
+    c.bar.buy:Click()
+    if from == NARROW then c.ctl.popup(1) end
+    T.deepEq(c.done, { "Buy" })
+    c.ns.bus:Emit("LIVING_CHANGED") -- as the real ns.Living tells it
+    return c
+  end
+  -- Lets time pass, with one frame at its end unless the window draws none, and says whether Buy is lit.
+  local function after(c, sec, isHidden)
+    c.ctl.advance(sec)
+    if not isHidden then frame(c, sec) end
+    return c.bar.buy:IsEnabled()
+  end
+
+  T.it("is lit at once when the window gets so narrow that each click asks, and grey again with the price", function()
+    local c = bought(WIDE)
+    T.eq(after(c, 0.25), false)
+    resize(c, NARROW)
+    T.eq(c.bar.buy:IsEnabled(), true)
+    T.eq(after(c, 0.25), true)
+    resize(c, WIDE)
+    T.eq(c.bar.buy:IsEnabled(), false)
+    T.eq(tip(c, c.bar.buy)[5], "error: Just bought: one moment")
+    T.eq(after(c, 0.4375), false)
+    T.eq(after(c, 0.0625), true, "a second after the purchase, to the frame")
+    T.eq(tip(c, c.bar.buy)[5], nil)
+  end)
+
+  T.it("turns grey when a wider window brings the price back after a Yes", function()
+    local c = bought(NARROW)
+    T.eq(after(c, 0.25), true)
+    resize(c, WIDE)
+    T.eq(c.bar.buy:IsEnabled(), false)
+    T.eq(after(c, 0.6875), false)
+    T.eq(after(c, 0.0625), true)
+  end)
+
+  T.it("counts the time in which compact mode or a closed window draws nothing", function()
+    for how, way in pairs({
+      compact = { function(c) c.win:SetCompact(true) end, function(c) c.win:SetCompact(false) end },
+      closed = { function(c) c.win:Hide() end, function(c) c.win:Show() end },
+      watch = { function(c) c.win:EnterWatch("slash") end, function(c) c.win:ExitWatch("slash") end },
+    }) do
+      for away, lit in pairs({ [0.5] = false, [0.75] = true, [30] = true }) do
+        local c = bought(WIDE)
+        T.eq(after(c, 0.25), false, how)
+        way[1](c)
+        after(c, away, true)
+        way[2](c)
+        T.eq(after(c, 0), lit, how .. " for " .. away)
+        T.eq(after(c, 0.25), true, how .. " for " .. away .. ", then a second is over")
+      end
+    end
+  end)
+
+  T.it("says why a frame that cannot be paid stays grey, then and after", function()
+    local c = bought(WIDE)
+    shows(c, { nextFrame = CANNOT })
+    for _ = 1, 3 do
+      T.eq(after(c, 0.5), false)
+      T.eq(tip(c, c.bar.buy)[5], "error: You need 300 Glimmer")
+    end
+    resize(c, NARROW)
+    T.eq(c.bar.buy:IsEnabled(), false)
+  end)
+end)
+
 T.describe("On a client whose very first view fails", function()
   T.it("nothing can be pressed, and the two that show say why, until there is one", function()
     local c = client()

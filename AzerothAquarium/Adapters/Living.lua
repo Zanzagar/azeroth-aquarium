@@ -84,7 +84,8 @@ local function remind()
   if settings.verbosity ~= 0 then Env.print("A fish is getting hungry. Feed all is free.") end
 end
 
--- Lets go of every released fish whose 24 hours are over (K60). Returns whether there was one.
+-- Lets go of every released fish whose 24 hours are over (K60), and starts those of one that was released at an unknown time
+-- (living-barrel.md section 6). They are the server's hours, so no pause stops them. Returns whether one has gone.
 local function expire()
   local game = playing()
   local before = #game.db.aquarium.released
@@ -127,13 +128,12 @@ function Living.SetFast(on)
 end
 
 -- Why no time passes now: "away", "instance" or "restricted", or nil when it does. Only for the windows: who says so does
--- not call Step.
+-- not call Step. It is called each second, so a released fish's 24 hours are seen to here while Step does not come.
 function Living.Pause(reason)
   local game = playing()
-  if game.paused ~= reason then
-    game:SetPaused(reason)
-    tell({})
-  end
+  local isNew = game.paused ~= reason
+  if isNew then game:SetPaused(reason) end
+  if reason and expire() or isNew then tell({}) end
   return true
 end
 
@@ -176,7 +176,10 @@ function Living.Settle(isTold)
 end
 
 -- Before the client writes the save. 0 is a time that nobody knew.
-function Living.Logout() playing().db.clock.lastLogout = Env.serverTime() end
+function Living.Logout()
+  playing().db.clock.lastLogout = Env.serverTime()
+  expire()
+end
 
 function Living.View() return ns.game:View(Env.serverTime()) end
 

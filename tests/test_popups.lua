@@ -778,6 +778,30 @@ T.describe("A popup waits (ui-style.md section 5; keepers-path.md section 5.2)",
     T.eq(popup(c), nil)
   end)
 
+  -- The client delivers a click between two frames, so the fight can begin between the last look at the way and the click.
+  T.it("a click that comes after a fight has begun, before the next frame, opens nothing, and the popup comes back", function()
+    for _, button in ipairs({ "LeftButton", "RightButton" }) do
+      local c = client()
+      catch(c, { q = 3, name = "First", id = 31 })
+      pass(c, 1)
+      local toast = popup(c)
+      c.world.combat = true
+      click(toast, button)
+      T.deepEq(c.opened, {}, button)
+      T.eq(popup(c), nil, "it goes at once")
+      pass(c, 20)
+      T.eq(popup(c), nil)
+      c.world.combat = false
+      pass(c, 0.5)
+      T.eq((says(c) or {})[2], "First", button)
+      pass(c, 4)
+      T.truthy(popup(c), "for the time it had left")
+      click(popup(c))
+      T.deepEq(c.opened, { "card 31" })
+      T.eq(popup(c), nil)
+    end
+  end)
+
   T.it("a loading screen takes one off the screen though the client draws no frame, and a waiting level goes first", function()
     local c = client()
     catch(c, { q = 3, name = "First" })

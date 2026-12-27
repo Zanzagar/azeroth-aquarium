@@ -4,8 +4,9 @@
 -- (docs/design/living-barrel.md sections 2 and 3). Pure: it draws, prints and saves nothing.
 --   Trip.new()          -> trip
 --   trip:Add(result)    one unit that was caught
---   trip:Lost(reason)   one unit without a receipt, with ns.Catch's reason. It pays nothing.
---   trip:Stop(keeper)   fishing lapsed (K46). The trip stays as it was until something is caught or lost: that begins a new one.
+--   trip:Lost(reason, isFishing)   one unit without a receipt, with ns.Catch's reason. It pays nothing. isFishing: the player
+--                       fishes now (K46). If not, it was told late: it joins the trip that is over, or stands alone before any.
+--   trip:Stop(keeper)   fishing lapsed (K46). The trip stays, and what is caught next, or lost while fishing, begins a new one.
 --   trip:Active()       -> whether a trip is going on
 --   trip:Rows()         -> { { item, name, kind, q, count, note }, ... }, copies, the group that began last first
 --       item is the one that came out of the water, a Bloated fish's own, so that its icon is right.
@@ -36,7 +37,7 @@ end
 
 function Trip.new() return reset(setmetatable({}, Trip)) end
 
--- A lost catch begins a trip too. In the stopped one, the next catch would sweep its row away unseen.
+-- A lost catch begins a trip too, while the player fishes. In the stopped one, the next catch would sweep its row away unseen.
 local function begin(trip)
   if not trip.active then reset(trip).active = true end
 end
@@ -89,8 +90,8 @@ end
 -- The two reasons that say where the unit is. Of any other nobody knows it: it may be in the bags (Adapters/Catch.lua).
 local LOST = { bagsFull = "Bags full", leftInWindow = "Not picked up" }
 
-function Trip:Lost(reason)
-  begin(self)
+function Trip:Lost(reason, isFishing)
+  if isFishing then begin(self) end
   local note = LOST[reason] or "No loot message seen"
   count(self, note, LEAST, { kind = "lost", note = note })
 end

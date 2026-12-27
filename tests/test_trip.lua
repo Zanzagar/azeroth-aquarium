@@ -170,7 +170,7 @@ T.describe("The trip summary's rows", function()
   -- Adapters/Catch.lua, noReceipt alone does not say where the item is: it may be in the bags.
   T.it("count the catches without a receipt, by why, and claim no more than is known", function()
     local trip = Trip.new()
-    trip:Lost("bagsFull")
+    trip:Lost("bagsFull", true)
     trip:Add(caught())
     trip:Lost("leftInWindow")
     trip:Lost("bagsFull")
@@ -205,6 +205,13 @@ T.describe("The trip summary's rows", function()
   end)
 end)
 
+-- Levels as a catch result lists them (ns.Keeper.add).
+local function levels(...)
+  local list = {}
+  for i, level in ipairs({ ... }) do list[i] = { level = level, purse = 10 * level } end
+  return list
+end
+
 T.describe("A new trip", function()
   T.it("starts from nothing at the first catch after a stop, and until then the last one stays", function()
     local trip = Trip.new()
@@ -217,23 +224,38 @@ T.describe("A new trip", function()
     T.eq(shown(trip), "Raw Brilliant Smallfish x1 Restocked")
   end)
 
-  T.it("starts with a catch that never reached the bags too, or the next catch would sweep it away", function()
+  T.it("starts with a catch that never reached the bags too while the player fishes, or the next catch would sweep it away", function()
     local trip = Trip.new()
     trip:Add(caught())
     trip:Stop(keeper(3, 10))
-    trip:Lost("bagsFull")
+    trip:Lost("bagsFull", true)
     T.eq(trip:Active(), true)
     trip:Add(kept())
     T.eq(shown(trip), "Raw Brilliant Smallfish x1 Joined the tank | - x1 Bags full")
   end)
-end)
 
--- Levels as a catch result lists them (ns.Keeper.add).
-local function levels(...)
-  local list = {}
-  for i, level in ipairs({ ... }) do list[i] = { level = level, purse = 10 * level } end
-  return list
-end
+  -- The receipt of the last catch is waited for, and fishing can lapse meanwhile.
+  T.it("does not start with one that is told after fishing has stopped: it joins the trip that is over", function()
+    local trip = Trip.new()
+    trip:Add(caught({ glimmer = 28, xp = 83, levels = levels(2) }))
+    trip:Stop(keeper(2, 18))
+    local footer = trip:Footer()
+    trip:Lost("leftInWindow", false)
+    trip:Lost("leftInWindow", false)
+    T.eq(shown(trip), "- x2 Not picked up | Raw Brilliant Smallfish x1 Restocked")
+    T.eq(trip:Active(), false)
+    T.deepEq(trip:Footer(), footer, "it pays nothing")
+    trip:Add(kept())
+    T.eq(shown(trip), "Raw Brilliant Smallfish x1 Joined the tank")
+  end)
+
+  T.it("nor with one before any trip, which is a row by itself", function()
+    local trip = Trip.new()
+    trip:Lost("bagsFull", false)
+    T.eq(shown(trip), "- x1 Bags full")
+    T.eq(trip:Active(), false)
+  end)
+end)
 
 T.describe("The trip summary's footer (K112)", function()
   T.it("counts every catch at once, not only at a refresh", function()

@@ -310,6 +310,16 @@ local function allow(button, reason)
   button.Picture:SetDesaturated(reason ~= nil)
 end
 
+-- Why Buy cannot be pressed, with the reason under the mouse. It is grey for as long as a click would buy nothing, no more and no
+-- less: neither the next look at the view nor the seconds without a frame count, but the clock and what stands on the button.
+local isResting = false -- whether Buy was drawn while it rests
+local function allowBuy(offer)
+  local rest = rests() > 0
+  allow(TankBar.buy, not offer.can and (offer.why == "keeper" and L.OPENS:format(offer.keeper)
+    or L.NEED:format(Kit.Number(offer.cost))) or rest and L.BOUGHT or nil)
+  isResting = rest
+end
+
 local wordsFor -- the level of the frame that the Buy button's words are about
 local function drawBuy(offer)
   TankBar.buy:SetShown(offer ~= nil)
@@ -317,8 +327,7 @@ local function drawBuy(offer)
   local price, color = Kit.Number(offer.cost), Env.resolve("RED_FONT_COLOR")
   if not offer.can and color then price = color:WrapTextInColorCode(price) end
   TankBar.buy.words, wordsFor = L.BUY:format(offer.name, price, GLIMMER), offer.level
-  allow(TankBar.buy, not offer.can and (offer.why == "keeper" and L.OPENS:format(offer.keeper)
-    or L.NEED:format(Kit.Number(offer.cost))) or rests() > 0 and L.BOUGHT or nil)
+  allowBuy(offer)
 end
 
 local function draw()
@@ -446,9 +455,10 @@ function TankBar.Attach(tankWindow)
     TankBar.rested:Update(elapsed)
     TankBar.coins:Update(elapsed)
     due = due - elapsed
-    if due > 0 then return end
-    due = TUNABLE.refreshEvery
-    refresh()
-    if rests() > 0 then due = math.min(due, rests()) end -- so that Buy is lit again as soon as it works
+    if due <= 0 then
+      due = TUNABLE.refreshEvery
+      refresh()
+    end
+    if view and view.nextFrame and (rests() > 0) ~= isResting then allowBuy(view.nextFrame) end
   end)
 end

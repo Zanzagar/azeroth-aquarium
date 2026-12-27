@@ -415,6 +415,7 @@ function TankWindow:Create(tank)
   self.sprites = {}  -- swimmer id -> texture
   self.free = {}     -- hidden textures for reuse (WoW never frees textures)
   self.glints = {}   -- sprite -> the star that is pooled with it, once it has had one
+  self.pictures = {} -- sprite -> the file it wears
 
   -- Keep the controls usable even if the probe failed to load.
   local guard = ns.Probe and ns.Probe.Guard or function(_, fn) return fn end
@@ -666,12 +667,17 @@ end
 local SHINES = { Gleam = true, Opaline = true }
 local function shines(swimmer) return SHINES[swimmer.sheen] or swimmer.mark ~= nil end
 
+-- The sprite of this fish, in its present picture: the client may know that of a new item only after the catch.
 function TankWindow:SpriteFor(swimmer)
-  local sprite = self.sprites[swimmer.id]
-  if sprite then return sprite end
-  sprite = table.remove(self.free) or self.layer:CreateTexture(nil, "ARTWORK")
-  sprite:SetTexture(Kit.Picture(swimmer.icon))
-  self.sprites[swimmer.id] = sprite
+  local sprite, picture = self.sprites[swimmer.id], Kit.Picture(swimmer.icon)
+  if not sprite then
+    sprite = table.remove(self.free) or self.layer:CreateTexture(nil, "ARTWORK")
+    self.sprites[swimmer.id] = sprite
+  end
+  if self.pictures[sprite] ~= picture then
+    sprite:SetTexture(picture)
+    self.pictures[sprite] = picture
+  end
   return sprite
 end
 

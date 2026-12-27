@@ -38,6 +38,7 @@ end
 --   slots    the Reserve's places (10)
 --   lacks    names of templates and atlases that the client says it does not have
 --   tank     false: the tank window is closed. "watch": it is the Watch view
+--   blocked  the Watch view does not open
 -- c.errors lists the texts of Blizzard's red error line, c.sounds the sounds played, c.presence what was told to ns.Away.
 local function client(fish, opts)
   opts = opts or {}
@@ -95,7 +96,12 @@ local function client(fish, opts)
   for _, chunk in ipairs(FILES) do setfenv(chunk, env)("AzerothAquarium", ns) end
   c.ns = ns
   ns.Away = { Presence = function(kind) c.presence[#c.presence + 1] = kind end }
-  ns.TankWindow = { IsWatching = function() return opts.tank == "watch" end }
+  ns.TankWindow = { IsWatching = function() return opts.tank == "watch" end,
+    EnterWatch = function() -- as UI/TankWindow.lua answers, whoever opens it
+      if opts.blocked then return false end
+      opts.tank = "watch"
+      return true
+    end }
   ns.TankWindow.frame = create("Frame", "TestTank", env.UIParent)
   ns.TankWindow.frame:SetShown(opts.tank ~= false)
   ns.tank = { Sync = function() end }
@@ -572,6 +578,48 @@ T.describe("Moving a fish", function()
       "0.88 lb (rolled) · Hardy, Placid, A glint at night · 30 an hour" })
   end)
 
+  -- What a menu says is as old as the menu. The first two have 30 and 39 Glimmer an hour, and the second turns peckish.
+  T.it("asks again, with what is true now, when the words of the fish that was picked are no longer true", function()
+    local c = client({ {}, { genes = { bounty1 = { "2", "2" }, bounty2 = { "2", "2" } } }, { w = 91 }, { w = 92 }, { at = "reserve" } })
+    local function says(place) return (c.ctl.menu().entries[place].text:gsub("^Raw Brilliant Smallfish · Common · Sound · ", "")) end
+    c.card.Open(5)
+    press(c, "Swap in?")
+    T.eq(says(3), "0.88 lb (rolled) · Delicate, Curious · 39 an hour")
+    c.fish[2].fedUntil = 0
+    c.ctl.pick(3)
+    T.eq(places(c), "brook brook brook brook reserve")
+    T.eq(says(1), "Who steps back to the Reserve?")
+    T.eq(says(3), "0.88 lb (rolled) · Delicate, Curious · 20 an hour")
+    T.eq(c.ctl.menu().owner, button(c, "Swap in?"))
+    c.ctl.pick(3)
+    T.eq(places(c), "brook reserve brook brook brook")
+    T.eq(c.ctl.menu(), nil)
+    T.deepEq(c.errors, {})
+  end)
+
+  -- docs/design/gdd.md:189 (K10): while the player fishes, a catch adds 3% for half an hour. 15.45 still reads 15.
+  T.it("swaps at once as long as the picked fish's own words are true, whatever changes behind them or beside them", function()
+    for how, change in pairs({
+      ["a hair more"] = function(c) c.db.clock.fishedAt, c.db.kinship[1] = 0, { at = 0, item = 0 } end,
+      ["another fish is fed"] = function(c) c.fish[2].fedUntil = 1200 end,
+      ["the only one like it is gone"] = function(c) c.fish[2] = nil end,
+    }) do
+      local c = client({ { fedUntil = 0 }, { fedUntil = 0 }, { w = 91 }, { w = 92 }, { at = "reserve" } })
+      c.db.rested.centiHours = 0
+      c.card.Open(5)
+      press(c, "Swap in?")
+      T.truthy(c.ctl.menu().entries[2].text:find("15 an hour", 1, true))
+      local before = c.ns.Living.View().display[1].perHour
+      change(c)
+      T.eq(c.ns.Living.View().display[1].perHour > before, how == "a hair more", how)
+      c.ctl.pick(2)
+      T.eq(c.fish[1].at, "reserve", how)
+      T.eq(c.fish[5].at, "brook", how)
+      T.eq(c.ctl.menu(), nil, how)
+      T.deepEq(c.errors, {}, how)
+    end
+  end)
+
   -- The list a player looks at can be older than the tank.
   T.it("says why when it is refused, and changes nothing", function()
     local c = client({ {}, {}, {}, {}, { at = "reserve" }, {} }, { slots = 2 })
@@ -768,11 +816,28 @@ T.describe("A question of the card", function()
     T.eq(places(c), "brook")
   end)
 
+  -- The Watch view only displays the tank, and a Yes over it would release a fish that the player no longer looks at.
+  T.it("goes when the Watch view opens, and stays when that is refused", function()
+    for label in pairs(ASKS) do
+      local opts = { blocked = true }
+      local c = client({ {} }, opts)
+      c.card.Open(1)
+      press(c, label)
+      c.ns.TankWindow:EnterWatch("slash")
+      T.eq(popup(c):IsShown(), true, label .. ", refused")
+      opts.blocked = false
+      c.ns.TankWindow:EnterWatch("afk")
+      T.eq(popup(c):IsShown(), false, label)
+      T.eq(c.card.Shown(), 1, "the card itself may stay")
+      T.eq(places(c), "brook")
+    end
+  end)
+
   -- The client closes a menu only when its owner is gone or the player clicks elsewhere (UI/Blizzard_Menu/Menu.lua:2547-2554).
   T.it("who steps back gets no late answer either", function()
     local c = client({ {}, {}, {}, {}, { at = "reserve" }, { at = "reserve" } })
     for i, leave in ipairs({ function() c.ctl.fire("PLAYER_REGEN_DISABLED") end, function() c.card.Open(6) end,
-      function() c.card.Close() c.card.Open(5) end }) do
+      function() c.card.Close() c.card.Open(5) end, function() c.ns.TankWindow:EnterWatch("lantern") end }) do
       c.card.Open(5)
       press(c, "Swap in?")
       local pick = c.ctl.menu().entries[2].callback

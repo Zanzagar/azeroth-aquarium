@@ -411,7 +411,7 @@ T.describe("A catch when something fails", function()
     T.eq(c2.db.aquarium.residents[3].item, SMALLFISH)
     T.truthy(names(c2):find("^LIVING_CATCH.* LIVING_CHANGED$"), names(c2))
     T.eq(#errorsAt(c2.db, "living:draw"), 1)
-    T.eq(#c2.ctl.errors, 3, "at the login, when it learns the day, and at the catch")
+    T.eq(#c2.ctl.errors, 2, "at the login, on the day that the save has, and at the catch")
     c2.ns.Tank.Sync = draw
     fish(c2, { { id = SMALLFISH } })
     T.eq(swimming(c2), "1 2 3 4")

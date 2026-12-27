@@ -52,6 +52,7 @@ local trip
 local panel -- nil until it is first opened
 local drawn = 0 -- how many groups the trip had when the panel was last drawn
 local toTop -- whether the next drawing begins at the first row
+local isStale = false -- whether something was caught since then
 
 -- A row ----------------------------------------------------------------------------------------------------------------
 
@@ -252,7 +253,7 @@ local function draw()
   local rows = trip:Rows()
   local groups = groupsIn(rows)
   panel.List:Draw(rows, not toTop and groups - drawn or nil)
-  drawn, toTop = groups, false
+  drawn, toTop, isStale = groups, false, false
   panel.Empty:SetShown(#rows == 0)
   drawFooter()
 end
@@ -289,10 +290,11 @@ function TripSummary:OnAddonLoaded()
   ns.bus:On("LIVING_CATCH", function(result)
     if not trip:Active() then toTop = true end -- a new trip, with rows of its own
     trip:Add(result)
-    redraw() -- TUNABLE: K48's one line every ten catches is for a text that comes by itself. Who looks at this one sees each catch
+    isStale = true -- drawn once, on the LIVING_CHANGED behind the last unit of the stack
   end)
   ns.bus:On("CATCH_UNCONFIRMED", function(catch)
-    for _ = 1, catch.qty do trip:Lost(catch.reason) end
+    local isFishing = trip:Active() or ns.Living.View().fishing -- the view knows of a cast before LIVING_FISHING tells it
+    for _ = 1, catch.qty do trip:Lost(catch.reason, isFishing) end
     redraw()
   end)
   ns.bus:On("LIVING_FISHING", function(on)
@@ -300,9 +302,11 @@ function TripSummary:OnAddonLoaded()
     trip:Stop()
     redraw()
   end)
-  -- A quality's colour may have changed (UI/Kit.lua), or the Keeper's level or XP by a meal. The rows are the catches' alone.
+  -- TUNABLE: K48's one line every ten catches is for a text that comes by itself. Who looks at this one sees each catch.
+  -- Without a catch, a quality's colour may have changed (UI/Kit.lua), or the Keeper's level or XP by a meal: the rows stay.
   ns.bus:On("LIVING_CHANGED", function()
     if not panel or not panel:IsShown() then return end
+    if isStale then return draw() end
     panel.List:Repaint()
     drawFooter()
   end)

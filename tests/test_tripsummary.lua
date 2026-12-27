@@ -193,16 +193,17 @@ end
 --   lacks   names of templates and atlases that the client says it does not have. CreateFrame refuses such a template
 --   sound   the Sounds setting, on unless false
 --   mute    true: the client has no way to say what it has
--- c.keeper and c.pity are the save's tables that ns.Living answers from, c.live its live catches.
+-- c.keeper and c.pity are the save's tables that ns.Living answers from, c.live its live catches, c.fishing whether the player
+-- fishes now.
 -- c.managed is true once Blizzard's panel manager was called. c.sounds lists the sounds played, c.views counts how often the
--- view was asked for, c.made holds the last frame made with each template.
+-- view was asked for, c.made holds the last frame made with each template, c.drawn counts the rows drawn: each says its number once.
 local function client(opts)
   opts = opts or {}
   local env, ctl = W.new()
   local lacks = {}
   for _, name in ipairs(opts.lacks or {}) do lacks[name] = true end
   local c = { env = env, ctl = ctl, sounds = {}, frames = {}, keeper = { level = 3, xp = 10, total = 0 }, pity = {}, live = 40,
-    views = 0, made = {} }
+    fishing = true, views = 0, drawn = 0, made = {} }
   for _, name in ipairs({ "ShowUIPanel", "HideUIPanel", "RegisterUIPanel" }) do -- ui-style.md Rule 6: it refuses addons in combat
     ctl.api(name, function() c.managed = true end)
   end
@@ -226,6 +227,13 @@ local function client(opts)
     rawset(frame, "CreateFontString", function(self, name, layer, font)
       local s = makeString(self, name, layer, font)
       frame.__strings[#frame.__strings + 1], s.__font = s, font
+      if font == "NumberFontNormal" then
+        local setText = s.SetText
+        rawset(s, "SetText", function(...)
+          c.drawn = c.drawn + 1
+          return setText(...)
+        end)
+      end
       return s
     end)
     rawset(frame, "CreateTexture", function(self, name, layer, _, sublevel)
@@ -242,7 +250,7 @@ local function client(opts)
   ns.Living = {
     View = function()
       c.views = c.views + 1
-      return { keeper = ns.Keeper.view(c.keeper) }
+      return { keeper = ns.Keeper.view(c.keeper), fishing = c.fishing }
     end,
     Favor = function(speciesID) return ns.Pity.view(c.pity, speciesID, c.live) end,
   }
@@ -253,8 +261,9 @@ end
 
 local NONE = {} -- a field that the result does not have
 -- One confirmed unit, as ns.Game gives it (living-barrel.md section 2): an ordinary Common, put back, unless changed.
-local function catch(c, changes, times)
-  for _ = 1, times or 1 do
+-- units: how many came in one stack, which is told one by one, and then once that the view has changed.
+local function catch(c, changes, times, units)
+  for i = 1, (times or 1) * (units or 1) do
     local result = { kind = "fish", item = 990001, name = "Test Snapper", bloated = false, grade = 3, w = 124, q = 1,
       lunker = false, action = "restock", reason = "repeat", firsts = {}, paidSpecies = false, glimmer = 4, xp = 3, levels = {} }
     for key, v in pairs(changes or {}) do
@@ -262,7 +271,7 @@ local function catch(c, changes, times)
     end
     result.caught = result.caught or result.item
     c.ns.bus:Emit("LIVING_CATCH", result)
-    c.ns.bus:Emit("LIVING_CHANGED") -- as ns.Living tells it
+    if i % (units or 1) == 0 then c.ns.bus:Emit("LIVING_CHANGED") end -- as ns.Living tells it
   end
 end
 
@@ -343,6 +352,23 @@ T.describe("The trip panel, open", function()
     end
   end)
 
+  -- A catch can hold a hundred units (living-barrel.md section 6), and each is told by itself.
+  T.it("draws its rows once for a catch, and once for a stack of a hundred", function()
+    for _, lacks in ipairs({ {}, { "WowScrollBoxList" } }) do
+      local c = client({ lacks = lacks })
+      catch(c, { item = 990002, name = "Test Perch" })
+      c.Trip.Show()
+      c.drawn = 0
+      catch(c)
+      T.eq(c.drawn, 2, "two rows")
+      c.drawn = 0
+      catch(c, nil, 1, 100)
+      T.eq(c.drawn, 2)
+      T.deepEq(rows(c), { "Test Snapper / x101 / Restocked / Common", "Test Perch / Restocked / Common" })
+      T.eq(xpLine(c), "Keeper +306 XP · 10 / 128 to level 4")
+    end
+  end)
+
   T.it("says the Keeper's XP as it is after a meal too, which is no catch", function()
     local c = client()
     catch(c)
@@ -379,6 +405,25 @@ T.describe("The trip panel, open", function()
     lose(c, "bagsFull", 2)
     T.deepEq(rows(c), { "Unconfirmed catch / x2 / Bags full", "Test Snapper / Restocked / Common" })
     T.eq(xpLine(c), "Keeper +3 XP · 10 / 128 to level 4", "it pays nothing")
+  end)
+
+  -- A loot window can close a moment before fishing lapses, and its receipt is waited for after that.
+  T.it("keeps the trip that is over when the loss of its last catch is told late, and begins a new one with a loss while fishing", function()
+    local c = client()
+    catch(c)
+    c.Trip.Show()
+    c.fishing = false
+    c.ns.bus:Emit("LIVING_FISHING", false)
+    local footer = xpLine(c)
+    lose(c, "leftInWindow", 2)
+    T.deepEq(rows(c), { "Unconfirmed catch / x2 / Not picked up", "Test Snapper / Restocked / Common" })
+    T.eq(xpLine(c), footer)
+    c.fishing = true
+    lose(c, "bagsFull", 2)
+    T.deepEq(rows(c), { "Unconfirmed catch / x2 / Bags full" })
+    c.fishing = false -- the clock has it a second before the trip is told
+    lose(c, "bagsFull")
+    T.deepEq(rows(c), { "Unconfirmed catch / x3 / Bags full" })
   end)
 
   -- After 3 s without a receipt nobody knows where the fish is: it may be in the bags (Adapters/Catch.lua). Only a window

@@ -183,15 +183,15 @@ This is every default that R1 added and no document gives. A number with a K-cod
 | fast runs the care clock at 20 times (pitches/living-tank.md:242), hours of care included, since R5's timed checks use it for growth (gdd.md:954-955). Production, rested hours and motes in flight stay at real speed | `Adapters/Living.lua` FAST, `Sim/Game.lua` step |
 | Feeding while fast is on earns no XP, because K28's hour comes round 20 times as fast. It still counts in its hour | `Sim/Game.lua` Game:FeedAll |
 | Accepted: a second under fast pays the real rate for the mood of that moment. K3's 15 minutes of making up take 45 seconds then, so a fish can earn a little more, once per sulk | `Sim/Game.lua` step |
-| A fish released at an unknown server time (0) has its 24 hours from the first known one | `Sim/Aquarium.lua` Aquarium.expire |
+| A fish released at an unknown server time (0) has its 24 hours from the first known one, in a pause and at the logout too | `Sim/Aquarium.lua` Aquarium.expire, `Adapters/Living.lua` expire |
 | A fish's name is 1 to 24 bytes of whole UTF-8 characters, without control characters or "\|". A repair drops any other name | `Sim/Aquarium.lua` Aquarium.rename |
 | `traits` is the engine's own 30-character string, not K16's 16 characters (gdd.md:195, gdd.md:749). A wire form can be derived later | `Sim/Genetics.lua` Genetics.serialize |
 | The Codex counts 27 species: the 29 raw fish of the catalogue without the two seasonal ones, which stay outside every completion total (gdd.md:480) | `Sim/Codex.lua` Codex.speciesView |
 | AAQ 1 keeps q as the item's quality: the catalogue's, else the saved iq, held to 0 to 5, and 1 when nobody knows it. The rolled tier is a new field, tier | `Adapters/Export.lua` resident |
-| "Swap in?" lets the player pick who steps back. It is a trade, so a full Reserve does not stop it | `UI/ResidentCard.lua` askWhoStepsBack |
+| "Swap in?" lets the player pick who steps back. It is a trade, so a full Reserve does not stop it. A pick whose own words are no longer true asks again, with the present ones | `UI/ResidentCard.lua` askWhoStepsBack |
 | With its price on the button one click on Buy buys. As a small picture it asks first | `UI/TankBar.lua` onBuy |
 | The floor shows min(G, 40, max(5, ceil(40 * sqrt(G / max(cap, 1))))) glints, where G is floor.glimmer without what is still seen falling, and none for G = 0 | `UI/MoteView.lua` glintsFor |
-| The trip summary opens left of the tank, else mid-screen, and shows Tide's Favor on its footer's tooltip. While it is open it tells of every catch: K48's one line every ten catches is for a text that comes by itself, and R1 has none | `UI/TripSummary.lua` TripSummary.Show, TripSummary:OnAddonLoaded |
+| The trip summary opens left of the tank, else mid-screen, and shows Tide's Favor on its footer's tooltip. While it is open it tells of every catch: K48's one line every ten catches is for a text that comes by itself, and R1 has none. A loss told after fishing has stopped joins the trip that is over | `UI/TripSummary.lua` TripSummary.Show, TripSummary:OnAddonLoaded, `Sim/Trip.lua` Trip:Lost |
 | A toast says what became of the fish at the catch ("Joined the tank"), which stays true if it is moved or released while the toast waits | `UI/CatchToast.lua` |
 
 The other T rules are in section 7. Both full: the fish is restocked with its own line, which is no default any more but
@@ -214,7 +214,7 @@ The other T rules are in section 7. Both full: the fish is restocked with its ow
 | `Genes.TUNABLE` | `Data/Genes.lua` | wild copy frequencies: growth, bounty, temperament, fertility, tempo, water |
 | `Species.TUNABLE` | `Data/Species.lua` | skew 2, unknown: tier 1, 0.20 to 5.00 lb. fish: tier, weights and water of the 29 raw fish |
 | `Pages.TUNABLE` | `Data/Pages.lua` | homeWithoutPage true |
-| `Ticker.TUNABLE` | `Adapters/Ticker.lua` | longestStep 5: seconds one step can bring. After a login or a pause it is 1 |
+| `Ticker.TUNABLE` | `Adapters/Ticker.lua` | longestStep 5: seconds one step can bring. After a login or a pause it is 1. dayEvery 60: seconds between two looks at the server's day, which goes on with the daily reset while the player stays online |
 | `Export.TUNABLE` | `Adapters/Export.lua` | textBytes 48 |
 | `Options.TUNABLE` | `UI/Options.lua` | mostModels 30 |
 | `Popups.TUNABLE` | `UI/Popups.lua` | most 5, lookEvery 0.25, longestFrame 0.5, gameWindows: Blizzard's windows that a popup waits for |

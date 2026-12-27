@@ -695,7 +695,7 @@ T.describe("What a fish in the water shows of itself", function()
   -- fish at its far side, where a sprite is a tenth of that. No time goes by, so none of them moves.
   local function draw(c, rows)
     for _, row in ipairs(rows) do
-      row.style, row.itemID, row.icon = "midwater", row.itemID or 990000 + row.id, 991000 + row.id
+      row.style, row.itemID, row.icon = "midwater", row.itemID or 990000 + row.id, row.icon or 991000 + row.id
     end
     c.ns.tank:Sync(rows, 12)
     for _, s in ipairs(c.ns.tank.swimmers) do s.z = 1 end
@@ -752,6 +752,26 @@ T.describe("What a fish in the water shows of itself", function()
     c.ns.tank.swimmers[1].id, c.ns.tank.swimmers[1].icon = 3, nil
     step(c)
     T.eq(c.win.sprites[3]:GetTexture(), TOC_ICON, "or where nobody knows which")
+  end)
+
+  -- The client learns of an item that the catalogue lacks a moment after the catch, and Env.itemIcon answers with the TOC's fish
+  -- until then.
+  T.it("its own picture as soon as the tank has it, and that is set once", function()
+    local c = shared
+    draw(c, {})
+    draw(c, { { id = 1, icon = TOC_ICON }, { id = 2 } })
+    local sprite, set = c.win.sprites[1], {}
+    T.eq(sprite:GetTexture(), TOC_ICON)
+    local setTexture = sprite.SetTexture
+    rawset(sprite, "SetTexture", function(self, file)
+      set[#set + 1] = file
+      return setTexture(self, file)
+    end)
+    for _ = 1, 3 do draw(c, { { id = 1 }, { id = 2 } }) end
+    T.eq(c.win.sprites[1], sprite)
+    T.eq(sprite:GetTexture(), 991001)
+    T.deepEq(set, { 991001 })
+    rawset(sprite, "SetTexture", nil)
   end)
 
   -- K68 (gdd.md:247): Runt 0.85 to Colossal 1.35, here in even steps, and a Lunker 1.5.

@@ -2,7 +2,7 @@
 -- Implements docs/design/owner-forks.md#decided-round3-defaults-2026-12-07: K301's presence rule, which ns.Away keeps. Fishing under
 -- /afk is presence, so the tank runs. Nothing here catches up on time that was not paid, and no Fishing rank is ever read.
 -- What holds is asked once a second, at the step. What begins and ends between two steps, a short fight say, is not seen.
--- It also tells ns.Living of a Fishing cast (K46), of the server's day at login and of the logout.
+-- It also tells ns.Living of a Fishing cast (K46), of the server's day and of the logout.
 --   ns.Ticker.Reason()   why the tank stood still at the last step: "restricted", "instance" or "away", or nil when it ran
 -- logs.clock gets a row when an absence or an instance begins, and one when the tank runs again after it:
 --   "serverTime;played;Glimmer of the wallet and the floor together;away, instance or run"
@@ -16,10 +16,11 @@ local Ticker = {}
 ns.Ticker = Ticker
 ns.RegisterModule("Ticker", Ticker)
 
--- TUNABLE: a number that no document gives. Provisional default.
+-- TUNABLE: numbers that no document gives. Provisional defaults.
 Ticker.TUNABLE = {
   provisional = true,
   longestStep = 5, -- seconds that one step can bring: a loading screen or a hitch is not played time
+  dayEvery = 60, -- seconds between two looks at the server's day: next to no work, and nothing of R1 waits for a new one
 }
 
 local last -- GetTime of the last step
@@ -29,6 +30,7 @@ local longest = 1
 local rest = 0 -- the part of a second that is not paid yet
 local reason -- why no time passed at the last step, or nil
 local logged -- what the newest row of logs.clock says
+local dayDue = 0 -- GetTime from which the server's day is looked at again
 
 local function note(what)
   if what == logged or ns.readOnly then return end
@@ -44,10 +46,22 @@ local function place()
   if ns.Away.IsIdle() then return "away" end
 end
 
+-- The day the tank counts by goes with the server's, over a daily reset too, in a pause as well. While the client does not give
+-- both numbers, the last one stays.
+local function followDay(now)
+  if now < dayDue then return end
+  dayDue = now + Ticker.TUNABLE.dayEvery
+  local time, left = Env.serverTime(), Env.untilDailyReset()
+  if time == 0 or not left then return end
+  local day = ns.Clock.dayOf(time, left)
+  if day ~= ns.game.db.clock.serverDay then ns.Living.SetDay(day) end
+end
+
 local function step()
   local now = Env.now()
   local passed = math.min(now - last, longest)
   last = now
+  followDay(now)
   local other = place()
   reason = ns.Comm:IsPaused() and "restricted" or other
   longest = reason and 1 or Ticker.TUNABLE.longestStep
@@ -91,22 +105,16 @@ end
 
 function handlers.PLAYER_LOGOUT() ns.Living.Logout() end
 
--- The day the tank counts by. While the client does not give both numbers, the last one stays.
-local function setDay()
-  local now, left = Env.serverTime(), Env.untilDailyReset()
-  if now > 0 and left then ns.Living.SetDay(ns.Clock.dayOf(now, left)) end
-end
-
 -- Main.lua has started the tank by now. Without one this raises before anything here runs.
 function Ticker:OnLogin()
   local rows = ns.game.db.logs.clock
   logged = (rows[#rows] or "run"):match("[^;]*$") -- the last session's, so that a /reload in a pause is no change
-  setDay()
+  last = Env.now()
+  followDay(last)
   local frame = CreateFrame("Frame")
   self.frame = frame
   frame:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
   frame:RegisterEvent("PLAYER_LOGOUT")
   frame:SetScript("OnEvent", function(_, event, ...) handlers[event](...) end)
-  last = Env.now()
   if not Env.call("C_Timer.NewTicker", 1, tick) then chain() end -- K47: 1 Hz
 end

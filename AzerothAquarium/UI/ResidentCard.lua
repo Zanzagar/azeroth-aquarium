@@ -201,7 +201,8 @@ StaticPopupDialogs.AZEROTHAQUARIUM_RENAME = {
 }
 
 -- The card asks one thing at a time, and always about its own fish: a new question takes the place of the last, and none stays
--- when the card shows another fish, when it closes, or when a fight begins, where a box would keep the keyboard.
+-- when the card shows another fish, when it closes, when the Watch view opens, or when a fight begins, where a box would keep the
+-- keyboard.
 -- The menu of askWhoStepsBack may stay up all the same, so its answer counts only while no question has gone since.
 local questions = 0
 local function withdraw()
@@ -215,37 +216,47 @@ local function ask(...)
   Kit.Ask(...)
 end
 
--- The fish of a list in words: name and kind, quality, grade and weight. Two that read alike get what else their cards show.
-local function choices(rows)
-  local words, count = {}, {}
-  for i, row in ipairs(rows) do
-    local name = Env.itemName(row.item)
-    if row.name then name = L.NAMED:format(row.name, name) end
-    words[i] = L.CHOICE:format(name, Kit.QualityWord(row.q), ns.Resident.GRADES[row.grade], Kit.Weight(row.w))
-    count[words[i]] = (count[words[i]] or 0) + 1
+-- A fish in words: name and kind, quality, grade and weight. alike: and what else its card shows.
+local function wordsOf(row, alike)
+  local name = Env.itemName(row.item)
+  if row.name then name = L.NAMED:format(row.name, name) end
+  local words = L.CHOICE:format(name, Kit.QualityWord(row.q), ns.Resident.GRADES[row.grade], Kit.Weight(row.w))
+  if not alike then return words end
+  local seen, told = known(row), {}
+  for _, trait in ipairs(TRAITS) do told[#told + 1] = seen[trait] end
+  return L.ALIKE:format(words, table.concat(told, ", "), row.perHour)
+end
+
+-- The fish of a list whose words others of it have too, as a set of their ids.
+local function alikeIn(rows)
+  local first, alike = {}, {}
+  for _, row in ipairs(rows) do
+    local words = wordsOf(row)
+    if first[words] then alike[row.id], alike[first[words]] = true, true end
+    first[words] = first[words] or row.id
   end
-  for i, row in ipairs(rows) do
-    if count[words[i]] > 1 then
-      local seen, told = known(row), {}
-      for _, trait in ipairs(TRAITS) do told[#told + 1] = seen[trait] end
-      words[i] = L.ALIKE:format(words[i], table.concat(told, ", "), row.perHour)
-    end
-  end
-  return words
+  return alike
 end
 
 -- TUNABLE, no document says it: the player picks who makes room, out of all on display in the tank's own order
 -- (docs/design/gdd.md:278 has the button alone). It is a trade of places, so a full Reserve does not stop it.
+-- The words are as old as the menu. If those of the fish that he picks are no longer true, he is asked again with the present
+-- ones. The menu that comes up in a pick stays: the first one has let go of its entries by then, so nothing closes the second
+-- (UI/Blizzard_Menu/Menu.lua:525-529, 1766-1768, 2596-2607).
 local function askWhoStepsBack(button, inID)
   withdraw()
   if not Kit.MayAsk() then return end
   local rows, mine = ns.Living.View().display, questions
+  local alike = alikeIn(rows)
   MenuUtil.CreateContextMenu(button, function(_, root)
     root:CreateTitle(L.STEPS_BACK)
-    for i, words in ipairs(choices(rows)) do
+    for _, row in ipairs(rows) do
+      local words = wordsOf(row, alike[row.id])
       root:CreateButton(words, function()
         if questions ~= mine then return Kit.Refuse("later") end
-        act("Swap", inID, rows[i].id)
+        local now = rowOf(ns.Living.View(), row.id)
+        if now and wordsOf(now, alike[row.id]) ~= words then return askWhoStepsBack(button, inID) end
+        act("Swap", inID, row.id)
       end)
     end
   end)
@@ -320,6 +331,9 @@ local function build(icon)
   f:HookScript("OnHide", withdraw)
   f:RegisterEvent("PLAYER_REGEN_DISABLED")
   f:SetScript("OnEvent", withdraw)
+  hooksecurefunc(ns.TankWindow, "EnterWatch", function()
+    if ns.TankWindow:IsWatching() then withdraw() end
+  end)
   return f
 end
 

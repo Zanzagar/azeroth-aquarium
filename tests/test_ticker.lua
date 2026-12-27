@@ -434,6 +434,135 @@ T.describe("A login and a logout", function()
   end)
 end)
 
+-- docs/design/gdd.md:175: the server's day goes by "GetServerTime and the daily reset", whoever is online then.
+T.describe("The tank's day", function()
+  local RESET, DAY = 3200, 20775 -- a reset at 12:00 UTC, 3200 s after the login on day 20775 since 1970
+  -- A client whose server day ends RESET seconds after the login. c.looks: how often it was asked for the reset. c.told: how
+  -- often the windows heard that the view has changed. hides: what the client does not give yet, "time" or "reset".
+  local function online(hides)
+    local looks = 0
+    local c = login(nil, function(_, env, ctl)
+      local time = env.GetServerTime
+      ctl.api("GetServerTime", function() if hides ~= "time" then return time() end end)
+      ctl.api("C_DateAndTime.GetSecondsUntilDailyReset", function()
+        looks = looks + 1
+        if hides ~= "reset" then return (RESET - math.floor(ctl.clock - START)) % 86400 end
+      end)
+    end)
+    c.told, c.looks = 0, function() return looks end
+    c.ns.bus:On("LIVING_CHANGED", function() c.told = c.told + 1 end)
+    function c.gives() hides = nil end
+    return c
+  end
+  local function day(c) return c.db.clock.serverDay end
+
+  T.it("follows the daily reset within a minute while the player stays online, and is told once", function()
+    local c = online()
+    T.eq(day(c), DAY)
+    c.ctl.advance(RESET - 1)
+    T.deepEq({ day(c), c.told }, { DAY, 0 })
+    c.ctl.advance(61)
+    T.deepEq({ day(c), c.told }, { DAY + 1, 1 })
+    c.ctl.advance(3600)
+    T.deepEq({ day(c), c.told }, { DAY + 1, 1 })
+    T.deepEq(c.ctl.errors, {})
+  end)
+
+  T.it("follows it in a pause too", function()
+    local c = online()
+    c.st.inside = true
+    c.ctl.advance(1)
+    c.told = 0
+    c.ctl.advance(RESET + 60)
+    T.deepEq({ c.db.clock.played, day(c), c.told }, { 0, DAY + 1, 1 })
+  end)
+
+  T.it("is set within a minute once the client gives both numbers, though it gave only one at the login", function()
+    for _, hidden in ipairs({ "time", "reset" }) do
+      local c = online(hidden)
+      c.ctl.advance(300)
+      T.deepEq({ day(c), c.told }, { 0, 0 }, hidden)
+      c.gives()
+      c.ctl.advance(60)
+      T.deepEq({ day(c), c.told }, { DAY, 1 }, hidden)
+    end
+  end)
+
+  T.it("costs one look a minute", function()
+    local c = online()
+    T.eq(c.looks(), 1, "the login's")
+    c.ctl.advance(59)
+    T.eq(c.looks(), 1)
+    c.ctl.advance(541)
+    T.eq(c.looks(), 11)
+  end)
+end)
+
+-- docs/design/living-barrel.md section 6: "A fish released at an unknown server time (0) has its 24 hours from the first known one".
+T.describe("A fish released while the server's time is unknown", function()
+  local HOURS = 24 * 3600
+  -- A tank whose only fish has just been let go, under the Watch view, where no played second passes. know(c) brings the time back.
+  local function released()
+    local c = login()
+    catch(c)
+    local answer = c.env.GetServerTime
+    c.ctl.api("GetServerTime", function() end)
+    T.eq(c.ns.Living.Release(1), true)
+    c.ctl.slash("watch")
+    c.ctl.advance(10)
+    T.eq(c.db.aquarium.released[1].at, 0)
+    return c, function() c.ctl.api("GetServerTime", answer) end
+  end
+  -- What the next login, at this server time, says of its undo.
+  local function undone(c, at)
+    local later = again(c, function(_, _, ctl) ctl.api("GetServerTime", function() return at end) end)
+    return later.ns.Living.Undo(1)
+  end
+
+  T.it("has its 24 hours from the first known second, though the tank stands still", function()
+    local c, know = released()
+    know()
+    c.ctl.advance(1)
+    local first = c.env.GetServerTime()
+    T.eq(c.db.aquarium.released[1].at, first)
+    c.ctl.advance(3600)
+    c.ctl.fire("PLAYER_LOGOUT")
+    T.eq(c.db.clock.played, 0)
+    T.eq(undone(c, first + HOURS - 1), true)
+    T.eq(undone(c, first + HOURS), nil)
+  end)
+
+  T.it("has them from the logout when the time is first known there", function()
+    local c, know = released()
+    know()
+    local first = c.env.GetServerTime()
+    c.ctl.fire("PLAYER_LOGOUT")
+    T.eq(undone(c, first + HOURS - 1), true)
+    T.eq(undone(c, first + HOURS), nil)
+  end)
+
+  T.it("keeps them all when nobody knew the time at the logout either", function()
+    local c = released()
+    c.ctl.fire("PLAYER_LOGOUT")
+    T.eq(undone(c, NOW + 10 * HOURS), true)
+  end)
+end)
+
+-- A released fish's 24 hours are the server's, and a pause does not stop those.
+T.describe("A released fish whose 24 hours end in a pause", function()
+  T.it("goes in that second, and the windows hear of it once", function()
+    local c, changes = login(), 0
+    catch(c)
+    c.ns.Living.Release(1)
+    c.ctl.slash("watch")
+    c.ctl.advance(24 * 3600 - 1)
+    T.eq(#c.db.aquarium.released, 1)
+    c.ns.bus:On("LIVING_CHANGED", function() changes = changes + 1 end)
+    c.ctl.advance(10)
+    T.deepEq({ #c.db.aquarium.released, #c.db.logs.pedigree, changes }, { 0, 1, 1 })
+  end)
+end)
+
 -- Main.lua reports what stopped the tank. A second fault each second would bury it.
 T.describe("Without a tank", function()
   T.it("the seconds never start", function()
