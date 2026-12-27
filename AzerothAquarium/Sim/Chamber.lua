@@ -21,7 +21,8 @@
 --   Chamber.next(state, id, ctx)   -> { tier, slots, cost, level }, or nil and "locked", "key" or "max". level: the Keeper's
 --   Chamber.buy(state, id, ctx)    -> the cost, which the caller takes from the wallet, or nil and next's reason, "keeper" or
 --       "glimmer", and then nothing has changed. For next and buy, a chamber whose deed is here is open before Chamber.open
---       has saved it, so the order of the calls never refuses a player his chamber; buy then saves it
+--       has saved it, so the order of the calls never refuses a player his chamber; buy then saves it, and a later open does not
+--       name it: ask open first, for the banner. A tier raises the chamber's Comfort budget too (Sim/Decor.lua)
 --   Chamber.repair(state)          -> notes. It comes after ns.Aquarium.repair, which sees to Brookwater, and before open
 local _, ns = ...
 

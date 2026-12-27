@@ -105,7 +105,7 @@ end
 function Stall.today(state, day, ctx)
   local talents = ctx.talents or {}
   local prices, slots, rows = pricesOf(ctx.pool, talents), TUNE.slots + (talents.stallSlots or 0), {}
-  local isNew = day > state.day
+  local isNew = sound(day) and day > state.day
   if not sound(day) or isNew and ctx.seed == 0 then return rows end
   if isNew then draw(state, day, ctx) end
   for i, id in ipairs(state.rows) do

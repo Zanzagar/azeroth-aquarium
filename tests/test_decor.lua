@@ -44,6 +44,7 @@ T.describe("The list of decor", function()
         T.eq(piece.set, set.id)
         T.eq(piece.source, set.source, set.id)
         T.eq(piece.display, false, set.id)
+        T.eq(piece.rung, set.rung, set.id)
       end
       sets[i] = ("%s, %s, rung %d: %s"):format(set.id, set.source, set.rung, table.concat(ids, " "))
     end
@@ -99,6 +100,7 @@ T.describe("The list of decor", function()
       local item = piece.iconSrc:match("^AzerothAquarium/Data/Catalog%.lua, item (%d+)$")
       if item then
         T.eq(piece.icon, ns.Catalog.byID[tonumber(item)].icon, piece.iconSrc)
+        T.truthy(type(piece.icon) == "number" and piece.icon > 0 and piece.icon % 1 == 0, piece.iconSrc .. " has no icon")
       else
         T.truthy(names(piece.iconSrc, piece.icon), piece.iconSrc .. " does not name " .. piece.icon)
       end
@@ -168,6 +170,13 @@ T.describe("What stands in a chamber", function()
     T.eq(gotCount, count)
   end
 
+  -- No repair sees to a later rung's chamber, so its list may have a gap or something that is no piece.
+  T.it("counts in a list with gaps as well, and takes only pieces for pieces", function()
+    local gap = { [3] = { id = 201331, x = 1, y = 2, layer = 0 }, [4] = "damaged", [5] = { x = 1 }, note = { id = BARREL } }
+    uses(gap, ns.K.K36.pieceCost[ns.DecorData.byID[201331].size], 1)
+    T.deepEq(Decor.sets(gap), { "azshara" })
+  end)
+
   T.it("uses 1, 2, 4 or 8 points a piece, by its size", function()
     uses(placed(BARREL), 1, 1)
     uses(placed(RACK), 2, 1)
@@ -224,17 +233,11 @@ T.describe("A set", function()
   end)
 end)
 
--- T.near lets a NaN pass, and Lua takes a text for the number in it.
-local function near(actual, expected)
-  T.eq(type(actual), "number")
-  T.truthy(math.abs(actual - expected) <= 1e-9, ("expected %s, got %s"):format(expected, actual))
-end
-
 -- What a chamber gets from its decor. mood: the least mood, production: what is added to it.
 local function gives(list, ctx, mood, production)
   local got = Decor.effects(list, ctx)
   T.eq(got.moodFloor, mood, "mood")
-  near(got.production, production)
+  T.near(got.production, production)
 end
 
 T.describe("The mood floor", function()
@@ -303,7 +306,7 @@ T.describe("A complete set", function()
     local list = placed(STARFISH, SERPENT, LANTERN, CARCASS, 189091, 189092, 189093)
     local function adds(id, production)
       if id then list[#list + 1] = { id = id, x = 0, y = 0, layer = 0 } end
-      near(other.Decor.effects(list, master).production, production)
+      T.near(other.Decor.effects(list, master).production, production)
     end
     adds(nil, 0.32) -- four sets: 20 % and 12 %
     adds(990001, 0.40)
@@ -513,6 +516,21 @@ T.describe("Taking a piece back", function()
     gives(aq.chambers.brook.decor, { tier = 1 }, 0.1, 0) -- 12 of 10
     T.eq(Decor.take(aq, "brook", 2), ROWBOAT)
   end)
+
+  -- gdd.md:514: "Each chamber level adds placement points". So a larger chamber asks for more decor before its mood floor rises again.
+  T.it("is larger after a tier is bought, so a chamber at 80 % loses its mood floor until more stands there", function()
+    local aq = aquarium({ [CARCASS] = 1, [ROWBOAT] = 1, [BARREL] = 1 })
+    places(aq, "brook", at(CARCASS), {}, 1)
+    local function has(mood) gives(aq.chambers.brook.decor, { tier = aq.chambers.brook.level }, mood, 0) end
+    has(0.1) -- 8 of 10
+    T.eq(Chamber.buy(aq, "brook", { level = 50, glimmer = 1e6 }), 300)
+    has(0) -- 8 of 16
+    T.eq(ids(aq.chambers.brook.decor), tostring(CARCASS), "nothing was moved")
+    places(aq, "brook", at(ROWBOAT), {}, 2)
+    has(0) -- 12
+    places(aq, "brook", at(BARREL), {}, 3)
+    has(0.1) -- 13 of 16
+  end)
 end)
 
 -- feats.md:166: "25 / 50 / 75 unique decor pieces".
@@ -520,6 +538,17 @@ T.describe("The unique pieces", function()
   T.it("are the kinds the player owns, however many of each", function()
     T.eq(Decor.unique({}), 0)
     T.eq(Decor.unique({ [BARREL] = 3, [CORAL_TREE] = 1, ["icon:6455"] = 1, [RACK] = 0 }), 3)
+  end)
+
+  T.it("count from every source that the list has", function()
+    local sources = {}
+    for _, piece in ipairs(ns.DecorData.rows) do
+      if not piece.held then
+        sources[piece.source] = true
+        T.eq(Decor.unique({ [piece.id] = 1 }), 1, piece.source .. " " .. piece.id)
+      end
+    end
+    for _, source in ipairs({ "postcard", "stall", "plaque", "relic", "finds", "coins", "Feats" }) do T.truthy(sources[source], source) end
   end)
 
   -- feats.md:100: seasonal decor and Night Watch finds "never advance a scoring feat". There are no such pieces yet.
@@ -594,6 +623,16 @@ T.describe("The repair", function()
     end, { "aquarium.chambers.brook.decor had gaps: now closed" }, function() end)
     mends(function(aq) aq.chambers.brook.decor = 7 end, { "aquarium.chambers.brook.decor was damaged: dropped" },
       function(aq) aq.chambers.brook.decor = nil end)
+  end)
+
+  -- living-barrel.md section 1: whole numbers from 0, and texts.
+  T.it("drops what the player is said to own under an ID that no save can hold, and keeps one that a later rung knows", function()
+    local aq = aquarium({ [BARREL] = 1, [990001] = 2, ["icon:990002"] = 1 })
+    aq.decor[1.5], aq.decor[-1], aq.decor[true] = 1, 1, 1
+    T.deepEq(Decor.repair(aq), { "aquarium.decor.-1 was damaged: dropped", "aquarium.decor.1.5 was damaged: dropped",
+      "aquarium.decor.true was damaged: dropped" })
+    T.deepEq(aq.decor, { [BARREL] = 1, [990001] = 2, ["icon:990002"] = 1 })
+    T.deepEq(Decor.repair(aq), {})
   end)
 
   -- The least that is certain: what stands somewhere is his. That grants nothing, since the piece is there already.

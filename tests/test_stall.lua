@@ -165,7 +165,9 @@ T.describe("The rotation", function()
   -- living-barrel.md section 1: both numbers are 0 until the first login has them. 990001 is in the stock of DAY + 1.
   T.it("waits for the account's seed and for the server's day: until then the stall is empty, and nothing is saved", function()
     local function isShut(me, day)
+      local before = ns.Util.deepCopy(me.state)
       T.deepEq(me.look(day), {})
+      T.deepEq(me.state, before, "a look saves nothing")
       refused(me, day, 990001, "gone")
       T.deepEq(me.look(day), {})
     end
@@ -173,7 +175,8 @@ T.describe("The rotation", function()
     isShut(player({ seed = 0 }), DAY)
     local me = player()
     me.look(DAY + 1)
-    me.seed = 0 -- lost: the stock of the day stands, and there is none for the next
+    me.buy(DAY + 1, 990001)
+    me.seed = 0 -- lost: the stock of the day stands, what was sold too, and there is none for the next
     T.eq(#me.look(DAY + 1), 4)
     isShut(me, DAY + 2)
     me.seed = SEED
@@ -183,7 +186,7 @@ T.describe("The rotation", function()
   T.it("knows no day that a save cannot hold", function()
     local me = player()
     for _ = 1, 2 do -- before the first stock, and with one
-      for _, day in ipairs({ 2 ^ 53, 1 / 0, 0 / 0, DAY + 1.5, -1 }) do
+      for _, day in ipairs({ 2 ^ 53, 1 / 0, 0 / 0, DAY + 1.5, -1, tostring(DAY + 1), false }) do
         refused(me, day, 990001, "gone")
         T.deepEq(me.look(day), {})
       end
@@ -337,6 +340,7 @@ T.describe("The next day", function()
         T.eq(why, "gone")
         T.eq(me.state.day, DAY + 1)
         T.deepEq({ unpack(me.state.rows, 1, 4) }, new)
+        T.deepEq({ me.state.bought, me.owned, me.freeItems }, { {}, {}, 0 }, "and nothing was given")
       end
     end
     T.eq(me.glimmer, 100000)

@@ -8,7 +8,8 @@
 -- as any in the save (living-barrel.md section 1); what they measure is the Arrange screen's to say.
 -- talents = what ns.Talents.effects gives, not the ranks; nil for none. valet = whether the makrura valet has a companion slot (K59).
 -- placed = a chamber's `decor`, or nil. Nothing here moves a piece because a budget fell: only the player takes one back.
--- The caller answers for ns.readOnly.
+-- A tier that is bought raises the budget too, so a chamber at 80 % can fall below that and lose its mood floor until more stands there:
+-- whoever offers the tier says so. The caller answers for ns.readOnly.
 --   Decor.newState()                  -> what a new account owns: nothing
 --   Decor.budget(tier, talents, valet) -> the points of a chamber. tier: its saved level, 0 for the deed alone
 --   Decor.used(placed)                -> the points used, and how many pieces stand there: each is an actor of K34's one 3D budget,
@@ -56,15 +57,17 @@ local function costOf(id)
   return piece.display and K36.displayDecorComfort or K36.pieceCost[piece.size]
 end
 
-function Decor.used(placed)
-  local points = 0
-  for _, each in ipairs(placed or {}) do points = points + costOf(each.id) end
-  return points, placed and #placed or 0
-end
+local function isID(id) return type(id) == "string" or sound(id) end
 
 -- Whether a saved list holds a piece at this place. Any other key, and anything else there, is damage.
-local function isPiece(place, v)
-  return sound(place) and place >= 1 and type(v) == "table" and (type(v.id) == "string" or sound(v.id))
+local function isPiece(place, v) return sound(place) and place >= 1 and type(v) == "table" and isID(v.id) end
+
+function Decor.used(placed)
+  local points, count = 0, 0
+  for place, each in pairs(placed or {}) do
+    if isPiece(place, each) then points, count = points + costOf(each.id), count + 1 end
+  end
+  return points, count
 end
 
 -- A chamber that is open, or nil. One of a later rung is none here: nobody knows its budget.
@@ -113,7 +116,9 @@ end
 
 function Decor.sets(placed)
   local stands, complete = {}, {}
-  for _, each in ipairs(placed or {}) do stands[each.id] = true end
+  for place, each in pairs(placed or {}) do
+    if isPiece(place, each) then stands[each.id] = true end
+  end
   for _, set in ipairs(ns.DecorData.sets) do
     local isWhole = true
     for _, piece in ipairs(set.pieces) do isWhole = isWhole and stands[piece.id] == true end -- a held one has no id
@@ -183,15 +188,15 @@ function Decor.repair(state)
   end
   local wrong = {}
   for id, count in pairs(state.decor) do
-    if not sound(count) or count < (stands[id] or 0) then wrong[#wrong + 1] = id end
+    if not isID(id) or not sound(count) or count < (stands[id] or 0) then wrong[#wrong + 1] = id end
   end
   for id in pairs(stands) do
     if state.decor[id] == nil then wrong[#wrong + 1] = id end
   end
   table.sort(wrong, function(a, b) return tostring(a) < tostring(b) end)
   for _, id in ipairs(wrong) do
-    state.decor[id] = stands[id] or 0
-    note("decor.", tostring(id), " was damaged: now ", state.decor[id])
+    state.decor[id] = isID(id) and (stands[id] or 0) or nil
+    note("decor.", tostring(id), " was damaged: ", isID(id) and "now " .. state.decor[id] or "dropped")
   end
   return notes
 end
