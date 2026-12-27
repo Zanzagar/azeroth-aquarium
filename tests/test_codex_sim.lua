@@ -1,9 +1,9 @@
--- Sim/Codex.lua: what the account has caught, the starter pages' stars and what each pays once.
+-- Sim/Codex.lua: what the account has caught, the pages' stars and what each pays once.
 -- Implements docs/design/brief.md#decided-gdd-plan-2026-12-01 (stub-verified: pure Lua, no WoW API).
 -- Expected values are written out from docs/design/gdd.md (K12 :191, K70 :249, :464, :470, :480),
 -- docs/design/milestone-readiness.md:39-48 and docs/design/living-barrel.md (sections 1 and 7), never worked out from the
 -- module or the K-table under test. Fish: 6291 Raw Brilliant Smallfish, 6303 Raw Slitherskin Mackerel, 13755 Raw Winter
--- Squid, 13756 Raw Summer Bass. Maps: 1429 Elwynn Forest, 1426 Dun Morogh, 1411 Durotar, 1448 Felwood.
+-- Squid, 13756 Raw Summer Bass. Maps: 1429 Elwynn Forest, 1426 Dun Morogh, 1411 Durotar, 1427 Searing Gorge.
 local T = ...
 local W = dofile("tests/stubs/wow_env.lua")
 local ns = W.loadAddon((W.new()))
@@ -13,7 +13,7 @@ local RUNT, SLIGHT, SOUND, HEFTY, PRIZE, COLOSSAL, LUNKER = 1, 2, 3, 4, 5, 6, 7
 local COMMON, UNCOMMON, RARE, EPIC, LEGENDARY = 1, 2, 3, 4, 5
 local SMALLFISH, MACKEREL, SQUID, BASS = 6291, 6303, 13755, 13756
 local ELWYNN, DUN_MOROGH, DUROTAR = 1429, 1426, 1411
-local NO_PAGE = 1448 -- Felwood (tests/test_species.lua)
+local NO_PAGE = 1427 -- Searing Gorge (tests/test_species.lua)
 local NOTHING = { w = 0, grade = 0, q = 0 }
 
 local function fish(over)
@@ -141,6 +141,49 @@ T.describe("A page's stars (gdd.md:464)", function()
       T.eq(page, nil)
       T.deepEq(codex.pages, {})
       T.eq(codex.species[SMALLFISH].n, 1)
+    end
+  end)
+end)
+
+T.describe("A page beyond the starter ones", function()
+  T.it("has no star before its first catch, whatever it asks for", function()
+    for _, page in ipairs(ns.Pages.all) do
+      local codex = Codex.new()
+      T.eq(Codex.pageView(codex, page.id).stars, 0, page.id)
+      codex.pages[page.id] = { stars = "x", seen = {}, best = {} }
+      Codex.repair(codex)
+      T.eq(codex.pages[page.id].stars, 0, page.id .. ", after a repair")
+    end
+  end)
+
+  -- The Darkspear Islands: no source has a fish of their waters. A star is paid once and for good, so none comes by default.
+  T.it("gives no star for a catch where it asks for nothing, and keeps the fish", function()
+    local codex = Codex.new()
+    for _, grade in ipairs({ RUNT, HEFTY }) do
+      local pay, page = catch(codex, fish({ grade = grade }), 2524)
+      T.deepEq(pay, { grade == RUNT and 50 or 0, grade == RUNT and 40 or 0 }, "its species alone")
+      T.eq(page, nil)
+    end
+    T.deepEq(codex.pages, { darkspear = { stars = 0, seen = { [SMALLFISH] = HEFTY }, best = { [SMALLFISH] = 88 } } })
+  end)
+
+  T.it("remembers a fish whose own record is lost, so that it is not paid twice", function()
+    local codex = Codex.new()
+    catch(codex, fish({ item = 6361 }), 1436)
+    codex.species = {}
+    local pay, _, firsts = catch(codex, fish({ item = 6361 }), 1436)
+    T.deepEq(pay, { 0, 0 })
+    T.eq(firsts.species, false)
+    T.eq(codex.species[6361].n, 2)
+  end)
+
+  T.it("pays its two stars by the class of its waters (K12)", function()
+      -- One fish each: Rainbow Fin Albacore in Westfall, Lightning Eel in the Burning Steppes.
+    for _, case in ipairs({ { 6361, 1436, "westfall", { 50 + 150 + 300, 40 + 250 + 500 } },
+      { 13757, 1428, "burningsteppes", { 50 + 300 + 600, 40 + 500 + 1000 } } }) do
+      local pay, page = catch(Codex.new(), fish({ item = case[1], grade = HEFTY }), case[2])
+      T.deepEq(pay, case[4], case[3])
+      T.deepEq(page, { id = case[3], from = 0, to = 2 })
     end
   end)
 end)
@@ -462,7 +505,7 @@ T.describe("Codex.pageView", function()
   end)
 
   T.it("has no view of a page that there is not", function()
-    T.eq(Codex.pageView(Codex.new(), "westfall"), nil)
+    T.eq(Codex.pageView(Codex.new(), "searinggorge"), nil)
   end)
 end)
 
@@ -851,5 +894,75 @@ T.describe("A save and a load", function()
     T.deepEq(Codex.summary(loaded), Codex.summary(codex))
     T.deepEq({ catch(loaded, fish({ item = MACKEREL }), DUROTAR) }, { catch(codex, fish({ item = MACKEREL }), DUROTAR) })
     T.deepEq(loaded, codex)
+  end)
+end)
+
+-- A save that Living Barrel's own code wrote (commit 4b6f741): history, live fish in Elwynn, Durotar and on Zephras Isle, and
+-- two on maps that had no page then, Westfall 1436 and Stormwind City 1453.
+local function livingBarrel()
+  local function tally(n, live, plain) return { n = n, live = live, lunkers = 0, plain = plain or { n = n, live = live, lunkers = 0 } } end
+  return {
+    species = {
+      [SMALLFISH] = { n = 4, live = 4, best = { w = 180, grade = PRIZE, q = UNCOMMON }, grades = 30, sheens = 0,
+        first = { map = ELWYNN, ts = 1766600000, who = 1001 }, paid = true },
+      [MACKEREL] = { n = 2, live = 1, best = { w = 90, grade = SOUND, q = UNCOMMON }, grades = 4, sheens = 2,
+        first = { map = DUROTAR, ts = 1766000000, who = 0 }, paid = true },
+      [6361] = { n = 1, live = 1, best = { w = 900, grade = HEFTY, q = COMMON }, grades = 8, sheens = 0,
+        first = { map = 1436, ts = 1766600240, who = 1001 }, paid = true },
+      [6289] = { n = 1, live = 1, best = { w = 60, grade = RUNT, q = COMMON }, grades = 1, sheens = 0,
+        first = { map = 1453, ts = 1766600300, who = 1001 }, paid = true },
+      [SQUID] = { n = 1, live = 1, best = { w = 400, grade = SOUND, q = COMMON }, grades = 4, sheens = 0,
+        first = { map = ELWYNN, ts = 1766600360, who = 1001 }, paid = false },
+    },
+    pages = {
+      elwynn = { stars = 2, seen = { [SMALLFISH] = HEFTY, [SQUID] = SOUND }, best = { [SMALLFISH] = 124, [SQUID] = 400 } },
+      durotar = { stars = 1, seen = { [SMALLFISH] = PRIZE, [MACKEREL] = SOUND }, best = { [SMALLFISH] = 180, [MACKEREL] = 90 } },
+      zephras = { stars = 1, seen = { [SMALLFISH] = SLIGHT }, best = { [SMALLFISH] = 40 } },
+    },
+    counts = { [SKULL] = 1 },
+    live = { [SKULL] = 1 },
+    maps = { [ELWYNN] = tally(3, 3, { n = 2, live = 2, lunkers = 0 }), [DUROTAR] = tally(3, 2), [2665] = tally(1, 1), [1436] = tally(2, 2),
+      [1453] = tally(1, 1) },
+  }
+end
+
+T.describe("A save of Living Barrel", function()
+  T.it("has the same pages and stars, and its next catches pay the same", function()
+    local codex = livingBarrel()
+    T.deepEq(Codex.repair(codex), {})
+    T.deepEq(codex, livingBarrel(), "nothing to mend")
+    local stars, missing = {}, {}
+    for _, page in ipairs(ns.Pages.list) do
+      local view = Codex.pageView(codex, page.id)
+      stars[page.id], missing[page.id] = view.stars, view.missing
+    end
+    T.deepEq(stars, { elwynn = 2, dunmorogh = 0, tirisfal = 0, mulgore = 0, durotar = 1, teldrassil = 0, zephras = 1 })
+    T.deepEq(missing, { dunmorogh = SMALLFISH, tirisfal = SMALLFISH, mulgore = SMALLFISH, teldrassil = MACKEREL })
+    T.deepEq(Codex.summary(codex), { caught = 4, total = 27 })
+    for _, step in ipairs({ -- item, grade, map, what it pays, the star it reaches
+      { SMALLFISH, COLOSSAL, ELWYNN, { 0, 0 } },
+      { SMALLFISH, HEFTY, DUN_MOROGH, { 75, 120 }, 2 },
+      { MACKEREL, HEFTY, DUROTAR, { 50, 80 }, 2 },
+      { SMALLFISH, HEFTY, 2521, { 50, 80 }, 2 },
+      { 6361, PRIZE, DUROTAR, { 0, 0 } },
+      { 8365, HEFTY, ELWYNN, { 50, 40 } },
+      { SQUID, HEFTY, DUROTAR, { 0, 0 } },
+      { 6289, SOUND, 1453, { 0, 0 } },
+      { SMALLFISH, SOUND, false, { 0, 0 } },
+    }) do
+      local pay, page = catch(codex, fish({ item = step[1], grade = step[2] }), step[3])
+      T.deepEq(pay, step[4], step[1] .. " on map " .. tostring(step[3]))
+      T.eq(page and page.to, step[5], step[1] .. " on map " .. tostring(step[3]))
+    end
+  end)
+
+  -- Living Barrel kept no page for Westfall, so what it caught there brings no star by itself.
+  T.it("starts the new pages from nothing: their stars come with the next catch, their species are not paid again", function()
+    local codex = livingBarrel()
+    local view = Codex.pageView(codex, "westfall")
+    T.deepEq({ view.stars, view.missing, view.rows[1].caught }, { 0, 6361, 1 })
+    local pay, page = catch(codex, fish({ item = 6361 }), 1436)
+    T.deepEq(pay, { 150, 250 })
+    T.deepEq(page, { id = "westfall", from = 0, to = 1 })
   end)
 end)

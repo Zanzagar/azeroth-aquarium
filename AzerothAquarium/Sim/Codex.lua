@@ -1,4 +1,4 @@
--- The Codex: a record of each species, the stars of R1's starter pages, and what each pays once.
+-- The Codex: a record of each species, the stars of the zone pages, and what each pays once.
 -- Implements docs/design/brief.md#decided-gdd-plan-2026-12-01. The rules are docs/design/gdd.md:191 (K12), :249 (K70), :464,
 -- :470 and :480; the saved shape is docs/design/living-barrel.md sections 1 and 7.
 -- Pure: no WoW API, no clock. It writes into the codex it is given, so its caller answers for ns.readOnly.
@@ -101,8 +101,10 @@ local function mark(record, field, bit, live)
   return true
 end
 
--- The stars that the fish seen on a page have earned (docs/design/gdd.md:464).
+-- The stars that the fish seen on a page have earned (docs/design/gdd.md:464). A page that asks for no fish has none, or it
+-- would have them all before its first catch.
 local function starsOf(page, seen)
+  if #page.required == 0 then return 0 end
   local stars = 2
   for _, id in ipairs(page.required) do
     if not seen[id] then return 0 end
@@ -137,7 +139,7 @@ end
 -- and what the pages prove keeps the species from being new, and paid, a second time.
 local function remembered(codex, id)
   local record = newRecord()
-  for _, page in ipairs(ns.Pages.list) do
+  for _, page in ipairs(ns.Pages.all) do
     local entry = codex.pages[page.id]
     if entry and entry.seen[id] then
       record.n, record.live = 1, 1
