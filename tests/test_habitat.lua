@@ -144,11 +144,11 @@ T.describe("The three special waters", function()
 
   -- The strict reading, if the owner wants it: one word a chamber, and the fish that live there already keep their rate.
   T.it("can be kept for their own fish, one by one", function()
-    local open = Habitat.TUNABLE.everyFish
-    for water, chamber in pairs({ twilight = "grotto", wild = "wildwater", court = "court" }) do
+    local open, special = Habitat.TUNABLE.everyFish, { twilight = "grotto", wild = "wildwater", court = "court" }
+    for water in pairs(special) do
       open[water] = false
       local ok, err = pcall(function()
-        check(FRESH, PLAIN_FRESH, chamber, nil, 0.9)
+        for otherWater, other in pairs(special) do check(FRESH, PLAIN_FRESH, other, otherWater ~= water or nil, 0.9) end
         check(NIGHTFIN, PLAIN_FRESH, "grotto", true, 1)
         check(FRESH, { "fresh", "twilight" }, "grotto", true, 1)
         check(DEVIATE, PLAIN_FRESH, "wildwater", true, 1)
@@ -250,6 +250,7 @@ T.describe("Shoaling", function()
 
   T.it("never takes the fish for its own kin, so the whole chamber may be passed", function()
     shoals(ONE, { ONE }, false, 1)
+    shoals(ONE, { fish(1, FRESH, "Shoaling") }, false, 1) -- a copy of its row is still the same fish
     shoals(ONE, { ONE, fish(2, FRESH, "Ornery") }, true, 1.05)
   end)
 
@@ -277,7 +278,8 @@ T.describe("A resident of Living Barrel", function()
     local genome = ns.Genetics.newGenome(ns.Genes.defs, ns.Rolls.newStream(id))
     genome.temperament, genome.water = { "Shoaling", "Ornery" }, { "salt", "salt" }
     for locus, copies in pairs(changes or {}) do genome[locus] = copies end
-    local r = { item = item, at = "brook", grade = 3, w = 300, q = 1, traits = ns.Genetics.serialize(ns.Genes.defs, genome), flags = 0 }
+    local r = { item = item, at = "brook", grade = 3, w = 300, q = 1, traits = ns.Genetics.serialize(ns.Genes.defs, genome), stage = 3, flags = 0 }
+    T.eq(ns.Resident.check(r), true, "a record that Living Barrel keeps")
     local affinity = ns.Genetics.deserialize(ns.Genes.defs, r.traits).water
     return { id = id, species = ns.Species.of(item), facts = ns.Resident.facts(r) }, affinity
   end
