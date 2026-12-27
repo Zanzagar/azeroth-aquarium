@@ -207,7 +207,7 @@ VERIFIED
   - In each row: the item icon with its quality border (row 32); the name in its quality colour (`GameFontNormal`); "×4" in `NumberFontNormal`.
   - In the footer: the Glimmer coin box (row 17) and the XP gained.
   - The ScrollBox and MinimalScrollBar sit as in the loot window (`UI/Blizzard_UIPanels_Game/Mainline/ScrollingFlatPanel.xml:15-25`), without inheriting it (Rule 1).
-  - It refreshes in place every 10 catches (K48: gdd.md:636) and never opens itself. It opens from the tank's button bar or from a toast.
+  - It refreshes in place at every catch while it is open (`living-barrel.md` section 6; K48's ten catches are for a line that comes by itself: gdd.md:636) and never opens itself. It opens from the tank's button bar or from a toast.
   - VERIFIED art; the layout is INFERRED.
 
 **Resident card** (gdd.md:699): the anatomy of Forever's stable window (`STABLE:63-183`).

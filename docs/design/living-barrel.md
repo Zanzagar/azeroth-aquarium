@@ -72,7 +72,8 @@ as caught, but the species in `pedigree`.
   reason = "species" | "grade" | "sheen" | "rare" | "lunker" | "slot" | "all" | "full" | "repeat",
   wanted = the keep reason when reason is "full",
   id = the id of the resident, or nil,
-  firsts = { species =, grade =, sheen = }, paidSpecies = boolean, page = { id, from, to } or nil (stars before and after),
+  firsts = { species =, grade =, sheen = }, firstLive = whether it is the account's first live fish of its species, recorded before or not,
+  paidSpecies = boolean, page = { id, from, to } or nil (stars before and after),
   glimmer = all Glimmer gained, purses included, xp = all XP gained, levels = { { level, purse, reward, rung }, ... } }
 ```
 
@@ -118,6 +119,7 @@ An action returns true, or nil and a short reason key. Two adapters go to ns.gam
 | `FeedAll()` | how many fish ate | "none" |
 | `Sweep()` | the Glimmer | "none" |
 | `Click(moteID)` | the Glimmer | "gone" |
+| `Settle(isTold)`: nobody can see the water any more, so its motes land. isTold: LIVING_CHANGED is on its way already | | |
 | `Buy()` | | "max", "keeper", "glimmer" |
 | `Move(id, where)`, where "brook" or "reserve" | | "gone", "there", "full" |
 | `Swap(inID, outID)`: one of the Reserve for one of the tank | | "gone", "there" |
@@ -169,13 +171,13 @@ This is every default that R1 added and no document gives. A number with a K-cod
 | A Lunker pays Colossal's grade XP plus its 100, and resets the Prize counter | `Sim/Game.lua` gradeXP, `Sim/CatchRoll.lua` CatchRoll.roll |
 | Home water: any map without a page, or a page that lists the species | `Data/Pages.lua` Pages.isHome |
 | A non-fish catch pays 1 Glimmer and 3 XP, and 5 more Glimmer among the first ten catches, of which it is one. It counts for the all-residents half of Kinship | `Sim/Game.lua` catchOther, catchUnit |
-| The first live catch of a species that was only seeded is kept as a first of its species | `Sim/Game.lua` catchFish |
+| The first live catch of a species that was only seeded is kept as a first of its species. It is called "First for the Living Barrel", not "New species" | `Sim/Game.lua` catchFish, `Sim/Trip.lua`, `UI/CatchToast.lua` |
 | Every fish may live in Brookwater until R6 adds salt water | `Sim/Aquarium.lua` Aquarium.add, which asks nothing |
 | Feed all feeds only hungry fish. A click that feeds at least one pays 1 XP, up to K28's 10 a played hour | `Sim/Care.lua` Care.feed, Care.feedAll |
 | A fish that enters the tank from the Reserve is a new arrival (fed for 20 played minutes). | `Sim/Care.lua` Care.arrive |
 | Kinship and rested count only while fishing (K46). Epic auras add up, never on the fish that gives one. A hungry fish still gives its own, a seasonal one none (K7) | `Sim/Production.lua` Production.rates, Production.aura |
 | A mote is worth its fish's own rate / 30, rounded down, from 1 to 5. What it does not pay stays in acc | `Sim/Motes.lua` Motes.value, Motes.shed |
-| A mote is on the floor, and saved, from the second it is shed. For its first 8 seconds it is also in flight, a chance to click it that is never saved. Odd halves carry to the next click | `Sim/Motes.lua` Motes.fly, Motes.click |
+| A mote is on the floor, and saved, from the second it is shed. For its first 8 played seconds it is also in flight, a chance to click it that is never saved, but only while the water that shows it is open: when the window closes or the Watch view opens it lands. Odd halves carry to the next click | `Sim/Motes.lua` Motes.fly, Motes.click, Motes.settle; `UI/MoteView.lua` |
 | The floor cap is 4 hours at the own rates of the fish on display, rounded down, without mood or bonuses | `Sim/Motes.lua` Motes.cap |
 | XP past level 10 is counted and shown, and pays nothing in R1 | `Sim/Keeper.lua` Keeper.add, `Data/KeeperPath.lua` r1Cap |
 | fast runs the care clock at 20 times (pitches/living-tank.md:242), hours of care included, since R5's timed checks use it for growth (gdd.md:954-955). Production, rested hours and motes in flight stay at real speed | `Adapters/Living.lua` FAST, `Sim/Game.lua` step |
@@ -189,7 +191,8 @@ This is every default that R1 added and no document gives. A number with a K-cod
 | "Swap in?" lets the player pick who steps back. It is a trade, so a full Reserve does not stop it | `UI/ResidentCard.lua` askWhoStepsBack |
 | With its price on the button one click on Buy buys. As a small picture it asks first | `UI/TankBar.lua` onBuy |
 | The floor shows min(G, 40, max(5, ceil(40 * sqrt(G / max(cap, 1))))) glints, where G is floor.glimmer without what is still seen falling, and none for G = 0 | `UI/MoteView.lua` glintsFor |
-| The trip summary opens left of the tank, else mid-screen, and shows Tide's Favor on its footer's tooltip | `UI/TripSummary.lua` TripSummary.Show |
+| The trip summary opens left of the tank, else mid-screen, and shows Tide's Favor on its footer's tooltip. While it is open it tells of every catch: K48's one line every ten catches is for a text that comes by itself, and R1 has none | `UI/TripSummary.lua` TripSummary.Show, TripSummary:OnAddonLoaded |
+| A toast says what became of the fish at the catch ("Joined the tank"), which stays true if it is moved or released while the toast waits | `UI/CatchToast.lua` |
 
 The other T rules are in section 7. Both full: the fish is restocked with its own line, which is no default any more but
 [the owner's answer](owner-forks.md#decided-small-answers-2026-12-25) (section 8).

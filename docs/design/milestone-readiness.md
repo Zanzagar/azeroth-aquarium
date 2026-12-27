@@ -32,9 +32,8 @@ Start with the public saved-data, catch and export interfaces. Use injected time
 | A full floor and unused rest | Stop shedding at four hours of production. Begin with four of eight possible rested hours. Only fishing spends them for 1.5× production. Test the five-minute activity boundary. Rested accrual arrives in R2. |
 | Buy the Banded Cask for 300 Glimmer | Capacity changes from four to six. Preserve resident identity and order. A failed purchase spends nothing. Reload and decode the AAQ 1 export in Spyglass, including grades, weights and names. |
 
-**Open design question before implementing overflow.** If both display and Reserve are full and a new
-catch qualifies for Keep, confirm the recovery action with the owner. The breeding limit alone does
-not settle this case.
+**Overflow, answered on December 25** ([decision](owner-forks.md#decided-small-answers-2026-12-25)). If both display and Reserve
+are full, a new catch that qualifies for Keep is let go with a line of its own. There is no waiting list.
 
 ### A two-catch example
 

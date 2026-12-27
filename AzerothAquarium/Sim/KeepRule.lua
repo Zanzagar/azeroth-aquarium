@@ -17,10 +17,9 @@ local function reasonFor(fish, free)
     or free.display > 0 and "slot" or nil
 end
 
--- THE OPEN CASE: a fish worth keeping, and no place free in the tank or the Reserve. The owner has not yet said what
--- becomes of it (docs/design/milestone-readiness.md:35-37), and this function is the one place his answer changes. Until
--- then the fish is restocked, with a line of its own. That takes nothing he owns: a restocked catch was never owned
--- (docs/design/gdd.md:279, which the owner confirmed), and no fish makes way for it (gdd.md:313).
+-- A fish worth keeping, and no place free in the tank or the Reserve: it is restocked, with a line of its own
+-- (docs/design/owner-forks.md#decided-small-answers-2026-12-25). That takes nothing the player owns: a restocked catch was never
+-- owned (docs/design/gdd.md:279), and no fish makes way for it (gdd.md:313). This function is the one place that says so.
 function KeepRule.whenFull(_, reason)
   return { action = "restock", reason = "full", wanted = reason }
 end

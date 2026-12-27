@@ -80,7 +80,7 @@ T.describe("The Keep rule", function()
   end)
 end)
 
--- docs/design/milestone-readiness.md:35-37 leaves this case to the owner, so his answer must need one change only.
+-- docs/design/owner-forks.md#decided-small-answers-2026-12-25: it is let go, and one function alone says so.
 T.describe("A keeper with no place left anywhere", function()
   -- Runs `act` with whenFull replaced, and returns what it was asked, as "<reason> <the fish's q>".
   local function asked(act)

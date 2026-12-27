@@ -225,7 +225,7 @@ T.describe("Where a fish goes", function()
     T.eq(db.aquarium.residents[5].fedUntil, 0, "it eats when it comes into the tank")
   end)
 
-  -- docs/design/milestone-readiness.md:35-37: the owner has still to say what becomes of it. KeepRule.whenFull decides.
+  -- docs/design/owner-forks.md#decided-small-answers-2026-12-25. KeepRule.whenFull decides.
   T.it("is the water again when both are full, and every reward is still paid", function()
     local game, db = fullBarrel(20)
     db.aquarium.reserve.slots = 0

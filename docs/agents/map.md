@@ -42,12 +42,12 @@ The replay inputs are **client-verified** captures. Lint, git and deployment che
 
 | Check | Command | Green |
 |---|---|---|
-| suite | `make test` | with R1 `2679 passed, 0 failed`; `main` alone 1258 |
+| suite | `make test` | with R1 `2683 passed, 0 failed`; `main` alone 1258 |
 | lint | `make lint` (once per clone: `make setup`) | with R1 `Total: 0 warnings / 0 errors in 125 files`; `main` alone 60 |
 | R1's pace | after a change to the engine or the constants: `~/projects/azeroth-aquarium/tools/capped.sh ~/projects/azeroth-aquarium/tools/lua51/bin/lua tools/pacing.lua --r1 --check` | `fixtures/pacing/r1.txt is up to date`, exit 0, after 5 to 10 minutes. The suite replays one seed of it |
 | replay | `make replay FILE=fixtures/captures/capture-20261207-161832-1.lua` | `343 windows: 0 MATCH, 0 MISMATCH, 343 NO-VERDICT`, exit 0 |
 | replay | `make replay FILE=fixtures/captures/capture-20261210-190730-1.lua` | `400 windows: ... 0 MISMATCH, 400 NO-VERDICT` (all mob loot: it cannot fail yet) |
-| worktree suite | in the worktree: `~/projects/azeroth-aquarium/tools/lua51/bin/lua tests/run.lua tests/test_*.lua` | R1 `2679 passed` at `1074ccb`, Lantern `2286 passed` at `2e7bde5`, w1-client `1248 passed` at the client gate |
+| worktree suite | in the worktree: `~/projects/azeroth-aquarium/tools/lua51/bin/lua tests/run.lua tests/test_*.lua` | R1 `2683 passed`, Lantern `2286 passed` at `2e7bde5`, w1-client `1248 passed` at the client gate |
 | worktree lint | in the worktree: `~/projects/azeroth-aquarium/tools/luacheck --no-color AzerothAquarium tests` | R1 0/0 in 125 files, lantern 0/0 in 60 |
 | companion | `make companion-test`; in a worktree `make LUA=<absolute path to main's interpreter> companion-test` | WSL-verified at `24e7791`: 1,238 passed ([handoff](../handoffs/2026-12-26-next-tasks.md#checks-at-the-stop)). Require zero skips |
 | Catch untouched | `git log -1 --format=%h -- AzerothAquarium/Adapters/Catch.lua` | `7f9dbc9` |
