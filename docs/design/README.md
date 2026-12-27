@@ -15,6 +15,7 @@ A design default an agent proposed but the owner has not confirmed is labelled
 - `gdd.md`: the spine and build plan. Its chapters: `keepers-path.md` (Keeper level), `feats.md` (Feats),
   `depths-and-shores.md` (dungeons, bosses, the Shore), `idle-progression.md` (idle progress) and
   `desktop-companion.md` (second screen and screensaver).
+- `fishing-moment.md`: the Line Home, our own fishing screen (decided 2026-12-25, not built).
 - `consolidation.md`: the decision ledger for those six (pillar map, numbering, findings, edit lists).
 - `forks-round-3.md`: the owner's third round of questions, drawn from `consolidation.md` §7.
 - `checks/`, `pitches/`, `depths/`, `feats/`, `idle/`: checker verdicts, and the pitches and judges behind the docs.

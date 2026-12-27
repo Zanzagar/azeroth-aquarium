@@ -5,7 +5,7 @@ WOW      ?= /mnt/c/Program Files (x86)/World of Warcraft/_forever_
 ADDONS   := $(WOW)/Interface/AddOns
 SV_DIR   := $(WOW)/WTF/Account
 
-.PHONY: all setup test lint check gen deploy captures replay package clean
+.PHONY: all setup test lint check gen deploy captures replay package companion-test companion-page companion-smoke companion-package clean
 
 all: check
 
@@ -55,6 +55,34 @@ replay: $(LUA) tools/forever_globals.lua
 # Build the release package exactly as the release workflow does (pinned BigWigs packager; no upload).
 package: check
 	./tools/package.sh
+
+# The Windows companion's Node tests (companion/README.md). Kept out of `check`, so the addon's deploy gate stays
+# Lua-only. LUA51 gives the cross-codec test a Lua 5.1 by absolute path, so it also runs from a worktree, where the
+# gitignored tools/lua51 is absent: make LUA=<absolute path to lua> companion-test. Like `test`, it builds the
+# default Lua when that is missing: once the addon's codec exists, the cross-codec test fails without one.
+companion-test: $(LUA)
+	cd companion && npm ci --ignore-scripts --no-audit --no-fund && LUA51="$(abspath $(LUA))" npm test
+
+# The companion's pages (asap-plan.md section 3.4): copies the addon's six pure Lua files into companion/lua/, then
+# bundles the tank page and the status page into companion/out/page/, with wasmoon-lua5.1's liblua5.1.wasm. Both folders
+# are gitignored. Kept out of `check`, as companion-test is.
+companion-page:
+	cd companion && npm ci --ignore-scripts --no-audit --no-fund && node scripts/bundle.mjs
+
+# The companion's headless smoke (asap-plan.md section 3.8; Linux x64 only): runs the real app in a real Electron with no
+# display, packed into an app.asar as the Windows app is, on a fixture save. It fails unless the tank page draws the
+# fixture's two fish, every request is the app's own, Chromium itself used no network, and the app keeps its settings and
+# its last good copy, under companion/out/smoke/ only. Electron's Linux build comes through @electron/get, which keeps it
+# in ~/.cache/electron.
+companion-smoke:
+	cd companion && npm ci --ignore-scripts --no-audit --no-fund && npm run smoke
+
+# The companion's Windows download (asap-plan.md section 3.6): builds the app, puts it into Electron for Windows, sets the
+# .exe's fuses, adds README-FIRST.txt and the licences, checks the result, and zips it into
+# companion/dist/AzerothAquarium-Companion-<version>-win-x64.zip. Linux builds it with no wine, in about 0.9 GB of memory;
+# the helper takes x86_64-w64-mingw32-gcc-posix and the zip takes python3. Electron's Windows build comes through @electron/get, which keeps it in ~/.cache/electron.
+companion-package:
+	cd companion && npm ci --ignore-scripts --no-audit --no-fund && npm run package
 
 clean:
 	rm -rf dist .release

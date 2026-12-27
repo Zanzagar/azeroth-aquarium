@@ -7,6 +7,9 @@
 # directly.
 set -eu
 [ $# -gt 0 ] || { echo "usage: capped.sh <command...>" >&2; exit 2; }
+# A crash writes no dump. WSL sends each one to Windows (%LOCALAPPDATA%\\Temp\\wsl-crashes), and ten crashes of a test browser
+# took 8 GB of the owner's C drive on 2026-12-26. A limit of 1 byte is the kernel's sign for "none" when dumps go to a program.
+if command -v prlimit >/dev/null 2>&1; then prlimit --core=1:1 --pid $$ 2>/dev/null || true; fi
 SLICE=${CAPPED_SLICE:-aquarium.slice}
 LIMITS="MemoryHigh=${CAPPED_HIGH:-2G} MemoryMax=${CAPPED_MAX:-2560M}"
 # Already inside the slice, and the slice really has a limit (a WSL restart deletes the runtime limit): run directly.

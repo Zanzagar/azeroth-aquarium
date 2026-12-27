@@ -26,15 +26,10 @@ lantern or `/aquarium watch`. To have it open while you’re AFK, go to
 **Options → AddOns → Azeroth Aquarium** and set **When AFK** to **Keep watch**.
 The default is **Pause the tank**. Watching gives no idle rewards.
 
-**Spyglass is the standalone Windows companion.** It can display the tank saved when you
-log out or use `/reload`. The viewer and screensaver share the addon's day and night water
-colors. A Linux test opened the packaged app and drew two sample fish. In simulations, Spyglass
-started loading a pinned account while it looked for other saves. If the tray icon failed
-to start, the tank kept its close button and could take focus. A tank opened from
-screensaver settings did the same.
-On December 25 it ran on Windows for the first time. The tank, the screensaver on two screens and an
-update all worked. It also found that settings were not saved and that the screensaver did not start
-by itself. Both are fixed and checked on Windows. A tank with a real catch is still ahead.
+**Spyglass, the standalone Windows companion, is finished in its first version** and part of the main project since
+December 26. It shows the tank that the addon saved when you logged out or used `/reload`, in a window or as a
+screensaver. On Windows it passed a full check of the tank, the screensaver on two screens, saving, an update and
+removal. It isn't ready to download yet, and a tank with a real catch is still ahead.
 
 **Before editing `settings.json` outside Spyglass**, choose **Quit** from each viewer’s tray menu.
 Close all Status and tank windows, including any opened from screensaver settings,
@@ -49,8 +44,8 @@ There’s no release date yet.
 |---|---|---|---|
 | 0 | Evidence | A test build that records how the game reports fishing and loot and how well it draws 3D fish, plus a basic tank window that shows your recent catches as icons | **Partly confirmed in Forever.** The December 10 log showed no false catches across 400 loot windows. The first fishing session is still ahead. |
 | W1 | Keep watch | A full-screen tank outside combat and instances. With Keep watch enabled, a new AFK period can open it after five minutes of inactivity. | **Partly confirmed in Forever.** The five-minute AFK timer fired in two Forever sessions. Testing the full-screen view is next. |
-| DC1 | Spyglass | Watch your last saved tank on the Windows desktop or use it as a screensaver. | **In testing.** It ran on Windows for the first time, as a window and as a screensaver, and passed its first full check there. |
-| 1 | Living Barrel | **First playable.** Your catches live in a small tank that grows from a rain barrel to a cask. Every fish rolls its own grade, weight and rarity. Feeding and care, with happy fish making the currency you spend on the tank. Keeper levels 1 to 10 and a starter fish journal. | **In design.** The [first two catches](docs/design/milestone-readiness.md#a-two-catch-example) show how the planned XP, journal stars and Glimmer fit together. The first fishing session gates development. |
+| DC1 | Spyglass | Watch your last saved tank on the Windows desktop or use it as a screensaver. | **Finished, not released yet.** It passed its checks on Windows as a window and as a screensaver. A 3D reef for it is being built and has already run on Windows. |
+| 1 | Living Barrel | **First playable.** Your catches live in a small tank that grows from a rain barrel to a cask. Every fish rolls its own grade, weight and rarity. Feeding and care, with happy fish making the currency you spend on the tank. Keeper levels 1 to 10 and a starter fish journal. | **Built, not in the game yet.** Everything in it passes automated tests that simulate the game. The [first two catches](docs/design/milestone-readiness.md#a-two-catch-example) show how it adds up. The first real fishing session comes before anyone plays it. |
 | 2 | Keeper's Path | A fish journal for every zone, junk as decor, a coin hoard and a trophy wall, a rested bonus, weekly orders, achievements and talents | Planned |
 | 3 | Guild Waters | See which guildmates keep a tank and how far they've got, weekly guild leaderboards, guild fishing derbies, an opt-in feed of rare catches, and fish you can share in chat | Planned |
 | 4 | Bodies | Fish as real 3D creature models | Planned |
@@ -78,6 +73,8 @@ chests and going AFK. We still need a fishing session.
 **Built and tested outside the game.** These features pass automated tests that simulate the game.
 They still need to be checked in Forever.
 
+- All of Living Barrel: catches that move into a saved tank, feeding, Glimmer, Keeper levels, the fish journal and
+  its windows.
 - Opening and closing the full-screen tank, including automatic opening with **Keep watch**
   selected, and saving a snapshot of a tank with fish in it.
 - Catch detection for fishing itself: spotting your own catches and sorting them into fish, junk,
@@ -112,8 +109,7 @@ The addon saves a snapshot when you log out or type `/reload`. The status panel 
 when it was saved. Spyglass reads the snapshot without changing your WoW save.
 Watching earns no rewards.
 
-The test app drew two sample fish in a headless Linux test. We still need to check
-a real catch on the Windows desktop, including the tray controls and both monitors.
+It has run on Windows with sample fish, on two monitors, with its tray controls. We still need to check a real catch.
 
 ## What it will do
 

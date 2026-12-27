@@ -92,7 +92,7 @@ Every graft is DEFAULT (unconfirmed). An anchor in the Why column gives a reason
 | 5 | **Azeroth feeds the water.** Cooking, inns, zones, holidays, quests, dungeons and reputation unlock things; fishing stays the centre (`owner-forks.md#decided-beyond-fishing-2026-12-01`) | Chores that replace fishing |
 | 6 | **Honest.** The addon is passive. It labels self-reported values, uses no invented IDs, and calls nothing working until it is client-verified (passive: `REPO/README.md:21-22`; labelled boards: `owner-forks.md#decided-social-2026-12-01`; evidence tiers: `REPO/AGENTS.md:23-27`; the rest DEFAULT) | Automation of real items; unlabelled leaderboards |
 
-**Passive, always.** The addon observes catches and game state. It never casts, loots, uses, moves or deletes a real item (`REPO/README.md:21-22`).
+**It never acts on its own.** The addon observes catches and game state. It never casts for the player, and never uses, moves or deletes an item. With the Line Home, and only after a yes, the player's own Fishing key also reels in, and a few of the game's settings, Auto Loot among them, change while they fish and go back afterwards (`owner-forks.md#decided-line-home-2026-12-25`). No build does that yet.
 
 ### 2.1 The four pillars
 
@@ -278,7 +278,7 @@ Basis: `owner-forks.md#decided-catch-types-2026-12-01`, `owner-forks.md#decided-
 - A catch the rule keeps goes to a free display slot, or else to the Reserve (dormant, 10 slots free: K24). A notable keeper gets its reveal, and its card offers "Swap in?"; a toast carries no buttons (ui-style.md §3, "Toasts follow row 18").
 - Everything else is restocked at once (+1 Glimmer, +1 XP: K11, K28). It still counts for the Codex, Kinship and XP, and gets one line in the **trip summary** (every 10 catches, and on stopping: K48). This design treats a restocked catch as never owned, so the never-lose rule (`owner-forks.md#decided-fish-care-2026-12-01`) does not apply to it. The owner confirmed this reading (`owner-forks.md#decided-keep-rule-2026-12-01`).
 - Reveals are sized by quality: Commons and Uncommons get the trip-summary line; a new species, Rare and better get a toast (ui-style.md row 18) and a Legend the legendary toast; every toast is skippable and none is long (`brief.md#decided-lean-progression-2026-12-01`; curator-addon.md:240). Toasts queue out of combat and game dialogs (curator-addon.md:242).
-- "Ask me" and "keep everything" are options. The default exists because about 15 prompts in the first half hour was the spine's biggest fun flaw (judge-fun §2).
+- "Keep everything" is an option. "Ask me" was dropped (`owner-forks.md#decided-small-answers-2026-12-25`). The default exists because about 15 prompts in the first half hour was the spine's biggest fun flaw (judge-fun §2).
 
 **Unknown IDs** are logged with zone and time (capped, K44), shown with a stable look hashed from the name (competitor-addons.md:285), and reviewed into `Data/` (forever-fishing.md:402).
 

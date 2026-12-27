@@ -74,7 +74,8 @@ Why this order:
 - **W2 after R2.** Reflection needs Keeper XP (R1). The night line folds into R2's login ledger, and the Night Log lives
   in R2's Codex journal. The night table already drops entries that are impossible (idle-progression.md §2.3, step 3),
   so W2 starts with what R1-R2 can fill and R10 adds the rest. That keeps every bound in idle-progression.md §1.
-- **Unchanged:** the span probe on a free evening and the in-game second screen right after R1
+- **Right after R1:** the Line Home, its words first ([owner, 2026-12-25](owner-forks.md#decided-line-home-2026-12-25)). Then
+  the in-game second screen, and the span probe on a free evening
   (`#decided-companion-order-2026-12-07`, kept by the ASAP decision); art from the install stays off until opted in;
   the watch log comes with R10, wherever R10 lands (Q4's default, kept by the ASAP decision); v1.0 is still R1-R7
   (`#decided-depths-after-v1-2026-12-07`).
@@ -213,6 +214,7 @@ with `export` (§5).
   Any other error keeps the old line and `seq`, including a failed AAQ 1 login vector.
 - If the saved catches are not a dense list of records, keep that list intact for recovery. Skip restoration,
   record the damage and show new catches for this session only. Keep the last good export (owner, 2026-12-13).
+  From R1 on new fish are saved, and only the export pauses ([owner, 2026-12-25](owner-forks.md#decided-small-answers-2026-12-25)).
   At login and with `/aquarium capture`, warn that new fish are session-only and export is paused.
   The ON/OFF status still describes recording other evidence, including AFK.
   Missing history counts as damage if a previous export or a positive sequence exists. First use and a
@@ -269,7 +271,8 @@ with `export` (§5).
   - Show tank and Open save folder;
   - "Use as screensaver" and "Remove screensaver";
   - the line "Not affiliated with or endorsed by Blizzard Entertainment."
-- **Screensaver** (`Azeroth Aquarium.scr`):
+- **Screensaver** (`AzerothAquarium.scr`, without a space: on Apply, Windows 11 puts a path that still has one after its
+  folders were shortened in quotes, and then never starts it by itself, 0 of 5 runs on 2026-12-25):
   - `/s` draws the tank at night on the chosen monitor and night water on the others, and quits on input;
   - `/c` or no argument opens the status panel;
   - `/p` exits at once, so the preview stays blank in DC1.
@@ -293,6 +296,10 @@ with `export` (§5).
   - a lower and older one is stale.
 
   The last good snapshot lives in `%LOCALAPPDATA%\AzerothAquarium\last-good.json`, so the screensaver has a fallback.
+- **Its own files** (`settings.json` and `last-good.json`) are replaced in one step, and Spyglass deletes none of them. Two
+  copies that change either one take turns through `settings.lock`, an empty file that Windows frees when a copy ends, also
+  after a crash ([the lock](owner-forks.md#decided-spyglass-lock-2026-12-25)). A backup never takes the place of one of the
+  same account that was saved as late or later: `savedAt` decides there, not `seq`, which starts again after a reset.
 - **Freshness**, honestly labelled:
   - exact with WoW closed;
   - with WoW running, "as of" the last logout or `/reload`.
@@ -354,7 +361,7 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
     `%LOCALAPPDATA%\Programs`. No build with the copy was ever released, so none is out there. Spyglass still checks a
     separate copy of the same build that it finds on NTFS, and replaces an older one there.
   - The verb passes `%l` unquoted, so the companion passes the one argument string `desk.cpl,InstallScreenSaver <path>`
-    with `windowsVerbatimArguments`; otherwise Node would quote the path, which has a space [I].
+    with `windowsVerbatimArguments`; otherwise Node would quote a path with a space [I].
   - "Remove screensaver" reads `SCRNSAVE.EXE` and leaves the choice to Windows
     ([owner, 2026-12-18](owner-forks.md#decided-spyglass-windows-selection-2026-12-18)).
     Check the [Windows policy override](https://learn.microsoft.com/en-us/windows/win32/devnotes/scrnsave-exe)
@@ -447,7 +454,7 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
     Explorer instructions for the intended folder. If the file or selection changed during the check,
     or anything is uncertain, leave all files in place.
   - Only after that confirmation, quit all copies and close screensaver settings. Show file name
-    extensions in File Explorer and delete only `Azeroth Aquarium.scr` in the verified folder. Leave
+    extensions in File Explorer and delete only `AzerothAquarium.scr` in the verified folder. Leave
     the folder and every other file in place. To confirm absence, relaunch the same
     `.\AzerothAquarium.exe --status` from that folder and press "Remove screensaver" again.
     Check that it reports the missing file and leaves the new Windows selection unchanged.
@@ -595,7 +602,7 @@ K1-K70 citations stay valid (`tests/test_constants.lua:70-84`). Run `make check`
    ```
     addon ──PLAYER_LOGOUT──► WTF/.../SavedVariables/AzerothAquarium.lua  (last line: AzerothAquariumExport)
                                    │ polled every 2 s; read whole after 1.5 s of quiet; never executed
-    AzerothAquarium.exe (Electron; "Azeroth Aquarium.scr" is a hard link to it): modes, windows, tray, poller
+    AzerothAquarium.exe (Electron; "AzerothAquarium.scr" is a hard link to it): modes, windows, tray, poller
       └─ sandboxed page: Canvas 2D renderer + PUC Lua 5.1.5 (wasmoon-lua5.1, WASM) running Core/Sim/Data unchanged
     watch log only (with R10): companion ──► Interface/AddOns/AzerothAquarium_Watch/WatchLog.lua (time only) ──► addon, next login
    ```
