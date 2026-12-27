@@ -77,6 +77,13 @@ the primary one. Every other display shows the reef without fish and without its
 water if you chose "2D". A display that cannot draw the reef or is too slow for it goes back to 2D
 by itself. The others keep it.
 
+With several displays, "Tank on" also offers "Both displays, as one tank" ("All displays, as one
+tank" with three or more). The displays must be side by side in Windows. One may stand higher or
+lower than another, or have another size, and each shows the whole height of the water. Your fish
+swim from one display to the next, from left to right and back. The time and the text of an empty
+tank are on the primary display. When one display cannot draw the reef or is too slow for it, all
+of them go back to 2D together.
+
 Spyglass makes "AzerothAquarium.scr" as a second name for AzerothAquarium.exe in the same
 folder. That takes no extra space. Spyglass does this only on an NTFS drive of this PC. Windows may
 refuse it in a folder that OneDrive or a similar service keeps in sync. The default location works.

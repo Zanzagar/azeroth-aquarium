@@ -273,7 +273,8 @@ with `export` (§5).
   - the line "Not affiliated with or endorsed by Blizzard Entertainment."
 - **Screensaver** (`AzerothAquarium.scr`, without a space: on Apply, Windows 11 puts a path that still has one after its
   folders were shortened in quotes, and then never starts it by itself, 0 of 5 runs on 2026-12-25):
-  - `/s` draws the tank at night on the chosen monitor and night water on the others, and quits on input;
+  - `/s` draws the tank at night on the chosen monitor and the reef without fish on the others, or one tank across all of
+    them (section 3.5), and quits on input;
   - `/c` or no argument opens the status panel;
   - `/p` exits at once, so the preview stays blank in DC1.
 
@@ -383,11 +384,32 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
     PC cannot draw the reef, lost its graphics or is too slow for it. For the window, Status then says why. None of that
     is stored, so the next start tries the reef again.
   - Only one display has the tank. The others show
-    [the reef without fish](owner-forks.md#decided-both-monitors-2026-12-25), or 2D's night water where 2D was picked. This
-    replaces the night water that section 3.1 names for all of them. Main tells their pages nothing of the save, and the
-    pages know from their own address (`?water=1`) that they show scenery only: no fish, no text, and no jellyfish, which
-    could be taken for a fish of the player's. Such a page closes its WebGL surface as soon as its reef is drawn. A display
-    whose reef gives up goes to 2D alone.
+    [the reef without fish](owner-forks.md#decided-both-monitors-2026-12-25), or 2D's night water where 2D was picked. Main
+    tells their pages nothing of the save, and the pages know from their own address (`?water=1`) that they show scenery
+    only: no fish, no text, and no jellyfish, which could be taken for a fish of the player's. Such a page closes its WebGL
+    surface as soon as its reef is drawn. A display whose reef gives up goes to 2D alone.
+- **One tank across the displays**, once the player [picked it](owner-forks.md#decided-both-monitors-2026-12-25). It is
+  one more entry of *Tank on*, saved as `"screensaverDisplay": "all"`. A version that does not know it uses the primary
+  display.
+  - It is offered while no two displays share a column of the desktop. Otherwise Status says why it is not, and a saved
+    `all` is the tank on the primary display. `displays.js` decides both.
+  - The tank is as wide as the displays' shapes added up, 32:9 for two of 16:9. Each display shows its own part of it over
+    the whole height of the water, whatever its size, scale or height on the desk.
+  - The page on the primary display runs the one simulation. In every frame it hands main the clock and the places,
+    headings and beats of the fish: numbers alone, at most 256 fish, by a bridge call of its own, `reportScene`. Main takes it
+    from that page only, checks every number and passes it on at once by `onScene`. A scene that fails the check is dropped. The
+    other pages run no Lua, hear nothing of the save, and draw the last scene they got. Nothing counts the scenes, for Electron
+    delivers the messages from one page to main, and from main to one page, in the order they were sent.
+  - All pages go from 2D to the reef in the same scene: each says by `reportLook` when it could draw it, and the first page waits
+    for the others, for 10 s at most. A page without news holds its picture for 2 s and then shows the reef without fish until
+    scenes come again. When the look of one page gives up, main sends all of them to 2D.
+  - When Windows adds, removes or moves a display meanwhile, main arranges the tank anew over the displays that are there, on
+    new pages.
+  - The simulation still runs for one display, so every fish keeps its size, pace and rests. Where it turns a fish, the fish
+    may swim on instead, and so gets through the whole tank (`renderer/look/roam.js`).
+  - The ornaments stand once each, whole on the display where their place falls, and smaller only where that has no room for
+    them. The rocks are as many to a display as on one, and rise at the two ends only. The pages work the arrangement out
+    from the same shapes in the same measure, so that no rounding sets them apart.
 - **Power and frame rate:** no `powerSaveBlocker`, so the power plan wins. The page draws 30 fps (K401), 10 fps on
   battery, and nothing while hidden.
 - **Hardening:**
@@ -395,9 +417,9 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
   - a custom `app://` protocol for the app's own files only;
   - a request filter that cancels everything else;
   - CSP `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'`;
-  - sandboxed, context-isolated pages behind an eleven-call preload bridge (`onSnapshot`, `onStatus`, `showTank`,
+  - sandboxed, context-isolated pages behind a thirteen-call preload bridge (`onSnapshot`, `onStatus`, `onScene`, `showTank`,
     `openStatus`, `quit`, `chooseSave`, `openSaveFolder`, `setOption`, `installScreensaver`, `removeScreensaver`,
-    `reportLook`), whose every argument main validates: a chosen save must be one of the found candidates;
+    `reportLook`, `reportScene`), whose every argument main validates: a chosen save must be one of the found candidates;
   - fuses flipped: RunAsNode, NODE_OPTIONS and the inspect flags off, OnlyLoadAppFromAsar on (S4).
 
   Asar-integrity validation and cookie encryption stay at their defaults until a desktop-verified build has started

@@ -144,6 +144,14 @@ test('the display picker shows when there is a choice of displays', async () => 
   assert.deepEqual(panelText({ ...STATUS, screensaver: { ...STATUS.screensaver, displays } }).displays, displays);
 });
 
+test('one line says why one tank across the displays is not offered, only where they are above one another', async () => {
+  const { panelText } = await load();
+  const displays = [{ id: '1', name: 'One', chosen: true }, { id: '5', name: 'Two', chosen: false }];
+  const noteFor = (more) => panelText({ ...STATUS, screensaver: { ...STATUS.screensaver, displays, ...more } }).displaysNote;
+  assert.equal(noteFor({ stacked: true }), 'One tank across all displays needs them side by side. In Windows, one of yours is above or below another.');
+  assert.deepEqual([noteFor({ stacked: false }), panelText(STATUS).displaysNote], ['', '']);
+});
+
 test('how the screensaver went has its plain words, and what to do next; before anything was asked there are none', async () => {
   const { panelText } = await load();
   const went = (outcome) => panelText({ ...STATUS, screensaver: { ...STATUS.screensaver, outcome } }).screensaver;

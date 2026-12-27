@@ -6,10 +6,13 @@
 // The colours are the study's own, which the owner approved with the look (docs/design/owner-forks.md, "Moonbell HD is the
 // desktop tank's look"), not blends from palette.js. Every size is in the tank's own pixels.
 
+import { isHere, paneOf, touches } from '../panes.js';
 import { ORNAMENTS, ornamentPlace, overhang } from './layout.js';
 
-const { cos, sin, min, max, hypot, PI } = Math;
+const { ceil, cos, sin, min, max, hypot, PI, round } = Math;
 const TURN = 2 * PI;
+
+const displayOf = (view) => view.width / paneOf(view).spread; // the width that the study's light is made for
 
 const DAY = Object.freeze({
   water: ['#085f76', '#126688', '#214d86', '#31215c', '#110e37'],
@@ -73,7 +76,9 @@ const PAINT = {
   },
 
   // The dark rock in an upper corner. The right-hand one (side -1) is mirrored.
-  overhang(ctx, { side }, { width, height }) {
+  overhang(ctx, { side }, view) {
+    const { width, height } = view;
+    const display = displayOf(view);
     const points = 92;
     ctx.save();
     if (side === -1) {
@@ -85,9 +90,9 @@ const PAINT = {
     ctx.moveTo(0, 0);
     for (let j = 0; j <= points; j++) {
       const u = j / 250;
-      ctx.lineTo(width * u, height * overhang(u, side) + height * 0.012 * sin(j * 0.544 + side) * max(0, 1 - u * 2.4));
+      ctx.lineTo(display * u, height * overhang(u, side) + height * 0.012 * sin(j * 0.544 + side) * max(0, 1 - u * 2.4));
     }
-    ctx.lineTo(width * 0.38, 0);
+    ctx.lineTo(display * 0.38, 0);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
@@ -109,19 +114,23 @@ const PAINT = {
   },
 };
 
-// Paints one { paint } step of layout.js's plan. view holds width, height and night.
+// Paints one { paint } step of layout.js's plan. view holds width, height, night, and the span of a page that shows a part.
 export function paintStep(ctx, step, view) {
   PAINT[step.paint](ctx, step, view);
 }
 
 // Slanting shafts from the surface, each five overlapping strips, so that its edges are soft.
-function drawShafts(ctx, { width, height, time, night }) {
-  const shafts = 16;
+function drawShafts(ctx, view) {
+  const { height, time, night } = view;
+  const width = displayOf(view);
+  const apart = 0.073;
+  const shafts = 16 + ceil((paneOf(view).spread - 1) / apart);
   ctx.fillStyle = withStops(ctx.createLinearGradient(0, 0, 0, height * 0.9), [[0, coloursOf(night).shaft], [1, '#b4fff600']]);
   ctx.globalAlpha = 0.24;
   for (let i = 0; i < shafts; i++) {
-    const x = width * (0.05 + 0.073 * i + 0.038 * sin(i * 117 + time * 0.134));
+    const x = width * (0.05 + apart * i + 0.038 * sin(i * 117 + time * 0.134));
     const across = (0.004 + 0.03 * (0.5 + 0.5 * sin(i * 157.87)) ** 3) * width;
+    if (!touches(view, x - height * 0.32 - width * 0.012, x + across * 2 + width * 0.012)) continue;
     for (let j = -2; j <= 2; j++) {
       const dx = j * width * 0.002;
       ctx.beginPath();
@@ -135,10 +144,13 @@ function drawShafts(ctx, { width, height, time, night }) {
 }
 
 // Specks that drift up through the water and twinkle. Every ninth one glows.
-function drawSpecks(ctx, { width, height, time, night }, unit) {
-  const specks = 180;
+function drawSpecks(ctx, view, unit) {
+  const { width, height, time, night } = view;
+  const { spread } = paneOf(view);
+  const specks = round(180 * spread);
   for (let i = 0; i < specks; i++) {
-    const x = width * (0.5 + 0.498 * sin(81 * i) + 0.013 * cos(9 * i + time * 0.37));
+    const x = width * (0.5 + 0.498 * sin(81 * i) + 0.013 / spread * cos(9 * i + time * 0.37));
+    if (!touches(view, x - 9 * unit, x + 9 * unit)) continue;
     const y = height * (1 - ((i * 0.3382 + time * 0.014) % 1));
     ctx.globalAlpha = 0.15 + 0.42 * ((1 + sin(13 * i + time)) * 0.5);
     ctx.fillStyle = coloursOf(night).speck;
@@ -158,10 +170,12 @@ const SHINING = [
   { index: 3, above: 0.88, glow: '#ffc64b4e' },
   { index: 4, above: 1.1, glow: '#55a6ff8c' },
 ];
-function drawGlowsAndBubbles(ctx, { width, height, time }, unit) {
+function drawGlowsAndBubbles(ctx, view, unit) {
+  const { height, time } = view;
   const bubbles = 6;
   for (const { index, above, glow } of SHINING) {
-    const place = ornamentPlace(ORNAMENTS[index], width, height);
+    const place = ornamentPlace(ORNAMENTS[index], view);
+    if (!isHere(view, place.pane)) continue;
     const top = place.y - above * place.unit;
     drawGlow(ctx, place.x, top, place.unit * 1.29, glow);
     for (let j = 0; j < bubbles; j++) {
@@ -189,7 +203,7 @@ function drawGlowsAndBubbles(ctx, { width, height, time }, unit) {
 const unitOf = ({ width, height }) => min(width, height) / 590;
 
 // drawLight(ctx, view) and drawOrnamentLight(ctx, view): the moving light of one frame, in the water and then around the
-// ornaments. view holds width, height, time in seconds, and night.
+// ornaments. view holds width, height, time in seconds, night, and the span of a page that shows a part.
 export function drawLight(ctx, view) {
   ctx.save();
   drawShafts(ctx, view);

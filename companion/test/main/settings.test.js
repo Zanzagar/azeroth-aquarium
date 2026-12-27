@@ -48,6 +48,18 @@ test('the screensaver\'s display is an id as the app writes it, or the default, 
   assert.equal(parse({ screensaverDisplay: '2528732444' }).screensaverDisplay, '2528732444');
 });
 
+test('the screensaver\'s display can also be all of them, by that one word, and nowhere else is it a display', () => {
+  const all = withOption(DEFAULTS, 'screensaverDisplay', 'all');
+  assert.deepEqual(all, { ...DEFAULTS, screensaverDisplay: 'all' });
+  assert.deepEqual(parse(formatSettings(all)), all);
+  for (const bad of ['All', 'ALL', 'all ', 'both', ['all']]) {
+    assert.equal(parse({ screensaverDisplay: bad }).screensaverDisplay, null, JSON.stringify(bad));
+    assert.throws(() => withOption(DEFAULTS, 'screensaverDisplay', bad), /display's id/, JSON.stringify(bad));
+  }
+  const place = { x: 0, y: 0, width: 800, height: 500 };
+  assert.deepEqual(parse({ window: { display: 'all', bounds: { all: place, 1: place } } }).window, { display: null, bounds: { 1: place } });
+});
+
 test('a settings.json from before the screensaver keeps all it holds, and gets the default display', () => {
   const { screensaverDisplay, ...older } = { ...DEFAULTS, account: 'KEEPER', noFocus: true, window: { display: '1', bounds: { 1: { x: 0, y: 0, width: 800, height: 500 } } } };
   assert.equal(screensaverDisplay, null);

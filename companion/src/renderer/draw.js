@@ -18,8 +18,9 @@ export const EMPTY_HINT = 'Catch fish in World of Warcraft: Forever, then /reloa
 // Our own design values, as shares of the canvas.
 const SAND_SHARE = 0.06; // the sand strip's height
 const SAND_WAVE = 0.012; // the height of the waves along its top
+const SAND_WAVES = 6; // to a display
 const SURFACE = 0.04; // bubbles burst this far below the top
-const BUBBLE_COLUMNS = [0.08, 0.21, 0.34, 0.5, 0.63, 0.77, 0.9]; // where bubbles rise, across the width
+const BUBBLE_COLUMNS = [0.08, 0.21, 0.34, 0.5, 0.63, 0.77, 0.9]; // where bubbles rise, across the width of a display
 const BUBBLES_PER_COLUMN = 3;
 const BUBBLE_RISE = 0.07; // of the water's height per second
 const PAD = 12; // text inset, in CSS pixels
@@ -214,15 +215,18 @@ function drawWater(ctx, width, height, colours) {
   ctx.fillRect(0, 0, width, height);
 }
 
-function drawBubbles(ctx, width, height, time, colours) {
+// spread is how many displays wide the tank is (look/panes.js).
+function drawBubbles(ctx, width, height, spread, time, colours) {
   const floor = height * (1 - SAND_SHARE);
   const rise = floor - height * SURFACE;
   const unit = Math.min(width, height) / 400;
-  BUBBLE_COLUMNS.forEach((column, k) => {
+  const display = width / spread;
+  const columnAt = (k) => Math.floor(k / BUBBLE_COLUMNS.length) + BUBBLE_COLUMNS[k % BUBBLE_COLUMNS.length];
+  for (let k = 0; columnAt(k) < spread; k += 1) {
     for (let j = 0; j < BUBBLES_PER_COLUMN; j += 1) {
       const progress = (time * BUBBLE_RISE + k * 0.37 + j / BUBBLES_PER_COLUMN) % 1;
       const r = (1.5 + 2.5 * progress) * unit;
-      const x = column * width + Math.sin(time * 1.7 + k + j * 2) * width * 0.006;
+      const x = columnAt(k) * display + Math.sin(time * 1.7 + k + j * 2) * display * 0.006;
       const y = floor - progress * rise;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, TAU);
@@ -232,16 +236,16 @@ function drawBubbles(ctx, width, height, time, colours) {
       ctx.lineWidth = Math.max(1, r * 0.35);
       ctx.stroke();
     }
-  });
+  }
 }
 
-function drawSand(ctx, width, height, colours) {
+function drawSand(ctx, width, height, spread, colours) {
   const top = height * (1 - SAND_SHARE);
   const wave = height * SAND_WAVE;
   const sand = ctx.createLinearGradient(0, top - wave, 0, height);
   sand.addColorStop(0, colours.sandTop);
   sand.addColorStop(1, colours.sandBottom);
-  const waves = 6;
+  const waves = Math.round(SAND_WAVES * spread);
   fillPath(ctx, sand, () => {
     ctx.moveTo(0, height);
     ctx.lineTo(0, top);
@@ -275,10 +279,10 @@ function textStyle(ctx, size, colour) {
   ctx.shadowBlur = 0;
 }
 
-function drawEmpty(ctx, width, height, alpha, { at = MESSAGE_AT, width: share = 1, bottom = null } = {}) {
+function drawEmpty(ctx, width, height, alpha, { at = MESSAGE_AT, width: share = 1, bottom = null, middle = width / 2 } = {}) {
   const title = clampSize(Math.min(width, height) * 0.055, 13, 28);
   const hint = clampSize(Math.min(width, height) * 0.035, 11, 18);
-  const fit = Math.max(1, Math.min(width - 2 * PAD, Math.max(width * share, LEAST_ROOM)));
+  const fit = Math.max(1, Math.min(2 * (Math.min(middle, width - middle) - PAD), Math.max(width * share, LEAST_ROOM)));
   const lowest = bottom === null ? Infinity : height * bottom - hint / 2; // for the middle of the second line
   const apart = Math.max((title + hint) / 2, Math.min(title * 1.4, lowest - height * at)); // the two never meet
   const first = Math.min(height * at, lowest - apart);
@@ -287,9 +291,9 @@ function drawEmpty(ctx, width, height, alpha, { at = MESSAGE_AT, width: share = 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   textStyle(ctx, title, FONT_COLORS.normal);
-  ctx.fillText(EMPTY_TITLE, width / 2, first, fit);
+  ctx.fillText(EMPTY_TITLE, middle, first, fit);
   textStyle(ctx, hint, FONT_COLORS.highlight);
-  ctx.fillText(EMPTY_HINT, width / 2, first + apart, fit);
+  ctx.fillText(EMPTY_HINT, middle, first + apart, fit);
   ctx.restore();
 }
 
@@ -313,29 +317,33 @@ function drawBanner(ctx, width, height, banner) {
 //   banner          { text, tone } (tone info, warn or error), or null for none;
 //   waterOnly       no fish and no empty-tank text: water, sand, bubbles and any banner (the screensaver's other
 //                   monitors pass no banner);
+//   span            where the page is in a tank across several displays (look/panes.js), or none for a whole tank. width is then
+//                   all of it, and the text and the banner stand on this page;
 //   messageAlpha    how much of the empty-tank text still shows, from 1 (all of it, as when it is not given) to 0.
 // layers is what a look brings (look/painter.js), or nothing for this 2D tank: backdrop() draws all that is behind the
 // fish, in place of the water, bubbles and sand; fish(), where there is one, draws the fish in place of the sprites; and
 // message says where the empty-tank text has room, as shares of the tank's own size: at, how far down its first line stands,
-// bottom, where the room ends, and width.
+// bottom, where the room ends, and width; and middle, how far across this page it stands, in pixels, if not in its middle.
 export function drawTank(ctx, scene, layers = null) {
-  const { width, height, night = false, time = 0, residents = [], positions = [], banner = null, waterOnly = false, messageAlpha = 1 } = scene;
+  const { width, height, night = false, time = 0, residents = [], positions = [], banner = null, waterOnly = false, messageAlpha = 1, span = null } = scene;
   const colours = sceneColors(night);
   ctx.save();
+  if (span) ctx.translate(-span.left, 0);
   layers?.backdrop(); // before the settings below: its lines have ends of their own
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   if (!layers) {
     drawWater(ctx, width, height, colours);
-    drawBubbles(ctx, width, height, time, colours);
-    drawSand(ctx, width, height, colours);
+    drawBubbles(ctx, width, height, span?.spread ?? 1, time, colours);
+    drawSand(ctx, width, height, span?.spread ?? 1, colours);
   }
-  if (!waterOnly) {
-    if (residents.length === 0) {
-      if (messageAlpha > 0) drawEmpty(ctx, width, height, messageAlpha, layers?.message);
-    } else if (layers?.fish) layers.fish();
+  if (!waterOnly && residents.length > 0) {
+    if (layers?.fish) layers.fish();
     else drawResidents(ctx, residents, positions, width, height, night);
   }
-  if (banner) drawBanner(ctx, width, height, banner);
+  if (span) ctx.translate(span.left, 0);
+  const across = span?.across ?? width;
+  if (!waterOnly && residents.length === 0 && messageAlpha > 0) drawEmpty(ctx, across, height, messageAlpha, layers?.message);
+  if (banner) drawBanner(ctx, across, height, banner);
   ctx.restore();
 }

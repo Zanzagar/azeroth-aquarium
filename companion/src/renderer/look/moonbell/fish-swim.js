@@ -75,18 +75,23 @@ export const frillsOf = (model) => FRILLS.get(model) ?? STILL;
 const GLANCE = -0.075; // every fish is seen from a little beside it, and from a little above
 export const TILT = -0.075;
 
-// placeOf({ x, y, z }, { width, height }) -> where the study draws a fish that the simulation has there: its middle in the
+// placeOf({ x, y, z }, { width, height, spread, end }) -> where the study draws a fish that the simulation has there: its middle in the
 // page's pixels, and size, the pixels to one unit of it. It moves the fish inwards, so that the whole body stays behind the
 // glass at both ends of the tank. That is not enough for a fish that drifted on while frames came late, and the study has no such
 // margin at the lower edge, so ROOM keeps those in. Only a fish of Sim/Motion.lua's surface style may come out of the water, at
 // the top. The simulation is not touched.
 //
+// In a tank across several displays, spread of them wide (../panes.js), it moves them inwards by the same share of the width as on
+// one display. So a fish swims at the same pace there, and stays that much farther from the two ends. Where the display at an end
+// is narrow, that would keep them off it. end is the width of the narrower of those two, and they come to its outer quarter
+// (TUNABLE: near enough to its end, and still not cut).
+//
 // TUNABLE, in a fish's units from its middle: a whimsyfin that turns swings its tail 1.19 of them, the halibut's fringe hangs
 // down 0.57, and a rim takes 0.03 at most.
 const ROOM = Object.freeze({ beside: 1.23, below: 0.6 });
-export function placeOf({ x, y, z }, { width, height }) {
+export function placeOf({ x, y, z }, { width, height, spread = 1, end = width }) {
   const size = min(width, height) * (0.148 - 0.052 * z);
-  const margin = max(0, min(0.18, 1.32 * size / width - 0.047));
+  const margin = max(0, min(0.18, 0.25 * end / width, 1.32 * size * spread / width - 0.047));
   const beside = ROOM.beside * size;
   return { x: max(beside, min(width - beside, (margin + (1 - 2 * margin) * x) * width)),
     y: min(height - ROOM.below * size, (1 - (0.043 + 0.9 * y)) * height), size };

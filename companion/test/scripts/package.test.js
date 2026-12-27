@@ -413,6 +413,19 @@ test('both guides say what the screensaver shows on each display', async () => {
   }
 });
 
+test('both guides say how one tank reaches across the displays, when it is offered, and that its pages go back to 2D together', async () => {
+  const { texts } = await load();
+  const { displayChoices } = require('../../src/main/displays.js');
+  const names = [2, 3].map((count) => displayChoices({ primaryId: 0, saved: null, displays: Array.from({ length: count }, (_, id) => ({ id, label: '', scaleFactor: 1,
+    bounds: { x: id * 100, y: 0, width: 100, height: 100 }, size: { width: 100, height: 100 } })) }).at(-1).name);
+  const plain = (text) => text.replace(/[*`"]/g, '').replace(/\s+/g, ' ');
+  const download = plain(section(texts().get('README-FIRST.txt'), 'The screensaver'));
+  const readme = plain(read(COMPANION, 'README.md').split('## The screensaver')[1].split('## ')[0]);
+  for (const guide of [download, readme]) {
+    inOrder(guide, [names[0], names[1], 'The displays must be side by side in Windows', 'higher or lower', 'from left to right', 'the primary display', 'all of them go back to 2D together']);
+  }
+});
+
 test('both guides show the reef as the standard look, and 2D as the choice for a slow PC and what Spyglass falls back to by itself', async () => {
   const { texts } = await load();
   const plain = (text) => text.replace(/[*`"]/g, '').replace(/\s+/g, ' ');

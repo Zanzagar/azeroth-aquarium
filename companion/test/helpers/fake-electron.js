@@ -174,7 +174,10 @@ function createElectron({ isPackaged = true, lock = true, displays, primaryId, a
       registerSchemesAsPrivileged: (schemes) => log.push(['schemes', schemes]),
       handle: (scheme, handler) => { log.push(['protocol', scheme]); pages.set(scheme, handler); },
     },
-    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    ipcMain: { handlers, handle: (channel, handler) => {
+      if (handlers.has(channel)) throw new Error(`Attempted to register a second handler for '${channel}'`); // as Electron does
+      handlers.set(channel, handler);
+    } },
     shell: { openPath: async (p) => { opened.push(p); return openProblem; } },
     dialog: { showErrorBox: (title, text) => errors.push([title, text]) },
   };

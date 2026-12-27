@@ -73,6 +73,8 @@ export function createPanel(document, host) {
     // The screensaver runs separately and can only read a saved choice.
     get('screensaverDisplay').disabled = !!status.settingsReadOnly;
     displays.show(words.displays.map(({ id, name, chosen }) => ({ value: id, name, chosen })));
+    get('displays-note').textContent = words.displaysNote;
+    get('displays-note').hidden = !words.displaysNote;
     remove.disabled = Boolean(status.screensaver.repairPending);
     remove.textContent = remove.disabled ? 'Remove screensaver (waiting for startup)' : 'Remove screensaver';
     showScreensaver(words.screensaver);

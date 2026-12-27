@@ -587,14 +587,14 @@ test('any input on any of three displays ends all of them at once, with either l
 // the reef or 2D, the text over it, and how many things in it are alive, drawn anew in every frame: the jellyfish and the
 // layer of the fish. hear() passes on what main has said since. One page can run at a time, and none of them reaches another
 // or main, so a test opens them in turn. gl is what that display's graphics are like (look-canvas.js).
-async function pageIn(t, out, s, win, { gl } = {}) {
+async function pageIn(t, out, s, win, { gl, answer = () => { throw new Error('asked in the screensaver'); }, answerScene = answer } = {}) {
   const { width, height } = win.bounds;
-  const page = await openTankPage(t, out, { search: s.pageOf(win).replace('index.html', ''), width, height, gl,
-    answer() { throw new Error('asked in the screensaver'); } });
+  const page = await openTankPage(t, out, { search: s.pageOf(win).replace('index.html', ''), width, height, gl, answer, answerScene });
   let heard = 0;
   function hear() {
     const { sent } = win.webContents;
-    for (; heard < sent.length; heard++) (sent[heard][0] === 'aaq:snapshot' ? page.snapshot : page.status)(sent[heard][1]);
+    const tell = { 'aaq:snapshot': page.snapshot, 'aaq:status': page.status, 'aaq:scene': page.scene };
+    for (; heard < sent.length; heard++) tell[sent[heard][0]](sent[heard][1]);
   }
   hear();
   if (win === s.tank()) await page.ready();
@@ -687,4 +687,253 @@ test('on battery, or after nights in which the PC slept, the reef stays on the o
   await s.time.advance(500);
   hear();
   assert.equal(draw(60, 10).shows, 'reef', 'ten frames a second are all that it asks for');
+});
+
+// --- One tank across all displays, once the player picked it (settings.json: screensaverDisplay is "all").
+
+const ALL = { screensaverDisplay: 'all' };
+// From left to right: a display of 2560 x 1440, the primary one, and one that is higher than wide, none of them level.
+const ROW = [DISPLAYS[0], DISPLAYS[1], { ...DISPLAYS[2], bounds: { x: 1920, y: -300, width: 1080, height: 1920 }, size: { width: 1080, height: 1920 } }];
+const [HEAD, PER_FISH] = [5, 9];
+// A scene as a page sends it (src/renderer/look/scene.js), of so many fish.
+async function sceneOf(count, time = 1) {
+  const { writeScene } = await import('../../src/renderer/look/scene.js');
+  return writeScene({ time, waiting: false, waterOnly: false, residents: Array.from({ length: count }, () => ({ item: 6291, q: 1, archetype: 'smallfish' })),
+    positions: new Float64Array(4 * count).fill(1), poses: new Float64Array(2 * count) });
+}
+
+test('with all displays picked, each is covered as ever and gets its part of one tank; the primary one runs it, takes the keys and alone hears of the save', async () => {
+  for (const look of ['moonbell', '2d']) {
+    const t = setUp({ settings: { ...ALL, look }, displays: ROW, saves: { KEEPER: payloadOf(7) }, loads: false });
+    await t.start();
+    for (const win of t.windows) win.webContents.emit('did-finish-load');
+    const panes = 'panes=2560x1440,1920x1080,1080x1920';
+    assert.deepEqual(t.windows.map((win) => [t.pageOf(win), win.bounds, win.fullScreen, win.level, win.visible, win.focused]), [
+      [`index.html?night=1&${panes}&pane=1`, ROW[0].bounds, true, 'screen-saver', true, true],
+      [`index.html?night=1&${panes}&pane=0&follow=1`, ROW[1].bounds, true, 'screen-saver', true, false],
+      [`index.html?night=1&${panes}&pane=2&follow=1`, ROW[2].bounds, true, 'screen-saver', true, false],
+    ]);
+    const also = look === '2d' ? {} : REEF;
+    assert.deepEqual(t.windows[0].webContents.sent, [['aaq:snapshot', payloadOf(7)], ['aaq:status', { state: 'ok', battery: false, ...also }]]);
+    for (const win of t.windows.slice(1)) assert.deepEqual(win.webContents.sent, [['aaq:status', { state: null, battery: false, ...also }]]);
+    assert.deepEqual(t.answers(), ['aaq:reportLook', 'aaq:reportScene'], 'all that its pages can say');
+  }
+});
+
+test('the page that runs the tank is told when all others can draw the reef, and when one no longer can, or loads again', async () => {
+  const t = setUp({ settings: ALL, displays: ROW, saves: { KEEPER: payloadOf(7) }, loads: false });
+  await t.start();
+  const [first, ...others] = t.windows;
+  const NEWS = { state: 'ok', battery: false, ...REEF };
+  const counts = () => t.windows.map((win) => win.webContents.sent.length);
+  let before = counts();
+  const since = () => { const news = t.windows.map((win, i) => win.webContents.sent.slice(before[i])); before = counts(); return news; };
+  const say = (win, word) => t.ask(win, 'reportLook', word);
+  for (const win of [others[0], first, others[1]]) win.webContents.emit('did-finish-load');
+  since();
+  await say(first, 'moonbell');
+  await say(others[0], 'loading');
+  await say(others[0], 'moonbell');
+  await say(others[0], 'moonbell');
+  assert.deepEqual(since(), [[], [], []], 'not yet');
+  assert.equal(await say(others[1], 'moonbell'), true);
+  assert.deepEqual(since(), [[['aaq:status', { ...NEWS, allReady: true }]], [], []]);
+  await say(first, 'loading');
+  assert.deepEqual(since(), [[], [], []], 'the first page says when it draws the reef itself, and nobody waits for that');
+  t.electron.powerMonitor.emit('suspend');
+  assert.deepEqual(since()[0], [['aaq:status', { ...NEWS, asleep: true, allReady: true }]], 'and in all other news');
+  t.electron.powerMonitor.emit('resume');
+  since();
+
+  for (const word of ['loading', '2d', 'hidden']) { // of new fish, say
+    await say(others[1], word);
+    assert.deepEqual(since(), [[['aaq:status', NEWS]], [], []], word);
+    await say(others[1], 'moonbell');
+    assert.deepEqual(since(), [[['aaq:status', { ...NEWS, allReady: true }]], [], []]);
+  }
+  others[0].webContents.emit('did-finish-load');
+  assert.deepEqual(since(), [[['aaq:status', NEWS]], [['aaq:status', { ...NEWS, state: null }]], []], 'a page that loads again has to get the reef ready first');
+  await say(others[0], 'moonbell');
+  since();
+  first.webContents.emit('did-finish-load');
+  assert.deepEqual(since(), [[['aaq:snapshot', payloadOf(7)], ['aaq:status', { ...NEWS, allReady: true }]], [], []], 'the others still have theirs');
+  assert.deepEqual(t.warnings, []);
+});
+
+test('a saved "all" that does not fit the displays is the tank on the primary one, and its pages can say nothing', async () => {
+  for (const displays of [DISPLAYS, [DISPLAYS[0], DISPLAYS[2]], DISPLAYS.slice(0, 1)]) {
+    const t = setUp({ settings: ALL, displays });
+    await t.start();
+    assert.deepEqual(t.windows.map((win) => t.pageOf(win)), ['index.html?night=1', ...displays.slice(1).map(() => 'index.html?night=1&water=1')]);
+    assert.deepEqual(t.answers(), []);
+    assert.deepEqual(t.windows.map((win) => t.sentTo(win, 'aaq:status').at(-1)), displays.map((_, i) => ({ state: i === 0 ? 'missing' : null, battery: false, ...REEF })), 'and hear what they ever did');
+  }
+});
+
+test('what the first page says of the tank goes to every other page as it is, and not back', async () => {
+  const t = setUp({ settings: ALL, displays: ROW });
+  await t.start();
+  const [first, ...others] = t.windows;
+  for (const count of [0, 2, 256]) {
+    const scene = await sceneOf(count);
+    const before = first.webContents.sent.length;
+    assert.equal(await t.ask(first, 'reportScene', scene), true);
+    for (const win of others) assert.deepEqual(win.webContents.sent.at(-1), ['aaq:scene', scene]);
+    assert.equal(first.webContents.sent.length, before);
+  }
+});
+
+test('a scene from any other page, or one with a number that cannot be, is dropped, and nothing else happens', async () => {
+  const t = setUp({ settings: ALL, displays: ROW });
+  await t.start();
+  const [first, ...others] = t.windows;
+  const good = await sceneOf(2);
+  const count = () => t.windows.map((win) => win.webContents.sent.length);
+  const before = count();
+  const { mainFrame } = first.webContents;
+  const stranger = { mainFrame };
+  for (const [sender, scene] of [...others.map((win) => [win.webContents, good]), [stranger, good], ...[null, 'moonbell', good.slice(0, -1), good.with(HEAD + 3, NaN), good.with(HEAD + 3, 2)].map((bad) => [first.webContents, bad])]) {
+    assert.equal(await t.electron.ipcMain.handlers.get('aaq:reportScene')({ sender, senderFrame: sender.mainFrame }, scene), false);
+  }
+  assert.equal(await t.electron.ipcMain.handlers.get('aaq:reportLook')({ sender: stranger, senderFrame: mainFrame }, 'failed'), false, 'nor is a word taken from a page that is none of these');
+  assert.deepEqual([count(), t.exits], [before, []]);
+  assert.equal(await t.ask(first, 'reportScene', good), true, 'and the next good one counts');
+  assert.deepEqual(count(), before.map((n, i) => n + Number(i > 0)));
+});
+
+test('when one page\'s look gives up, all pages go to 2D together, once and for the rest of the night', async () => {
+  for (const which of [0, 1, 2]) {
+    for (const word of ['failed', 'slow', 'unsupported']) {
+      const t = setUp({ settings: ALL, displays: ROW, saves: { KEEPER: payloadOf(7) } });
+      await t.start();
+      const before = t.windows.map((win) => win.webContents.sent.length);
+      const since = () => t.windows.map((win, i) => win.webContents.sent.slice(before[i]).map(([, status]) => status));
+      assert.equal(await t.ask(t.windows[which], 'reportLook', word), true);
+      const flat = ['ok', null, null].map((state) => [{ state, battery: false, ...REEF, flat: true }]);
+      assert.deepEqual(since(), flat, `${word} on ${which}`);
+      await t.ask(t.windows[(which + 1) % 3], 'reportLook', 'failed');
+      t.electron.powerMonitor.emit('suspend');
+      t.electron.powerMonitor.emit('resume');
+      assert.deepEqual(since(), flat, 'nothing more to say');
+      t.electron.powerMonitor.onBattery = true;
+      await t.time.advance(500);
+      assert.deepEqual(since().map((list) => list.at(-1)), ['ok', null, null].map((state) => ({ state, battery: true, ...REEF, flat: true })));
+      t.windows[1].webContents.emit('did-finish-load'); // a page that comes again
+      assert.deepEqual(t.sentTo(t.windows[1], 'aaq:status').at(-1), { state: null, battery: true, ...REEF, flat: true });
+      assert.equal(await t.ask(t.windows[0], 'reportScene', await sceneOf(1)), true, 'the tank goes on');
+    }
+  }
+});
+
+test('any input on any display ends all of one tank at once, whether its pages have loaded, are drawing or say something; so does a window that is closed', async () => {
+  const inputs = [['rawKeyDown', { key: 'a', code: 'KeyA' }], ['mouseDown', { x: 5, y: 5 }], ['mouseWheel', {}], ['touchStart', {}], ['mouseMove', { x: 113, y: 100 }], ['close']];
+  for (const loads of [false, true]) {
+    for (const which of [0, 1, 2]) {
+      for (const [type, rest] of inputs) {
+        const t = setUp({ settings: ALL, displays: ROW, loads });
+        await t.start();
+        const [first] = t.windows;
+        await t.ask(first, 'reportScene', await sceneOf(2));
+        if (type === 'mouseMove') t.input(t.windows[which], type, { x: 100, y: 100 });
+        assert.deepEqual(t.exits, []);
+        if (type === 'close') t.windows[which].close();
+        else t.input(t.windows[which], type, rest);
+        assert.deepEqual([t.exits, t.alive(), t.time.pending()], [[0], [], 0], `${type} on display ${which}`);
+        assert.equal(await t.ask(first, 'reportScene', await sceneOf(2)), false, 'a scene still on its way finds nobody');
+      }
+    }
+  }
+});
+
+test('a display that goes away, comes back or moves gets the whole tank arranged anew over those that are there, and the screensaver goes on', async () => {
+  const t = setUp({ settings: ALL, displays: ROW.slice(0, 2), saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  const { screen } = t.electron;
+  const change = async (event, displays) => {
+    screen.displays = displays;
+    screen.emit(event, {}, ROW[1], []);
+    await t.time.advance(0);
+    return t.alive().map((win) => [t.pageOf(win).replace('index.html?night=1', ''), win.bounds, win.fullScreen, win.level, win.visible, win.focused, t.sentTo(win, 'aaq:snapshot').length]);
+  };
+  const [HALF, WHOLE] = ['&panes=2560x1440,1920x1080&pane=', ''];
+  const covers = (address, { bounds }, isTank) => [address, bounds, true, 'screen-saver', true, isTank, Number(isTank)];
+  const [first] = t.windows;
+  for (const word of ['moonbell', 'failed']) await t.ask(t.windows[1], 'reportLook', word);
+  assert.deepEqual(await change('display-removed', [ROW[0]]), [covers(WHOLE, ROW[0], true)], 'the tank is whole on the one that is left');
+  assert.deepEqual(t.sentTo(t.alive()[0], 'aaq:status').at(-1), { state: 'ok', battery: false, ...REEF }, 'and tries the reef');
+  assert.equal(await t.ask(first, 'reportScene', await sceneOf(2)), false, 'the old page is gone');
+  const both = [covers(`${HALF}1`, ROW[0], true), covers(`${HALF}0&follow=1`, ROW[1], false)];
+  assert.deepEqual(await change('display-added', ROW.slice(0, 2)), both, 'and across both again');
+  assert.equal(await t.ask(t.alive()[0], 'reportScene', await sceneOf(2)), true);
+  assert.equal(t.sentTo(t.alive()[1], 'aaq:scene').length, 1);
+
+  const { length } = t.windows;
+  assert.deepEqual(await change('display-metrics-changed', ROW.slice(0, 2).map((d) => ({ ...d, workArea: d.bounds }))), both);
+  assert.deepEqual([(await change('display-removed', [])).length, t.windows.length], [2, length], 'where nothing changed for the tank, or Windows has no display for a moment, the windows stay');
+  const above = { ...ROW[1], bounds: { ...ROW[1].bounds, x: 0, y: -1440 } };
+  assert.deepEqual(await change('display-metrics-changed', [ROW[0], above]), [covers(WHOLE, ROW[0], true), covers('&water=1', above, false)]);
+
+  assert.deepEqual([t.exits, t.warnings.filter((text) => !text.includes('refused'))], [[], []]);
+  t.input(t.alive()[1], 'rawKeyDown', { key: 'a', code: 'KeyA' });
+  assert.deepEqual([t.exits, await change('display-added', ROW)], [[0], []], 'nothing comes back after its end');
+});
+
+test('without one tank across all of them, a display that goes away changes nothing for the others, as ever', async () => {
+  for (const settings of [{}, { screensaverDisplay: '1' }]) {
+    const t = setUp({ settings, displays: ROW.slice(0, 2) });
+    await t.start();
+    const { screen } = t.electron;
+    screen.displays = [ROW[0]];
+    screen.emit('display-removed', {}, ROW[1]);
+    await t.time.advance(0);
+    assert.deepEqual([t.windows.length, t.alive().length, t.exits], [2, 2, []]);
+  }
+});
+
+test('the pages and main together: the fish of the save swim on both displays as one tank, and a look lost on either takes both to 2D', async (t) => {
+  let seed = 7;
+  t.mock.method(Math, 'random', () => ((seed = seed * 16807 % 2147483647) - 1) / 2147483646); // where in the wide tank each fish is
+  const out = await buildTankPage(t);
+  const s = setUp({ settings: ALL, saves: { KEEPER: G2.payload } });
+  await s.start();
+  s.tank = () => s.windows.find((win) => win.focused); // the page that runs it
+  const other = s.windows.find((win) => win !== s.tank());
+  const [answer, answerScene] = ['reportLook', 'reportScene'].map((name) => (win) => (said) => s.ask(win, name, structuredClone(said)));
+  const start = (win) => pageIn(t, out, s, win, { answer: answer(win), answerScene: answerScene(win) });
+  const fishIn = ({ marks }) => marks.findLast(({ shown }) => shown?.draws[0]?.uniforms.spine)?.shown.draws.filter(({ uniforms }) => uniforms.outline[0] === 0).length ?? 0;
+  // One frame of the first page after the other. What main passed on of each is kept, for the other page draws them later.
+  const first = await start(s.tank());
+  first.draw(2);
+  assert.equal(await s.ask(other, 'reportLook', 'moonbell'), true); // as the other page will say
+  first.hear();
+  const drawn = Array.from({ length: 30 * 30 }, () => {
+    const { shows, marks } = first.draw(1 / 30);
+    return { shows, fish: fishIn({ marks }), scene: s.sentTo(other, 'aaq:scene').at(-1) };
+  });
+  assert.ok(drawn.every(({ shows, scene }) => shows === 'reef' && scene.length === HEAD + 2 * PER_FISH));
+
+  const { width, height } = other.bounds;
+  const second = await openTankPage(t, out, { search: s.pageOf(other).replace('index.html', ''), width, height, answer: answer(other), answerScene: answerScene(other) });
+  assert.deepEqual(s.sentTo(other, 'aaq:snapshot'), [], 'it hears nothing of the save');
+  for (const status of s.sentTo(other, 'aaq:status')) second.status(status);
+  let [together, seen] = [0, 0];
+  for (const { fish, scene } of drawn) {
+    second.scene(scene);
+    const shown = second.frame();
+    if (!shown.reef) continue; // while it loads
+    const here = fishIn(shown);
+    assert.ok(fish + here >= 2, 'both fish, on one display or the other');
+    seen += here;
+    together += 1;
+  }
+  assert.ok(together > 700 && seen > 200, `${together} frames with ${seen} times a fish`);
+  assert.deepEqual([second.said, second.scenes, second.errors], [['loading', 'moonbell'], [], []]);
+
+  second.canvases.all[0].getContext('webgl2').lose();
+  second.scene(drawn.at(-1).scene);
+  assert.equal(second.frame().water, true);
+  assert.deepEqual(s.windows.map((win) => s.sentTo(win, 'aaq:status').at(-1).flat), [true, true]);
+  const again = await start(s.tank());
+  assert.equal(again.draw(3).shows, '2D');
+  assert.deepEqual([s.warnings, s.exits], [[], []]);
 });

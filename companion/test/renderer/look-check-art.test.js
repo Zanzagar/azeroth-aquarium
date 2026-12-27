@@ -57,6 +57,20 @@ test('the fish and the catalogue are judged too', async () => {
   }
 });
 
+test('one tank across two displays is judged by its join: the two halves are the picture that one page of both would show', async () => {
+  const { judge } = await load();
+  const good = { what: 'panes', width: 1280, height: 720, night: false, fallbacks: [null, null, null], edge: [3000, 2800], near: { mean: 0.02, far: 0.0001 } };
+  const large = { ...good, width: 2560, height: 1440, night: true, fallbacks: [null, null], near: undefined }; // a picture to look at
+  for (const fine of [good, large]) assert.deepEqual(judge(fine), []);
+  for (const [report, message] of [[{ ...good, near: { mean: 0.4, far: 0.0001 } }, /do not make one picture: mean 0.40, 0.01% far away/], [{ ...good, near: { mean: 0.02, far: 0.01 } }, /do not make one picture/],
+    [{ ...good, near: undefined }, /were not compared/], [{ ...good, near: null }, /were not compared/], ...[[null, null], [0.02, null], [null, 0], [-1, 0]].map(([mean, far]) => [{ ...good, near: { mean, far } }, /do not make one picture/]),
+    [{ ...good, fallbacks: [] }, /a page went to 2D or is missing/], [{ ...large, fallbacks: [null] }, /is missing/], [{ ...large, edge: [] }, /shows  pixels/], [{ ...large, fallbacks: [null, 'failed'] }, /a page went to 2D or is missing: ,failed/], [{ ...large, edge: [3000, 0] }, /the fish on the edge shows 3000 and 0 pixels/]]) {
+    const problems = judge(report);
+    assert.equal(problems.length, 1, `${problems}`);
+    assert.match(problems[0], message);
+  }
+});
+
 // As a good run of the viewer and one of the screensaver print them.
 const VIEWER = { mode: 'viewer', width: 960, height: 600, size: [960, 600], qualities: [1, 2], fish: 2, held: [true, false, true, false, true],
   notes: ['The reef is still loading.', '', 'The reef stopped with an error.', 'The reef is still loading.', '', 'The reef is still loading.', ''] };
@@ -64,10 +78,13 @@ const SLOW = { ...VIEWER, stage: 'slow', held: [true, false], notes: ['The reef 
 const SAVER = { mode: 'screensaver', width: 480, height: 300, size: [480, 300], qualities: [], fish: 0, stage: 'reef', input: 'key', reef: true, water: false, lost: false, askedMs: 12, endedMs: 800 };
 const BESIDE = { ...SAVER, qualities: [1, 2], fish: 2, other: 'reef', beside: { size: [480, 300], reef: true, water: false, refused: false, open: false } };
 const ALONE = { ...BESIDE, other: '2D', beside: { ...BESIDE.beside, reef: false, water: true, refused: true } };
+// One tank across both displays, and the same after the look of one of them was lost.
+const ONE = { ...BESIDE, one: true, perDisplay: [1, 1], beside: { ...BESIDE.beside, open: true } };
+const ONE_LOST = { ...SAVER, qualities: [1, 2], fish: 2, one: true, perDisplay: [1, 1], stage: 'failed', reef: false, water: true, lost: true, other: '2D', beside: { ...BESIDE.beside, reef: false, water: true } };
 
 test('a good run of the app passes, and every way it can be wrong is a problem of its own', async () => {
   const { judgeApp } = await load();
-  for (const good of [VIEWER, SLOW, SAVER, { ...SAVER, stage: 'loading', reef: false, water: true }, { ...SAVER, stage: 'failed', reef: false, water: true, lost: true }, BESIDE, ALONE]) assert.deepEqual(judgeApp(good), []);
+  for (const good of [VIEWER, SLOW, SAVER, { ...SAVER, stage: 'loading', reef: false, water: true }, { ...SAVER, stage: 'failed', reef: false, water: true, lost: true }, BESIDE, ALONE, ONE, ONE_LOST]) assert.deepEqual(judgeApp(good), []);
   const wrong = [
     [{ ...VIEWER, problem: 'it took too long' }, /^it took too long$/],
     [{ ...VIEWER, size: [1, 1] }, /the tank is 1,1, not 960,600/],
@@ -95,6 +112,13 @@ test('a good run of the app passes, and every way it can be wrong is a problem o
     [{ ...BESIDE, beside: { ...BESIDE.beside, reef: false } }, /the other display does not show the reef/], // nothing at all on the canvas
     [{ ...ALONE, beside: { ...ALONE.beside, water: false } }, /the other display does not show 2D/],
     [{ ...BESIDE, beside: { ...BESIDE.beside, open: true } }, /the other display's page still holds a graphics surface/],
+    [{ ...ONE, beside: { ...ONE.beside, reef: false, water: true } }, /the other display does not show the reef/],
+    [{ ...ONE, fish: 1 }, /1 fish in the picture, not 2/],
+    [{ ...ONE, perDisplay: [] }, /the displays show  fish/],
+    [{ ...ONE, perDisplay: [2, 0] }, /the displays show 2 and 0 fish/], // nothing of the tank came to the other page
+    [{ ...ONE_LOST, beside: { ...ONE.beside, open: false } }, /the other display does not show 2D/],
+    [{ ...ONE_LOST, perDisplay: [1, 0] }, /the displays show 1 and 0 fish/],
+    [{ ...ONE_LOST, beside: { ...ONE_LOST.beside, open: true } }, /still holds a graphics surface/],
     [{ ...SLOW, notes: SLOW.notes.with(2, 'The reef stopped with an error.') }, /Status said/],
     [{ ...SLOW, notes: SLOW.notes.slice(0, 2) }, /Status said/],
     [{ ...SLOW, held: [true, true] }, /held canvases/],
@@ -110,8 +134,10 @@ test('the whole app is run with both saves, by day and by night at both sizes, o
   const { APP_RUNS } = await load();
   const named = APP_RUNS.filter(({ name }) => name);
   assert.deepEqual(named.map(({ name }) => name).toSorted(), ['960x600', '2560x1440'].flatMap((size) => ['day', 'night']
-    .flatMap((light) => ['empty', 'two-fish'].map((save) => `tank-${size}-${light}-${save}`)).concat(`displays-${size}`)).toSorted());
-  const beside = APP_RUNS.filter(({ other }) => other);
+    .flatMap((light) => ['empty', 'two-fish'].map((save) => `tank-${size}-${light}-${save}`)).concat(`displays-${size}`)).concat('one-tank-960x600').toSorted());
+  const beside = APP_RUNS.filter(({ other, one }) => other && !one);
+  assert.deepEqual(APP_RUNS.filter(({ one }) => one).map(({ mode, stage, width, save, other, input }) => [mode, stage, width, save, other, input]),
+    [['screensaver', 'reef', 960, 'two-fish', 'reef', 'key'], ['screensaver', 'failed', 480, 'two-fish', '2D', 'click']], 'one tank across both, drawn and lost');
   assert.deepEqual(beside.map(({ mode, stage, width, save, other }) => [mode, stage, width, save, other]), [['screensaver', 'reef', 960, 'two-fish', 'reef'],
     ['screensaver', 'reef', 2560, 'empty', 'reef'], ['screensaver', 'reef', 480, 'two-fish', '2D']]);
   assert.deepEqual(beside.map(({ input }) => input).toSorted(), ['click', 'key', 'move'], 'each input goes to the other display once');
@@ -135,7 +161,7 @@ test('a run keeps whatever else is in the pictures\' folder, and takes its own w
   process.chdir(os.tmpdir());
   for (const folder of [out, path.relative(process.cwd(), out)]) {
     const problems = await checkArt({ electron: process.execPath, out: folder, say() {}, runs: APP_RUNS.slice(0, 1) });
-    assert.match(problems.join(), /after 0 of 9 checks/, folder);
+    assert.match(problems.join(), /after 0 of 12 checks/, folder);
     assert.match(problems.join(), /tank-960x600-day-empty: Electron ended with code/, folder);
     assert.deepEqual(fs.readdirSync(out, { recursive: true }).sort(), ['home', path.join('home', 'keep.txt'), 'page', path.join('page', 'keep.txt')], folder);
   }

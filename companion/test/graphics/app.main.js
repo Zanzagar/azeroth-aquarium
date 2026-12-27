@@ -11,6 +11,8 @@
 //   stage: loading, reef or failed, how far the screensaver's tank is when the input comes; input: key, click or move;
 //   other: what a second display shows beside the screensaver's tank, reef or 2D. With 2D its page gets no graphics card. The
 //   input goes to that display;
+//   one: the player picked one tank across both displays. Then with 2D it is the tank's page that loses its card. The two fish of a
+//   save start on one display each, and the picture is taken before either has left its own;
 //   frameMs: how long each frame takes by the page's clock, since the processor's own pace here means nothing. A viewer with
 //   the stage slow only waits for Status to say that the PC is too slow.
 const { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } = require('electron');
@@ -47,11 +49,14 @@ const electron = { app, BrowserWindow, dialog, ipcMain, protocol, session, shell
   Menu: { setApplicationMenu() {}, buildFromTemplate: (items) => items },
   Tray: class { setToolTip() {} setContextMenu(items) { menu = items; } on() {} } };
 
-const OTHER = 'water=1'; // in the address of the other display's page
+const OTHER = plan.one ? 'follow=1' : 'water=1'; // in the address of the other display's page
 
 // Run in the page before it opens the look: WebGL by the processor passes for a graphics card, the page's canvases are kept
 // where questions can find them, and its frames come at an even pace by the clock they are given.
 const PREPARE = `(() => {
+  // Where in a tank across both displays each fish has its stretch: the first at the left end, the second at the right.
+  let fish = 0;
+  if (${plan.one === true}) Math.random = () => [0.01, 0.99][fish++ % 2];
   const { requestAnimationFrame } = window;
   let clock = null;
   window.requestAnimationFrame = (draw) => requestAnimationFrame.call(window, (now) => {
@@ -63,7 +68,7 @@ const PREPARE = `(() => {
   HTMLCanvasElement.prototype.getContext = function (kind, attributes) {
     if (this.id !== 'tank') kept.canvases.add(this);
     if (kind !== 'webgl2') return getContext.call(this, kind, attributes);
-    if (${plan.other === '2D'} && location.search.includes('${OTHER}')) {
+    if (${plan.other === '2D' && !plan.one} && location.search.includes('${OTHER}')) {
       kept.refused = true;
       return null;
     }
@@ -132,7 +137,8 @@ const PATCHES = `(() => {
   return patches;
 })()`;
 // The fish of the 2D tank: which of these colours, the bodies of every quality, are on the canvas. The answer is how many fish
-// the save has when they are those of its fish and no others, and else the qualities that are there.
+// the save has when they are those of its fish and no others, and else the qualities that are there. With one tank across both
+// displays it is always those, a list.
 const spriteQuestion = (bodies) => `(() => {
   const tank = document.getElementById('tank');
   const { data } = tank.getContext('2d').getImageData(0, 0, tank.width, tank.height);
@@ -142,7 +148,7 @@ const spriteQuestion = (bodies) => `(() => {
     if (pixels.has(colour)) pixels.set(colour, pixels.get(colour) + 1);
   }
   const seen = [...pixels.values()].flatMap((count, q) => (count >= 20 ? [q] : []));
-  return String(seen) === '${[...new Set(plan.qualities)].toSorted()}' ? ${plan.qualities.length} : 'qualities ' + seen;
+  return ${plan.one === true} ? seen : String(seen) === '${[...new Set(plan.qualities)].toSorted()}' ? ${plan.qualities.length} : 'qualities ' + seen;
 })()`;
 const LOSE = `window.kept.gl.getExtension('WEBGL_lose_context').loseContext()`;
 
@@ -175,9 +181,31 @@ async function allFish(question, good) {
   }
 }
 const reefWithFish = () => allFish(PATCHES, ({ reef, lost }) => reef && !lost);
+// The same for one tank across both displays, with one of its two fish on each. Only the news of the first page brings the other
+// page a fish.
+async function oneTankWithFish() {
+  for (;;) {
+    const [seen] = [await tankIs(({ reef, lost }) => reef && !lost), await tankIs(({ reef, lost }) => reef && !lost, OTHER)];
+    report.perDisplay = [await ask(pageOf('index.html'), PATCHES), await ask(pageOf(OTHER), PATCHES)];
+    report.fish = report.perDisplay[0] + report.perDisplay[1];
+    if (report.perDisplay.every((count) => count === plan.qualities.length / 2)) return seen;
+    await wait(50);
+  }
+}
 async function flatWithFish(night) {
   const { fishColors } = await import('./src/renderer/palette.js');
-  return allFish(spriteQuestion([0, 1, 2, 3, 4, 5].map((q) => fishColors(q, night).body)), ({ water }) => water);
+  const question = spriteQuestion([0, 1, 2, 3, 4, 5].map((q) => fishColors(q, night).body));
+  if (!plan.one) return allFish(question, ({ water }) => water);
+  // One of the two fish, which differ in quality, on each display.
+  for (;;) {
+    const [seen] = [await tankIs(({ water }) => water), await tankIs(({ water }) => water, OTHER)];
+    const each = [await ask(pageOf('index.html'), question), await ask(pageOf(OTHER), question)];
+    report.perDisplay = each.map(({ length }) => length);
+    const isSave = String(each.flat().toSorted()) === String(plan.qualities.toSorted());
+    report.fish = isSave ? plan.qualities.length : `qualities ${each.flat()}`;
+    if (report.fish === plan.qualities.length && report.perDisplay.every((count) => count === plan.qualities.length / 2)) return seen;
+    await wait(50);
+  }
 }
 async function save(win, file) {
   const url = await ask(win, "document.getElementById('tank').toDataURL('image/png')");
@@ -245,13 +273,13 @@ async function screensaver() {
     process.stdout.write(`${JSON.stringify({ ...report, ...times })}\n`);
     exit.call(app, code);
   };
-  let seen = plan.stage === 'loading' ? await tankIs(({ opened }) => opened) : await reefWithFish();
+  let seen = plan.stage === 'loading' ? await tankIs(({ opened }) => opened) : await (plan.one ? oneTankWithFish : reefWithFish)();
   if (plan.stage === 'failed') {
     await ask(pageOf('index.html'), LOSE);
     seen = await flatWithFish(true);
   }
   if (plan.other) {
-    await tankIs((it) => (plan.other === 'reef' ? it.reef && it.lost : it.water && it.refused), OTHER);
+    await tankIs((it) => (plan.other === 'reef' ? it.reef && (plan.one || it.lost) : it.water && (plan.one ? it.lost : it.refused)), OTHER);
     await wait(300);
     // Both as they are now, for either may have given up since it was seen.
     seen = await ask(pageOf('index.html'), LOOK);

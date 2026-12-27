@@ -7,11 +7,14 @@
 //   onStatus(cb)    cb(status): { state, battery } for the tank page, and with a look other than 2D also { look, lookPick },
 //                   its name and how often the player has picked one, and { asleep: true } while the PC sleeps; the whole of
 //                   shell.js's panelStatus for the panel.
+//   onScene(cb)     cb(scene): how the tank is right now, for the pages that show their part of one tank across several
+//                   displays (renderer/look/scene.js). Only the screensaver sends it.
 //   chooseSave(path)          one of the status panel's saves, by its file, or null for the newest save.
-//   setOption(name, value)    alwaysOnTop, borderless or noFocus, true or false; screensaverDisplay, a display's id; or
-//                             look, 2d or moonbell.
+//   setOption(name, value)    alwaysOnTop, borderless or noFocus, true or false; screensaverDisplay, a display's id or
+//                             all; or look, 2d or moonbell.
 //   installScreensaver(), removeScreensaver()  for the .scr. How that went comes with the panel's next status.
 //   reportLook(word)          from the tank page: what it draws now (bridge.js, DRAWN), for the panel to say why.
+//   reportScene(scene)        from the page that runs such a tank, in every frame, for the other pages' onScene.
 const { contextBridge, ipcRenderer } = require('electron');
 
 const listen = (channel) => (cb) => {
@@ -22,6 +25,7 @@ const listen = (channel) => (cb) => {
 contextBridge.exposeInMainWorld('aaq', {
   onSnapshot: listen('aaq:snapshot'),
   onStatus: listen('aaq:status'),
+  onScene: listen('aaq:scene'),
   showTank: () => ipcRenderer.invoke('aaq:showTank'),
   openStatus: () => ipcRenderer.invoke('aaq:openStatus'),
   quit: () => ipcRenderer.invoke('aaq:quit'),
@@ -31,4 +35,5 @@ contextBridge.exposeInMainWorld('aaq', {
   installScreensaver: () => ipcRenderer.invoke('aaq:installScreensaver'),
   removeScreensaver: () => ipcRenderer.invoke('aaq:removeScreensaver'),
   reportLook: (word) => ipcRenderer.invoke('aaq:reportLook', word),
+  reportScene: (scene) => ipcRenderer.invoke('aaq:reportScene', scene),
 });

@@ -5,12 +5,14 @@
 //               it, so a player sets it by hand (the status panel says how; shell.js leaves the file there to edit).
 //   account     the WTF\Account folder the player picked, else null for the newest save.
 //   alwaysOnTop, borderless, noFocus: the viewer's three options (asap-plan.md section 3.1).
-//   screensaverDisplay: the id of the display where the screensaver shows the tank, else null for the primary (displays.js).
+//   screensaverDisplay: the id of the display where the screensaver shows the tank, or 'all' for one tank across all of them,
+//               else null for the primary (displays.js). A version from before 'all' takes it for null, and then saves it so.
 //   look        the tank's look, by its name: 2d or moonbell. null, and not in the file, until the player picks one: such a
 //               player gets DEFAULT_LOOK, also when a later version changes it.
 //   window      the tank window's last display, and its bounds on each display (placement.js).
 // `v` numbers the file's shape from the start, so a later change can be told apart.
 const nodePath = require('node:path');
+const { ALL } = require('./displays.js');
 
 const VERSION = 1;
 const OPTIONS = Object.freeze(['alwaysOnTop', 'borderless', 'noFocus']);
@@ -30,6 +32,7 @@ const isFolder = (x, path) => typeof x === 'string' && x.trim() !== '' && path.i
 const isFolderName = (x) => typeof x === 'string' && x.length > 0 && x.length < 256 && !/^\.+$/.test(x)
   && !/[\\/:*?"<>|]/.test(x) && !hasControl(x);
 const isDisplay = (x) => typeof x === 'string' && /^\d{1,20}$/.test(x);
+const isTankPlace = (x) => x === ALL || isDisplay(x);
 
 function boundsOf(value) {
   const [x, y, width, height] = ['x', 'y', 'width', 'height'].map((name) => get(value, name));
@@ -64,7 +67,7 @@ function parseSettings(text, path = nodePath, known) {
   if (isFolder(get(file, 'wowFolder'), path)) settings.wowFolder = file.wowFolder;
   if (isFolderName(get(file, 'account'))) settings.account = file.account;
   for (const name of OPTIONS) settings[name] = get(file, name) === true;
-  settings.screensaverDisplay = isDisplay(get(file, 'screensaverDisplay')) ? file.screensaverDisplay : null;
+  settings.screensaverDisplay = isTankPlace(get(file, 'screensaverDisplay')) ? file.screensaverDisplay : null;
   settings.look = LOOKS.includes(get(file, 'look')) ? file.look : null;
   settings.window = windowOf(get(file, 'window'));
   return settings;
@@ -73,11 +76,11 @@ function parseSettings(text, path = nodePath, known) {
 const formatSettings = (settings) => `${JSON.stringify({ ...settings, look: settings.look ?? undefined }, null, 2)}\n`;
 
 // The page's setOption may name one of the viewer's options and give it true or false, screensaverDisplay and give it a
-// display's id, or look and give it a look's name. Anything else throws. Whether that display is there is for bridge.js to
-// ask.
+// display's id or 'all', or look and give it a look's name. Anything else throws. Whether that display is there, or all of
+// them can hold one tank, is for bridge.js to ask.
 function checkOption(name, value) {
   if (name === 'screensaverDisplay') {
-    if (!isDisplay(value)) throw new TypeError('screensaverDisplay must be a display\'s id');
+    if (!isTankPlace(value)) throw new TypeError('screensaverDisplay must be a display\'s id, or all');
     return;
   }
   if (name === 'look') {

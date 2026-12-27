@@ -116,6 +116,11 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   display shows the reef without fish and without its jellyfish, or plain water if you chose *2D*. A display that cannot
   draw the reef or is too slow for it goes back to 2D by itself. The others keep it. It reads your save once, as it
   starts; when the save does not read, the last good copy shows. It writes nothing but Chromium's own data.
+- **One tank across your displays**: with several of them, *Tank on* also offers *Both displays, as one tank* (*All
+  displays, as one tank* with three or more). The displays must be side by side in Windows. One may stand higher or lower
+  than another, or have another size, and each shows the whole height of the water. Your fish swim from one display to
+  the next, from left to right and back. The time and the text of an empty tank are on the primary display. When one
+  display cannot draw the reef or is too slow for it, all of them go back to 2D together.
 - **It ends** on a key, a click, the wheel, a touch, or a mouse that moved more than 12 pixels. After its first 2
   seconds it also ends, within about a second, when Windows tells of input that none of its windows saw, such as a key
   typed into a program that kept the focus. Windows reports idle time in whole seconds. If startup
@@ -179,7 +184,7 @@ cites every colour). The page holds no image, sound or font file.
   - `poller.js` watches the save. Only `store.js` writes the companion's own files. `install.js` has the Windows helper
     make the `.scr`, or look at the one that is there. It alone loads that helper, when you press *Use as screensaver*
     or when a start has an older `.scr` to replace. `programs.js` is the only module that starts a program.
-  - `preload.js` gives the pages their eleven calls, and `bridge.js` answers them and checks every argument.
+  - `preload.js` gives the pages their thirteen calls, and `bridge.js` answers them and checks every argument.
     `app-protocol.js` and `request-filter.js` decide what a page may load.
   - The rest are small: `settings.js`, `last-good.js`, `placement.js`, `displays.js`, `paths.js`, `dirs.js`,
     `inside.js`, `wow.js` and `addon-version.js`. `smoke.js` is the app's part of the headless smoke.
@@ -188,7 +193,9 @@ cites every colour). The page holds no image, sound or font file.
     frames a second, 10 on battery, none while hidden), `banner.js` (the status line), and `tank.js`, which wires them
     to the canvas. `look/painter.js` draws with the look that is on, or in 2D whenever that look cannot, `look/guard.js`
     notices frames that stay late, and `look/moonbell/` is the Moonbell reef and its fish. The simulation places the
-    fish for every look, so a fish stays where it is when the look changes.
+    fish for every look, so a fish stays where it is when the look changes. For one tank across several displays,
+    `look/panes.js` says which part each page draws, `look/roam.js` lets the fish swim through all of it at their own
+    pace, and `look/scene.js` is what the one page that runs the tank tells the others in every frame.
   - The status panel: `status-text.js` (its words), `status-panel.js` (its controls) and `status.js`.
 - `src/cli/read-export.js`: decodes a save file's export line from the command line.
 - `scripts/`: build steps. `copy-lua.mjs` copies the addon's six Lua files into `lua/`; `bundle.mjs` bundles the

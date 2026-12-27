@@ -4,15 +4,29 @@
 // (exitpolicy.js). It reads the save once, and shows the last good copy when the save does not read. It writes nothing, and
 // its pages can ask for nothing: no bridge answers them here. The power plan decides when the displays go off, for nothing
 // here keeps them on.
+//
+// Where the player picked one tank across all displays (displays.js), the page on the primary display runs it. In every frame it
+// says how the tank is, and main passes that on at once to the others, which only draw their part. That, and what each page can
+// draw, is all the pages can say then.
 const { decode } = require('../shared/aaq1.js');
 const { judge, accepts } = require('../shared/snapshot.js');
-const { planWindows } = require('./displays.js');
+const { createPaneCalls, registerBridge } = require('./bridge.js');
+const { ALL, planWindows } = require('./displays.js');
 const { createExitPolicy } = require('./exitpolicy.js');
 const { parseCopy } = require('./last-good.js');
 const { saveFile, findSaves } = require('./paths.js');
 const { lookOf } = require('./settings.js');
 const { LAST_GOOD } = require('./store.js');
 const { createOpener, hardenSession, reveal } = require('./windows.js');
+
+// What a page of one tank across all displays says of its look when it goes to 2D (bridge.js, DRAWN).
+const GAVE_UP = Object.freeze(['unsupported', 'failed', 'slow']);
+
+// The address of a page: by it the page knows from the start what it shows (renderer/tank.js).
+function addressOf({ tank, part }) {
+  const only = part ? [`panes=${part.shapes.join()}`, `pane=${part.own}`, ...(tank ? [] : ['follow=1'])] : tank ? [] : ['water=1'];
+  return `index.html?${['night=1', ...only].join('&')}`;
+}
 
 // The picked account's save, there or not, else the one saved last; null when there is none.
 async function chosenSave({ account, folder, files }) {
@@ -43,6 +57,13 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
   let shown = null; // readTank's answer, once there is one
   let battery = powerMonitor.isOnBatteryPower();
   let asleep = false; // the PC, from when Windows says that it will be until it says that it woke
+  // Of a tank across all displays: whether every page but the one that runs it can draw its look with all of the fish, and
+  // whether one of them had to give it up.
+  let allReady = false;
+  let gaveUp = false;
+  let plan = []; // what stands on which display (displays.js)
+  let pages = []; // a window for each: { win, tank, ready }
+  let isHeard = false; // whether the pages can say anything
   let nextLook = null;
   let ended = false;
 
@@ -60,14 +81,15 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
   }
 
   // The look that every display's page draws with: Moonbell, unless the player picked 2D. Each page goes back to 2D by itself
-  // where the look cannot be (renderer/look/painter.js), so one display's trouble is not another's.
+  // where the look cannot be (renderer/look/painter.js), so one display's trouble is not another's, but where they show one tank
+  // together.
   function lookNow() {
     const look = lookOf(settings);
-    return look === '2d' ? {} : { look, ...(asleep && { asleep }) };
+    return look === '2d' ? {} : { look, ...(asleep && { asleep }), ...(allReady && { allReady }), ...(gaveUp && { flat: true }) };
   }
 
-  // Only the tank's page hears of the save. The others show scenery alone (owner-forks.md#decided-both-monitors-2026-12-25),
-  // which their address says from the start.
+  // Only the tank's page hears of the save. The others show scenery alone (owner-forks.md#decided-both-monitors-2026-12-25), or
+  // hear from that page.
   const tellTank = ({ win, tank }) => { if (tank && shown) tell(win, 'aaq:snapshot', shown.payload); };
   const tellStatus = ({ win, tank }) => tell(win, 'aaq:status', { state: tank && shown ? shown.state : null, battery, ...lookNow() });
 
@@ -75,13 +97,24 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
   for (const [event, sleeps] of [['suspend', true], ['resume', false]]) {
     powerMonitor.on(event, () => {
       asleep = sleeps;
-      if (lookNow().look) pages.forEach(tellStatus);
+      if (lookNow().look && !gaveUp) pages.forEach(tellStatus);
     });
   }
 
-  function cover({ bounds, tank }) {
-    const page = { tank, win: null };
-    page.win = openPage(tank ? 'index.html?night=1' : 'index.html?night=1&water=1', { ...bounds, frame: false, roundedCorners: false, skipTaskbar: true }, () => {
+  // Whether a page of one tank across all displays can draw its look. The page that runs the tank hears when all others can, for
+  // they all go to it in the same scene (renderer/tank.js).
+  function setReady(page, ready) {
+    page.ready = ready;
+    const now = pages.every((each) => each.tank || each.ready);
+    if (now === allReady) return;
+    allReady = now;
+    pages.filter(({ tank }) => tank).forEach(tellStatus);
+  }
+
+  function cover({ bounds, tank, part }) {
+    const page = { tank, win: null, ready: false };
+    page.win = openPage(addressOf({ tank, part }), { ...bounds, frame: false, roundedCorners: false, skipTaskbar: true }, () => {
+      if (part) setReady(page, false); // also when it loads again
       tellTank(page);
       tellStatus(page);
     });
@@ -95,8 +128,49 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
     return page;
   }
 
-  const pages = planWindows({ displays: screen.getAllDisplays(), primaryId: screen.getPrimaryDisplay().id, saved: settings.screensaverDisplay }).map(cover);
-  for (const { win, tank } of pages) reveal(win, tank); // the tank's window takes the keys
+  // What the pages of one tank across all displays say (bridge.js). sender is the web contents of the page.
+  function pageOf(sender) {
+    const page = pages.find(({ win }) => !win.isDestroyed() && win.webContents === sender);
+    if (!page) throw new TypeError('not one of the tank\'s pages');
+    return page;
+  }
+  function sawLook(sender, word) {
+    const page = pageOf(sender);
+    if (gaveUp) return;
+    if (!GAVE_UP.includes(word)) {
+      setReady(page, word === 'moonbell');
+      return;
+    }
+    gaveUp = true;
+    pages.forEach(tellStatus);
+  }
+  // Only the page that runs the tank tells of it, and all others hear that as it is.
+  function sawScene(sender, scene) {
+    if (!pageOf(sender).tank) throw new TypeError('not the page that runs the tank');
+    for (const { win, tank } of pages) if (!tank) tell(win, 'aaq:scene', scene);
+  }
+
+  // Covers every display. One tank across all of them is arranged anew, on new pages, when Windows adds, removes or moves one:
+  // a page shows only its part, and that could be of a display that is no longer there.
+  function arrange() {
+    const next = ended ? [] : planWindows({ displays: screen.getAllDisplays(), primaryId: screen.getPrimaryDisplay()?.id, saved: settings.screensaverDisplay });
+    if (next.length === 0 || JSON.stringify(next) === JSON.stringify(plan)) return; // Windows may have none for a moment
+    const old = pages;
+    [allReady, gaveUp] = [false, false];
+    plan = next;
+    pages = plan.map(cover);
+    for (const { win, tank } of pages) reveal(win, tank); // the tank's window takes the keys
+    if (!isHeard && plan.some(({ part }) => part)) {
+      isHeard = true;
+      registerBridge(electron.ipcMain, createPaneCalls({ sawLook, sawScene }), warn, { saysWho: true });
+    }
+    for (const { win } of old) {
+      win.off('closed', end);
+      win.destroy();
+    }
+  }
+  arrange();
+  if (settings.screensaverDisplay === ALL) for (const change of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(change, arrange);
 
   function look() {
     const seconds = powerMonitor.getSystemIdleTime();

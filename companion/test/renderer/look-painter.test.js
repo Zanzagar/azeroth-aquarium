@@ -28,8 +28,8 @@ async function paintWith(look = {}) {
   const painter = createPainter({
     openLook() {
       run('open');
-      return { name: 'stand-in', message: look.message, step: (view) => run('step', view), ready: () => look.isReady !== false,
-        backdrop: (c, view) => run('backdrop', c, view), ...(look.fish && { fish: (c, view) => run('fish', c, view) }),
+      return { name: 'stand-in', message: look.message, step: (view) => run('step', view), ready: () => look.isReady !== false, settled: () => look.isSettled !== false,
+        backdrop: (c, view) => run('backdrop', c, view), ...(look.fish && { fish: (c, view) => run('fish', c, view) }), ...(look.poses && { poses: look.poses }),
         close: () => run('close') };
     },
     // As the tank page's drawing will: its own water and fish, unless a look brings them.
@@ -71,6 +71,27 @@ test('a look that is still loading shows the 2D tank meanwhile, and does not cou
   assert.deepEqual(paint(), [false, 'loading', 'step', 'water', 'sprites', 'banner']);
   look.isReady = true;
   assert.deepEqual(paint(), [true, null, 'step', 'backdrop', 'sprites', 'banner']);
+});
+
+test('a look that is held gets ready behind the 2D tank, and is drawn in the first frame that does not hold it', async () => {
+  const poses = Float64Array.of(1, 0.5);
+  const { painter, ctx, log, look } = await paintWith({ isReady: false, poses: () => poses });
+  const held = (isHeld) => {
+    log.length = 0;
+    return [painter.paint(ctx, SCENE, true, isHeld), painter.isReady(), painter.fallback(), ...log];
+  };
+  assert.equal(painter.isReady(), false, 'before the first frame');
+  assert.deepEqual(held(true), [false, false, 'loading', 'open', 'step', 'water', 'sprites', 'banner']);
+  look.isReady = true;
+  assert.deepEqual(held(true), [false, true, 'loading', 'step', 'water', 'sprites', 'banner']);
+  assert.equal(painter.poses(), null, 'nobody saw the fish so');
+  look.isSettled = false;
+  assert.equal(held(true)[1], false, 'something is still to come');
+  look.isSettled = true;
+  assert.deepEqual(held(false), [true, true, null, 'step', 'backdrop', 'sprites', 'banner']);
+  assert.equal(painter.poses(), poses);
+  painter.paint(ctx, SCENE, false);
+  assert.deepEqual([painter.isReady(), painter.poses()], [false, null], 'switched off');
 });
 
 test('an empty tank and a page without fish get the look too', async () => {

@@ -5,6 +5,7 @@
 // Only the species in the tank are built, one a frame. How finely depends on how many fish there are.
 
 import { fishColors } from '../../palette.js';
+import { endOf, paneOf } from '../panes.js';
 import { trianglesOf } from './fish-mesh.js';
 import { createFishMeshes, speciesOf } from './species.js';
 import { ONCE, SPINE_LENGTH, SPINE_PIECES, TILT, TWICE, bendSpine, frillsOf, headingOf, offsetsOf, phaseOf, placeOf,
@@ -19,6 +20,7 @@ const TURN_SECONDS = 0.9; // TUNABLE: a turn that can be followed with the eye, 
 const UNCOMMON = 2;
 const RIM = 0.0032;
 const hasRim = (q) => q >= UNCOMMON;
+const REACH = 1.5; // TUNABLE: of any fish to a side, in its own units, with some to spare: fish-swim.js, ROOM, has 1.23
 
 const LEVELS = ['full', 'middle', 'low']; // of detail (fish-parts.js)
 // The most triangles a frame may have while a coarser level can still help. TUNABLE: room for the heaviest twelve fish, twelve
@@ -180,8 +182,8 @@ function openGlass(createCanvas, allowSoftware) {
   return { ...surface, clear, draw };
 }
 
-// openFish({ createCanvas, meshesAt, allowSoftware }) -> { step, ready, settled, coarser, draw, close }: the look's part for the
-// fish, by the contract in index.js, and coarser() below. meshesAt is species.js's createFishMeshes, or a test's.
+// openFish({ createCanvas, meshesAt, allowSoftware }) -> { step, ready, settled, coarser, poses, draw, close }: the look's part for
+// the fish, by the contract in index.js, and coarser() below. meshesAt is species.js's createFishMeshes, or a test's.
 export function openFish({ createCanvas = () => document.createElement('canvas'), meshesAt = createFishMeshes, allowSoftware = false } = {}) {
   let glass = null; // opened when there is a fish to draw
   let list = null; // the residents as last seen
@@ -207,14 +209,17 @@ export function openFish({ createCanvas = () => document.createElement('canvas')
   const costOf = ({ q, species }, level) => trianglesOf(species.model, level) * (hasRim(q) ? 2 : 1);
   const trianglesAt = (level) => school.reduce((sum, swimmer) => sum + costOf(swimmer, level), 0);
 
-  // A fish turns towards where the simulation says it faces.
-  function turn({ time, positions }) {
+  // A fish turns towards where the simulation says it faces, or is as far round as another page says, with its beat.
+  function turn({ time, positions, poses }) {
     const passed = max(0, time - clock);
     clock = time;
     for (const swimmer of school) {
-      swimmer.turned = towards(swimmer.turned, positions[4 * swimmer.at + 3] < 0 ? 1 : 0, passed / TURN_SECONDS);
+      if (poses) [swimmer.turned, swimmer.offset] = poses.subarray(2 * swimmer.at);
+      else swimmer.turned = towards(swimmer.turned, positions[4 * swimmer.at + 3] < 0 ? 1 : 0, passed / TURN_SECONDS);
     }
   }
+  // For each resident how far round it is, from 0, facing right, to 1, facing left, and how far ahead in its beat, in seconds.
+  const poses = () => Float64Array.from(school.flatMap(({ turned, offset }) => [turned, offset]));
 
   // Takes the present level away for good, because this PC is too slow for it. Returns false when there is no coarser one, or no
   // fish to draw with it.
@@ -266,9 +271,10 @@ export function openFish({ createCanvas = () => document.createElement('canvas')
     shapes.clear();
   }
 
-  // The next part of the work, and whether there was any.
-  function work({ waterOnly }) {
-    if (school.length === 0 || waterOnly) {
+  // The next part of the work, and whether there was any. Where the fish are only out of sight for a while (sceneryOnly) their
+  // shapes stay, so that all of them are back at once.
+  function work({ waterOnly, sceneryOnly }) {
+    if (school.length === 0 || (waterOnly && !sceneryOnly)) {
       close();
       return false;
     }
@@ -305,21 +311,25 @@ export function openFish({ createCanvas = () => document.createElement('canvas')
     for (const { kind } of swimmers) shown.set(kind, (shown.get(kind) ?? 0) + 1);
     if (swimmers.length === 0) return;
     const { width, height, ratio, night, time, positions } = view;
-    const [across, down] = [max(1, round(width * ratio)), max(1, round(height * ratio))]; // the tank's canvas, as the page makes it
+    const { left, across: shows, spread } = paneOf(view);
+    const [across, down] = [max(1, round(shows * ratio)), max(1, round(height * ratio))]; // the page's canvas, as the page makes it
     glass.clear(across, down, night);
-    const tank = { width: across / ratio, height: down / ratio }; // by those pixels, since a scaled display cuts off or adds a part of one
+    // By those pixels, since a scaled display cuts off or adds a part of one.
+    const tank = view.span ? { width, height: down / ratio, spread, end: endOf(view.span) } : { width: across / ratio, height: down / ratio };
     const thick = RIM * min(width, height) * ratio;
     for (const { at, q, species, offset, turned } of swimmers) {
       const [x, y, z, facing] = [0, 1, 2, 3].map((k) => positions[4 * at + k]);
       if (![x, y, z, facing].every(Number.isFinite)) continue; // as the 2D tank does
       const beat = time * species.speed + offset;
       const place = placeOf({ x, y, z }, tank);
-      glass.draw(shapes.get(species), { x: place.x * ratio, y: place.y * ratio, size: place.size * ratio, depth: z,
+      const reach = REACH * place.size;
+      if (view.span && (place.x + reach < left || place.x - reach > left + shows)) continue; // all of it is on other displays
+      glass.draw(shapes.get(species), { x: (place.x - left) * ratio, y: place.y * ratio, size: place.size * ratio, depth: z,
         heading: headingOf(turned, beat), phase: phaseOf(beat), rim: hasRim(q) ? { thick, colour: rgbOf(fishColors(q, night).body) } : null });
     }
-    ctx.drawImage(glass.canvas, 0, 0, across, down, 0, 0, across / ratio, down / ratio);
+    ctx.drawImage(glass.canvas, 0, 0, across, down, left, 0, across / ratio, down / ratio);
     glass.check();
   }
 
-  return { step, ready: () => whole, settled: () => whole && !missing, coarser, draw, close };
+  return { step, ready: () => whole, settled: () => whole && !missing, coarser, poses, draw, close };
 }

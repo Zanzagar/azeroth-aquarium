@@ -193,8 +193,9 @@ function saveText({ save, wowFolder, settingsFile, settingsReadOnly }) {
     + `"wowFolder" in ${settingsFile}, with forward slashes, such as "wowFolder": "D:/World of Warcraft/_forever_". Then show file name extensions in File Explorer and start AzerothAquarium.exe again.`;
 }
 
-// panelText(status) -> { settingsWarning, save, accounts, asOf, export, tone, wow, addon, lookProblem, displays, screensaver }.
-// displays is empty when there is no choice, lookProblem when nothing is wrong, and screensaver null until something was asked.
+// panelText(status) -> { settingsWarning, save, accounts, asOf, export, tone, wow, addon, lookProblem, displays, displaysNote,
+// screensaver }. displays is empty when there is no choice, lookProblem when nothing is wrong, displaysNote when nothing is
+// missing from displays, and screensaver null until something was asked.
 export function panelText(status) {
   const [words, tone] = exportText(status);
   return {
@@ -212,6 +213,7 @@ export function panelText(status) {
     addon: status.addon ?? 'Not found',
     lookProblem: LOOK_PROBLEMS[status.look?.problem] ?? '',
     displays: status.screensaver.displays.length < 2 ? [] : status.screensaver.displays,
+    displaysNote: status.screensaver.stacked ? 'One tank across all displays needs them side by side. In Windows, one of yours is above or below another.' : '',
     screensaver: screensaverText(status.screensaver),
   };
 }

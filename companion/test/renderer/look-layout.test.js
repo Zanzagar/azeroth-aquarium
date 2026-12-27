@@ -43,3 +43,21 @@ test('the backdrop places the study\'s pieces, in its order, at every size of th
     }
   }
 });
+
+test('in a tank across several displays the loose plants lie in its two front corners, and nowhere else', async () => {
+  const { backdropPlan, PIECE } = await load();
+  const { partFrom, spanOf } = await import(path.resolve(__dirname, '../../src/renderer/look/panes.js'));
+  const corners = { left: 0, right: 0 };
+  for (const panes of ['1920x1080,1920x1080', '1920x1080,1080x1920', '1920x1080,1920x1080,1920x1080', '1920x1080,1920x1080,1920x1080,1920x1080']) {
+    const span = spanOf(partFrom(new URLSearchParams({ panes, pane: '0' })), { width: 1920, height: 1080 });
+    const display = span.width / span.spread;
+    // The row at the foot of the rocks stands higher.
+    for (const { x } of backdropPlan(span.width, 1080, span).filter(({ piece, y }) => piece === PIECE.FEATHERS && y > 0.88 * 1080)) {
+      const [left, right] = [x <= 0.17 * display, x >= span.width - 0.12 * display];
+      assert.ok(left || right, `${panes}: ${x / display} displays from the left end of ${span.spread}`);
+      corners.left += Number(left);
+      corners.right += Number(right);
+    }
+  }
+  assert.ok(corners.left > 5 && corners.right > 3, JSON.stringify(corners));
+});

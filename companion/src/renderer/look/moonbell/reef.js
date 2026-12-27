@@ -7,6 +7,7 @@
 // jellyfish, which is drawn live, or without jellyfish not even the surface. A piece is never enlarged: a rock wider than the
 // surface is drawn square by square straight into the backdrop, and only where it is behind the glass.
 
+import { isHere, keepWhole, paneOf } from '../panes.js';
 import { FLOATS_PER_VERTEX, MATERIAL, buildPiece as buildMesh } from './reef-mesh.js';
 import { ORNAMENTS, PIECE, backdropPlan, ornamentPlace } from './layout.js';
 import { drawGlow, paintStep } from './light.js';
@@ -23,7 +24,8 @@ const ORNAMENT_TILT = 0.244;
 const BACKDROP_PIECES = [PIECE.ROCKS, PIECE.KELP, PIECE.FEATHERS, PIECE.SAND, PIECE.STAR];
 const FARTHEST_FIRST = [...ORNAMENTS].sort((a, b) => b.depth - a.depth);
 
-// The live jellyfish: across and down as shares of the tank, size in pixels of the study's 610-pixel tank, phase, so that
+const STUDY_SIDE = 610; // the shorter one of the study's tank, in its pixels
+// The live jellyfish: across and down as shares of the tank, size in pixels of that tank, phase, so that
 // they do not beat together, and strength. The two small ones are far away and take another colour.
 const JELLIES = [
   { across: 0.415, down: 0.312, size: 17, phase: 2, alpha: 0.47, far: true },
@@ -34,6 +36,7 @@ const JELLY = Object.freeze({
   tilt: 0.16,
   frame: 4.34, // its square picture's side, in its own units, which holds every beat
   above: 1.45, // the part of that over its middle
+  reach: 3.2, // of that picture to either side, wherever it drifts and leans
   glow: '#e680ff7c',
   farGlow: '#76f5ff82',
   farFilter: 'hue-rotate(-59deg) saturate(1.24)',
@@ -232,7 +235,9 @@ function* squaresOf(area) {
 
 // openReef({ createCanvas, buildPiece, allowSoftware, sceneryOnly }) -> { step, ready, settled, drawBackdrop, drawJellies,
 // drawOrnaments, asBuilt, close }.
-// Every view holds width and height in the page's pixels, ratio (screen pixels to one of them), time in seconds, and night.
+// Every view holds width and height in the page's pixels, ratio (screen pixels to one of them), time in seconds, and night. Where
+// the page shows only a part of the tank it has a span too (../panes.js): then the pictures are of that part, and only the
+// ornaments and jellyfish on it are made.
 // It throws when it cannot go on. The error has unsupported: true when this computer has no graphics card for it.
 export function openReef({ createCanvas = () => document.createElement('canvas'), buildPiece = buildMesh,
   allowSoftware = false, sceneryOnly = false } = {}) {
@@ -246,7 +251,7 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
   let asked = null; // the pictures the last step asked for
   let waiting = { key: null, frames: 0 };
 
-  const keyOf = (view) => [view.width, view.height, view.ratio, Boolean(view.night)].join('/');
+  const keyOf = (view) => [view.width, view.height, view.ratio, Boolean(view.night), paneOf(view).left, paneOf(view).across].join('/');
   const drop = (pictures) => pictures.contexts.forEach((ctx) => empty(ctx.canvas));
   function newPicture(pictures, width, height) {
     const canvas = createCanvas();
@@ -271,9 +276,10 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
   }
 
   // A placement in screen pixels, and the area of the screen it can touch.
-  function onScreen(placement, { ratio }, { width, height }) {
+  function onScreen(placement, view, { width, height }) {
+    const { ratio } = view;
     const { x, y, scaleX, scaleY } = placement;
-    const placed = { ...placement, x: x * ratio, y: y * ratio, scaleX: scaleX * ratio, scaleY: scaleY * ratio };
+    const placed = { ...placement, x: (x - paneOf(view).left) * ratio, y: y * ratio, scaleX: scaleX * ratio, scaleY: scaleY * ratio };
     return { placed, area: areaOf(surface.cornersOf(placement.piece), placed, width, height) };
   }
 
@@ -293,10 +299,11 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
 
   function* paintBackdrop(view, pictures) {
     const { ratio } = view;
+    const { left } = paneOf(view);
     const ctx = newPicture(pictures, pictures.size.width, pictures.size.height);
-    for (const step of backdropPlan(view.width, view.height)) {
+    for (const step of backdropPlan(view.width, view.height, view.span)) {
       if (step.paint) {
-        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        ctx.setTransform(ratio, 0, 0, ratio, -left * ratio, 0);
         ctx.globalAlpha = 1;
         paintStep(ctx, step, view);
         continue;
@@ -308,13 +315,13 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
     pictures.backdrop = ctx.canvas;
   }
 
-  function* paintOrnament(ornament, view, pictures) {
-    const { x, y, unit } = ornamentPlace(ornament, view.width, view.height);
+  function* paintOrnament(ornament, view, pictures, isLast) {
+    const { x, y, unit } = ornamentPlace(ornament, view);
     const placement = { piece: ornament.piece, x, y, scaleX: unit, scaleY: unit, yaw: ornament.turn * PI / 180,
       tilt: ORNAMENT_TILT };
     const spot = onScreen(placement, view, pictures.size);
     const ctx = newPicture(pictures, spot.area.width, spot.area.height); // never empty: each stands behind the glass
-    yield* stamp(ctx, spot, pictures, { origin: spot.area, isLast: ornament === FARTHEST_FIRST.at(-1) });
+    yield* stamp(ctx, spot, pictures, { origin: spot.area, isLast });
     pictures.ornaments.push({ canvas: ctx.canvas, area: spot.area, foot: { x, y, unit } });
   }
 
@@ -327,9 +334,10 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
     for (const piece of BACKDROP_PIECES) yield* load(piece);
     yield* paintBackdrop(view, pictures);
     for (const piece of BACKDROP_PIECES) surface.release(piece);
-    for (const ornament of FARTHEST_FIRST) {
+    const here = FARTHEST_FIRST.filter((ornament) => isHere(view, ornamentPlace(ornament, view).pane));
+    for (const ornament of here) {
       yield* load(ornament.piece);
-      yield* paintOrnament(ornament, view, pictures);
+      yield* paintOrnament(ornament, view, pictures, ornament === here.at(-1));
       surface.release(ornament.piece);
     }
     if (jellies) yield* load(PIECE.JELLY);
@@ -339,8 +347,8 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
   // Whether nothing is left to do: what is shown is what the last step asked for.
   const settled = () => shown !== null && shown.key === asked;
 
-  // The tank's canvas in screen pixels, as the page makes it.
-  const sizeOf = ({ width, height, ratio }) => ({ width: max(1, round(width * ratio)), height: max(1, round(height * ratio)) });
+  // The page's canvas in screen pixels, as the page makes it.
+  const sizeOf = (view) => ({ width: max(1, round(paneOf(view).across * view.ratio)), height: max(1, round(view.height * view.ratio)) });
 
   function discardBuild() {
     if (building) drop(building.pictures);
@@ -360,9 +368,9 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
     discardBuild();
     keepWhatIsLive();
   }
-  function begin(key, { width, height, ratio }) {
+  function begin(key, { width, height, ratio, span }) {
     surface ??= openPieces(createCanvas, allowSoftware);
-    const view = { width, height, ratio, night };
+    const view = { width, height, ratio, night, span };
     const pictures = { key, view, size: sizeOf(view), contexts: [], lost: false, squares: 0, backdrop: null, ornaments: [] };
     building = { key, pictures, work: build(view, pictures) };
     waiting = { key: null, frames: 0 }; // another change of size has to hold still from the start again
@@ -405,33 +413,40 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
   // Draws what belongs to the finished pictures: draw gets the view with the size they were made for, and what it draws is
   // stretched to this view's until the new pictures are finished.
   function asBuilt(ctx, view, draw) {
-    const { size, view: { width, height, ratio } } = shown;
+    const { size, view: { width, height, ratio, span } } = shown;
     const now = sizeOf(view);
     ctx.save();
+    ctx.translate(paneOf(view).left, 0);
     // By whole screen pixels, so that the pictures reach the edges of the tank's canvas at any ratio.
     ctx.scale(now.width / view.ratio / (size.width / ratio), now.height / view.ratio / (size.height / ratio));
-    draw({ ...view, width, height });
+    ctx.translate(-paneOf(shown.view).left, 0);
+    draw({ ...view, width, height, span });
     ctx.restore();
   }
 
   function drawBackdrop(ctx, view) {
     const { backdrop, size, view: { ratio } } = shown;
-    asBuilt(ctx, view, () => ctx.drawImage(backdrop, 0, 0, size.width / ratio, size.height / ratio));
+    asBuilt(ctx, view, () => ctx.drawImage(backdrop, paneOf(shown.view).left, 0, size.width / ratio, size.height / ratio));
   }
 
   // Three jellyfish that beat and drift. They are part of the scenery: no fish of the player's is ever one of them.
-  function drawJellies(ctx, { width, height, ratio, time }) {
+  function drawJellies(ctx, view) {
     if (!jellies) return;
-    const unit = min(width, height) / 610;
+    const { width, height, ratio, time, span } = view;
+    const unit = min(width, height) / STUDY_SIDE;
     const sideOf = (size) => min(SURFACE_SIDE, ceil(JELLY.frame * size * unit * ratio));
     const largest = max(...JELLIES.map(({ size }) => sideOf(size)));
     if (!building) surface.resize(largest, largest);
-    for (const { across, down, size, phase, alpha, far } of JELLIES) {
+    for (const { across, down, size: full, phase, alpha, far } of JELLIES) {
+      const place = span && keepWhole(span, span.whole * across, JELLY.reach * full * min(1, span.whole) / STUDY_SIDE);
+      if (place && !isHere(view, place.pane)) continue;
+      const x = place ? place.x * span.wide : width * across;
+      const size = place ? full * place.size : full;
       const scale = size * unit;
       const side = sideOf(size);
       const beat = time * 1.46 + phase;
       ctx.save();
-      ctx.translate(width * across + scale * 0.34 * sin(beat * 0.24),
+      ctx.translate(x + scale * 0.34 * sin(beat * 0.24),
         height * down + scale * (0.25 * sin(beat * 0.59) + 0.11 * cos(beat - 0.45)));
       ctx.rotate(-0.1 + 0.17 * sin(phase + time * 0.52));
       ctx.globalAlpha = alpha;
@@ -441,14 +456,14 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
       const placed = { piece: PIECE.JELLY, x: side / 2, y: JELLY.above * perUnit, scaleX: perUnit, scaleY: perUnit,
         yaw: 0.37 * cos(time * 0.38 + phase), tilt: JELLY.tilt };
       const image = surface.draw(placed, { x: 0, y: 0, width: side, height: side }, night, beat);
-      const span = JELLY.frame * scale;
-      ctx.drawImage(image, 0, 0, side, side, -span / 2, -JELLY.above * scale, span, span);
+      const shows = JELLY.frame * scale;
+      ctx.drawImage(image, 0, 0, side, side, -shows / 2, -JELLY.above * scale, shows, shows);
       ctx.restore();
     }
     surface.check(); // after an error or a loss just now they are not there
   }
 
-  function drawOrnament(ctx, { canvas, area, foot }, ratio) {
+  function drawOrnament(ctx, { canvas, area, foot }, { ratio, left }) {
     ctx.save();
     ctx.translate(foot.x, foot.y);
     ctx.scale(foot.unit, foot.unit);
@@ -457,12 +472,13 @@ export function openReef({ createCanvas = () => document.createElement('canvas')
     ctx.ellipse(0, 0.018, 1.06, 0.153, -0.03, 0, 2 * PI);
     ctx.fill();
     ctx.restore();
-    ctx.drawImage(canvas, area.x / ratio, area.y / ratio, area.width / ratio, area.height / ratio);
+    ctx.drawImage(canvas, left + area.x / ratio, area.y / ratio, area.width / ratio, area.height / ratio);
   }
   // The last of a frame's drawing, so this is where a picture lost at any time in the frame is noticed.
   function drawOrnaments(ctx, view) {
     asBuilt(ctx, view, () => {
-      for (const ornament of shown.ornaments) drawOrnament(ctx, ornament, shown.view.ratio);
+      const at = { ratio: shown.view.ratio, left: paneOf(shown.view).left };
+      for (const ornament of shown.ornaments) drawOrnament(ctx, ornament, at);
     });
     requireIntact(shown);
   }

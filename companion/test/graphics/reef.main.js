@@ -13,6 +13,9 @@ const VIEWS = [[1340, 650], [2560, 1440]].flatMap(([width, height]) => [false, t
 // The fish at another moment of their beat in each view.
 const FISH_VIEWS = VIEWS.map((view, i) => ({ ...view, time: 7.3 + 1.1 * i }));
 
+// One tank across two displays, of this size each. The small one is compared with the same tank on one page.
+const PANES = [{ width: 1280, height: 720, night: false, time: 7.3, compare: true }, ...[false, true].map((night) => ({ width: 2560, height: 1440, night, time: 7.3 }))];
+
 app.on('window-all-closed', () => {});
 app.whenReady().then(async () => {
   session.defaultSession.webRequest.onBeforeRequest(({ url }, done) => done({ cancel: !url.startsWith('file:') }));
@@ -35,6 +38,7 @@ app.whenReady().then(async () => {
   for (const view of VIEWS) await check('reef', `window.checkReef(${JSON.stringify(view)}, ${sources})`, view);
   for (const view of FISH_VIEWS) await check('fish', `window.checkFish(${JSON.stringify(view)}, ${sources})`, view);
   await check('catalogue', 'window.checkCatalogue()');
+  for (const view of PANES) await check('panes', `window.checkPanes(${JSON.stringify(view)})`, view);
   app.exit(0);
 }).catch((error) => {
   process.stderr.write(`${error.stack}\n`);

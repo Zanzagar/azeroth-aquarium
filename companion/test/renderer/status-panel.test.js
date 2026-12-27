@@ -177,6 +177,21 @@ test('the display picker is hidden until there is a choice, then names every dis
   assert.deepEqual(calls, [['setOption', 'screensaverDisplay', '1']]);
 });
 
+test('all displays as one tank is one more entry of the display picker, and where they are above one another a line says why it is missing', async () => {
+  const { get, show, calls } = await setUp();
+  const withDisplays = (displays, stacked) => ({ ...STATUS, screensaver: { ...STATUS.screensaver, displays, stacked } });
+  show(withDisplays([...TWO_DISPLAYS, { id: 'all', name: 'Both displays, as one tank', chosen: false }], false));
+  assert.deepEqual(get('screensaverDisplay').children.map((o) => [o.value, o.textContent]).at(-1), ['all', 'Both displays, as one tank']);
+  assert.equal(get('displays-note').hidden, true);
+  get('screensaverDisplay').value = 'all';
+  await get('screensaverDisplay').fire('change');
+  assert.deepEqual(calls, [['setOption', 'screensaverDisplay', 'all']]);
+  show(withDisplays(TWO_DISPLAYS, true));
+  assert.deepEqual([get('displays-note').hidden, /side by side/.test(get('displays-note').textContent)], [false, true]);
+  show(STATUS);
+  assert.deepEqual([get('displays-note').hidden, get('displays-note').textContent], [true, '']);
+});
+
 test('the screensaver\'s two buttons ask for theirs, and how it went shows under them, in colour and in words', async () => {
   const { get, show, calls } = await setUp();
   show(STATUS);

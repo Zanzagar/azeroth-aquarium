@@ -1619,7 +1619,8 @@ test('the status panel is told all it shows when it loads', async () => {
     options: { alwaysOnTop: false, borderless: false, noFocus: true },
     look: { chosen: 'moonbell', problem: 'loading' },
     noTray: false,
-    screensaver: { repairPending: false, displays: [{ id: '1', name: 'DELL S2721DGF, 2560 x 1440', chosen: false }, { id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true }],
+    screensaver: { repairPending: false, displays: [{ id: '1', name: 'DELL S2721DGF, 2560 x 1440', chosen: false }, { id: '5', name: 'Display, 1920 x 1080 (primary)', chosen: true },
+      { id: 'all', name: 'Both displays, as one tank', chosen: false }], stacked: false,
       folder: 'C:\\Apps\\AzerothAquarium', earlier: null, outcome: null },
   });
   assert.deepEqual(t.sentTo(t.panel(), 'aaq:snapshot'), [], 'the fish are the tank page\'s');
@@ -1763,8 +1764,51 @@ test('a display plugged in or pulled out shows in the open panel at once', async
   assert.deepEqual([saverOf(t).displays.map(({ id }) => id), chosenOf(t)], [['5'], ['5']]);
   screen.displays = both;
   screen.emit('display-added', {}, both[1]);
-  assert.deepEqual([saverOf(t).displays.length, chosenOf(t)], [2, ['1']]);
+  assert.deepEqual([saverOf(t).displays.length, chosenOf(t)], [3, ['1']]);
   assert.equal(t.settingsNow().screensaverDisplay, '1', 'the pick stays, for when the display is back');
+});
+
+test('one tank across both displays is picked like a display, kept through a restart, gone with the second display and back with it', async () => {
+  const t = setUp({ args: ['--status'] });
+  await t.start();
+  await t.load(t.panel());
+  assert.equal(await t.ask(t.panel(), 'setOption', 'screensaverDisplay', 'all'), true);
+  assert.deepEqual(t.settingsNow(), { ...DEFAULTS, screensaverDisplay: 'all' });
+  assert.deepEqual(chosenOf(t), ['all']);
+  t.app.quit();
+
+  const again = setUp({ args: ['--status'], settings: t.settingsNow() });
+  await again.start();
+  await again.load(again.panel());
+  assert.deepEqual([chosenOf(again), saverOf(again).stacked], [['all'], false]);
+  const { screen } = again.electron;
+  const both = screen.displays;
+  screen.displays = both.filter(({ id }) => id === 5);
+  screen.emit('display-removed', {}, both[1]);
+  assert.deepEqual([saverOf(again).displays.map(({ id }) => id), chosenOf(again), saverOf(again).stacked], [['5'], ['5'], false]);
+  assert.equal(await again.ask(again.panel(), 'setOption', 'screensaverDisplay', 'all'), false, 'nor can it be asked for now');
+  // It comes back above the other one, and then beside it.
+  screen.displays = [both[0], { ...both[1], bounds: { ...both[1].bounds, x: 0, y: -1440 } }];
+  screen.emit('display-added', {}, both[1]);
+  assert.deepEqual([saverOf(again).displays.map(({ id }) => id), chosenOf(again), saverOf(again).stacked], [['1', '5'], ['5'], true]);
+  assert.equal(await again.ask(again.panel(), 'setOption', 'screensaverDisplay', 'all'), false);
+  screen.displays = both;
+  screen.emit('display-added', {}, both[1]);
+  assert.deepEqual([chosenOf(again), again.settingsNow().screensaverDisplay], [['all'], 'all'], 'the pick stays');
+  for (const id of ['1', 1]) { // in words, as the panel sends it, or as Electron has it
+    assert.equal(await again.ask(again.panel(), 'setOption', 'screensaverDisplay', id), true);
+    assert.deepEqual([chosenOf(again), again.settingsNow().screensaverDisplay], [['1'], '1']);
+  }
+});
+
+test('a display that Windows moves shows in the open panel at once, for that can take the one tank away', async () => {
+  const t = setUp({ args: ['--status'], settings: { screensaverDisplay: 'all' } });
+  await t.start();
+  await t.load(t.panel());
+  const { screen } = t.electron;
+  screen.displays = screen.displays.map((d) => (d.id === 1 ? { ...d, bounds: { ...d.bounds, x: 0, y: -1440 } } : d));
+  screen.emit('display-metrics-changed', {}, screen.displays[1], ['bounds']);
+  assert.deepEqual([chosenOf(t), saverOf(t).stacked], [['5'], true]);
 });
 
 test('Use as screensaver makes the .scr beside the .exe, opens Windows\' dialog, and the panel says so until it is closed', async () => {

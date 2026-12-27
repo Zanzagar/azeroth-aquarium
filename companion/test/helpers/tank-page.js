@@ -25,17 +25,20 @@ const FAKED = ['document', 'window', 'location', 'requestAnimationFrame', 'cance
 const REAL = new Map(FAKED.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)])); // also when a test opens two pages
 const realError = console.error;
 
-// openTankPage(t, out, { search, width, height, ratio, gl, answer }) -> the running page. One at a time: it lives in this
-// process's own globals until the test t ends. gl is createCanvases's; answer is what the host's reportLook gives back.
-async function openTankPage(t, out, { search = '', width = 960, height = 600, ratio = 1, gl = {}, answer = async () => true } = {}) {
+// openTankPage(t, out, { search, width, height, ratio, gl, answer, answerScene }) -> the running page. One at a time: it lives in
+// this process's own globals until the test t ends. gl is createCanvases's; answer is what the host's reportLook gives back, and
+// answerScene what its reportScene does.
+async function openTankPage(t, out, { search = '', width = 960, height = 600, ratio = 1, gl = {}, answer = async () => true, answerScene = async () => true } = {}) {
   const canvases = createCanvases({ gl });
   const tank = Object.assign(createCanvases().create(), { clientWidth: width, clientHeight: height, dataset: {} });
   const listeners = new Map();
   const listen = (type, listener) => { listeners.set(type, [...(listeners.get(type) ?? []).filter((l) => l !== listener), listener]); };
   const said = []; // what the page reported of its look
+  const scenes = []; // and of the tank, for the pages of other displays
   const errors = [];
   let onSnapshot;
   let onStatus;
+  let onScene;
   let tick = null;
   let now = 0;
   const classes = new Set();
@@ -45,7 +48,9 @@ async function openTankPage(t, out, { search = '', width = 960, height = 600, ra
     window: { devicePixelRatio: ratio, addEventListener: listen, aaq: {
       onSnapshot(cb) { onSnapshot = cb; },
       onStatus(cb) { onStatus = cb; },
+      onScene(cb) { onScene = cb; },
       reportLook(word) { said.push(word); return answer(word); },
+      reportScene(scene) { scenes.push(scene); return answerScene(scene); },
     } },
     location: { search },
     requestAnimationFrame(cb) { tick = cb; return 1; },
@@ -79,7 +84,7 @@ async function openTankPage(t, out, { search = '', width = 960, height = 600, ra
   }
   const fire = (type) => { for (const listener of listeners.get(type) ?? []) listener({ type }); };
   return {
-    tank, canvases, said, errors, classes, frame, fire,
+    tank, canvases, said, scenes, errors, classes, frame, fire,
     listening: (type) => (listeners.get(type) ?? []).length,
     // Returns what was drawn last.
     run(seconds, fps = 30) {
@@ -89,6 +94,7 @@ async function openTankPage(t, out, { search = '', width = 960, height = 600, ra
     },
     snapshot: (payload) => onSnapshot(payload),
     status: (status) => onStatus(status),
+    scene: (scene) => onScene(scene),
     hide(hidden) {
       page.document.hidden = hidden;
       fire('visibilitychange');

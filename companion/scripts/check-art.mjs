@@ -6,16 +6,18 @@
 //   2. Tanks with fish in the same four views, facing one way and the other: two fish, the study's twelve and a new player's.
 //      The twelve are compared with the study's, fish for fish, and once caught half way round. Then every fish of the
 //      catalogue alone, and one that nobody knows: each has to show.
+//      Then one tank across two displays, by day and by night, with a fish on the line between them: the two halves, and both side
+//      by side. At a smaller size they are compared with the same tank on one page.
 //   3. The whole built app as it is for a player who picked no look, for pictures to look at: an empty save and one with two
 //      fish, in the viewer by day and in the screensaver by night, at 960x600 and at 2560x1440. Each has to show the reef,
 //      the standard look. In the viewer the reef is lost once, picked again in Status, closed to the tray and shown again. In
 //      one more viewer every frame is late, and Status has to say that the PC is too slow. The screensaver has to end at once
 //      on a key, a click and a mouse that moves, while the reef is loading, drawn, and after it failed. With a second
 //      display, that one has to show the reef too, for a picture of its own, or 2D where only it has no graphics card; then
-//      the input goes to that display.
+//      the input goes to that display. The same for one tank across both, which also has to go to 2D on both when one is lost.
 //
 // It needs companion/out/electron/ (npm run smoke unpacks it), or --electron with another unpacked Electron. The pictures go
-// to companion/out/art/, or to --out. It takes about seven minutes, and longer beside other work.
+// to companion/out/art/, or to --out. It takes about ten minutes, and longer beside other work.
 //
 // Usage: node scripts/check-art.mjs [--electron <binary>] [--out <folder>] (Linux only)
 import { spawnSync } from 'node:child_process';
@@ -33,13 +35,17 @@ const GRAPHICS = path.join(COMPANION, 'test', 'graphics');
 // TUNABLE: after this long Electron is hanging. The pictures of parts 1 and 2 take six minutes, and beside other work on the
 // computer they took more than ten.
 const LONGEST_MS = 1200000;
-const CHECKS = 9; // reef.main.js's: four views of the reef, the same four with fish, and the catalogue
+const CHECKS = 12; // reef.main.js's: four views of the reef, the same four with fish, the catalogue, and three of a tank across two displays
 // The most a picture may differ from the study's: the mean over all colours, from 0 to 255, and the share of pixels more
 // than 32 away. The port draws at the final size what the study enlarges or shrinks, so the edges differ a little.
 const MOST = { mean: 2, far: 0.02 };
 // The same for each of the study's twelve fish, over the pixels it covers. Ours bends in the shader, and the study's was bent
 // before in eight poses, so an edge falls a little beside the study's.
 const MOST_FISH = { mean: 3, far: 0.045 };
+// TUNABLE: how far the two halves of a tank may be from the same tank on one page. They are drawn alike but for the last digits of
+// where a piece is, which moves a smoothed edge by a shade. Measured: a mean of 0.0003, and three pixels in a million far away.
+const MOST_JOINED = { mean: 0.1, far: 0.001 };
+const LEAST_EDGE = 400; // TUNABLE: pixels of the fish on the line, on each side of it. The small picture has 3445 and 4795
 const FISH = 42; // the catalogue's 41, and one that nobody knows
 const LEAST_RIM = 100; // pixels of the rim's own colour, around the twelve's one Uncommon fish, but not over it
 const LEAST_PIXELS = 400; // that a fish alone in a tank of 480x300 shows
@@ -66,7 +72,10 @@ const SLOW_RUN = { mode: 'viewer', width: 480, height: 300, save: 'two-fish', st
 const besideRun = (other, [width, height], save, input) => ({ mode: 'screensaver', width, height, save, stage: 'reef', input, other,
   ...(other === 'reef' && { name: `displays-${width}x${height}` }) });
 const DISPLAY_RUNS = [besideRun('reef', SIZES[0], 'two-fish', 'key'), besideRun('reef', SIZES[1], 'empty', 'click'), besideRun('2D', [480, 300], 'two-fish', 'move')];
-export const APP_RUNS = [...pictureRuns('viewer'), SLOW_RUN, ...pictureRuns('screensaver'), ...inputRuns('loading'), ...inputRuns('failed'), ...DISPLAY_RUNS];
+// One tank across both displays: as it is, and after the tank's display lost its look, which takes both to 2D.
+const ONE_TANK_RUNS = [{ ...besideRun('reef', SIZES[0], 'two-fish', 'key'), one: true, name: 'one-tank-960x600' },
+  { ...besideRun('2D', [480, 300], 'two-fish', 'click'), one: true, stage: 'failed' }];
+export const APP_RUNS = [...pictureRuns('viewer'), SLOW_RUN, ...pictureRuns('screensaver'), ...inputRuns('loading'), ...inputRuns('failed'), ...DISPLAY_RUNS, ...ONE_TANK_RUNS];
 
 const lookout = () => {
   const problems = [];
@@ -94,7 +103,18 @@ function judgeCatalogue({ seen }, { check }) {
   check(seen.length === FISH, `${seen.length} fish, not ${FISH}`);
   for (const [item, pixels] of seen) check(pixels >= LEAST_PIXELS, `item ${item} shows ${pixels} pixels`);
 }
-const JUDGES = { reef: judgeReef, fish: judgeFish, catalogue: judgeCatalogue };
+function judgePanes({ width, fallbacks, edge, near }, { check }) {
+  const isCompared = width < 2560;
+  check(fallbacks.length === (isCompared ? 3 : 2) && fallbacks.every((why) => why === null), `a page went to 2D or is missing: ${fallbacks}`);
+  check(edge.length === 2 && edge.every((pixels) => pixels >= LEAST_EDGE), `the fish on the edge shows ${edge.join(' and ')} pixels`);
+  if (isCompared) check(near, 'the halves were not compared');
+  if (near) {
+    const { mean, far } = near;
+    const isWithin = (value, most) => Number.isFinite(value) && value >= 0 && value <= most; // null, where it was no number
+    check(isWithin(mean, MOST_JOINED.mean) && isWithin(far, MOST_JOINED.far), `the halves do not make one picture: mean ${Number(mean).toFixed(2)}, ${(far * 100).toFixed(2)}% far away`);
+  }
+}
+const JUDGES = { reef: judgeReef, fish: judgeFish, catalogue: judgeCatalogue, panes: judgePanes };
 
 // judge(report) -> what is wrong with one check of reef.main.js, nothing for a good one.
 export function judge(report) {
@@ -107,15 +127,15 @@ export function judge(report) {
 const NOTES = [/still loading/, /^$/, /stopped with an error/, /still loading/, /^$/, /still loading/, /^$/];
 const SLOW_NOTES = [/still loading/, /^$/, /too slow/];
 
-// What the display beside the tank's showed. Nothing in its picture may be alive, so its page has given back the surface that
-// living things are drawn with.
-function judgeBeside({ other, width, height, beside }, { check }) {
+// What the display beside the tank's showed. Unless it has its part of the same tank, nothing in its picture may be alive, so its
+// page has given back the surface that living things are drawn with. So has a page that went to 2D.
+function judgeBeside({ one, other, width, height, beside }, { check }) {
   check(beside, 'the other display was not looked at');
   if (!beside) return;
   check(String(beside.size) === `${width},${height}`, `the other display is ${beside.size}, not ${width},${height}`);
   check(beside.reef === (other === 'reef') && beside.water === (other === '2D'), `the other display does not show ${other === 'reef' ? 'the reef' : other}`);
-  check(other === 'reef' || beside.refused, 'its page never asked for a graphics card, so nothing gave up there');
-  check(!beside.open, 'the other display\'s page still holds a graphics surface');
+  check(one || other === 'reef' || beside.refused, 'its page never asked for a graphics card, so nothing gave up there');
+  check((one && other === 'reef') || !beside.open, 'the other display\'s page still holds a graphics surface');
 }
 
 // judgeApp(report) -> what is wrong with one run of app.main.js, nothing for a good one.
@@ -135,6 +155,7 @@ export function judgeApp(report) {
       `it was not ${report.stage} when the input came`);
     const within = (ms, most) => ms >= 0 && ms <= most;
     if (report.other) judgeBeside(report, { check });
+    if (report.one) check(report.perDisplay.length === 2 && report.perDisplay.every((count) => count === report.qualities.length / 2), `the displays show ${report.perDisplay.join(' and ')} fish`);
     check(within(report.askedMs, ASKS_MS) && within(report.endedMs, ENDS_MS), `it took ${report.askedMs} ms to ask for its end, and ended after ${report.endedMs}`);
   }
   return problems;
@@ -157,7 +178,7 @@ function run(electron, home, args) {
 
 async function checkPictures({ electron, out, say }, work, home) {
   const page = path.join(work, 'page');
-  await build({ absWorkingDir: COMPANION, entryPoints: ['reef.page.js', 'fish.page.js'].map((name) => path.join(GRAPHICS, name)), outdir: page, bundle: true, format: 'iife' });
+  await build({ absWorkingDir: COMPANION, entryPoints: ['reef.page.js', 'fish.page.js', 'panes.page.js'].map((name) => path.join(GRAPHICS, name)), outdir: page, bundle: true, format: 'iife' });
   fs.copyFileSync(path.join(GRAPHICS, 'reef.html'), path.join(page, 'reef.html'));
   const { status, stderr, reports } = run(electron, home, [path.join(GRAPHICS, 'reef.main.js'), path.join(page, 'reef.html'), out]);
   for (const report of reports) say(JSON.stringify(report));
@@ -183,7 +204,7 @@ async function checkApp({ electron, out, say, runs }, work, home) {
     fs.rmSync(data, { recursive: true, force: true });
     fs.mkdirSync(own, { recursive: true });
     const { width, height } = plan;
-    fs.writeFileSync(path.join(own, 'settings.json'), JSON.stringify({ v: 1, wowFolder: wow, borderless: true,
+    fs.writeFileSync(path.join(own, 'settings.json'), JSON.stringify({ v: 1, wowFolder: wow, borderless: true, ...(plan.one && { screensaverDisplay: 'all' }),
       window: { display: '1', bounds: { 1: { x: 0, y: 0, width, height } } } }));
     const pictures = { ...(name && { picture: path.join(out, `${name}.png`) }), ...(withStatus && { statusPicture: path.join(out, 'status.png') }),
       ...(name && plan.other && { otherPicture: path.join(out, `${name}-other.png`) }) };

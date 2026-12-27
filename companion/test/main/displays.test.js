@@ -5,7 +5,7 @@
 // Windows does with the windows is desktop-verified only.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { planWindows, displayChoices } = require('../../src/main/displays.js');
+const { planWindows, displayChoices, areStacked, tankPlaces } = require('../../src/main/displays.js');
 
 const display = (id, x, y, width, height, rest = {}) => ({ id, label: '', scaleFactor: 1, bounds: { x, y, width, height },
   size: { width, height }, workArea: { x, y, width, height: height - 48 }, ...rest });
@@ -50,8 +50,8 @@ test('the panel\'s list names each display from left to right, its real size and
     { id: '2528732444', name: 'Display, 1920 x 1080 (primary)', chosen: true },
     { id: '77', name: 'Old one, 1600 x 1200', chosen: false },
   ]);
-  assert.deepEqual(choices([PRIMARY, LEFT], '1').map(({ chosen }) => chosen), [true, false]);
-  assert.deepEqual(choices([PRIMARY, LEFT], '77').map(({ chosen }) => chosen), [false, true], 'what the screensaver would do, not what was saved');
+  assert.deepEqual(choices([PRIMARY, LEFT], '1').map(({ chosen }) => chosen), [true, false, false]);
+  assert.deepEqual(choices([PRIMARY, LEFT], '77').map(({ chosen }) => chosen), [false, true, false], 'what the screensaver would do, not what was saved');
 });
 
 test('a size that scaling rounded reads as the display\'s own', () => {
@@ -62,4 +62,58 @@ test('a size that scaling rounded reads as the display\'s own', () => {
 
 test('displays one above the other are listed from the top', () => {
   assert.deepEqual(choices([PRIMARY, display(9, 0, -1080, 1920, 1080)]).map(({ id }) => id), ['9', '2528732444']);
+});
+
+// --- One tank across all displays (docs/design/owner-forks.md, "One tank across both monitors, as an option"): saved as 'all',
+// for displays that lie side by side. Each window then has its part of the tank: the shapes of all of them, from left to
+// right, and which one is its own.
+
+// The owner's two of December 26: level neither at the top nor at the bottom.
+const RIGHT = display(5, 0, 0, 2560, 1440);
+const LOWER = display(8, -2560, 294, 2560, 1440);
+const partsOf = (displays, primaryId = displays[0].id) => plan(displays, 'all', primaryId).map(({ bounds, tank, part }) => [bounds.x, tank, part]);
+
+test('with all of them picked, each display gets its part of one tank from left to right, and the primary has the tank to run', () => {
+  assert.deepEqual(plan([RIGHT, LOWER], 'all', 5), [
+    { bounds: { x: 0, y: 0, width: 2560, height: 1440 }, tank: true, part: { shapes: ['2560x1440', '2560x1440'], own: 1 } },
+    { bounds: { x: -2560, y: 294, width: 2560, height: 1440 }, tank: false, part: { shapes: ['2560x1440', '2560x1440'], own: 0 } },
+  ]);
+  assert.deepEqual(partsOf([RIGHT, LOWER], 8).map(([, tank]) => tank), [false, true], 'whichever side the primary is on');
+});
+
+test('a display\'s shape in the tank is its own, whatever Windows scales it to, how high it stands, or where the desktop begins', () => {
+  const shapes = ['1080x1920', '3840x2160', '1920x1080'];
+  // Portrait at the left, 4K at 225 % with a gap before it, and the primary at the right and above their middle.
+  const three = [display(1, 0, 0, 1920, 1080), display(2, -2207, 700, 1707, 960, { scaleFactor: 2.25 }), display(3, -3290, -400, 1080, 1920)];
+  assert.deepEqual(partsOf(three), [[0, true, { shapes, own: 2 }], [-2207, false, { shapes, own: 1 }], [-3290, false, { shapes, own: 0 }]]);
+});
+
+test('a single pixel of the desktop that two displays share is enough to keep the tank on one of them; touching is not', () => {
+  const lone = [[true, undefined], [false, undefined]];
+  for (const [x, y, fits] of [[-2560, 294, true], [-2559, 294, false], [2560, -1440, true], [2559, -1440, false], [0, -1440, false], [300, 1440, false]]) {
+    const displays = [RIGHT, display(8, x, y, 2560, 1440)];
+    assert.deepEqual(partsOf(displays).map(([, tank, part]) => [tank, part?.own]), fits ? [[true, x < 0 ? 1 : 0], [false, x < 0 ? 0 : 1]] : lone, `${x}, ${y}`);
+    assert.equal(areStacked(displays), !fits, `${x}, ${y}`);
+  }
+  // Two side by side and one above the left of them.
+  assert.deepEqual(partsOf([RIGHT, LOWER, display(9, -2000, -900, 1600, 900)]).map(([, tank, part]) => [tank, part]), [[true, undefined], [false, undefined], [false, undefined]]);
+});
+
+test('with one display left, a saved "all" is the tank on that one', () => {
+  assert.deepEqual(plan([RIGHT], 'all', 5), [{ bounds: RIGHT.bounds, tank: true }]);
+  assert.equal(areStacked([RIGHT]), false);
+  assert.deepEqual(choices([PRIMARY], 'all'), [{ id: '2528732444', name: 'Display, 1920 x 1080 (primary)', chosen: true }]);
+});
+
+test('the panel offers all of them as one tank, last in the list, when they lie side by side, and marks it only when it is what the screensaver does', () => {
+  const [left, primary] = [{ id: '1', name: 'DELL S2721DGF, 2560 x 1440', chosen: false }, { id: '2528732444', name: 'Display, 1920 x 1080 (primary)', chosen: false }];
+  assert.deepEqual(choices([PRIMARY, LEFT], 'all'), [left, primary, { id: 'all', name: 'Both displays, as one tank', chosen: true }]);
+  assert.deepEqual(choices([PRIMARY, LEFT]), [left, { ...primary, chosen: true }, { id: 'all', name: 'Both displays, as one tank', chosen: false }]);
+  assert.deepEqual(choices([PRIMARY, LEFT, display(9, 1920, 0, 800, 600)], 'all').at(-1), { id: 'all', name: 'All displays, as one tank', chosen: true });
+  assert.deepEqual(choices([PRIMARY, ABOVE], 'all').map(({ id, chosen }) => [id, chosen]), [['2528732444', true], ['77', false]], 'not above one another');
+});
+
+test('the tank can be asked for on each display as Electron has it, and on all of them only where that is offered', () => {
+  assert.deepEqual(tankPlaces([PRIMARY, LEFT]), [PRIMARY, LEFT, { id: 'all' }]);
+  for (const displays of [[PRIMARY, ABOVE], [PRIMARY], []]) assert.deepEqual(tankPlaces(displays), displays);
 });

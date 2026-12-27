@@ -1,6 +1,7 @@
 'use strict';
-// The preload (src/main/preload.js): the pages reach main through exactly these eleven calls: the ten of asap-plan.md section 3.5's list, and
-// reportLook, by which the tank page says what it draws.
+// The preload (src/main/preload.js): the pages reach main through exactly these thirteen calls: the ten of asap-plan.md section 3.5's list,
+// reportLook, by which the tank page says what it draws, and reportScene and onScene, by which the pages of one tank across
+// several displays pass on how it is.
 // The first test reads the one contextBridge call in the source; the others run the file on a stand-in for Electron and
 // watch what each call sends. Evidence: WSL-verified; the headless smoke runs it in a real sandboxed page.
 const test = require('node:test');
@@ -11,8 +12,8 @@ const vm = require('node:vm');
 
 const FILE = path.join(__dirname, '..', '..', 'src', 'main', 'preload.js');
 const SOURCE = fs.readFileSync(FILE, 'utf8');
-const ALLOWED = ['onSnapshot', 'onStatus', 'showTank', 'openStatus', 'quit', 'chooseSave', 'openSaveFolder', 'setOption', 'installScreensaver',
-  'removeScreensaver', 'reportLook'];
+const ALLOWED = ['onSnapshot', 'onStatus', 'onScene', 'showTank', 'openStatus', 'quit', 'chooseSave', 'openSaveFolder', 'setOption', 'installScreensaver',
+  'removeScreensaver', 'reportLook', 'reportScene'];
 
 test('the source makes one contextBridge call, which names exactly the allowed calls', () => {
   const calls = [...SOURCE.matchAll(/contextBridge\s*\.\s*(\w+)\s*\(/g)].map((m) => m[1]);
@@ -62,26 +63,26 @@ test('each call goes to its own channel with its own arguments, and extra ones a
   aaq.installScreensaver('C:\\evil.scr');
   aaq.removeScreensaver('C:\\a.lua');
   aaq.reportLook('loading', 'x');
+  const scene = Float64Array.of(1, 2);
+  aaq.reportScene(scene, 'x');
   assert.deepEqual(sent, [['aaq:showTank'], ['aaq:openStatus'], ['aaq:quit'], ['aaq:chooseSave', 'C:\\a.lua'], ['aaq:openSaveFolder'],
-    ['aaq:setOption', 'noFocus', true], ['aaq:installScreensaver'], ['aaq:removeScreensaver'], ['aaq:reportLook', 'loading']]);
+    ['aaq:setOption', 'noFocus', true], ['aaq:installScreensaver'], ['aaq:removeScreensaver'], ['aaq:reportLook', 'loading'], ['aaq:reportScene', scene]]);
 });
 
-test('onSnapshot and onStatus hand the page the value alone, never Electron\'s event', () => {
+test('onSnapshot, onStatus and onScene hand the page the value alone, never Electron\'s event', () => {
   const { exposed: { aaq }, listeners } = load();
   const got = [];
+  const scene = Float64Array.of(1, 2);
   assert.equal(aaq.onSnapshot((...args) => got.push(['snapshot', args])), undefined);
   assert.equal(aaq.onStatus((...args) => got.push(['status', args])), undefined);
-  assert.deepEqual([...listeners.keys()], ['aaq:snapshot', 'aaq:status']);
-  listeners.get('aaq:snapshot')({ sender: 'ipcRenderer' }, { v: 1 });
-  listeners.get('aaq:status')({ sender: 'ipcRenderer' }, { state: 'ok' });
-  assert.deepEqual(got, [['snapshot', [{ v: 1 }]], ['status', [{ state: 'ok' }]]]);
+  assert.equal(aaq.onScene((...args) => got.push(['scene', args])), undefined);
+  assert.deepEqual([...listeners.keys()], ['aaq:snapshot', 'aaq:status', 'aaq:scene']);
+  for (const [channel, value] of [['aaq:snapshot', { v: 1 }], ['aaq:status', { state: 'ok' }], ['aaq:scene', scene]]) listeners.get(channel)({ sender: 'ipcRenderer' }, value);
+  assert.deepEqual(got, [['snapshot', [{ v: 1 }]], ['status', [{ state: 'ok' }]], ['scene', [scene]]]);
 });
 
-test('onSnapshot and onStatus take a function only', () => {
+test('onSnapshot, onStatus and onScene take a function only', () => {
   const { exposed: { aaq }, listeners } = load();
-  for (const bad of [undefined, null, 'f', {}]) {
-    assert.throws(() => aaq.onSnapshot(bad), /takes a function/);
-    assert.throws(() => aaq.onStatus(bad), /takes a function/);
-  }
+  for (const listen of [aaq.onSnapshot, aaq.onStatus, aaq.onScene]) for (const bad of [undefined, null, 'f', {}]) assert.throws(() => listen(bad), /takes a function/);
   assert.equal(listeners.size, 0);
 });

@@ -6,7 +6,7 @@
 // No balloons, no notifications and no starting with Windows (brief.md#decided-lean-progression-2026-12-01).
 const { createCalls, registerBridge } = require('./bridge.js');
 const { readAddonVersion } = require('./addon-version.js');
-const { displayChoices } = require('./displays.js');
+const { displayChoices, areStacked, tankPlaces } = require('./displays.js');
 const { createInstaller } = require('./install.js');
 const { parseCopy, formatCopy } = require('./last-good.js');
 const { saveFile, findSaves, scanSaves } = require('./paths.js');
@@ -314,7 +314,8 @@ async function startShell(electron, {
       begin: () => screensaverWent(null, true) })
     : { install: windowsOnly, remove: windowsOnly, repair: () => {}, earlier: () => null, isOutdated: () => false };
 
-  for (const change of ['display-added', 'display-removed']) screen.on(change, () => tellPanel());
+  // display-metrics-changed: Windows moved one, say, which can take the one tank across all of them away.
+  for (const change of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(change, () => tellPanel());
 
   // --- The status panel. What it is told; renderer/status-text.js puts it in words.
   function panelStatus() {
@@ -339,6 +340,7 @@ async function startShell(electron, {
       screensaver: {
         repairPending,
         displays: displayChoices({ displays: screen.getAllDisplays(), primaryId: screen.getPrimaryDisplay().id, saved: settingsReadOnly ? null : settings.screensaverDisplay }),
+        stacked: areStacked(screen.getAllDisplays()),
         folder: screensaver.launchFolder ?? path.dirname(execPath),
         earlier: asking ? null : screensaver.earlier(),
         // Nobody may follow advice to delete a file that has since been replaced.
@@ -405,7 +407,7 @@ async function startShell(electron, {
 
   registerBridge(electron.ipcMain, createCalls({
     showTank: tank.show, openStatus, quit, openSaveFolder, findSaves: () => findSaves(folder, files), checkSave, chooseAccount,
-    findDisplays: () => screen.getAllDisplays(), setOption, installScreensaver: screensaver.install, removeScreensaver: screensaver.remove, sawLook,
+    findDisplays: () => tankPlaces(screen.getAllDisplays()), setOption, installScreensaver: screensaver.install, removeScreensaver: screensaver.remove, sawLook,
   }), warn);
 
   // Without a tray icon to bring it back, closing the tank quits the app instead of hiding it.
