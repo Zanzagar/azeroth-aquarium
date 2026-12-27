@@ -10,7 +10,7 @@
 --   cites. ns.Decided (end of file) records the tuning decisions of rounds 2 and 3 and the entries they govern.
 -- * Readings: where a row leaves a value open, it takes the reading the section 6.4 tables imply, and a comment
 --   beside it says so.
--- * IDs: only the GDD's own (in ns.KP, the K101 block below, keepers-path.md's), each with its citation beside it.
+-- * IDs: only the GDD's own (in ns.KP below, those of the document that owns the row), each with its citation beside it.
 local _, ns = ...
 
 local OWNER = "docs/design/owner-forks.md#"
@@ -26,6 +26,7 @@ local DEPTHS = OWNER .. "decided-depths-after-v1-2026-12-07" -- round 3, Q3 B
 local PLAYED_HOURS = OWNER .. "decided-played-hour-breeding-2026-12-07" -- round 3, Q5 A
 local ROUND2 = OWNER .. "decided-round2-confirmed-2026-12-07" -- round 3, Q6
 local UI_STYLE = OWNER .. "decided-ui-style-amendments-2026-12-07" -- round 3, Q7 A
+local TOP_TITLE = OWNER .. "decided-top-title-2026-12-07"
 local LEAN_UPS = "docs/design/brief.md#decided-lean-ups-2026-12-01"
 
 ns.K = {
@@ -323,8 +324,8 @@ ns.K = {
     countsTowardNewAccountSheen = false, fillsCodexCounts = true, residents = 4, provisional = true },
 }
 
--- The keepers-path block, K101 up (docs/design/keepers-path.md section 6): the codes built so far, in the form of ns.K.
--- Implements docs/design/brief.md#decided-level-progression-2026-12-01.
+-- The Keeper's Path (K101 up: docs/design/keepers-path.md section 6) and Feats (K201 up: docs/design/feats.md section 11):
+-- the codes built so far, in the form of ns.K. Implements docs/design/brief.md#decided-level-progression-2026-12-01.
 ns.KP = {
   K101 = { -- docs/design/keepers-path.md:314 Keeper XP to the next level (supersedes K27)
     base = 50, coeff = 15, power = 1.5, cap = 50, provisional = true },
@@ -332,14 +333,55 @@ ns.KP = {
     lunkerXP = 100,
     skillPointXP = 5, -- a Fishing skill point above the account's best
     provisional = true },
+  K104 = { -- docs/design/keepers-path.md:317 Wayfarer bank (supersedes K38)
+    -- Each catch draws as much from it as the catch itself pays (catch, grade and restock XP).
+    capMin = 300, capLevels = 1.5, -- its cap: the larger of capMin and capLevels x the XP to the next level (need below)
+    -- Only K105's sources with a perWeek stop at the cap, and then spend no allowance. Every other source goes past it.
+    provisional = true },
+  K105 = { -- docs/design/keepers-path.md:318 Adjacent amounts and allowances: XP into the bank (K104)
+    zone = { xp = 40 }, -- keepers-path.md:135: a first visit, once per uiMapID and account
+    quest = { xp = 12, perWeek = 25 }, -- :136: a character's first turn-in
+    dungeonBoss = { xp = 30, finalXP = 60, perWeek = 10 }, -- :137: each encounter once a week; finalXP for a dungeon's last
+    raidBoss = { xp = 60, perWeek = 6, rung = 9 }, -- :138: arrives with R9
+    standing = { Friendly = 40, Honored = 60, Revered = 90, Exalted = 150 }, -- :139: the first time per faction and account
+    provisional = true },
   K106 = { -- docs/design/keepers-path.md:319 Every level: a Glimmer purse of 10 x the new level, and a talent point
     glimmerPerLevel = 10, talentPointFrom = 5, decided = { POWER }, provisional = true },
+  K107 = { -- docs/design/keepers-path.md:320 Milestone choices: pick 1 of 3
+    every = 5, -- at levels 5, 10 ... 50
+    kinds = { "keepsake", "purse", "provision" }, pursePerLevel = 100,
+    foodChamberDays = 3, -- one of the four Provisions, a premium food (K52): keepers-path.md:224
+    provisional = true },
+  K108 = { -- docs/design/keepers-path.md:321 Chamber deeds (amends K26's "opens at")
+    -- slots are the free ones; K26 has the paid tiers and what each key is. Until its rung ships, a deed waits.
+    deeds = {
+      { name = "Saltreach", keeper = 10, slots = 2, rung = 6 },
+      { name = "Twilight Grotto", keeper = 20, slots = 2, rung = 6 },
+      { name = "Wildwater Basin", keeper = 25, slots = 2, needsKey = true, rung = 6 },
+      { name = "Tidal Court", keeper = 30, slots = 2, orKeeper = 20, rung = 6 }, -- orKeeper: with its key
+      { name = "The Shore", keeper = 35, rung = 11 }, -- no slots in the row: depths-and-shores.md:495 has its pools
+    }, provisional = true },
+  K109 = { -- docs/design/keepers-path.md:322 Former Tidemark rewards (supersedes K39): the croaker joins, free
+    croakerKeeper = 14, decided = { POWER }, provisional = true },
+  K110 = { -- docs/design/keepers-path.md:323 Goal tracker: the next level, the next unlock and suggestions for this water
+    maxLines = 5, suggestions = 3, doneHoldSec = 5, provisional = true },
   K111 = { -- docs/design/keepers-path.md:324 Level-up banner, in seconds
     fadeIn = 0.5, hold = 4, fadeOut = 1.0,
     soundKit = 888, -- LevelUp.ogg: docs/research/blizzlike-ui.md:231. Forever has no SOUNDKIT name for it
     provisional = true },
   K112 = { -- docs/design/keepers-path.md:325 Trip summary XP line (extends K48)
     everyCatches = 10, provisional = true },
+
+  K203 = { -- docs/design/feats.md:549 Feat XP
+    xpPerPoint = 3,
+    -- Every Feat of these categories pays at once, and so do the Depths' fishing Feats; Azeroth's and the Depths' kills and
+    -- sightings go into the bank (K104). Credit from before install goes there in every category.
+    paidAtOnce = { "Angling", "Codex", "Rarities", "Bloodlines", "Aquarium", "Collections" },
+    provisional = true },
+  K205 = { -- docs/design/feats.md:551 Point milestones, in Feat points
+    points = { 30, 60, 100, 140, 170, 250, 300, 360, 420, 480, 610, 670, 730, 790, 850, 900, 1000, 1050, 1100 },
+    topTitle = "%s the Reefwarden", -- the last one's
+    decided = { TOP_TITLE }, provisional = true },
 }
 
 -- K101's cost in XP of going from `level` to the next one, rounded. It knows no cap: the caller stops at its own.
