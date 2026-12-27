@@ -120,14 +120,16 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 - **Remove screensaver** checks the local file and the Windows selection. [Follow the steps for your result](#removing-the-screensaver).
 - **While it runs**, the tank is at night on the display you picked (*Tank on*; else the primary one). Every other
   display shows the reef without fish and without its jellyfish, or plain water if you chose *2D*. A display that cannot
-  draw the reef or is too slow for it goes back to 2D by itself. The others keep it. It reads your save once, as it
+  draw the reef or is too slow for it goes back to 2D by itself. The others keep it. If the page on a display crashes,
+  all displays start again in 2D, and after a second crash the screensaver ends. It reads your save once, as it
   starts; when the save does not read, the copy that the viewer last kept shows. It writes nothing but Chromium's
   own data, so that copy can be older than the tank that the screensaver showed the time before.
 - **One tank across your displays**: with several of them, *Tank on* also offers *Both displays, as one tank* (*All
   displays, as one tank* with three or more). The displays must be side by side in Windows. One may stand higher or lower
   than another, or have another size, and each shows the whole height of the water. Your fish swim from one display to
   the next, from left to right and back. Their size goes by that height, so on an upright display they are larger than
-  in a tank on that display alone. The time and the text of an empty tank are on the primary display. When one
+  in a tank on that display alone. A display that needs much longer than the others to get the reef ready shows the
+  water without fish until then. The time and the text of an empty tank are on the primary display. When one
   display cannot draw the reef or is too slow for it, all of them go back to 2D together.
 - **It ends** on a key, a click, the wheel, a touch, or a mouse that moved more than about 12 pixels. On a display that
   Windows scales, that can be a few pixels more or less. After its first 2
@@ -234,10 +236,11 @@ Run this from the repository root.
 make companion-test
 ```
 
-From a git worktree, where the gitignored `tools/lua51` is absent, give it a Lua 5.1 by absolute path:
+From a git worktree, where the gitignored `tools/lua51` is absent, give it a Lua 5.1, by a path from the repository root or an
+absolute one:
 
 ```sh
-make LUA=/absolute/path/to/lua companion-test
+make LUA=path/to/lua companion-test
 ```
 
 Or by hand: `cd companion && npm ci --ignore-scripts && LUA51=/absolute/path/to/lua npm test`.

@@ -81,7 +81,8 @@ const PREPARE = `(() => {
   };
 })()`;
 // What is on the tank's canvas. The 2D water is one colour from side to side, where no fish or bubble is; the reef is not. A
-// canvas with nothing on it is clear, and so neither.
+// canvas with nothing on it is clear, and so neither. A black one passes for water here. So rows is the colour that most of a row has, at
+// three heights, and check-art.mjs compares that with the water's own.
 const LOOK = `(() => {
   const tank = document.getElementById('tank');
   const { data } = tank.getContext('2d').getImageData(0, Math.floor(tank.height * 0.7), tank.width, 1);
@@ -92,7 +93,17 @@ const LOOK = `(() => {
     solid &&= data[i + 3] === 255;
   }
   const reef = colours.size > tank.width / 8;
-  return { size: [tank.width, tank.height], reef: solid && reef, water: solid && !reef,
+  const rows = [0.1, 0.4, 0.7].map((at) => {
+    const row = tank.getContext('2d').getImageData(0, Math.floor(tank.height * at), tank.width, 1).data;
+    const counts = new Map();
+    for (let i = 0; i < row.length; i += 4) {
+      const colour = row.slice(i, i + 3).join();
+      counts.set(colour, (counts.get(colour) ?? 0) + 1);
+    }
+    const [[most]] = [...counts].sort(([, a], [, b]) => b - a);
+    return [at, ...most.split(',').map(Number)];
+  });
+  return { rows, size: [tank.width, tank.height], reef: solid && reef, water: solid && !reef,
     refused: window.kept.refused, opened: window.kept.gl !== null, lost: Boolean(window.kept.gl?.isContextLost()),
     kept: [...window.kept.canvases].reduce((sum, c) => sum + c.width * c.height, 0) };
 })()`;
@@ -242,9 +253,9 @@ async function viewer() {
   await saveRead();
   const reef = await reefWithFish();
   if (plan.stage === 'slow') {
-    const { size, kept } = await flatWithFish(false);
+    const { size, rows, kept } = await flatWithFish(false);
     await wait(300);
-    finish(0, { size, held: [reef.kept > 0, kept > 0] });
+    finish(0, { size, rows, held: [reef.kept > 0, kept > 0] });
   }
   await wait(300);
   await save(pageOf('index.html'), plan.picture);
@@ -262,7 +273,7 @@ async function viewer() {
   const back = await reefWithFish();
   await wait(300);
   clearInterval(noting);
-  finish(0, { size: reef.size, held: [reef, lost, again, closed, back].map(({ kept }) => kept > 0) });
+  finish(0, { size: reef.size, rows: lost.rows, held: [reef, lost, again, closed, back].map(({ kept }) => kept > 0) });
 }
 
 // The screensaver: input comes while the reef is loading, drawn or failed, and has to end the app at once. askedMs is how long
@@ -285,10 +296,10 @@ async function screensaver() {
     await wait(300);
     // Both as they are now, for either may have given up since it was seen.
     seen = await ask(pageOf('index.html'), LOOK);
-    const { size, reef, water, refused, opened, lost } = await ask(pageOf(OTHER), LOOK);
-    report.beside = { size, reef, water, refused, open: opened && !lost };
+    const { size, reef, water, rows, refused, opened, lost } = await ask(pageOf(OTHER), LOOK);
+    report.beside = { size, reef, water, rows, refused, open: opened && !lost };
   }
-  Object.assign(report, { size: seen.size, reef: seen.reef, water: seen.water, lost: seen.lost });
+  Object.assign(report, { size: seen.size, reef: seen.reef, water: seen.water, rows: seen.rows, lost: seen.lost });
   if (plan.picture) {
     await wait(300);
     await save(pageOf('index.html'), plan.picture);

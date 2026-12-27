@@ -236,6 +236,35 @@ test('water only (the screensaver\'s other monitors) draws water, sand and bubbl
   assert.deepEqual(record.texts.map((t) => t.text), ['The tank could not start'], 'a banner still draws when given');
 });
 
+test('in a tank across several displays no sprite is cut at its two ends; between them, over a seam too, and in any other tank each stays where it is', async () => {
+  const { drawTank } = await loadDraw();
+  const { fishColors } = await loadPalette();
+  const { partFrom, spanOf } = await import(path.join(COMPANION, 'src', 'renderer', 'look', 'panes.js'));
+  const { body } = fishColors(1, true);
+  const rounded = (v) => Number(v.toFixed(6));
+  // Where a crab's middle is, from the tank's left end. It is the same to both sides of that.
+  const crabAt = (scene, x, z, left = 0) => {
+    const { ctx, record } = createMockContext(scene);
+    drawTank(ctx, { ...scene, night: true, residents: [{ archetype: 'crab', q: 1 }], positions: Float64Array.of(x, 0.5, z, 1) });
+    const [from, , to] = union(record.inks.filter(({ style }) => style === body));
+    return rounded(left + (from + to) / 2);
+  };
+  // Of a sprite in front, at z 0, and at the back, at z 1: 0.16 and 0.1 of the smaller side of the whole tank, in whole pixels.
+  for (const [shapes, tank, [near, far]] of [[['1080x1920', '1080x1920'], 2160, [307, 192]], [['1920x1080', '1920x1080', '1920x1080'], 5760, [172, 108]]]) {
+    for (const own of shapes.keys()) {
+      const [width, height] = shapes[own].split('x').map(Number);
+      const span = spanOf(partFrom(new URLSearchParams({ panes: shapes.join(), pane: String(own) })), { width, height });
+      const scene = { width: tank, height, span };
+      for (const [z, side] of [[0, near], [1, far]]) {
+        for (const x of [0, 0.005]) assert.equal(crabAt(scene, x, z, span.left), side / 2, `${shapes} at ${x}`);
+        for (const x of [0.995, 1]) assert.equal(crabAt(scene, x, z, span.left), tank - side / 2, `${shapes} at ${x}`);
+        for (const x of [0.08, 1 / 3, 0.5, 0.66, 0.92]) assert.equal(crabAt(scene, x, z, span.left), rounded(x * tank), `${shapes} at ${x}`);
+      }
+      for (const x of [0, 0.005, 0.5, 1]) assert.equal(crabAt({ width, height }, x, 0), rounded(x * width), `one display, at ${x}`);
+    }
+  }
+});
+
 test('bubbles rise: the same bubbles sit higher a moment later', async () => {
   const { drawTank } = await loadDraw();
   const { sceneColors } = await loadPalette();

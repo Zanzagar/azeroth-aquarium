@@ -380,7 +380,8 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
   `powerMonitor.getSystemIdleTime()` after a 2 s grace (GetLastInputInfo [L]). When Windows adds, removes or moves a
   display meanwhile, main makes all windows anew for the displays that are there, whatever the player picked. No old one is
   kept, because Windows may have minimised it or moved it along with its display. The new ones are there before the old
-  ones go. The mouse's 12 px then count from where it is next.
+  ones go. The mouse's 12 px then count from where it is next. When a page crashes, main makes all windows anew the same way, and all
+  draw in 2D from then on. A second crash ends the screensaver.
 - **The look** ([owner, 2026-12-25](owner-forks.md#decided-moonbell-standard-2026-12-25)): the window and every display
   of the screensaver show the Moonbell reef, unless the player picked 2D in Status.
   - `settings.json` names a look only once the player picked one. Everybody else gets the standard look.
@@ -405,7 +406,8 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
     other pages run no Lua, hear nothing of the save, and draw the last scene they got. Nothing counts the scenes, for Electron
     delivers the messages from one page to main, and from main to one page, in the order they were sent.
   - All pages go from 2D to the reef in the same scene: each says by `reportLook` when it could draw it, and the first page waits
-    for the others, for 10 s at most. A page without news holds its picture for 2 s and then shows the reef without fish until
+    for the others, for 10 s at most. A page that is later still shows 2D's water without fish until it can draw the reef, for in 2D
+    the fish have other places. A page without news holds its picture for 2 s and then shows the reef without fish until
     scenes come again. When the look of one page gives up, main sends all of them to 2D.
   - When Windows adds, removes or moves a display meanwhile, main arranges the tank anew over the displays that are there, on
     new pages.

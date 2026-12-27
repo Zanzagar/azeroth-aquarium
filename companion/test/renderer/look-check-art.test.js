@@ -71,12 +71,16 @@ test('one tank across two displays is judged by its join: the two halves are the
   }
 });
 
-// As a good run of the viewer and one of the screensaver print them.
-const VIEWER = { mode: 'viewer', width: 960, height: 600, size: [960, 600], qualities: [1, 2], fish: 2, held: [true, false, true, false, true],
+// As a good run of the viewer and one of the screensaver print them. rows is the colour of the 2D water at three heights, by day in
+// the viewer, once the reef is gone, and by night in the screensaver.
+const DAY = [[0.1, 24, 90, 131], [0.4, 18, 69, 104], [0.7, 11, 47, 78]];
+const NIGHT = [[0.1, 9, 36, 52], [0.4, 7, 27, 42], [0.7, 4, 19, 31]];
+const BLACK = [[0.1, 0, 0, 0], [0.4, 0, 0, 0], [0.7, 0, 0, 0]];
+const VIEWER = { mode: 'viewer', width: 960, height: 600, size: [960, 600], qualities: [1, 2], fish: 2, rows: DAY, held: [true, false, true, false, true],
   notes: ['The reef is still loading.', '', 'The reef stopped with an error.', 'The reef is still loading.', '', 'The reef is still loading.', ''] };
 const SLOW = { ...VIEWER, stage: 'slow', held: [true, false], notes: ['The reef is still loading.', '', 'This PC is too slow for the reef.'] };
-const SAVER = { mode: 'screensaver', width: 480, height: 300, size: [480, 300], qualities: [], fish: 0, stage: 'reef', input: 'key', reef: true, water: false, lost: false, askedMs: 12, endedMs: 800 };
-const BESIDE = { ...SAVER, qualities: [1, 2], fish: 2, other: 'reef', beside: { size: [480, 300], reef: true, water: false, refused: false, open: false } };
+const SAVER = { mode: 'screensaver', width: 480, height: 300, size: [480, 300], qualities: [], fish: 0, stage: 'reef', input: 'key', reef: true, water: false, rows: NIGHT, lost: false, askedMs: 12, endedMs: 800 };
+const BESIDE = { ...SAVER, qualities: [1, 2], fish: 2, other: 'reef', beside: { size: [480, 300], reef: true, water: false, rows: NIGHT, refused: false, open: false } };
 const ALONE = { ...BESIDE, other: '2D', beside: { ...BESIDE.beside, reef: false, water: true, refused: true } };
 // One tank across both displays, and the same after the look of one of them was lost.
 const ONE = { ...BESIDE, one: true, perDisplay: [1, 1], beside: { ...BESIDE.beside, open: true } };
@@ -122,12 +126,33 @@ test('a good run of the app passes, and every way it can be wrong is a problem o
     [{ ...SLOW, notes: SLOW.notes.with(2, 'The reef stopped with an error.') }, /Status said/],
     [{ ...SLOW, notes: SLOW.notes.slice(0, 2) }, /Status said/],
     [{ ...SLOW, held: [true, true] }, /held canvases/],
+    // A black window is no water, however still it is, nor is that of the other half of the day.
+    ...[BLACK, NIGHT, DAY.with(1, [0.4, 0, 0, 0]), DAY.with(2, [0.7, 24, 90, 131]), DAY.slice(1), undefined].flatMap((rows) => [VIEWER, SLOW].map((good) => [{ ...good, rows }, /^the tank does not show the 2D water: /])),
+    ...[BLACK, DAY, undefined].flatMap((rows) => [[{ ...ONE_LOST, rows }, /^the tank does not show the 2D water: /],
+      ...[ALONE, ONE_LOST].map((good) => [{ ...good, beside: { ...good.beside, rows } }, /^the other display does not show the 2D water: /])]),
   ];
   for (const [report, message] of wrong) {
     const problems = judgeApp(report);
     assert.equal(problems.length, 1, `${message}: ${problems}`);
     assert.match(problems[0], message);
   }
+});
+
+// What app.main.js finds on a canvas of 480 x 300 where the pixel x, y has this colour, by the very question that it asks the page.
+function seenOn(colourAt) {
+  const [, question] = /\nconst LOOK = `((?:.|\n)*?)`;/.exec(fs.readFileSync(path.resolve(__dirname, '../graphics/app.main.js'), 'utf8'));
+  const tank = { width: 480, height: 300, getContext: () => ({ getImageData: (_x, y, width) => ({ data: Uint8ClampedArray.from({ length: 4 * width }, (_, i) => [...colourAt(Math.floor(i / 4), y), 255][i % 4]) }) }) };
+  return new Function('document', 'window', `return ${question}`)({ getElementById: () => tank }, { kept: { canvases: new Set(), gl: null, refused: false } });
+}
+
+test('an opaque black window is not taken for the 2D water after the graphics card was lost, and the real water is, with a fish and bubbles in it', async () => {
+  const { judgeApp } = await load();
+  const lost = (seen) => judgeApp({ ...SAVER, stage: 'failed', lost: true, reef: seen.reef, water: seen.water, rows: seen.rows });
+  assert.deepEqual(lost(seenOn(() => [0, 0, 0])), ['the tank does not show the 2D water: [[0.1,0,0,0],[0.4,0,0,0],[0.7,0,0,0]]']);
+  const water = (y) => [10 - 8 * y / 300, 39 - 29 * y / 300, 56 - 36 * y / 300]; // from #0A2738 at the top to #020A14
+  assert.deepEqual(lost(seenOn((_x, y) => water(y))), []);
+  const things = seenOn((x, y) => (x < 200 ? [106, 114, 119] : x % 60 === 0 ? [90, 100, 110] : water(y)));
+  assert.deepEqual([things.water, lost(things)], [true, []]);
 });
 
 test('the whole app is run with both saves, by day and by night at both sizes, on every input at every stage, and with a second display', async () => {

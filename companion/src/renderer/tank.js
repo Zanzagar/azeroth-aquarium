@@ -16,7 +16,8 @@
 // The others have ?follow=1: the host passes that on to them (onScene), and each draws the last scene it got.
 // All of them go to the reef in one and the same scene. For that a page that follows says moonbell as soon as it could draw the
 // reef with every fish it has heard of, and loading while it could not. allReady tells the first page that all of them could.
-// flat: the look of one page gave up, so all draw in 2D.
+// While it draws the reef already, a page that cannot yet shows 2D's water without fish, for in 2D they have other places.
+// flat: the look of one page gave up, or the page of any display crashed, so all draw in 2D.
 // The addon's six Lua files arrive inside the bundle as text (scripts/bundle.mjs), so the page reads no file itself.
 
 import { Lua } from 'wasmoon-lua5.1';
@@ -91,8 +92,9 @@ let messageTime = 0; // seconds that it has been on show for this save
 let look = null; // the name of the look to draw with, or null for 2D
 let lookPick; // the number that came with it
 let asleep = false; // the PC, as the host says
-// Whether, at any time since the last frame that could be seen, the fish were still to come, and the tank stood still.
+// Whether, at any time since the last frame that could be seen, the fish were still to come.
 let waited = false;
+// Whether the time since the last frame says nothing of how fast the look draws: the tank stood still, or was held in 2D.
 let stood = false;
 let reported = '2d'; // what the host last heard of it, and takes a new page to draw
 let fps = fpsFor(null);
@@ -118,7 +120,9 @@ const painter = createPainter({
     window.addEventListener('pagehide', painter.close);
     return LOOKS.get(look)({ sceneryOnly });
   },
-  drawFrame: drawTank,
+  // A scene of another page has poses when that one drew it in the reef. 2D would show those fish elsewhere, and one could be seen on two
+  // displays, so there it shows none.
+  drawFrame: (context, scene, layers) => drawTank(context, !layers && scene.poses ? { ...scene, waterOnly: true } : scene, layers),
 });
 
 // The canvas backing store follows its CSS size and the display's pixel ratio.
@@ -196,7 +200,7 @@ function paint(scene, passed, due, isHeld = false) {
   const drew = painter.paint(ctx, { ...size, ...(span && { width: span.width, span }), night, ...scene, passed: drawn, due }, look !== null && !flat, isHeld);
   const seen = size.width > 0 && size.height > 0; // a window that is just shown again may have no size yet
   waited &&= !seen;
-  stood = asleep || !seen;
+  stood = asleep || !seen || isHeld;
   return drew ? look : painter.fallback() ?? 'hidden'; // a window without a size gives no reason
 }
 
@@ -244,7 +248,9 @@ const loop = createLoop({
 });
 document.addEventListener('visibilitychange', () => {
   loop.visibilityChanged();
-  if (document.hidden) report('hidden');
+  if (!document.hidden) return;
+  stood = true;
+  report('hidden');
 });
 loop.start();
 

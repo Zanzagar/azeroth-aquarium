@@ -257,12 +257,20 @@ function drawSand(ctx, width, height, spread, colours) {
   });
 }
 
-function drawResidents(ctx, residents, positions, width, height, night) {
+// In a tank across several displays a sprite is sized by the height of the whole glass, and can be too large for the distance that
+// the simulation keeps from the two ends. So there its middle stays half its width away from them.
+function awayFromEnds(x, z, width, height) {
+  const half = fishBox(x, 0, z, width, height).side / width / 2;
+  return Math.min(1 - half, Math.max(half, x));
+}
+
+function drawResidents(ctx, residents, positions, { width, height, night, span }) {
   const order = residents.map((_, i) => i).filter((i) => i * 4 + 3 < positions.length)
     .sort((a, b) => positions[b * 4 + 2] - positions[a * 4 + 2]);
   for (const i of order) {
     const [x, y, z, facing] = [positions[i * 4], positions[i * 4 + 1], positions[i * 4 + 2], positions[i * 4 + 3]];
-    if ([x, y, z, facing].every(Number.isFinite)) drawFish(ctx, { ...residents[i], x, y, z, facing }, width, height, night);
+    const at = span ? awayFromEnds(x, z, width, height) : x;
+    if ([x, y, z, facing].every(Number.isFinite)) drawFish(ctx, { ...residents[i], x: at, y, z, facing }, width, height, night);
   }
 }
 
@@ -339,7 +347,7 @@ export function drawTank(ctx, scene, layers = null) {
   }
   if (!waterOnly && residents.length > 0) {
     if (layers?.fish) layers.fish();
-    else drawResidents(ctx, residents, positions, width, height, night);
+    else drawResidents(ctx, residents, positions, scene);
   }
   if (span) ctx.translate(span.left, 0);
   const across = span?.across ?? width;

@@ -63,6 +63,7 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
   // whether one of them had to give it up.
   let allReady = false;
   let gaveUp = false;
+  let crashed = false; // whether any page did. From then on all draw in 2D as if one had given up, whatever the player picked
   let plan = []; // what stands on which display (displays.js)
   let pages = []; // a window for each: { place, win, tank, ready }, where place is its part of the plan
   let isHeard = false; // whether the pages can say anything
@@ -117,7 +118,15 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
   // pixels on the line between displays of different scales can be hundreds of units apart. Hence the real pixels.
   // While Windows reports no display, or only some without a size, the mouse has no place.
   const hasDisplay = () => there(screen.getAllDisplays()).length > 0;
-  const mouse = () => screen.dipToScreenPoint(screen.getCursorScreenPoint());
+  // Windows moves the mouse with the displays, and the word of that can come after it. So where the displays are not those that the
+  // mouse was last seen on, it starts anew.
+  let seenOn = null;
+  function mouse() {
+    const displays = JSON.stringify(screen.getAllDisplays().map(({ id, bounds, scaleFactor }) => [id, bounds, scaleFactor]));
+    if (displays !== seenOn) policy.sawDisplays();
+    seenOn = displays;
+    return screen.dipToScreenPoint(screen.getCursorScreenPoint());
+  }
   const onDesktop = ({ type }) => (type === 'mouseMove' && hasDisplay() ? { type, ...mouse() } : { type });
 
   function cover(place) {
@@ -135,6 +144,15 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
     win.setFullScreen(true);
     win.webContents.on('input-event', (_event, input) => { if (policy.sawInput(onDesktop(input), clock())) end(); });
     win.on('closed', end);
+    // A page that crashes leaves an empty window. The first time all are made anew, in 2D. Those that arrange() closed count no more.
+    win.webContents.on('render-process-gone', (_event, { reason }) => {
+      if (reason === 'clean-exit' || !pages.includes(page)) return;
+      if (crashed) end();
+      else {
+        crashed = true;
+        arrange();
+      }
+    });
     return page;
   }
 
@@ -169,7 +187,7 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
     const next = ended ? [] : planWindows({ displays: screen.getAllDisplays(), primaryId: screen.getPrimaryDisplay()?.id, saved: settings.screensaverDisplay });
     if (next.length === 0) return; // Windows may have none for a moment
     const old = pages;
-    [allReady, gaveUp] = [false, false];
+    [allReady, gaveUp] = [false, crashed];
     plan = next;
     pages = plan.map(cover);
     for (const { win, tank } of pages) reveal(win, tank); // the tank's window takes the keys

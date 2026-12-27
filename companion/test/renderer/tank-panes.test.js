@@ -336,6 +336,35 @@ test('a page that hears of the tank only when the first page draws the reef alre
   assert.ok(seen.includes('2D') && seen.at(-1) === 3 && seen.every((what) => what === '2D' || what === 3), `${seen}`);
 });
 
+// The fish that a page shows in 2D, by the colours of their bodies, which nothing else in it has.
+async function spritesOn({ marks }) {
+  const { fishColors } = await import('../../src/renderer/palette.js');
+  const bodies = [0, 1, 2, 3, 4, 5].map((q) => fishColors(q, true).body);
+  return marks.filter(({ style }) => bodies.includes(style)).length;
+}
+
+test('while the first page draws the reef, a page that cannot shows the water alone: in 2D its fish would be elsewhere, and one could be seen twice', async (t) => {
+  const scene = await sceneWith();
+  const flat = { ...THREE, poses: null };
+  const second = await openSecond(t, await buildTankPage(t));
+  const show = async (more) => {
+    second.scene(scene(more));
+    const shown = second.frame();
+    return [shown.reef ? 'reef' : shown.water ? '2D' : 'nothing', shown.reef ? fishOn(shown, 0).length : await spritesOn(shown)];
+  };
+  assert.deepEqual(await show(flat), ['2D', 3], 'both in 2D, while all wait');
+  const late = []; // the ten seconds of the first page are over
+  while (late.at(-1)?.[0] !== 'reef') {
+    late.push(await show());
+    assert.ok(late.length < 100);
+  }
+  assert.ok(late.length > 10 && late.slice(0, -1).every(([shows, fish]) => shows === '2D' && fish === 0), `${late}`);
+  assert.deepEqual(late.at(-1), ['reef', 3], 'then all of them at once, at their places');
+  second.canvases.all[0].getContext('webgl2').lose();
+  assert.deepEqual(await show(), ['2D', 0], 'nor when it lost the reef and the first page does not know it yet');
+  assert.deepEqual(await show(flat), ['2D', 3], 'and with the first page in 2D again they are all there');
+});
+
 test('where another page has to get the reef ready again, all go back to 2D until it has, and the wait starts anew', async (t) => {
   const first = await openFirst(t, saveOf(2), REEF);
   assert.equal(first.run(20).reef, true);
@@ -356,6 +385,36 @@ test('a page that never gets ready does not keep the others in 2D for more than 
   late.status(LOADING);
   assert.equal(late.run(9).reef, false);
   assert.equal(late.run(3).reef, true);
+});
+
+test('late frames while a page waits in 2D for the others say nothing of the reef: it still comes, on the page that runs the tank', async (t) => {
+  const first = await openFirst(t, G1.payload, LOADING);
+  for (let i = 0; i < 60; i++) first.frame(); // its reef is ready after a second
+  assert.deepEqual([first.said.at(-1), first.scenes.length], ['loading', 60]);
+  let held = 0;
+  for (; first.frame(4).reef === false; held++) assert.ok(held < 40, `${first.said}`);
+  assert.ok(held > 30, `${held} frames, until the wait is over`);
+  assert.equal(first.run(2, 4).reef, true, 'and stays when some more are late');
+  first.status(REEF);
+  assert.deepEqual([first.run(8).reef, first.said], [true, ['loading', 'moonbell']]);
+  first.run(30, 4);
+  assert.deepEqual(first.said, ['loading', 'moonbell', 'slow'], 'once it is there it is judged as ever');
+});
+
+test('nor on a page that follows, however long all of them wait', async (t) => {
+  const scene = await sceneWith();
+  const second = await openSecond(t, await buildTankPage(t));
+  const show = (fps, more) => {
+    second.scene(scene(more));
+    return second.frame(fps);
+  };
+  const flat = { ...THREE, poses: null };
+  for (let i = 0; i < 90; i++) show(30, flat);
+  for (let i = 0; i < 240; i++) assert.equal(show(4, flat).reef, false);
+  assert.deepEqual(second.said, READY, 'after a minute');
+  for (let i = 0; i < 8; i++) assert.equal(show(4).reef, true, 'and it stays when some more are late');
+  for (let i = 0; i < 240; i++) show(4);
+  assert.deepEqual(second.said, [...READY, 'slow'], 'once it is there it is judged as ever');
 });
 
 // The other page with the reef and three fish on it. next(more) gives it a later scene.
@@ -496,6 +555,21 @@ test('the other page is not slow for the beat of its display or a silence, but i
     second.frame(8);
   }
   assert.deepEqual(second.said, [...READY, 'slow'], 'and not that it is loading while the fish lose detail first');
+});
+
+test('a page that was hidden starts anew: what was late before that is forgotten, also when no scene had come for its last frame', async (t) => {
+  const { second, next } = await openShowing(t);
+  const empty = { residents: [], positions: new Float64Array(0), poses: new Float64Array(0) }; // no fish that could lose detail first
+  const late = (count) => { for (let i = 0; i < count; i++) { next(empty); second.frame(5.5); } }; // each stays for a fifth of a second
+  for (let i = 0; i < 600; i++) next(empty);
+  late(25);
+  second.hide(true);
+  second.hide(false);
+  second.frame(60);
+  late(8);
+  assert.deepEqual(second.said, READY);
+  late(60);
+  assert.deepEqual(second.said, [...READY, 'slow']);
 });
 
 test('on battery both draw ten frames a second', async (t) => {

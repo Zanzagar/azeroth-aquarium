@@ -30,7 +30,7 @@ test('with neither, no Lua, and the skip message can name every place tried', ()
   assert.deepEqual(find({}, []), { lua: null, tried: [REPO_LUA] });
 });
 
-test('make companion-test gives the tests the Lua of its own checkout, also one whose path has a space', (t) => {
+test('make companion-test gives the tests the Lua of its own checkout, or the one it is told, seen from there; the paths may have spaces', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aaq a checkout-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const at = (...names) => path.join(root, ...names);
@@ -40,6 +40,10 @@ test('make companion-test gives the tests the Lua of its own checkout, also one 
   // Each npm step says where it runs and which Lua it was given.
   fs.writeFileSync(at('bin', 'npm'), '#!/bin/sh\nprintf \'%s|%s|%s\\n\' "$1" "$PWD" "$LUA51"\n', { mode: 0o755 });
   const { MAKEFLAGS, MFLAGS, MAKELEVEL, LUA51, ...env } = process.env; // of the make that may be running this very test
-  const { status, stdout, stderr } = spawnSync('make', ['-s', 'companion-test'], { cwd: root, encoding: 'utf8', env: { ...env, PATH: `${at('bin')}:${env.PATH}` } });
-  assert.deepEqual([status, stdout.trim().split('\n')], [0, [`ci|${at('companion')}|`, `test|${at('companion')}|${at('tools', 'lua51', 'bin', 'lua')}`]], stderr);
+  for (const [told, lua] of [[[], at('tools', 'lua51', 'bin', 'lua')], [['LUA=/opt/lua'], '/opt/lua'], [['LUA=/opt/my lua/lua'], '/opt/my lua/lua'], [['LUA=other/lua'], at('other/lua')],
+    [['LUA=../my own/lua /5.1'], at('../my own/lua /5.1')], [['LUA='], '']]) {
+    const { status, stdout, stderr } = spawnSync('make', ['-s', ...told, 'companion-test'], { cwd: root, encoding: 'utf8', env: { ...env, PATH: `${at('bin')}:${env.PATH}` } });
+    const [ci, tests, ...more] = stdout.trim().split('\n').map((line) => line.split('|'));
+    assert.deepEqual([status, ci, tests.slice(0, 2), tests[2] && path.resolve(tests[2]), more], [0, ['ci', at('companion'), ''], ['test', at('companion')], lua, []], `${told}: ${stderr}`);
+  }
 });

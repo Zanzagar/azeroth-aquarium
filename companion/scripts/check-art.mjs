@@ -28,6 +28,7 @@ import { parseArgs } from 'node:util';
 import { build } from 'esbuild';
 import frames from '../test/helpers/frame.js';
 import golden from '../test/helpers/golden.js';
+import { sceneColors } from '../src/renderer/palette.js';
 import { buildApp } from './build-app.mjs';
 
 const COMPANION = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -49,6 +50,7 @@ const LEAST_EDGE = 400; // TUNABLE: pixels of the fish on the line, on each side
 const FISH = 42; // the catalogue's 41, and one that nobody knows
 const LEAST_RIM = 100; // pixels of the rim's own colour, around the twelve's one Uncommon fish, but not over it
 const LEAST_PIXELS = 400; // that a fish alone in a tank of 480x300 shows
+const MOST_OFF = 2; // TUNABLE: how far, from 0 to 255, a colour of the 2D water may be from the gradient's own. It is rounded twice on its way
 // The longest the screensaver may take to ask for its end after an input, and until all of it is gone, with the processor busy
 // doing the graphics card's work.
 const ASKS_MS = 200;
@@ -127,6 +129,15 @@ export function judge(report) {
 const NOTES = [/still loading/, /^$/, /stopped with an error/, /still loading/, /^$/, /still loading/, /^$/];
 const SLOW_NOTES = [/still loading/, /^$/, /too slow/];
 
+// Whether a window in 2D shows the water, and not only a colour: rows are what app.main.js found at some heights, from 0 at the top to
+// 1, and draw.js's gradient has its own colour at each.
+function judgeWater({ rows, isNight, whose }, { check }) {
+  const { waterTop, waterBottom } = sceneColors(isNight);
+  const [top, bottom] = [waterTop, waterBottom].map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
+  const isWater = ([at, ...colour]) => top.every((from, k) => Math.abs(colour[k] - (from + (bottom[k] - from) * at)) <= MOST_OFF);
+  check(rows?.length === 3 && rows.every(isWater), `${whose} does not show the 2D water: ${JSON.stringify(rows)}`);
+}
+
 // What the display beside the tank's showed. Unless it has its part of the same tank, nothing in its picture may be alive, so its
 // page has given back the surface that living things are drawn with. So has a page that went to 2D.
 function judgeBeside({ one, other, width, height, beside }, { check }) {
@@ -134,6 +145,7 @@ function judgeBeside({ one, other, width, height, beside }, { check }) {
   if (!beside) return;
   check(String(beside.size) === `${width},${height}`, `the other display is ${beside.size}, not ${width},${height}`);
   check(beside.reef === (other === 'reef') && beside.water === (other === '2D'), `the other display does not show ${other === 'reef' ? 'the reef' : other}`);
+  if (beside.water) judgeWater({ rows: beside.rows, isNight: true, whose: 'the other display' }, { check });
   check(one || other === 'reef' || beside.refused, 'its page never asked for a graphics card, so nothing gave up there');
   check((one && other === 'reef') || !beside.open, 'the other display\'s page still holds a graphics surface');
 }
@@ -144,6 +156,8 @@ export function judgeApp(report) {
   if (report.problem) return [report.problem];
   check(String(report.size) === `${report.width},${report.height}`, `the tank is ${report.size}, not ${report.width},${report.height}`);
   if (report.stage !== 'loading') check(report.fish === report.qualities.length, `${report.fish} fish in the picture, not ${report.qualities.length}`);
+  const isNight = report.mode === 'screensaver';
+  if (!isNight || report.water) judgeWater({ rows: report.rows, isNight, whose: 'the tank' }, { check });
   if (report.mode === 'viewer') {
     const slow = report.stage === 'slow';
     const notes = slow ? SLOW_NOTES : NOTES;
