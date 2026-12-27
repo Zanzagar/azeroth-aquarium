@@ -133,11 +133,17 @@ T.describe("the K-table", function()
   end)
 end)
 
--- The keepers-path block (docs/design/brief.md#decided-level-progression-2026-12-01): the same form, but each row is
--- in keepers-path.md section 6. ns.KP.need, the cost of a level, is tested in tests/test_keeperpath.lua.
-T.describe("the keepers-path block, ns.KP", function()
-  local path = {}
-  for line in io.lines("docs/design/keepers-path.md") do path[#path + 1] = line end
+-- The block above K70 (docs/design/brief.md#decided-level-progression-2026-12-01): the same form, but a K1xx row is in
+-- keepers-path.md section 6 and a K2xx row in feats.md section 11. ns.KP.need, the cost of a level, is tested in
+-- tests/test_keeperpath.lua.
+T.describe("the Keeper's Path and Feats block, ns.KP", function()
+  local function linesOf(path)
+    local lines = {}
+    for line in io.lines(path) do lines[#lines + 1] = line end
+    return lines
+  end
+  local DOCS = { K1 = "docs/design/keepers-path.md", K2 = "docs/design/feats.md" }
+  local lines = { K1 = linesOf(DOCS.K1), K2 = linesOf(DOCS.K2) }
 
   local function codes()
     local list = {}
@@ -146,25 +152,26 @@ T.describe("the keepers-path block, ns.KP", function()
     return list
   end
 
-  -- The keepers-path.md line each entry cites on its first line, and that row.
+  -- The line each entry cites on its first line, out of the document that owns its block.
   local function citedRows()
     local rows = {}
     for line in io.lines("AzerothAquarium/Data/Constants.lua") do
-      local code, at = line:match("^%s*(K%d+)%s*=%s*{.-%-%-%s*docs/design/keepers%-path%.md:(%d+)")
-      if code then rows[code] = path[tonumber(at)] or "" end
+      local code, path, at = line:match("^%s*(K%d+)%s*=%s*{.-%-%-%s*(docs/design/[%w%-]+%.md):(%d+)")
+      local block = code and ns.KP[code] and code:sub(1, 2)
+      if block and path == DOCS[block] then rows[code] = lines[block][tonumber(at)] or "" end
     end
     return rows
   end
 
-  T.it("holds what R1 uses, K101, K102, K106, K111 and K112, each marked provisional", function()
-    T.eq(table.concat(codes(), " "), "K101 K102 K106 K111 K112")
+  T.it("holds the codes built so far, each marked provisional", function()
+    T.eq(table.concat(codes(), " "), "K101 K102 K104 K105 K106 K107 K108 K109 K110 K111 K112 K203 K205")
     for _, code in ipairs(codes()) do T.eq(ns.KP[code].provisional, true, code .. ".provisional") end
   end)
 
-  T.it("cites, on each entry's first line, the keepers-path.md row that defines it", function()
+  T.it("cites, on each entry's first line, the row of its own document that defines it", function()
     local rows = citedRows()
     for _, code in ipairs(codes()) do
-      T.truthy(rows[code], code .. " has no docs/design/keepers-path.md:N citation on its first line")
+      T.truthy(rows[code], code .. " has no " .. DOCS[code:sub(1, 2)] .. ":N citation on its first line")
       T.eq(rows[code]:sub(1, #code + 4), "| " .. code .. " |", code .. "'s cited line")
     end
   end)
@@ -180,13 +187,116 @@ T.describe("the keepers-path block, ns.KP", function()
     says("K101", "cap (%d+)", KP.K101.cap, "cap")
     says("K102", "Lunker (%d+)", KP.K102.lunkerXP, "lunkerXP")
     says("K102", "best (%d+)", KP.K102.skillPointXP, "skillPointXP")
+    says("K104", "max%((%d+),", KP.K104.capMin, "capMin")
+    says("K104", "max%(%d+, ([%d.]+) × XP to the next level%)", KP.K104.capLevels, "capLevels")
     says("K106", "Glimmer (%d+) × L", KP.K106.glimmerPerLevel, "glimmerPerLevel")
     says("K106", "talent point from level (%d+)", KP.K106.talentPointFrom, "talentPointFrom")
+    says("K107", "Purse %((%d+) × L%)", KP.K107.pursePerLevel, "pursePerLevel")
+    says("K109", "joins at level (%d+)", KP.K109.croakerKeeper, "croakerKeeper")
+    says("K110", "At most (%d+) lines", KP.K110.maxLines, "maxLines")
+    says("K110", "(%d+) suggestions", KP.K110.suggestions, "suggestions")
+    says("K110", "done line holds (%d+) s", KP.K110.doneHoldSec, "doneHoldSec")
     says("K111", "in over ([%d.]+) s", KP.K111.fadeIn, "fadeIn")
     says("K111", "holds about ([%d.]+) s", KP.K111.hold, "hold")
     says("K111", "out over ([%d.]+) s", KP.K111.fadeOut, "fadeOut")
     says("K111", "kit (%d+)", KP.K111.soundKit, "soundKit")
     says("K112", "Every (%d+) catches", KP.K112.everyCatches, "everyCatches")
+    says("K203", "(%d+) Keeper XP a point", KP.K203.xpPerPoint, "xpPerPoint")
+  end)
+
+  -- K105's amounts are the XP and allowance columns of keepers-path.md section 3.2: | source | signal | XP | allowance |.
+  T.it("banks for life in Azeroth what the table of adjacent sources gives (K105)", function()
+    local function cells(source)
+      for _, line in ipairs(lines.K1) do
+        local xp, allowance = line:match("^| " .. source .. " | .+ | ([^|]+) | ([^|]+) |$")
+        if xp then return xp, allowance end
+      end
+      error("keepers-path.md has no source " .. source, 2)
+    end
+    local K105 = ns.KP.K105
+    T.eq(tonumber((cells("First zone visit"))), K105.zone.xp, "a zone")
+    local xp, allowance = cells("Quests")
+    T.eq(tonumber(xp), K105.quest.xp, "a quest")
+    T.eq(tonumber(allowance:match("(%d+) a week")), K105.quest.perWeek, "quests a week")
+    xp, allowance = cells("Dungeon bosses")
+    T.eq(tonumber(xp:match("^(%d+)")), K105.dungeonBoss.xp, "a dungeon boss")
+    T.eq(tonumber(xp:match("final encounter (%d+)")), K105.dungeonBoss.finalXP, "a dungeon's last boss")
+    T.eq(tonumber(allowance:match("(%d+) kills a week")), K105.dungeonBoss.perWeek, "dungeon kills a week")
+    xp, allowance = cells("Raid bosses")
+    T.eq(tonumber(xp), K105.raidBoss.xp, "a raid boss")
+    T.eq(tonumber(allowance:match("(%d+) a week")), K105.raidBoss.perWeek, "raid kills a week")
+    T.eq(K105.raidBoss.rung, 9, "raid bosses arrive with R9")
+    local standing = {}
+    for name, amount in cells("Reputation"):gmatch("(%a+) (%d+)") do standing[name] = tonumber(amount) end
+    T.deepEq(K105.standing, standing, "a new standing")
+    T.eq(standing.Exalted, 150, "the scan finds the standings")
+  end)
+
+  -- keepers-path.md:318: "Recurring ceiling 900 a week, and 1,260 once R9 adds raid bosses".
+  T.it("banks at most 900 XP a week from what recurs, and 1,260 with raid bosses (K105)", function()
+    local K105 = ns.KP.K105
+    local week = K105.quest.perWeek * K105.quest.xp + K105.dungeonBoss.perWeek * K105.dungeonBoss.finalXP
+    T.eq(week, 900)
+    T.eq(week + K105.raidBoss.perWeek * K105.raidBoss.xp, 1260, "with raid bosses")
+  end)
+
+  -- keepers-path.md:320 and :220: "Levels 5, 10 ... 50", "ten in all"; :216: "27,500 if every milestone purse is taken".
+  T.it("offers a choice of three at ten milestones, whose purses come to 27,500 Glimmer (K107)", function()
+    local K107, total, levels = ns.KP.K107, 0, {}
+    for level = K107.every, ns.KP.K101.cap, K107.every do
+      levels[#levels + 1] = level
+      total = total + K107.pursePerLevel * level
+    end
+    T.eq(table.concat(levels, " "), "5 10 15 20 25 30 35 40 45 50")
+    T.eq(total, 27500)
+    T.eq(table.concat(K107.kinds, " / "), "keepsake / purse / provision")
+    T.eq(tonumber(table.concat(lines.K1, "\n"):match("%*%*Provision:%*%*[^\n]- (%d+) chamber%-days")), K107.foodChamberDays,
+      "the Provision's food")
+  end)
+
+  -- keepers-path.md:321: K26's four later chambers and, after v1.0, the Shore; :216: "The deeds' 8 early slots".
+  T.it("gives four deeds of 2 free slots by level 30, and the Shore's at 35 (K108)", function()
+    local deeds, row, slots = ns.KP.K108.deeds, citedRows().K108, 0
+    T.eq(#deeds, 5)
+    for i = 1, 4 do
+      local deed, chamber = deeds[i], K.K26.chambers[i + 1]
+      T.eq(deed.name, chamber.name, "deed " .. i)
+      T.eq(deed.keeper, chamber.keeper, deed.name .. "'s level")
+      T.eq(deed.orKeeper, chamber.orKeeper, deed.name .. "'s early level")
+      T.eq(deed.needsKey, chamber.key and true, deed.name .. "'s key")
+      T.truthy(row:find(deed.name .. " " .. deed.slots, 1, true), "the row gives " .. deed.name .. " its slots")
+      T.eq(deed.rung, 6, deed.name .. " arrives with R6")
+      if deed.keeper <= 30 then slots = slots + deed.slots end
+    end
+    T.eq(slots, 8, "slots by level 30")
+    local shore = deeds[5]
+    T.eq(shore.name, "The Shore")
+    T.eq(tonumber(row:match("the Shore at (%d+)")), shore.keeper, "the Shore's level")
+    T.eq(shore.rung, 11, "the Shore arrives with R11")
+  end)
+
+  -- feats.md:549: "Paid at once for the six water categories"; they are the first six headings of its section 3.
+  T.it("pays the Feats of the six water categories at once", function()
+    local water = {}
+    for _, line in ipairs(lines.K2) do
+      local n, name = line:match("^### 3%.(%d+) (%a+)")
+      if n and tonumber(n) <= 6 then water[tonumber(n)] = name end
+    end
+    T.eq(#water, 6, "the headings found")
+    T.deepEq(ns.KP.K203.paidAtOnce, water)
+  end)
+
+  -- feats.md:551: "19 point milestones at 30 / 60 / ... / 1,100".
+  T.it("lists the 19 point milestones of the Feats, rising from 30 to 1,100", function()
+    local row, points = citedRows().K205, ns.KP.K205.points
+    local printed = {}
+    for n in row:match("milestones at ([%d,/ ]+), until"):gsub(",", ""):gmatch("%d+") do printed[#printed + 1] = tonumber(n) end
+    T.deepEq(points, printed, "as the row lists them")
+    T.eq(#points, 19)
+    T.eq(points[1], 30, "the first")
+    T.eq(points[19], 1100, "the last")
+    for i = 2, #points do T.truthy(points[i] > points[i - 1], "point milestone " .. i .. " is above the one before") end
+    T.eq(row:match('The top title is "([^"]+)"'), ns.KP.K205.topTitle, "the top title")
   end)
 
   T.it("names in decided every owner anchor its row cites, and each anchor exists", function()
@@ -198,12 +308,13 @@ T.describe("the keepers-path block, ns.KP", function()
         T.truthy(names(ns.KP[code], "docs/design/" .. file .. "#" .. id), code .. "'s row cites " .. id)
       end
     end
-    T.eq(cited, 1, "K106's row cites the owner's power-from-levels decision")
+    T.eq(cited, 3, "K106's and K109's rows cite the power-from-levels decision, K205's the top title")
   end)
 
   T.it("agrees with the K-table where both hold a number", function()
     T.eq(ns.KP.K101.cap, K.K57.levelCap, "the level cap")
     T.eq(ns.KP.K106.talentPointFrom, K.K55.fromKeeper, "talent points from")
+    T.eq(ns.KP.K109.croakerKeeper, companion("Croaker").keeper, "the croaker's level")
     T.eq(ns.KP.K112.everyCatches, K.K48.everyCatches, "the trip summary's rhythm")
   end)
 end)
