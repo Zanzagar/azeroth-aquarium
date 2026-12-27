@@ -38,6 +38,7 @@ Sim\Keeper.lua
 Sim\Game.lua
 Sim\Seed.lua
 Sim\Trip.lua
+Sim\Line.lua
 Data\ModelCandidates.lua
 Data\FishingSpells.lua
 Data\Constants.lua
