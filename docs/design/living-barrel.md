@@ -1,12 +1,18 @@
 # Living Barrel (R1): the code contract
 
-Built on a branch under owner-forks.md#decided-overnight-build-2026-12-25. Stub-verified. The rules are gdd.md, keepers-path.md and
-ui-style.md; this file fixes only names, shapes and the small defaults no document gives (marked T, which means **DEFAULT (unconfirmed)**: tunable, provisional).
+**Stub-verified, not merged into `main`, not deployed** (December 26, 2026, on `rung/r1-living-barrel`). Nothing here was seen in the
+client. The gates are in [gdd.md](gdd.md) section 14, and the owner's trial after them is in the
+[client checklist](../client-checklist.md#r1-trial-not-yet-only-after-its-gates). Built under
+owner-forks.md#decided-overnight-build-2026-12-25.
+
+The rules are gdd.md, keepers-path.md and ui-style.md; which file does what is in the [map](../agents/map.md#codebase). This file fixes names,
+shapes and the small defaults no document gives (marked T, which means **DEFAULT (unconfirmed)**: tunable, provisional).
 
 ## 1. Account schema 5: new keys beside capture, export and settings
 
 Every number here is whole, at least 0 and below 2^53 (gdd.md:732). A repair treats any other number as damaged.
 
+```
 seed     = 0                                         the account seed. 0 only until the first login writes it, once: section 7
 clock    = { played = 0, serverDay = 0, dayOffset = 0, lastLogout = 0, fastSec = 0 }
            played: played seconds. fishedAt: played second of the last Fishing cast or catch; absent means never.
@@ -29,21 +35,37 @@ codex    = { species = { [speciesID] = { n = 0, live = 0, best = { w = 0, grade 
              maps: units of every kind by map. plain: the same three without the two seasonal fish. Section 7.
              grades and sheens are bit masks: grade g is 2^(g-1); Opaline 1, Gleam 2, Ghost 4. old: the bits seeded fish set.
              seen and best: live catches on that page. who: section 7.
-logs     = { restock = {}, catchLog = {}, unknownIDs = {}, clock = {}, pedigree = {}, dropped = {} }    rows are strings joined with ";"
-settings gains verbosity = 1 (0: no reminder line), popups = true, keep = { mode = "rule" } ("rule" or "all"; any other word reads as "rule": section 8)
-settings.places = {}                                  { [frame name of a UI/Kit window] = { point, relativePoint, x, y } }: the anchor to the screen where the player's last drag left it. x and y may be below 0.
+logs     = { restock = {}, catchLog = {}, unknownIDs = {}, clock = {}, pedigree = {}, dropped = {} }    dropped: { [log] = rows lost to its cap }
+settings gains verbosity = 1 (0: no reminder line), popups = true, keep = { mode = "rule" } ("rule" or "all": section 8), places = {}
+settings.places = { [frame name of a UI/Kit window] = { point, relativePoint, x, y } }: the anchor to the screen where the player's last drag
+             left it. x and y may be below 0.
 
 resident = { item = speciesID, at = "brook" or "reserve", grade = 1..7, w = hundredths of a pound, q = 1..5,
              traits = Genetics.serialize's string, stage = 3, careSec = 0, fedUntil = playedSec, makeUntil = 0, acc = 0, flags = 0,
-             origin = { map, ts, n, who, slot = nil or above 0 }, name = nil or string, iq = nil or the client's item quality for an item Data/Catalog lacks }
+             origin = { map, ts, n, who, slot = nil or above 0 }, name = nil or string, iq = nil or a number }
+             iq: the client's item quality, for an item Data/Catalog lacks
+```
+
 Grades: 1 Runt, 2 Slight, 3 Sound, 4 Hefty, 5 Prize, 6 Colossal, 7 Lunker. q: 1 Common to 5 Legendary.
 acc: Glimmer made and not yet shed as a mote, in whole units: 3600000 make one Glimmer. A second adds floor(perHour * 1000 + 0.5).
 floor: whole Glimmer shed and not yet taken, motes in flight included. half: 1 when a click in flight left an odd half, else 0.
 flags: 1 bloated, 2 seeded, 4 a roll that pity forced. Add and test them with arithmetic; there is no bit library.
 Lists are always in ascending id, so identity and order survive a purchase and a reload.
 
+A log's row is one string, its values joined with ";". A value that is not there is empty, and an unknown map or time is 0. `item` is the ID
+as caught, but the species in `pedigree`.
+
+| Log | Row | Rows kept |
+|---|---|---|
+| `catchLog` | `n;ts;kind;item;grade;w;q;action;map` | 1,000 (K44) |
+| `restock` | `n;ts;item;grade;w;q;map` | 500 (K44) |
+| `unknownIDs` | `item;name;map;ts` | 300 (K44) |
+| `pedigree` | `item;grade;w;q;n;releasedAt` | 2,000 (K44) |
+| `clock` | `serverTime;played;Glimmer of wallet and floor;away, instance or run` | 200 (T) |
+
 ## 2. The catch result: one per unit, from ns.Game
 
+```
 { kind, n, item, caught, name, bloated, unknown, home, map, ts,
   grade, w, q, score, parts = { { name, points }, ... }, sheen, lunker, forced = { prize =, sheen =, lunker =, legendary = } or nil,
   action = "display" | "reserve" | "restock" | "log",    "log" is a non-fish
@@ -52,81 +74,168 @@ Lists are always in ascending id, so identity and order survive a purchase and a
   id = the id of the resident, or nil,
   firsts = { species =, grade =, sheen = }, paidSpecies = boolean, page = { id, from, to } or nil (stars before and after),
   glimmer = all Glimmer gained, purses included, xp = all XP gained, levels = { { level, purse, reward, rung }, ... } }
+```
+
+kind is ns.Classify's answer. A non-fish has no grade, w, q, score, parts, reason or id. unknown: Data/Catalog.lua lacks the item, or
+Data/Species.lua a fish's row.
 caught is the item as it came out of the water, for its icon: a Bloated fish's own ID, while item is its species. For all others
 the two are the same.
-reward here is ns.KeeperPath.line(level), everything the level brings. keeper.next.reward in the view is the short ns.KeeperPath.head(level).
+reward here is ns.KeeperPath.line(level), everything the level brings. rung is nil when the first of it comes with R1 itself.
+keeper.next.reward in the view is the short ns.KeeperPath.head(level).
 
 ## 3. The view: ns.Game:View(serverTime), a plain copy the windows read
 
 The sim has no clock of its own: Living passes the server time, and `released` lists only fish that can still come back.
 
+```
 { chamber = { id = "brook", name = "Brookwater", frame, level, capacity }, display = { row, ... }, reserve = { slots =, rows = { row, ... } },
   released = { { id, item, name, q, grade, w, left = seconds }, ... }, glimmer, floor = { glimmer, landed, cap, full },
-  keeper = { level, xp, need, total, capped, next = { level, reward, rung }, or nil when capped },
+  keeper = { level, xp, need, total, rank, capped, next = { level, reward, rung }, or nil when capped },
   rested = { centiHours, max = 800, active }, fishing, paused = nil or "away" | "instance" | "restricted", hungry = count,
   nextFrame = nil or { level, name, cost, keeper, capacity, can, why = "glimmer" | "keeper" }, courting = nil or { idA, idB }, live, fast }
 row = { id, item, name, grade, w, q, score, parts, mood = "content" | "making" | "peckish" | "sulking", moodLeft = seconds, perHour,
-  hardy, temperament, sheen, mark, carrier, style, lunker, bloated, seeded, unreadable, seasonal, at, origin }
+  hardy, temperament, sheen, mark, carrier, style, lunker, bloated, seeded, unreadable, seasonal, at, origin = { map, ts, n, who, slot } }
+```
+
+A row of the Reserve has no mood or moodLeft, and its perHour is 0. A sulking fish has no moodLeft. An offer that can be bought has no why.
+keeper.next.rung is nil when the first thing that level brings comes with R1 itself.
+paused names the first that holds: an addon restriction, an instance, or an idle player ("away"). Idle is K301's absence, which fishing under
+/afk is not, or an open Watch view. A dungeon is expected to keep a restriction on (docs/research/instance-signals.md section 1.1), so it reads
+"restricted" there, as in a fight; UI/TankWindow.lua asks for the place itself.
 floor.landed: what a sweep takes now, which is floor.glimmer without the motes still in flight.
 seeded: from the old captures (flag 2). unreadable: nobody can read its traits any more, so those of the row are plain ones, and its
 parts need not add up to q (section 7).
 A card tells no hidden trait but two: Bounty, in its Glimmer an hour (gdd.md:300), and the carrier of a Mark, by "A glint at night"
 (gdd.md:418). The row brings nothing of any other.
 
-## 4. ns.Living (Adapters/Living.lua): the only door from the client to the sim. Call with a dot.
+## 4. ns.Living (Adapters/Living.lua): the door to the sim for every window and every action. Call with a dot.
 
-Start() View() CodexPage(pageID) CodexSpecies() CodexSummary() Step(sec) Pause(reason) Cast() SetDay(day) FeedAll() Sweep() Click(moteID) Buy() Move(id, where) Swap(inID, outID)
-Release(id) Undo(id) Rename(id, text) Favor(speciesID or nil) SetFast(on) NextDay() Logout()
-An action returns true, or nil and a short reason key.
-Undo with no free place anywhere returns nil, "full". No fish makes way for it (no eviction: gdd.md:313), and its row stays, so the player can make room and undo until K60's 24 hours are over (gdd.md:239).
-The Codex calls return ns.Codex.pageView, speciesView and summary on the running game's codex. Windows never read ns.db: under a newer addon's save it holds that addon's shape.
+An action returns true, or nil and a short reason key. Two adapters go to ns.game beside it: `Adapters/Export.lua` reads the view and
+`Adapters/Ticker.lua` writes logs.clock.
+
+| Call | Besides true | Reason keys |
+|---|---|---|
+| `FeedAll()` | how many fish ate | "none" |
+| `Sweep()` | the Glimmer | "none" |
+| `Click(moteID)` | the Glimmer | "gone" |
+| `Buy()` | | "max", "keeper", "glimmer" |
+| `Move(id, where)`, where "brook" or "reserve" | | "gone", "there", "full" |
+| `Swap(inID, outID)`: one of the Reserve for one of the tank | | "gone", "there" |
+| `Release(id)` | | "gone" |
+| `Undo(id)` | | "gone", "late", "full" |
+| `Rename(id, text)`; an empty text takes the name away | | "keeper", "gone", "bad" |
+| `SetFast(on)` | | |
+| `NextDay()` | the day it is now | |
+
+| Call | Returns |
+|---|---|
+| `View()` | section 3 |
+| `CodexPage(pageID)`, `CodexSpecies()`, `CodexSummary()` | ns.Codex.pageView, speciesView and summary on the running game's codex |
+| `Favor(speciesID or nil)` | ns.Pity.view's rows, for a tooltip |
+| `Start()`, for Main.lua | whether the tank could be drawn |
+| `Step(sec)`, `Pause(reason)`, `Cast()`, `SetDay(day)`, `Logout()`, for Adapters/Ticker.lua | true, but nothing for `Logout()` |
+
+Undo with no free place anywhere returns nil, "full". No fish makes way for it (no eviction: gdd.md:313), and its row stays, so the player can
+make room and undo until K60's 24 hours are over (gdd.md:239).
+Windows read nothing of the game from ns.db: under a newer addon's save it holds that addon's shape. Only the settings are read there.
 
 ## 5. Bus events on ns.bus
 
-LIVING_CATCH(result)      after the unit is saved, one per unit
-LIVING_CHANGED()          anything the view shows has changed; a mote that settles changes floor.landed
-LIVING_LEVELS(levels)     levels gained by a catch (then after its LIVING_CATCH) or by Feed all
-LIVING_MOTES(list)        { { id, from = resident id, value }, ... } shed this second
-LIVING_FISHING(on)        "while fishing" (K46) began or lapsed
-LIVING_REMINDER()         the first fish turned hungry since none was
+| Event | When |
+|---|---|
+| `LIVING_CATCH(result)` | after the unit is saved, one per unit |
+| `LIVING_LEVELS(levels)` | levels gained by a catch (then after its LIVING_CATCH) or by Feed all |
+| `LIVING_MOTES(list)` | `{ { id, from = resident id, value }, ... }` shed this second |
+| `LIVING_FISHING(on)` | "while fishing" (K46) began or lapsed, told at the next second of the played clock |
+| `LIVING_REMINDER()` | the first fish turned hungry since none was |
+| `LIVING_CHANGED()` | last of all: draw again, because anything the view shows has changed. It can come when nothing did. It does not come for the seconds that run down (moodLeft, and left of a released fish), so a window that shows those looks once a second. A mote that settles changes floor.landed. UI/Kit.lua sends it too, when the player changes a quality's colour |
 
 ## 6. Defaults no document gives (T)
 
-- Seed facts: character "First-Last", item ID, server time, catch number, slot (0 when the event has none).
-- A grade and its weight come from one draw. A forced Prize splits with Colossal 3 to 1, as K13 does. A forced sheen splits as K49's copies do.
-- The first sheen is certain on the first fish at or after live catch 12. A forced Legendary is a Ghost: a Colossal one, or the Lunker it already is.
-- Home water: any map without a page, or a page that lists the species.
-- A non-fish catch pays 1 Glimmer and 3 XP, uses up a first-ten bonus and counts for the all-residents half of Kinship.
-- A Lunker pays Colossal's grade XP plus its 100, and resets the Prize counter.
-- The first live catch of a species that was only seeded is kept as a first of its species.
-- stackMax = 100: a catch holds 1 to 100 units (Game.TUNABLE). Any other quantity counts as one.
-- Feed all feeds only hungry fish. A click that feeds at least one pays 1 XP.
-- Kinship and rested count only while fishing (K46). Epic auras add up, never on the fish that gives one.
-- A mote is worth its fish's own rate / 30, rounded down, from 1 to 5. What it does not pay stays in acc. It is on the floor, and saved, from the second it is shed; for its first 8 seconds it is also in flight, a chance to click it that is never saved. Odd halves carry to the next click.
-- The floor cap is 4 hours at every resident's own rate, without mood or bonuses.
-- A fish that enters the tank from the Reserve is a new arrival (fed for 20 played minutes).
-- XP past level 10 is counted and shown, and pays nothing in R1.
-- Both full: the fish is restocked with its own line (KeepRule.whenFull). The owner is asked; that function is the one place to change.
-- Every fish may live in Brookwater until R6 adds salt water.
-- fast runs the care clock at 20 times (pitches/living-tank.md:242), hours of care included, since R5's timed checks use it for growth (gdd.md:954-955). Production, rested hours and motes in flight stay at real speed.
-  Feeding while fast is on earns no XP: K28's 10 XP an hour would come round 20 times as fast, and the purses of the levels would pay Glimmer that real time does not.
-  Accepted: a second under fast pays the real rate for the mood of that moment. The 15 minutes of making up after a sulk (K3) take 45 seconds then, so a fish can earn a little more, once per sulk.
-- `traits` is the engine's own 30-character string, not K16's 16 characters (gdd.md:195, gdd.md:749). A wire form can be derived later.
-- A fish's name is 1 to 24 bytes of whole UTF-8 characters, without control characters or "|". A repair drops any other name.
-- Every grade is rolled on K13's row for skill below 150 (gdd.md:192). What skill 150, 225 and 300 change waits until R2 reads the skill.
-- The Codex counts 27 species: the 29 raw fish of the catalogue without the two seasonal ones, which stay outside every completion total (gdd.md:480).
-- AAQ 1 keeps q as the item's quality. The rolled tier is a new field, tier.
+This is every default that R1 added and no document gives. A number with a K-code has its document, and stands in `ns.K` or `ns.KP`
+(`Data/Constants.lua`), but K301's in `Sim/Away.lua` and K113's targets in `tools/pacing.lua`. Older defaults stay in their own files, such as
+`Data/Visuals.lua` (the 3D look) and `Adapters/Comm.lua` (addon messages). A new number goes into its file's table, which carries
+`provisional = true`, and into this section.
+
+### Rules
+
+| Rule | Where |
+|---|---|
+| Seed facts: character "First-Last", item ID, server time, catch number, slot (0 when the event has none). While the client gives no last name the first one alone, and "?" without either | `Adapters/WoWEnv.lua` Env.characterName, `Adapters/Living.lua` onConfirmed, `Sim/CatchRoll.lua` CatchRoll.roll |
+| After the Prize trial one more draw gives the place inside its band. That one number is the grade and the weight. A forced Prize splits with Colossal 3 to 1, as K13 does. A forced sheen splits as K49's copies do | `Sim/CatchRoll.lua` CatchRoll.roll |
+| Every grade is rolled on K13's row for skill below 150 (gdd.md:192) | `Sim/CatchRoll.lua` gradeCuts |
+| The first sheen is certain on the first fish at or after live catch 12. One may come earlier by itself, and then it was the first | `Sim/Pity.lua` Pity.trial |
+| A forced Legendary is a Ghost: a Colossal one, or the Lunker it already is | `Sim/CatchRoll.lua` CatchRoll.roll |
+| A Lunker pays Colossal's grade XP plus its 100, and resets the Prize counter | `Sim/Game.lua` gradeXP, `Sim/CatchRoll.lua` CatchRoll.roll |
+| Home water: any map without a page, or a page that lists the species | `Data/Pages.lua` Pages.isHome |
+| A non-fish catch pays 1 Glimmer and 3 XP, and 5 more Glimmer among the first ten catches, of which it is one. It counts for the all-residents half of Kinship | `Sim/Game.lua` catchOther, catchUnit |
+| The first live catch of a species that was only seeded is kept as a first of its species | `Sim/Game.lua` catchFish |
+| Every fish may live in Brookwater until R6 adds salt water | `Sim/Aquarium.lua` Aquarium.add, which asks nothing |
+| Feed all feeds only hungry fish. A click that feeds at least one pays 1 XP, up to K28's 10 a played hour | `Sim/Care.lua` Care.feed, Care.feedAll |
+| A fish that enters the tank from the Reserve is a new arrival (fed for 20 played minutes). | `Sim/Care.lua` Care.arrive |
+| Kinship and rested count only while fishing (K46). Epic auras add up, never on the fish that gives one. A hungry fish still gives its own, a seasonal one none (K7) | `Sim/Production.lua` Production.rates, Production.aura |
+| A mote is worth its fish's own rate / 30, rounded down, from 1 to 5. What it does not pay stays in acc | `Sim/Motes.lua` Motes.value, Motes.shed |
+| A mote is on the floor, and saved, from the second it is shed. For its first 8 seconds it is also in flight, a chance to click it that is never saved. Odd halves carry to the next click | `Sim/Motes.lua` Motes.fly, Motes.click |
+| The floor cap is 4 hours at the own rates of the fish on display, rounded down, without mood or bonuses | `Sim/Motes.lua` Motes.cap |
+| XP past level 10 is counted and shown, and pays nothing in R1 | `Sim/Keeper.lua` Keeper.add, `Data/KeeperPath.lua` r1Cap |
+| fast runs the care clock at 20 times (pitches/living-tank.md:242), hours of care included, since R5's timed checks use it for growth (gdd.md:954-955). Production, rested hours and motes in flight stay at real speed | `Adapters/Living.lua` FAST, `Sim/Game.lua` step |
+| Feeding while fast is on earns no XP, because K28's hour comes round 20 times as fast. It still counts in its hour | `Sim/Game.lua` Game:FeedAll |
+| Accepted: a second under fast pays the real rate for the mood of that moment. K3's 15 minutes of making up take 45 seconds then, so a fish can earn a little more, once per sulk | `Sim/Game.lua` step |
+| A fish released at an unknown server time (0) has its 24 hours from the first known one | `Sim/Aquarium.lua` Aquarium.expire |
+| A fish's name is 1 to 24 bytes of whole UTF-8 characters, without control characters or "\|". A repair drops any other name | `Sim/Aquarium.lua` Aquarium.rename |
+| `traits` is the engine's own 30-character string, not K16's 16 characters (gdd.md:195, gdd.md:749). A wire form can be derived later | `Sim/Genetics.lua` Genetics.serialize |
+| The Codex counts 27 species: the 29 raw fish of the catalogue without the two seasonal ones, which stay outside every completion total (gdd.md:480) | `Sim/Codex.lua` Codex.speciesView |
+| AAQ 1 keeps q as the item's quality: the catalogue's, else the saved iq, held to 0 to 5, and 1 when nobody knows it. The rolled tier is a new field, tier | `Adapters/Export.lua` resident |
+| "Swap in?" lets the player pick who steps back. It is a trade, so a full Reserve does not stop it | `UI/ResidentCard.lua` askWhoStepsBack |
+| With its price on the button one click on Buy buys. As a small picture it asks first | `UI/TankBar.lua` onBuy |
+| The floor shows min(G, 40, max(5, ceil(40 * sqrt(G / max(cap, 1))))) glints, where G is floor.glimmer without what is still seen falling, and none for G = 0 | `UI/MoteView.lua` glintsFor |
+| The trip summary opens left of the tank, else mid-screen, and shows Tide's Favor on its footer's tooltip | `UI/TripSummary.lua` TripSummary.Show |
+
+The other T rules are in section 7. Both full: the fish is restocked with its own line, which is no default any more but
+[the owner's answer](owner-forks.md#decided-small-answers-2026-12-25) (section 8).
+
+### Numbers and lookups, table by table
+
+| Table | File | Holds |
+|---|---|---|
+| `Game.TUNABLE` | `Sim/Game.lua` | stackMax 100: a catch holds 1 to 100 units. Any other quantity counts as one |
+| `CatchRoll.TUNABLE` | `Sim/CatchRoll.lua` | legendary: grade 6, sheen "Ghost" |
+| `Codex.TUNABLE` | `Sim/Codex.lua` | lost: a species whose record is damaged beyond reading counts as caught once and paid |
+| `Resident.TUNABLE` | `Sim/Resident.lua` | style: Placid drifter, Shoaling midwater, Curious surface, Flighty darter, Ornery lurker. otherStyle "midwater". plain: Curious, yield 1.0, for traits nobody can read |
+| `Production.TUNABLE` | `Sim/Production.lua` | kinshipMax 100 |
+| `Motes.TUNABLE` | `Sim/Motes.lua` | ownPerGlimmer 30, flightSec 8 |
+| `Tank.TUNABLE` | `Sim/Tank.lua` | surface 0.95, floor 0.04, speed: peckish 0.6, sulking 0.25 |
+| `Trip.TUNABLE` | `Sim/Trip.lua` | maxGroups 50 |
+| `Aquarium.DEFAULTS` | `Sim/Aquarium.lua` | nameBytes 24 |
+| `Log.DEFAULTS` | `Core/Log.lua` | clockRows 200 |
+| `Genes.TUNABLE` | `Data/Genes.lua` | wild copy frequencies: growth, bounty, temperament, fertility, tempo, water |
+| `Species.TUNABLE` | `Data/Species.lua` | skew 2, unknown: tier 1, 0.20 to 5.00 lb. fish: tier, weights and water of the 29 raw fish |
+| `Pages.TUNABLE` | `Data/Pages.lua` | homeWithoutPage true |
+| `Ticker.TUNABLE` | `Adapters/Ticker.lua` | longestStep 5: seconds one step can bring. After a login or a pause it is 1 |
+| `Export.TUNABLE` | `Adapters/Export.lua` | textBytes 48 |
+| `Options.TUNABLE` | `UI/Options.lua` | mostModels 30 |
+| `Popups.TUNABLE` | `UI/Popups.lua` | most 5, lookEvery 0.25, longestFrame 0.5, gameWindows: Blizzard's windows that a popup waits for |
+| `Kit.TUNABLE` | `UI/Kit.lua` | coinBoxWidth 90, coinBoxInset 5, makingUpFace "peckish", daysFrom 48, dockGap 8 |
+| `TankWindow.TUNABLE` | `UI/TankWindow.lua` | wellTop 78, fightLine false, makingUp "Peckish", glint 0.5, gradeStep: even steps from Runt to Colossal |
+| `TankBar.TUNABLE` | `UI/TankBar.lua` | narrow 440, barWidth 150, track 19, gap 4, groupGap 8, countUp 0.5, buyRest 1, refreshEvery 1. full, small: the controls' widths. steps: what shrinks first. pictures: the small buttons' |
+| `MoteView.TUNABLE` | `UI/MoteView.lua` | motes 60, moteSize 24, moteGrows 3, glints 40, glintEach 5, glintSize 14, pairSize 24, pairAlpha 0.6, refreshEvery 1 |
+| `CatchToast.TUNABLE` | `UI/CatchToast.lua` | bottom 250, textLeft 10, textWidth 180, textTop 5, lineGap 2 |
+| `LevelBanner.TUNABLE` | `UI/LevelBanner.lua` | margin 10, gap 3, textWidth 398 |
+| `TripSummary.TUNABLE` | `UI/TripSummary.lua` | margin 8, gap 6, textWidth 195, textTop 14, textGap 2, countInset 8, footerLines 3, footerHeight 55 |
+| `ResidentCard.TUNABLE` | `UI/ResidentCard.lua` | footer 294, nameWidth 260, icon 96, margin 18, gutter 16, rowHeight 17, sumTop 14, traitsTop 52, glimmerTop 166, originTop 192, buttonTop 258, buttonGap 6, refreshEvery 1, buttonWidth: 104, 64, 80, 64 |
+| `Roster.TUNABLE` | `UI/Roster.lua` | width 330, height 424, besideCard 200, left 10, right 20, top 26, bottom 6, headHeight 26, rowHeight 48, iconLeft 4, icon 38, textLeft 46, textWidth 160, nameTop 10, nameTopOfThree 5, besideMiddle 48, moodTop 22, backTop 20, backWidth 84, refreshEvery 1. No document draws this list at all |
+| `CodexWindow.TUNABLE` | `UI/CodexWindow.lua` | width 920, height 606, listPad 6, listTop 30, textLeft 12, nameTop 8, starsBottom 6, gap 3, margin 16, nameTopOnCard 25, under 8, cellWidth 163, cellHeight 57, nameGap 8, nameWidth 100, pageColumns 2, allColumns 4, allTop 44, seasonsGap 22 |
+| `P.TUNABLE` | `tools/pacing.lua` | nextPageFromBaseEdge 1, livingSeeds 20, livingMaxHours 40, livingStart 1766600000, threeSpecies: 6291, 6317, 6361 |
 
 ## 7. What later rungs need from R1's save and rolls
 
-These bind R1's slices: a later rung cannot add them to what R1 has already saved.
+A later rung cannot add these to what R1 has already saved, so they bind every change to it.
 
 - **`seed`** is one number for the whole account, a whole number from 1 to 4294967295. Draws that only this account sees come
   from it: visitors, the stall, offers and orders (gdd.md:738). A catch roll never uses it. The new-install default and
   migration 4 to 5 are pure, so both hold 0. ns.Living.Start writes the seed in that same login, before anything draws:
-  ns.Rolls.seedFrom("account", Env.serverTime(), Env.now() in whole milliseconds), or 1 if that gives 0 (T; the slice
-  ground:client-seam adds Env.serverTime). Nothing changes it afterwards. Only a damaged one becomes 0 again, with a note, and
-  is written anew. A read-only session writes none.
+  ns.Rolls.seedFrom("account", Env.serverTime(), Env.now() in whole milliseconds), or 1 if that gives 0 (T). Nothing changes it
+  afterwards. Only a damaged one becomes 0 again, with a note, and is written anew. A read-only session writes none.
 - **Server time** is Env.serverTime(): the server's whole seconds, or 0 when the client does not give them, and never the PC's own
   clock. 0 means unknown. It ends no fish's 24 hours, it sets no day (Living.SetDay is not called, so the last one stays), and it is
   written as it is into a catch's ts and into the seed facts, the account seed's included: there the milliseconds are enough. A jump
@@ -175,20 +284,81 @@ These bind R1's slices: a later rung cannot add them to what R1 has already save
   anything worked out from a name: a hash of a name can be guessed back. It is one whole number (T):
   - 0: unknown, as for every seeded fish, or when the client gives no plain class or race ID.
   - below 100000: class ID x 1000 + race ID, the third values of UnitClass and UnitRace (ForeverAPI docs/systems/Unit.md:781,
-    :2094). R1 writes this. ground:client-seam adds it as Env.who(). Living reads it at login, because the client may hide it
-    later, and passes it as ev.who beside ev.character; Codex.record takes it in `where`.
-  - from 100000 up: kept for an anonymous number that each character would draw once into its own save. The owner is asked; until
-    he agrees nothing writes one.
+    :2094). R1 writes this. It is Env.who(). Living reads it at login, because the client may hide it later, and passes it as
+    ev.who beside ev.character; Codex.record takes it in `where`.
+  - from 100000 up: kept for an anonymous number that each character would draw once into its own save. That is open with the
+    owner, and nothing writes one.
   Two characters of one class and race share a `who`, so it narrows down whose fish it is and never proves it. The roll proves it:
   before a fish's facts go out with the present character's name, the client rolls them with that name itself, and sends them only
   if that gives this very fish. `who` itself stays in the save: no export line, message or log row carries it.
 - **`pity`** counts whole misses in R1: a miss adds 1. From R2 a get-away counts half a miss, or 5/8 or 3/4 with a talent
   (gdd.md:194, keepers-path.md:207), so R2's migration multiplies every counter by 8, once. firstSheen is a mark, not a counter.
 
-## 8. "Ask me" is not in R1
+## 8. The Keep modes
 
-gdd.md:281 and gdd.md:714 name a third Keep option, "Ask me". It is left out until the owner says how it should ask. The Keep
-rule decides at once and no catch ever waits: the owner confirmed "no holding area for catches" (gdd.md:866, gdd.md:870) and no
-catch "bucket" (owner-forks.md#decided-ground-rules-2026-12-01), and asking per fish is what the rule exists to avoid
-(gdd.md:276, gdd.md:281). So R1 saves no list of waiting fish and offers "rule" and "all" only. A saved mode it does not know
-reads as "rule" and is left as it is. ns.KeepRule.decide is the one place a later answer would change.
+settings.keep.mode is "rule" (the default) or "all". A saved mode it does not know reads as "rule" and is left as it is. "Ask me" is dropped, and
+no catch ever waits: with the tank and the Reserve full, a fish worth keeping is let go, with a line of its own
+([the owner](owner-forks.md#decided-small-answers-2026-12-25)). So R1 saves no list of waiting fish. ns.KeepRule.decide chooses, and
+ns.KeepRule.whenFull is the case where both are full.
+
+## 9. What R1 leaves out, and what brings it
+
+| Left out | Comes with |
+|---|---|
+| The Line Home, our own fishing screen ([design](fishing-moment.md), [decided](owner-forks.md#decided-line-home-2026-12-25)) | right after R1 |
+| The Fishing skill in play (only the probe reads it): what skill 150, 225 and 300 change in K13's grades, and K102's 5 XP for a skill point above the account's best | R2 |
+| Decor for a page's second star (K12), which pays Glimmer and XP alone | R2 (gdd.md:640) |
+| Rested accrual (K31): the four starting hours are all there are | R2 |
+| The Codex's search and pager (ui-style.md:237), and pages beyond the seven starter ones | R2, with those pages |
+| A home for what is no fish: it is counted and logged | R2 |
+| "See in 3D" on the card (ui-style.md section 3) | R4 |
+| Pair: the card's button is there and says "Spawning arrives with R5" | R5 |
+| Chamber tabs (ui-style.md section 4), with the other chambers | R6 |
+| The "Aquarium scale" slider and the minimap button (ui-style.md:338-339) | no rung named yet |
+| Locales: every text is English and stands in its own file (ui-style.md:557) | no rung named yet |
+
+gdd.md:923 has the rest of the list.
+
+## 10. The pace, as the engine plays it today
+
+Measured by `tools/pacing.lua --r1`: 20 players a column who never stop fishing, sweep each minute, feed at once and buy as soon as they can. C is
+catches an hour, and every catch is a fish that the page asks for. The last column is a made-up page with three species, each as likely as the
+others; no starter page asks for more than one. Medians, but averages for the first Epic or better. **Bold** misses its target, with the players
+who met it. The whole table is `fixtures/pacing/r1.txt`. After a change to the engine or the constants `--r1 --check` compares it: the
+[map](../agents/map.md#checks-and-what-green-looks-like-2026-12-26) has the command.
+
+| Target | C = 30 | C = 40 | C = 80 | C = 120 | C = 40, three species |
+|---|---|---|---|---|---|
+| Banded Cask within 30 min at C = 30, 25 min at C = 40 (K69) | 18.0 min | 15.0 min | 10.0 min (no target) | 7.5 min (no target) | 10.5 min |
+| First sheen by catch 12 (K15) | catch 12 | catch 12 | catch 12 | catch 12 | catch 12 |
+| First Epic or better within 7 h on average (K69) | 2.7 h | 3.1 h | 1.5 h | 0.8 h | 2.2 h |
+| Keeper 2 by catch 1 (K113) | catch 1 | catch 1 | catch 1 | catch 1 | **catch 2** (0 of 20) |
+| Keeper 5 within 40 min at C = 30, 30 min at C = 40 (K113) | **134.0 min** (0 of 20) | **101.2 min** (0 of 20) | 50.6 min (no target) | 33.0 min (no target) | **75.0 min** (0 of 20) |
+| Keeper 6 within 2 h (K113) | **221.0 min** (0 of 20) | **172.5 min** (1 of 20) | 87.4 min | 50.0 min | **123.0 min** (10 of 20) |
+| Keeper 10 within 6 h (K69) | **12.4 h** (0 of 20) | **9.7 h** (0 of 20) | 4.9 h | 3.3 h | **8.8 h** (0 of 20) |
+
+- The Keeper targets come from a model that also counts later rungs' XP: further pages, orders, breeding, visitors, skill points, Feats (keepers-path.md:78).
+- At C = 40 the Reserve's ten places are full at catch 179.5 with one species and at catch 33 with three. R1 sells no more of them.
+- The owner is being asked about both, the early Keeper levels and the full Reserve. Neither is decided.
+
+## 11. The first session, minute by minute
+
+Fishing at C = 40 in Elwynn without a stop. `tests/test_living_session.lua` plays the first two columns, with a `/reload` after catch 8. The last
+two are 200 made-up characters on the same engine, who sweep once a minute and buy as soon as they can.
+
+| Minute | What happens | Usual (median) | Earliest to latest |
+|---|---|---|---|
+| 0 | `/aquarium` opens an empty Rain Barrel, 0/4. Buy is grey: 300 Glimmer | 0 | |
+| 1.5 | Catch 1: the "New species" toast, the page's first star, the banner for Keeper 2, 103 Glimmer. Fish can be named | 1.5 | always 1.5 |
+| 2.9 | The first mote falls. Clicked in flight it pays half as much again; what lands waits for Sweep | 2.7 | 2.2 to 2.9 |
+| 3 | The first Hefty or better fish: second star, Keeper 3 | 4.5 | 1.5 to later than 40 |
+| 6 | Catch 4: the barrel is full, 4/4 | 6 | always 6 |
+| 7.5 | The first ordinary repeat once the barrel is full goes back to the water, for 1 more Glimmer and 1 more XP | 7.5 | 7.5 to 12 |
+| 10.5 | The first fish kept in the Reserve | 9 | 7.5 to later than 40 |
+| 15.2 | 300 Glimmer: Buy lights up, one click, the Banded Cask, 4/6 | 15 | 10.5 to 27 |
+| 18 | Catch 12: the first sheen, by then at the latest. The Cask is full, 6/6 | 18 | the sheen 1.5 to 18, 6/6 at 13.5 to 30 |
+| 21.6 | Chat: "A fish is getting hungry. Feed all is free." | 21.5 | always 21.5 |
+
+- One of the 200 needed 27 minutes for the Cask, over K69's 25. Keeper 4 is far off: minute 43.5.
+- On a migrated save a first live Hefty fish can go straight back to the water, because a recorded one counts as the first (K70, gdd.md:249). It
+  still earns the second star. The first live fish of a species stays all the same, while there is room.
