@@ -20,8 +20,8 @@
 --   Breeding.percent(odds)            -> those odds as the screen shows them, a whole number
 --   Breeding.start(a, b, ctx)         -> spawn, XP, or nil and canPair's reason, and then nothing has changed. The save holds all
 --       of it at once: the spawn at the end of state.nursery.clutch, its number, the guarantee's count and the parents' rest.
---       spawn = { a, b = the parents' ids, item = their species, left = seconds until the roe are ready,
---         roe = { { traits, frail = true or nil, byPity = true or nil: only the guarantee gave it the goal }, ... } }
+--       spawn = { a, b = the parents' ids, gen = the roe's generation, item = their species, left = seconds until the roe are
+--         ready, roe = { { traits, frail = true or nil, byPity = true or nil: only the guarantee gave it the goal }, ... } }
 --   Breeding.tick(spawn, seconds, sulking, aquarium) -> whether the roe are ready. seconds: as far as the played clock went.
 --       sulking: a parent sulks, which holds the spawn (K3). aquarium: the save's, because that holds the parents' rest as well.
 local _, ns = ...
@@ -154,7 +154,8 @@ function Breeding.start(a, b, ctx)
   local roe, frail = {}, areKin(a.r, b.r) or nil
   for i, genome in ipairs(genomes) do roe[i] = { traits = ns.Genetics.serialize(defs, genome), frail = frail } end
   if given then roe[#roe].byPity = true end
-  local spawn = { a = a.id, b = b.id, item = a.r.item, left = secondsOf(ctx), roe = roe }
+  local gen = max(a.r.gen or 1, b.r.gen or 1) + 1 -- a wild fish has none saved: it is the first of its line
+  local spawn = { a = a.id, b = b.id, gen = gen, item = a.r.item, left = secondsOf(ctx), roe = roe }
   local xp = ns.Species.of(spawn.item).seasonal and 0 or ns.K.K28.spawn -- a seasonal fish has no power (the ground rules)
   local ready = ctx.played + spawn.left
   local restA, restB = ready + restOf(ga, ctx), ready + restOf(gb, ctx)

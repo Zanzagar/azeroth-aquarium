@@ -114,6 +114,16 @@ T.describe("A spawn", function()
     T.eq(ctx.state.nursery.spawns, 1)
   end)
 
+  -- Saved with the clutch, because a parent can be gone for good before the roe hatch (K60).
+  T.it("is one generation on from the older line of its parents, and a wild fish is the first", function()
+    local function generation(first, second)
+      return Breeding.start(fish(11, nil, { gen = first }), fish(12, nil, { gen = second }), context()).gen
+    end
+    T.eq(generation(nil, nil), 2, "two wild fish")
+    T.eq(generation(4, nil), 5, "the first parent's line")
+    T.eq(generation(2, 3), 4, "the second parent's line")
+  end)
+
   T.it("comes out the same from the same facts", function()
     local first = Breeding.start(fish(11, MIXED), fish(12, MIXED), context())
     T.deepEq(first, Breeding.start(fish(11, MIXED), fish(12, MIXED), context()))
