@@ -16,7 +16,7 @@ const load = () => import(path.resolve(__dirname, '..', '..', 'scripts', 'smoke.
 const ASAR = '/repo/companion/out/smoke/app.asar';
 const REPORT = { status: 'ok', residents: 2, drawn: 2, requests: ['app://aquarium/index.html', 'app://aquarium/tank.js', `file://${ASAR}/page/tank.js`,
   'app://aquarium/index.html?drag=1'] };
-const CALLS = 'onSnapshot onStatus showTank openStatus quit chooseSave openSaveFolder setOption installScreensaver removeScreensaver reportLook';
+const CALLS = 'onSnapshot onStatus onScene showTank openStatus quit chooseSave openSaveFolder setOption installScreensaver removeScreensaver reportLook reportScene';
 const KEPT = { names: ['last-good.json', 'settings.json', 'settings.lock', 'viewer'], settings: formatSettings(withOption(parseSettings(null), 'borderless', true)), lastGood: formatCopy({ account: 'smoke', payload: G2.payload }) };
 const PANEL = 'Azeroth Aquarium | On show | As of 09:08 (save 7) | Not affiliated with or endorsed by Blizzard Entertainment.';
 
@@ -130,6 +130,61 @@ test('the app\'s own files are found by name wherever they were left, and only w
   fs.writeFileSync(path.join(root, '.config', 'AzerothAquarium', 'viewer', 'Preferences'), 'changed');
   assert.deepEqual(added(again, ownFiles([root])), [path.join(root, '.config', 'AzerothAquarium', 'viewer', 'Preferences')], 'deep in a data folder that was there before, too');
   assert.deepEqual([...ownFiles([path.join(root, 'nowhere')]).keys()], []);
+});
+
+test('the run\'s own folder is no stray where the checkout lies in a folder that is searched, but its empty home and all around it still count', async (t) => {
+  const { ownFiles, added } = await load();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-strays-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const link = `${root}-link`; // as a ~/.cache that is on another disk
+  fs.symlinkSync(root, link);
+  t.after(() => fs.unlinkSync(link));
+  for (const checkout of ['azeroth-aquarium/companion', 'companion', 'work/companion']) { // the first is taken for a data folder of the app's by its name
+    const at = (name) => path.join(root, checkout, name);
+    const put = (name) => { fs.mkdirSync(path.dirname(at(name)), { recursive: true }); fs.writeFileSync(at(name), '{"noFocus":false}'); };
+    const run = at('out/smoke');
+    const look = () => ownFiles([link, at(''), at('out/smoke/home')], run);
+    put('out/smoke/home/fontconfig/CACHEDIR.TAG');
+    put('package.json');
+    const before = look();
+    for (const name of ['app.asar', 'netlog.json', 'data/settings.json', 'data/last-good.json', 'data/viewer/Preferences']) put(`out/smoke/${name}`);
+    assert.deepEqual(added(before, look()), [], checkout);
+    put('last-good.json');
+    put('out/smoke/home/.config/AzerothAquarium/Cookies');
+    assert.deepEqual(added(before, look()).sort(), ['last-good.json', 'out/smoke/home/.config/AzerothAquarium', 'out/smoke/home/.config/AzerothAquarium/Cookies'].map(at), checkout);
+  }
+});
+
+test('what other programs left in those folders cannot end the search: a link that leads nowhere, or a file or folder that nobody may read', async (t) => {
+  const { ownFiles } = await load();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-strays-'));
+  const at = (...names) => path.join(root, ...names);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const dir of ['dangling', 'linked', 'closed', 'folder/settings.json', 'AzerothAquarium/private', 'AzerothAquarium/viewer']) fs.mkdirSync(at(dir), { recursive: true });
+  fs.symlinkSync('nowhere', at('dangling', 'settings.json'));
+  fs.symlinkSync('nowhere', at('dangling', 'last-good.json'));
+  fs.symlinkSync(at('settings.json'), at('linked', 'settings.json')); // the app makes no links
+  fs.writeFileSync(at('closed', 'settings.json'), '{"noFocus":false}');
+  fs.writeFileSync(at('AzerothAquarium', 'viewer', 'Preferences'), '');
+  fs.writeFileSync(at('settings.json'), '{"noFocus":false}');
+  for (const [call, closed] of [['readFileSync', at('closed', 'settings.json')], ['readdirSync', at('AzerothAquarium', 'private')]]) {
+    const real = fs[call];
+    t.mock.method(fs, call, (name, ...rest) => { if (name === closed) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return real(name, ...rest); });
+  }
+  // What the app itself left there is still found, beside them.
+  assert.deepEqual([...ownFiles([root]).keys()].sort(), [at('AzerothAquarium'), at('AzerothAquarium', 'viewer', 'Preferences'), at('dangling', 'last-good.json'), at('settings.json')]);
+});
+
+test('a file that goes while the search looks at it does not end it', async (t) => {
+  const { ownFiles } = await load();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aaq-strays-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const name of ['last-good.json', 'settings.json', 'settings.lock']) fs.writeFileSync(path.join(root, name), '{"noFocus":false}');
+  const { lstatSync, readFileSync } = fs;
+  const gone = (real, name) => (file, ...rest) => { if (file === path.join(root, name)) fs.unlinkSync(file); return real(file, ...rest); };
+  t.mock.method(fs, 'lstatSync', gone(lstatSync, 'last-good.json'));
+  t.mock.method(fs, 'readFileSync', gone(readFileSync, 'settings.json'));
+  assert.deepEqual([...ownFiles([root]).keys()], [path.join(root, 'settings.lock')]);
 });
 
 test('the command is the one this box allows: no display to reach, headless, the app from its asar, the save by its full path', async () => {

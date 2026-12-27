@@ -159,12 +159,29 @@ test('when the save does not read, the last good copy shows, and the page is tol
   assert.equal(locked.sentTo(locked.tank(), 'aaq:status').at(-1).state, 'unreadable');
 });
 
+test('when Windows does not let it look for the newest save, the page is told that the save cannot be opened, not that there is none', async () => {
+  for (const call of ['readdir', 'stat']) {
+    for (const lastGood of [undefined, copyOf('KEEPER', payloadOf(7))]) {
+      const t = setUp({ saves: { KEEPER: payloadOf(8) }, lastGood });
+      t.memory.fail(call, 'EACCES');
+      await t.start();
+      assert.deepEqual([t.sentTo(t.tank(), 'aaq:snapshot'), t.sentTo(t.tank(), 'aaq:status').at(-1).state], [[lastGood ? payloadOf(7) : null], 'unreadable'], call);
+    }
+  }
+});
+
 test('a save older than the last good copy does not replace it; a reset does', async () => {
   for (const [save, shown] of [[payloadOf(6), 7], [payloadOf(7), 7], [payloadOf(8), 8], [payloadOf(1, 1795009999), 1]]) {
     const t = setUp({ saves: { KEEPER: save }, lastGood: copyOf('KEEPER', payloadOf(7)) });
     await t.start();
     assert.equal(t.sentTo(t.tank(), 'aaq:snapshot')[0].seq, shown, `save ${save.seq}`);
   }
+});
+
+test('the same account in small letters is the same folder: an older save there does not replace its last good copy', async () => {
+  const t = setUp({ saves: { KEEPER: payloadOf(6) }, lastGood: copyOf('keeper', payloadOf(7)) });
+  await t.start();
+  assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [payloadOf(7)]);
 });
 
 test('another account\'s last good copy shows when the save to show does not read, and the page is told how that one read', async () => {
@@ -249,6 +266,7 @@ test('a key in any of its windows ends it at once, with code 0', async () => {
 
 test('a mouse that moves 12 px or less does not end it, in the first seconds or later; one that moves further does', async () => {
   const t = setUp();
+  t.moveMouse(400, 300);
   await t.start();
   for (const ms of [10, 1500, 1200, 5000, 60000]) {
     await t.time.advance(ms);
@@ -257,15 +275,110 @@ test('a mouse that moves 12 px or less does not end it, in the first seconds or 
     await t.time.advance(3000);
     assert.deepEqual(t.exits, [], `${ms} ms later`);
   }
-  t.input(t.water()[0], 'mouseMove', { x: 2000, y: 100 });
-  assert.deepEqual(t.exits, [], 'the other window has seen nothing of it yet');
-  t.input(t.water()[0], 'mouseMove', { x: 2013, y: 100 });
+  t.input(t.tank(), 'mouseMove', { x: 417, y: 300 });
+  assert.deepEqual(t.exits, [0]);
+});
+
+test('a first move that is one long jump ends it, at once or later: the mouse is where it lay when the windows were shown', async () => {
+  for (const ms of [1, 1900, 2100, 10000]) {
+    const t = setUp();
+    t.moveMouse(400, 300);
+    await t.start();
+    await t.time.advance(ms);
+    t.moveMouse(410, 300);
+    assert.deepEqual(t.exits, [], `10 px after ${ms} ms`);
+    const far = setUp();
+    far.moveMouse(400, 300);
+    await far.start();
+    await far.time.advance(ms);
+    far.moveMouse(445, 300);
+    assert.deepEqual(far.exits, [0], `45 px after ${ms} ms`);
+  }
+});
+
+test('a preview\'s first move counts from where a window first sees the mouse while the hand may still be moving, and from where it lay after 2 s of rest', async () => {
+  const preview = async () => {
+    const t = setUp();
+    t.moveMouse(400, 300);
+    t.inputElsewhere(); // the click on Windows' Preview button
+    await t.start();
+    return t;
+  };
+  for (const ms of [1, 300, 1900]) { // the hand goes on, and the first that a window sees of it is far from where it was
+    const t = await preview();
+    for (let gone = 100; gone < ms; gone += 100) { await t.time.advance(100); t.inputElsewhere(); }
+    await t.time.advance(ms % 100);
+    t.moveMouse(700, 300);
+    t.inputElsewhere();
+    t.moveMouse(712, 300);
+    await t.time.advance(10000);
+    assert.deepEqual(t.exits, [], `after ${ms} ms`);
+    t.moveMouse(713, 300);
+    assert.deepEqual(t.exits, [0], `after ${ms} ms`);
+  }
+  const rested = await preview();
+  await rested.time.advance(2500);
+  rested.moveMouse(445, 300);
+  assert.deepEqual(rested.exits, [0]);
+});
+
+test('to ask the desktop where the mouse lies is no input: a key elsewhere right after it still ends the preview', async () => {
+  const t = setUp();
+  t.inputElsewhere();
+  await t.start();
+  await t.time.advance(400);
+  t.inputElsewhere(); // the hand comes to rest, so the mouse is looked up at 2.4 s or soon after
+  await t.time.advance(2150);
+  t.inputElsewhere();
+  await t.time.advance(600);
+  assert.deepEqual(t.exits, [0]);
+});
+
+test('a mouse that goes from one display to the next ends it as soon as it is more than 12 px from where it was first', async () => {
+  const t = setUp();
+  t.moveMouse(10, 700);
+  await t.start();
+  for (const x of [10, 4, 0, -1, -2]) {
+    t.moveMouse(x, 700);
+    assert.deepEqual(t.exits, [], `at ${x}`);
+  }
+  t.moveMouse(-3, 700);
+  assert.deepEqual(t.exits, [0]);
+});
+
+// Two displays of different scales, as Electron gives them on Windows: side by side in both units, with the same top edge.
+const MIXED = [
+  { id: 5, label: '', scaleFactor: 2, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, pixelBounds: { x: 0, y: 0, width: 3840, height: 2160 } },
+  { id: 1, label: '', scaleFactor: 1, bounds: { x: -2560, y: 0, width: 2560, height: 1440 }, pixelBounds: { x: -2560, y: 0, width: 2560, height: 1440 } },
+];
+
+test('a mouse that rests on the line between two displays of different scales does not end it, and a move there does', async () => {
+  const t = setUp({ displays: MIXED });
+  t.moveMouse(0, 1200);
+  await t.start();
+  for (const x of [0, -1, 1, -2, 0]) { // 1200 px down is 600 units down on the one, and 1200 on the other
+    t.moveMouse(x, 1200);
+    assert.deepEqual(t.exits, [], `at ${x}`);
+  }
+  t.moveMouse(-13, 1200);
+  assert.deepEqual(t.exits, [0]);
+});
+
+test('a resting mouse does not end it when its window hears of the display\'s scale only after the first look at the mouse', async () => {
+  const t = setUp({ displays: MIXED });
+  t.moveMouse(2000, 1200);
+  await t.start();
+  t.moveMouse(2000, 1200, { told: 1 });
+  t.moveMouse(2000, 1200);
+  assert.deepEqual(t.exits, []);
+  t.moveMouse(2014, 1200);
   assert.deepEqual(t.exits, [0]);
 });
 
 test('a small mouse move during startup does not mask a later key outside the screensaver', async () => {
   for (const [move, key] of [[2910, 3440], [2510, 3090], [2040, 2580], [2550, 3050], [2510, null]]) {
     const t = setUp();
+    t.moveMouse(400, 300);
     await t.start();
     await t.time.advance(move);
     t.input(t.tank(), 'mouseMove', { x: 400, y: 300 });
@@ -325,6 +438,7 @@ test('a busy power check or recent mouse input cannot mask a later detectable ke
       if (busyAt.includes(clock() - start)) busyUntil = clock() + cost;
       return false;
     };
+    t.moveMouse(400, 300);
     await t.start();
     if (click || move) {
       await t.time.advance(click || move);
@@ -491,6 +605,7 @@ test('with a look on, a key, a click and a real mouse move end it at once, whate
       assert.equal(t.time.pending(), 0);
     }
     const t = setUp({ settings: { look: 'moonbell' }, loads });
+    t.moveMouse(100, 100); // where it rests as the screensaver starts
     await t.start();
     t.input(t.tank(), 'mouseMove', { x: 100, y: 100 });
     t.input(t.tank(), 'mouseMove', { x: 108, y: 100 });
@@ -573,7 +688,6 @@ test('any input on any of three displays ends all of them at once, with either l
         for (const [type, rest] of [...inputs, ['mouseMove', { x: 113, y: 100 }]]) {
           const t = setUp({ settings: { look }, displays: DISPLAYS, loads });
           await t.start();
-          if (type === 'mouseMove') t.input(t.windows[which], type, { x: 100, y: 100 });
           assert.deepEqual(t.exits, []);
           t.input(t.windows[which], type, rest);
           assert.deepEqual([t.exits, t.alive(), t.time.pending()], [[0], [], 0], `${type} on display ${which} with ${look}`);
@@ -612,7 +726,7 @@ test('the other displays draw the reef without fish, jellyfish or a word, whatev
     for (const [what, options, texts, alive, counts] of [
       ['two fish', { saves: { KEEPER: G2.payload } }, ['As of 11:08'], 4, [2]],
       ['no fish', { saves: { KEEPER: G1.payload } }, [...EMPTY, 'As of 11:06'], 3, [2, 3]],
-      ['a damaged save', { saves: { KEEPER: fileOf(G2.payload).slice(0, -40) } }, [...EMPTY, 'Damaged: no earlier copy to show'], 3, [2]],
+      ['a damaged save', { saves: { KEEPER: fileOf(G2.payload).slice(0, -40) } }, ['Damaged: no earlier copy to show'], 3, [2]],
     ]) {
       for (const count of counts) {
         await t.test(`${count} displays, ${look}, ${what}`, async (one) => {
@@ -834,7 +948,6 @@ test('any input on any display ends all of one tank at once, whether its pages h
         await t.start();
         const [first] = t.windows;
         await t.ask(first, 'reportScene', await sceneOf(2));
-        if (type === 'mouseMove') t.input(t.windows[which], type, { x: 100, y: 100 });
         assert.deepEqual(t.exits, []);
         if (type === 'close') t.windows[which].close();
         else t.input(t.windows[which], type, rest);

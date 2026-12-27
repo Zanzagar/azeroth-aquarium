@@ -62,30 +62,33 @@ function counting(fs) {
 const WOW = '/nowhere/World of Warcraft/_forever_';
 const unexpected = (text) => assert.fail(`it warned: ${text}`);
 const storeIn = (dir, rest = {}) => createStore({ dir, wowFolder: () => WOW, fs, path, pid: 4242, warn: unexpected, ...rest });
+const keep = (store, text) => store.change('last-good.json', () => text); // stores this text as the backup, whatever is there
+const seed = (dir, name, text) => fs.writeFileSync(path.join(dir, name), text); // a file from an earlier run
 
-test('what is written reads back, in a folder made for it, and nothing else is left there', (t) => {
+test('what is written reads back, in a folder made for it, and only the lock is left there besides', (t) => {
   const dir = path.join(tempDir(t), 'AzerothAquarium');
   const store = storeIn(dir);
   assert.equal(store.read('settings.json'), null);
-  store.write('settings.json', '{"v":1}\n');
-  store.write('last-good.json', 'é');
-  store.write('settings.json', '{"v":1,"a":2}\n');
+  store.change('settings.json', () => '{"v":1}\n');
+  keep(store, 'é');
+  store.change('settings.json', () => '{"v":1,"a":2}\n');
   assert.equal(store.read('settings.json'), '{"v":1,"a":2}\n');
   assert.equal(store.read('last-good.json'), 'é');
-  assert.deepEqual(fs.readdirSync(dir).sort(), ['last-good.json', 'settings.json']);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['last-good.json', 'settings.json', 'settings.lock']);
 });
 
-test('a write goes to a temporary file in the same folder, which stays open until it has taken the old file\'s place in one step', (t) => {
+test('a backup goes under the lock to a temporary file in the same folder, which stays open until it has taken the old file\'s place in one step', (t) => {
   const dir = tempDir(t);
   const { api, log } = recording(fs);
   const store = storeIn(dir, { fs: api });
-  const temp = path.join(dir, 'last-good.json.4242.0.tmp');
+  const [file, temp, lock] = ['last-good.json', 'last-good.json.4242.0.tmp', 'settings.lock'].map((name) => path.join(dir, name));
   for (const text of ['new', 'newer']) {
     log.length = 0;
-    store.write('last-good.json', text);
-    const changes = log.filter(([name, file]) => name !== 'realpathSync' && (name !== 'lstatSync' || file === temp));
-    assert.deepEqual(changes, [['mkdirSync', dir], ['openSync', temp, 'wx'], ['lstatSync', temp], ['fstatSync'], ['ftruncateSync'], ['writeSync'], ['fsyncSync'], ['mkdirSync', dir], ['lstatSync', temp], ['fstatSync'],
-      ['renameSync', temp, path.join(dir, 'last-good.json')], ['closeSync']]);
+    keep(store, text);
+    const changes = log.filter(([name, target]) => name !== 'realpathSync' && (name !== 'lstatSync' || target === temp));
+    assert.deepEqual(changes, [['mkdirSync', dir], ['openSync', lock], ['readFileSync', file, 'utf8'],
+      ['mkdirSync', dir], ['openSync', temp, 'wx'], ['lstatSync', temp], ['fstatSync'], ['ftruncateSync'], ['writeSync'], ['fsyncSync'], ['mkdirSync', dir], ['lstatSync', temp], ['fstatSync'],
+      ['readFileSync', file, 'utf8'], ['renameSync', temp, file], ['closeSync'], ['closeSync']]);
   }
 });
 
@@ -114,16 +117,16 @@ for (const [what, plant] of Object.entries(PLANTS)) {
       let planted;
       let armed = false;
       const put = () => { plant(temp, other); planted = fs.lstatSync(temp).ino; };
-      const { api } = recording(fs, (name) => { if (armed && name === 'openSync' && !planted) put(); });
+      const { api } = recording(fs, (name, [file]) => { if (armed && name === 'openSync' && file === temp && !planted) put(); });
       const store = storeIn(dir, { fs: api, warn });
-      store.write('last-good.json', 'old'); // this run had a file of that name before, and has published it
+      keep(store, 'old'); // this run had a file of that name before, and has published it
       if (!late) put();
       armed = true;
-      store.write('last-good.json', 'new');
-      assert.deepEqual([store.read('last-good.json'), fs.readdirSync(dir)], ['new', ['last-good.json', 'last-good.json.4242.0.tmp']]);
+      keep(store, 'new');
+      assert.deepEqual([store.read('last-good.json'), fs.readdirSync(dir)], ['new', ['last-good.json', 'last-good.json.4242.0.tmp', 'settings.lock']]);
       assert.ok(fs.lstatSync(path.join(dir, 'last-good.json')).isFile());
       assert.deepEqual([fs.lstatSync(temp).ino, fs.readFileSync(temp, 'utf8'), fs.readFileSync(other, 'utf8')], [planted, 'the player\'s save', 'the player\'s save']);
-      store.write('last-good.json', 'newer');
+      keep(store, 'newer');
       assert.deepEqual([store.read('last-good.json'), warnings], ['newer', [`${temp} was there already and was left alone`]], 'said once');
     });
   }
@@ -155,14 +158,14 @@ for (const [what, swap] of Object.entries(SWAPS)) {
         if (name === step) change();
       }).api);
       const store = storeIn(dir, { warn, fs: api });
-      assert.throws(() => store.write('last-good.json', 'half'), /EIO/);
+      assert.throws(() => keep(store, 'half'), /EIO/);
       refused = false;
       if (when === 'before the next write') change();
       else step = 'fsyncSync';
-      store.write('last-good.json', 'new');
+      keep(store, 'new');
       assert.deepEqual([store.read('last-good.json'), look(), open.size], ['new', there, 0]);
       assert.ok(fs.lstatSync(path.join(dir, 'last-good.json')).isFile());
-      store.write('last-good.json', 'newer');
+      keep(store, 'newer');
       assert.deepEqual([store.read('last-good.json'), look(), warnings], ['newer', there, [`${temp} is no longer this run's file, so what is there was left alone`]], 'said once');
       assert.deepEqual(fs.readdirSync(dir).filter((name) => name.includes('.4242.')), there[0] ? ['last-good.json.4242.0.tmp'] : []);
     });
@@ -176,13 +179,13 @@ test('a write whose new file is taken away as well fails, keeps the old backup a
     if (taking && name === 'fsyncSync') for (const file of fs.readdirSync(dir)) if (file.endsWith('.tmp')) fs.rmSync(path.join(dir, file));
   }).api);
   const store = storeIn(dir, { fs: api, warn });
-  store.write('last-good.json', 'old');
+  keep(store, 'old');
   taking = true;
-  assert.throws(() => store.write('last-good.json', 'new'), { message: `${temp.replace('.0.', '.1.')} is no longer this run's file, so what is there was left alone` });
+  assert.throws(() => keep(store, 'new'), { message: `${temp.replace('.0.', '.1.')} is no longer this run's file, so what is there was left alone` });
   assert.deepEqual([store.read('last-good.json'), open.size, warnings.length], ['old', 0, 1]);
   taking = false;
-  store.write('last-good.json', 'new');
-  assert.deepEqual([store.read('last-good.json'), fs.readdirSync(dir), open.size, warnings.length], ['new', ['last-good.json'], 0, 1]);
+  keep(store, 'new');
+  assert.deepEqual([store.read('last-good.json'), fs.readdirSync(dir), open.size, warnings.length], ['new', ['last-good.json', 'settings.lock'], 0, 1]);
 });
 
 test('what has the temporary file\'s name is this run\'s own only as a file with the same volume and number, to the last digit', (t) => {
@@ -197,7 +200,7 @@ test('what has the temporary file\'s name is this run\'s own only as a file with
       return numbers({ ...own, isFile: () => true, ...(file === temp ? differs : {}) }, options);
     };
     const store = storeIn(dir, { fs: api, warn });
-    store.write('last-good.json', 'new');
+    keep(store, 'new');
     const refused = what === 'itself' ? 0 : 1;
     assert.deepEqual([store.read('last-good.json'), warnings.length, fs.existsSync(temp)], ['new', refused, refused === 1], what);
   }
@@ -258,7 +261,7 @@ test('while one copy changes the settings, another waits half a second at most a
     waited = 0;
     const before = slow.read('settings.json');
     assert.equal(slow.change('settings.json', (text) => {
-      assert.throws(() => quick.change('settings.json', never, first), { message: 'another copy of the app is changing settings.json' });
+      assert.throws(() => quick.change('settings.json', never, first), { message: 'settings.lock is open in another copy of the app', busy: true });
       assert.deepEqual([slow.read('settings.json'), waited], [before, 500]);
       return `${text} slow`;
     }, first), true);
@@ -307,7 +310,7 @@ for (const [what, [put, error]] of Object.entries(OBSTACLES)) {
   test(`${what} at the name of the lock: a save fails at once and leaves it as it is, and works once it is gone`, (t) => {
     const { dir, other, warn } = besideAnother(t);
     const lock = path.join(dir, 'settings.lock');
-    storeIn(dir).write('settings.json', 'old');
+    seed(dir, 'settings.json', 'old');
     put(lock, other);
     const look = () => [fs.lstatSync(lock).ino, fs.lstatSync(lock).isFile() ? fs.readFileSync(lock, 'utf8') : fs.lstatSync(lock).isDirectory() ? fs.readdirSync(lock) : fs.readlinkSync(lock)];
     const there = [look(), fs.readdirSync(path.dirname(dir)), fs.readFileSync(other, 'utf8')];
@@ -347,6 +350,25 @@ test('a folder that starts to lead into the WoW folder while a change waits for 
   drive.closeSync(held);
 });
 
+test('a folder that starts to lead into the WoW folder while that one is looked up: nothing is made there, not even the lock', (t) => {
+  const root = tempDir(t);
+  const [dir, own, wow] = ['AzerothAquarium', 'Own', 'Game'].map((name) => path.join(root, name));
+  for (const folder of [own, wow]) fs.mkdirSync(folder);
+  fs.symlinkSync(own, dir);
+  const api = Object.create(fs);
+  let switched = false;
+  api.realpathSync = { native(target) {
+    if (target === wow && !switched) {
+      switched = true;
+      fs.unlinkSync(dir);
+      fs.symlinkSync(wow, dir);
+    }
+    return fs.realpathSync.native(target);
+  } };
+  assert.throws(() => keep(storeIn(dir, { fs: api, wowFolder: () => [own + '.gone', wow] }), 'new'), /inside the WoW folder/);
+  assert.deepEqual([fs.readdirSync(wow), fs.readdirSync(own)], [[], []]);
+});
+
 test('a folder that leads elsewhere by the time a change is written: the lock counts only where it was taken, so nothing is replaced there', (t) => {
   const root = tempDir(t);
   const [dir, own, other] = ['AzerothAquarium', 'Own', 'Other'].map((name) => path.join(root, name));
@@ -367,10 +389,8 @@ test('a folder that leads elsewhere by the time a change is written: the lock co
   assert.equal(fs.readFileSync(path.join(other, 'settings.json'), 'utf8'), 'the same and mine');
 });
 
-for (const [name, save] of [
-  ['last-good.json', (store, text) => store.write('last-good.json', text)],
-  ['settings.json', (store, text) => store.change('settings.json', () => text)],
-]) {
+for (const name of ['last-good.json', 'settings.json']) {
+  const save = (store, text) => store.change(name, () => text);
   for (const place of [name, 'another.json']) {
     test(`the temporary file of ${name} that somebody renamed to ${place} between two writes is not written to any more`, (t) => {
       const dir = tempDir(t);
@@ -389,6 +409,98 @@ for (const [name, save] of [
     });
   }
 }
+
+for (const name of ['last-good.json', 'settings.json']) {
+  test(`a folder that leads elsewhere right after the lock was taken: ${name} there is not replaced, and the next try has the lock of that folder`, (t) => {
+    const root = tempDir(t);
+    const [dir, own, other] = ['AzerothAquarium', 'Own', 'Other'].map((folder) => path.join(root, folder));
+    for (const folder of [own, other]) { fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, name), 'theirs'); }
+    fs.symlinkSync(own, dir);
+    const api = Object.create(fs);
+    api.openSync = (file, ...rest) => {
+      const fd = fs.openSync(file, ...rest);
+      if (file.endsWith('.lock') && fs.readlinkSync(dir) === own) { fs.unlinkSync(dir); fs.symlinkSync(other, dir); }
+      return fd;
+    };
+    const store = storeIn(dir, { fs: api });
+    assert.throws(() => store.change(name, () => 'mine'), { message: `${dir} leads to another folder than when the change began` });
+    assert.deepEqual([own, other].map((folder) => fs.readFileSync(path.join(folder, name), 'utf8')), ['theirs', 'theirs']);
+    assert.equal(store.change(name, (text) => `${text} and mine`), true);
+    assert.deepEqual([own, other].map((folder) => fs.readFileSync(path.join(folder, name), 'utf8')), ['theirs', 'theirs and mine']);
+  });
+}
+
+test('a folder that leads elsewhere right after the lock was taken: what is there cannot make a change unnecessary', (t) => {
+  const root = tempDir(t);
+  const [dir, own, other] = ['AzerothAquarium', 'Own', 'Other'].map((folder) => path.join(root, folder));
+  for (const [folder, text] of [[own, '7'], [other, '9']]) { fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'last-good.json'), text); }
+  fs.symlinkSync(own, dir);
+  const api = Object.create(fs);
+  api.openSync = (file, ...rest) => {
+    const fd = fs.openSync(file, ...rest);
+    if (file.endsWith('.lock') && fs.readlinkSync(dir) === own) { fs.unlinkSync(dir); fs.symlinkSync(other, dir); }
+    return fd;
+  };
+  const store = storeIn(dir, { fs: api });
+  assert.throws(() => store.change('last-good.json', (text) => (text === '9' ? null : '8')), { message: `${dir} leads to another folder than when the change began` });
+});
+
+test('a folder that leads into the WoW folder by the last look at the file: nothing there is replaced, whatever has the same names', (t) => {
+  const root = tempDir(t);
+  const [dir, own, wow] = ['AzerothAquarium', 'Own', 'Game'].map((folder) => path.join(root, folder));
+  for (const folder of [own, wow]) { fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'last-good.json'), 'old'); }
+  const temp = path.join(wow, 'last-good.json.4242.0.tmp');
+  fs.writeFileSync(temp, 'theirs');
+  fs.symlinkSync(own, dir);
+  const api = Object.create(fs);
+  let reads = 0;
+  api.readFileSync = (...args) => {
+    const text = fs.readFileSync(...args);
+    if (++reads === 2) { fs.unlinkSync(dir); fs.symlinkSync(wow, dir); }
+    return text;
+  };
+  const { api: counted, open } = counting(api);
+  t.after(() => { for (const fd of open) fs.closeSync(fd); });
+  assert.throws(() => keep(storeIn(dir, { fs: counted, wowFolder: () => wow }), 'new'), { message: `${dir} leads to another folder than when the change began` });
+  assert.deepEqual([fs.readFileSync(path.join(wow, 'last-good.json'), 'utf8'), fs.readFileSync(temp, 'utf8')], ['old', 'theirs']);
+});
+
+for (const when of ['while the lock is waited for', 'between the look at the lock and its opening']) test(`a folder that leads elsewhere only ${when}: no lock is taken there, and nothing is replaced under it`, (t) => {
+  const root = tempDir(t);
+  const [dir, own, other] = ['AzerothAquarium', 'Own', 'Other'].map((folder) => path.join(root, folder));
+  for (const folder of [own, other]) { fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'last-good.json'), 'theirs'); }
+  const lead = (folder) => { fs.rmSync(dir, { force: true }); fs.symlinkSync(folder, dir); };
+  lead(own);
+  const drive = withWindowsOpen(fs);
+  const held = drive.openSync(path.join(own, 'settings.lock'), MAKE_ALONE); // by another copy, all the time
+  const api = Object.create(drive);
+  api.openSync = (file, ...rest) => { const fd = drive.openSync(file, ...rest); if (file.endsWith('.lock')) lead(own); return fd; };
+  if (when.startsWith('between')) api.lstatSync = (file, ...rest) => { if (file.endsWith('.lock')) lead(other); return fs.lstatSync(file, ...rest); };
+  const store = storeIn(dir, { fs: api, sleep: () => lead(other) });
+  assert.throws(() => keep(store, 'mine'), { message: `${dir} leads to another folder than when the change began` });
+  assert.deepEqual([fs.readFileSync(path.join(own, 'last-good.json'), 'utf8'), fs.readdirSync(other)], ['theirs', ['last-good.json']]);
+  drive.closeSync(held);
+});
+
+// The shell protects the settings it was told of, for the whole session. A folder that cannot be looked at for a moment must
+// not hide what the last read has just seen, or the next try could find a repaired file and write over it.
+test('a file that changed during the flush is reported, also when the folder cannot be looked at right after', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'settings.json');
+  fs.writeFileSync(file, 'old');
+  let flushed = false, seen = false;
+  const { api } = recording(fs, (name, args) => {
+    if (name === 'renameSync') assert.fail('nothing may be published');
+    if (name === 'fsyncSync' && !flushed) { flushed = true; fs.writeFileSync(file, 'newer'); }
+    if (flushed && name === 'readFileSync' && args[0] === file) seen = true;
+    if (seen && name === 'realpathSync') throw Object.assign(new Error('EACCES: realpath'), { code: 'EACCES' });
+  });
+  const asked = [];
+  const store = storeIn(dir, { fs: api, warn: () => {} });
+  assert.equal(store.change('settings.json', () => 'mine', false, (text) => { asked.push(text); return text === 'old'; }), false);
+  assert.equal(asked.at(-1), 'newer');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'newer');
+});
 
 // Real threads, each a copy of the app. In each round they start together, and each tries once to add 1 to the number in the
 // file. Gives each round's [changes made, the number, what is left in the folder].
@@ -433,7 +545,7 @@ async function race(t, { copies, rounds, wait }) {
     for (let round = 0; round < ${rounds}; round += 1) {
       if (copy === 0) {
         Atomics.store(shared, MADE, 0);
-        store.write('settings.json', '0');
+        fs.writeFileSync(dir + '/settings.json', '0');
       }
       together();
       try {
@@ -484,7 +596,7 @@ test('only a busy lock is waited for: any other refusal is an error at once', (t
     ['renameSync', at(temp), change, ['settings.json', temp, 'settings.lock']],
     ['realpathSync', at('viewer'), (store) => store.makeFolder('viewer'), ['settings.json', temp, 'settings.lock']],
   ]) {
-    storeIn(dir, { pid: 1 }).write('settings.json', 'old');
+    seed(dir, 'settings.json', 'old');
     const store = storeIn(dir, { fs: recording(fs, refusing(call, target)).api, sleep: never });
     assert.throws(() => act(store), { code: 'EPERM' }, `${call} ${target}`);
     assert.deepEqual([store.read('settings.json'), fs.readdirSync(dir)], ['old', left], `${call} ${target}`);
@@ -495,7 +607,7 @@ test('a change that fails gives the lock back, and the file is as it was', (t) =
   const dir = tempDir(t);
   const drive = withWindowsOpen(fs);
   const [store, other] = [4242, 99].map((pid) => storeIn(dir, { pid, fs: drive, sleep: never }));
-  store.write('settings.json', 'old');
+  seed(dir, 'settings.json', 'old');
   assert.throws(() => store.change('settings.json', () => { throw new Error('no'); }), /no/);
   assert.equal(store.read('settings.json'), 'old');
   other.change('settings.json', (text) => `${text} and new`);
@@ -507,7 +619,7 @@ test('a change that fails gives the lock back, and the file is as it was', (t) =
 for (const step of ['ftruncateSync', 'writeSync', 'fsyncSync', 'lstatSync', 'fstatSync', 'renameSync']) {
   test(`a write whose ${step} fails keeps the old file whole and one temporary file, however often; the next good one uses that up`, (t) => {
     const dir = tempDir(t);
-    storeIn(dir).write('last-good.json', 'the last good copy');
+    seed(dir, 'last-good.json', 'the last good copy');
     let full = true;
     const recorded = recording(fs, (name, [target, bytes]) => {
       if (!full || name !== step || (name === 'lstatSync' && !target.endsWith('.tmp'))) return;
@@ -517,12 +629,13 @@ for (const step of ['ftruncateSync', 'writeSync', 'fsyncSync', 'lstatSync', 'fst
     const { api, open } = counting(recorded.api);
     const store = storeIn(dir, { fs: api });
     for (let tries = 0; tries < 5; tries += 1) {
-      assert.throws(() => store.write('last-good.json', 'half of a newer one'), { code: 'ENOSPC' });
-      assert.deepEqual([store.read('last-good.json'), fs.readdirSync(dir), open.size], ['the last good copy', ['last-good.json', 'last-good.json.4242.0.tmp'], 1]);
+      assert.throws(() => keep(store, 'half of a newer one'), { code: 'ENOSPC' });
+      assert.deepEqual([store.read('last-good.json'), fs.readdirSync(dir), open.size],
+        ['the last good copy', ['last-good.json', 'last-good.json.4242.0.tmp', 'settings.lock'], 1]);
     }
     full = false;
-    store.write('last-good.json', 'short');
-    assert.deepEqual([store.read('last-good.json'), fs.readdirSync(dir), open.size], ['short', ['last-good.json'], 0]);
+    keep(store, 'short');
+    assert.deepEqual([store.read('last-good.json'), fs.readdirSync(dir), open.size], ['short', ['last-good.json', 'settings.lock'], 0]);
     assert.deepEqual(recorded.log.filter(([name]) => /^(?:rm|unlink)/.test(name)), [], 'nothing was removed by its name');
   });
 }
@@ -530,12 +643,13 @@ for (const step of ['ftruncateSync', 'writeSync', 'fsyncSync', 'lstatSync', 'fst
 test('a temporary file that cannot be made is an error, and nothing is left or open', (t) => {
   const dir = tempDir(t);
   let refused = true;
-  const { api, open } = counting(recording(fs, (name) => { if (refused) failing('openSync')(name); }).api);
+  const temp = path.join(dir, 'last-good.json.4242.0.tmp');
+  const { api, open } = counting(recording(fs, (name, args) => { if (refused) failing('openSync', temp)(name, args); }).api);
   const store = storeIn(dir, { fs: api });
-  assert.throws(() => store.write('last-good.json', 'new'), /EIO: openSync/);
-  assert.deepEqual([fs.readdirSync(dir), open.size], [[], 0]);
+  assert.throws(() => keep(store, 'new'), /EIO: openSync/);
+  assert.deepEqual([fs.readdirSync(dir), open.size], [['settings.lock'], 0]);
   refused = false;
-  store.write('last-good.json', 'new');
+  keep(store, 'new');
   assert.equal(store.read('last-good.json'), 'new');
 });
 
@@ -545,11 +659,11 @@ test('a file that is published is stored, also when closing it fails: it says so
   let fails = true;
   api.closeSync = (fd) => { fs.closeSync(fd); if (fails) throw new Error('EIO: closeSync'); };
   const store = storeIn(dir, { fs: api, warn });
-  store.write('last-good.json', 'new');
-  assert.deepEqual([store.read('last-good.json'), warnings], ['new', [`${temp} could not be closed: EIO: closeSync`]]);
+  assert.equal(keep(store, 'new'), true);
+  assert.deepEqual([store.read('last-good.json'), warnings], ['new', [temp, 'settings.lock'].map((file) => `${file} could not be closed: EIO: closeSync`)]);
   fails = false;
-  store.write('last-good.json', 'newer');
-  assert.deepEqual([store.read('last-good.json'), fs.readdirSync(dir), warnings.length], ['newer', ['last-good.json'], 1]);
+  keep(store, 'newer');
+  assert.deepEqual([store.read('last-good.json'), fs.readdirSync(dir), warnings.length], ['newer', ['last-good.json', 'settings.lock'], 2]);
 });
 
 // 0 and all ones stand for no number (MS-FSCC, 64-bit file ID). Node reads the second one as -1n.
@@ -557,7 +671,7 @@ test('on a drive that gives its files no number nothing is published, because a 
   // Told of the open file and of the name, or of one of them only: the two do not come from the same Windows call.
   for (const [own, named] of [[0n, 0n], [-1n, -1n], [0n, null], [-1n, null], [null, 0n], [null, -1n]]) {
     const { dir, other, temp } = besideAnother(t);
-    storeIn(dir).write('last-good.json', 'old');
+    seed(dir, 'last-good.json', 'old');
     const { api, open } = counting(fs);
     t.after(() => { for (const fd of open) fs.closeSync(fd); });
     const numbered = (entry, ino) => (entry && ino !== null ? Object.assign(entry, { ino }) : entry);
@@ -566,8 +680,8 @@ test('on a drive that gives its files no number nothing is published, because a 
     const store = storeIn(dir, { fs: api });
     for (const put of [() => {}, () => { fs.rmSync(temp); fs.copyFileSync(other, temp); }, () => {}]) {
       put();
-      assert.throws(() => store.write('last-good.json', 'new'), { message: `${temp} cannot be told from other files on this drive` });
-      assert.deepEqual([store.read('last-good.json'), fs.readdirSync(dir), open.size], ['old', ['last-good.json', 'last-good.json.4242.0.tmp'], 1]);
+      assert.throws(() => keep(store, 'new'), { message: `${temp} cannot be told from other files on this drive` });
+      assert.deepEqual([store.read('last-good.json'), fs.readdirSync(dir), open.size], ['old', ['last-good.json', 'last-good.json.4242.0.tmp', 'settings.lock'], 1]);
     }
     assert.equal(fs.readFileSync(temp, 'utf8'), 'the player\'s save');
   }
@@ -577,12 +691,12 @@ test('the temporary file of one name never becomes another', (t) => {
   const dir = tempDir(t);
   let refused = true;
   const store = storeIn(dir, { fs: recording(fs, (name) => { if (refused) failing('renameSync')(name); }).api });
-  assert.throws(() => store.write('last-good.json', 'a tank'), /EIO/);
+  assert.throws(() => keep(store, 'a tank'), /EIO/);
   refused = false;
-  store.write('settings.json', '{}');
+  store.change('settings.json', () => '{}');
   assert.deepEqual([store.read('settings.json'), fs.readFileSync(path.join(dir, 'last-good.json.4242.0.tmp'), 'utf8')], ['{}', 'a tank']);
-  store.write('last-good.json', 'a tank');
-  assert.deepEqual([store.read('settings.json'), store.read('last-good.json'), fs.readdirSync(dir)], ['{}', 'a tank', ['last-good.json', 'settings.json']]);
+  keep(store, 'a tank');
+  assert.deepEqual([store.read('settings.json'), store.read('last-good.json'), fs.readdirSync(dir)], ['{}', 'a tank', ['last-good.json', ...LOCKED]]);
 });
 
 test('only the companion\'s own two files can be named', (t) => {
@@ -590,7 +704,6 @@ test('only the companion\'s own two files can be named', (t) => {
   const { api, log } = recording(fs);
   const store = storeIn(dir, { fs: api });
   for (const name of ['../settings.json', 'other.json', '', 'SETTINGS.JSON', 'settings.json.tmp', '/etc/passwd', 'toString', null]) {
-    assert.throws(() => store.write(name, 'x'), /not one of the companion's files/, String(name));
     assert.throws(() => store.read(name), /not one of the companion's files/, String(name));
     assert.throws(() => store.change(name, () => 'x'), /not one of the companion's files/, String(name));
   }
@@ -618,7 +731,7 @@ test('a folder inside the WoW folder is refused before anything is made there', 
   for (const dir of [path.join(wow, 'Interface', 'AddOns', 'AzerothAquarium'), wow]) {
     const { api, log } = recording(fs);
     const store = storeIn(dir, { wowFolder: () => wow, fs: api });
-    for (const make of [() => store.write('settings.json', '{}'), () => store.change('settings.json', () => '{}'), () => store.makeFolder('viewer')]) {
+    for (const make of [() => keep(store, '{}'), () => store.change('settings.json', () => '{}'), () => store.makeFolder('viewer')]) {
       assert.throws(make, (err) => err.message.includes('is inside the WoW folder') && err.message.includes(`(${wow})`));
     }
     assert.ok(log.every(([name]) => name === 'realpathSync' || name === 'lstatSync'), JSON.stringify(log));
@@ -627,13 +740,23 @@ test('a folder inside the WoW folder is refused before anything is made there', 
   assert.deepEqual(fs.readdirSync(path.join(wow, 'Interface', 'AddOns')), []);
 });
 
+test('one of Blizzard\'s client folders is refused whatever WoW folder is set, and so is each of several that are known', (t) => {
+  const root = tempDir(t);
+  const [ptr, moved, game] = ['_ptr_', 'Moved', 'Game'].map((name) => path.join(root, name));
+  for (const [dir, wow, around] of [[path.join(ptr, 'x'), WOW, ptr], [path.join(game, 'x'), [moved, game], game], [path.join(moved, 'x'), [moved, game], moved]]) {
+    const store = storeIn(dir, { wowFolder: () => wow });
+    for (const make of [() => keep(store, '{}'), () => store.makeFolder('viewer')]) assert.throws(make, (err) => err.message.includes(`is inside the WoW folder (${around})`));
+  }
+  assert.deepEqual(fs.readdirSync(root), []);
+});
+
 test('a link that leads into the WoW folder is refused too', (t) => {
   const root = tempDir(t);
   const wow = path.join(root, '_forever_');
   fs.mkdirSync(path.join(wow, 'WTF'), { recursive: true });
   fs.symlinkSync(path.join(wow, 'WTF'), path.join(root, 'AzerothAquarium'));
   for (const dir of [path.join(root, 'AzerothAquarium'), path.join(root, 'AzerothAquarium', 'deeper', 'still')]) {
-    assert.throws(() => storeIn(dir, { wowFolder: () => wow }).write('last-good.json', '{}'), /inside the WoW folder/, dir);
+    assert.throws(() => keep(storeIn(dir, { wowFolder: () => wow }), '{}'), /inside the WoW folder/, dir);
     assert.throws(() => storeIn(dir, { wowFolder: () => wow }).makeFolder('viewer'), /inside the WoW folder/, dir);
   }
   const own = path.join(root, 'Own');
@@ -650,14 +773,14 @@ test('a temporary file that lies in the WoW folder by the next try, because anot
   const { api, open } = counting(recording(fs, (name) => { if (refused) failing('renameSync')(name); }).api);
   t.after(() => { for (const fd of open) fs.closeSync(fd); });
   const store = storeIn(dir, { fs: api, wowFolder: () => wow });
-  assert.throws(() => store.write('last-good.json', 'half'), /EIO/);
+  assert.throws(() => keep(store, 'half'), /EIO/);
   refused = false;
   wow = path.dirname(dir);
-  assert.throws(() => store.write('last-good.json', 'new'), /inside the WoW folder/);
-  assert.deepEqual([fs.readdirSync(dir), fs.readFileSync(path.join(dir, 'last-good.json.4242.0.tmp'), 'utf8')], [['last-good.json.4242.0.tmp'], 'half']);
+  assert.throws(() => keep(store, 'new'), /inside the WoW folder/);
+  assert.deepEqual([fs.readdirSync(dir), fs.readFileSync(path.join(dir, 'last-good.json.4242.0.tmp'), 'utf8')], [['last-good.json.4242.0.tmp', 'settings.lock'], 'half']);
   wow = WOW;
-  store.write('last-good.json', 'new');
-  assert.deepEqual([fs.readdirSync(dir), store.read('last-good.json')], [['last-good.json'], 'new']);
+  keep(store, 'new');
+  assert.deepEqual([fs.readdirSync(dir), store.read('last-good.json')], [['last-good.json', 'settings.lock'], 'new']);
 });
 
 // A link put in the place of the folder, by when: what the write is about to do, with which file, and what else happens then.
@@ -682,7 +805,7 @@ for (const [when, step, file, more = () => {}] of [
     };
     const store = storeIn(dir, { wowFolder: () => wow, fs: api, warn: () => {} });
     t.after(() => { for (const fd of open) fs.closeSync(fd); });
-    assert.throws(() => store.write('last-good.json', 'new'), /inside the WoW folder/);
+    assert.throws(() => keep(store, 'new'), /inside the WoW folder/);
     assert.deepEqual([fs.readdirSync(wow), fs.readFileSync(path.join(wow, 'last-good.json'), 'utf8')], [there, 'the game\'s']);
   });
 }
@@ -745,7 +868,7 @@ for (const first of [true, false]) {
   for (const step of ['ftruncateSync', 'writeSync', 'fsyncSync', 'lstatSync', 'fstatSync', 'renameSync']) {
     test(`${first ? 'a first' : 'a later'} save whose ${step} fails stores nothing, gives the lock back and leaves one temporary file, however often; the next good one uses that up`, (t) => {
       const dir = tempDir(t);
-      if (!first) storeIn(dir).write('settings.json', 'old');
+      if (!first) seed(dir, 'settings.json', 'old');
       let full = true;
       const recorded = recording(withWindowsOpen(fs), (name, [target, bytes]) => {
         if (!full || name !== step || (name === 'lstatSync' && !target.endsWith('.tmp'))) return;
@@ -788,7 +911,7 @@ test('another file at the name of the temporary one, between two saves or during
 
 test('a disk that takes only part of the text gets no settings published', (t) => {
   const dir = tempDir(t);
-  storeIn(dir).write('settings.json', 'old');
+  seed(dir, 'settings.json', 'old');
   // With a limit on the size of a file the system takes the part that fits, and refuses the rest.
   const script = `const { createStore } = require(${JSON.stringify(STORE)});
     const store = createStore({ dir: ${JSON.stringify(dir)}, wowFolder: () => ${JSON.stringify(WOW)}, pid: 4242 });
@@ -800,7 +923,7 @@ test('a disk that takes only part of the text gets no settings published', (t) =
 test('a save is on the disk before it is published, or a power cut could leave an empty file in its place', (t) => {
   const dir = tempDir(t);
   const saves = [
-    ['last-good.json', (store) => store.write('last-good.json', 'new')],
+    ['last-good.json', (store) => keep(store, 'new')],
     ['settings.json', (store) => store.change('settings.json', () => 'first', true)],
     ['settings.json', (store) => store.change('settings.json', () => 'second', false)],
   ];
@@ -1412,7 +1535,7 @@ test('a directory supplied by another launch gets a fresh lookup before use', (t
     }
     return fs.realpathSync.native(target);
   } };
-  assert.doesNotThrow(() => storeIn(dir, { fs: api }).write('last-good.json', 'first'));
-  // Two for the folder that was missing at first, and one before the file is published.
-  assert.deepEqual([lookups, fs.readFileSync(path.join(dir, 'last-good.json'), 'utf8')], [3, 'first']);
+  assert.doesNotThrow(() => keep(storeIn(dir, { fs: api }), 'first'));
+  // Two for the folder that was missing at first, two before the lock, and one for each step from there until the file is published.
+  assert.deepEqual([lookups, fs.readFileSync(path.join(dir, 'last-good.json'), 'utf8')], [8, 'first']);
 });

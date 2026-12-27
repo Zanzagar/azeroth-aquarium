@@ -14,7 +14,7 @@ const { createPaneCalls, registerBridge } = require('./bridge.js');
 const { ALL, planWindows } = require('./displays.js');
 const { createExitPolicy } = require('./exitpolicy.js');
 const { parseCopy } = require('./last-good.js');
-const { saveFile, findSaves } = require('./paths.js');
+const { saveFile, sameAccount, scanSaves } = require('./paths.js');
 const { lookOf } = require('./settings.js');
 const { LAST_GOOD } = require('./store.js');
 const { createOpener, hardenSession, reveal } = require('./windows.js');
@@ -28,24 +28,27 @@ function addressOf({ tank, part }) {
   return `index.html?${['night=1', ...only].join('&')}`;
 }
 
-// The picked account's save, there or not, else the one saved last; null when there is none.
+// { save, refused }: the picked account's save, there or not, else the one saved last. save is null when there is none, and
+// refused whether that is only because Windows did not let us look (paths.js).
 async function chosenSave({ account, folder, files }) {
-  return account === null ? (await findSaves(folder, files))[0] ?? null : { account, file: saveFile(folder, account, files) };
+  if (account !== null) return { save: { account, file: saveFile(folder, account, files) } };
+  const { saves, refused } = await scanSaves(folder, files);
+  return { save: saves[0] ?? null, refused };
 }
 
 // readTank({ account, folder, copy, files }) -> { payload, state }: the AAQ 1 payload to show, or null, and how the save
 // read, by the same rules as poller.js. copy is the last good one, { account, payload }, or null, whichever account it is of.
 async function readTank({ account, folder, copy, files }) {
-  const save = await chosenSave({ account, folder, files });
+  const { save, refused } = await chosenSave({ account, folder, files });
   const last = copy && copy.payload;
-  if (save === null) return { payload: last, state: 'missing' };
+  if (save === null) return { payload: last, state: refused ? 'unreadable' : 'missing' };
   let result;
   try {
     result = decode(await files.fs.readFile(save.file));
   } catch (err) {
     return { payload: last, state: err.code === 'ENOENT' ? 'missing' : 'unreadable' };
   }
-  const own = copy && copy.account === save.account ? last : null; // seq counts within one account
+  const own = copy && sameAccount(copy.account, save.account) ? last : null; // seq counts within one account
   const better = result.status === 'ok' && accepts(judge(own, result.payload));
   return { payload: better ? result.payload : last, state: result.status };
 }
@@ -111,6 +114,11 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
     pages.filter(({ tank }) => tank).forEach(tellStatus);
   }
 
+  // An input event as the exit policy takes it. Electron tells the mouse's place in units of the display it is on, so two
+  // pixels on the line between displays of different scales can be hundreds of units apart. Hence the real pixels.
+  const mouse = () => screen.dipToScreenPoint(screen.getCursorScreenPoint());
+  const onDesktop = ({ type }) => (type === 'mouseMove' ? { type, ...mouse() } : { type });
+
   function cover({ bounds, tank, part }) {
     const page = { tank, win: null, ready: false };
     page.win = openPage(addressOf({ tank, part }), { ...bounds, frame: false, roundedCorners: false, skipTaskbar: true }, () => {
@@ -123,7 +131,7 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
     win.setBounds(bounds);
     win.setAlwaysOnTop(true, 'screen-saver');
     win.setFullScreen(true);
-    win.webContents.on('input-event', (_event, input) => { if (policy.sawInput(win, input, clock())) end(); });
+    win.webContents.on('input-event', (_event, input) => { if (policy.sawInput(onDesktop(input), clock())) end(); });
     win.on('closed', end);
     return page;
   }
@@ -174,6 +182,7 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
 
   function look() {
     const seconds = powerMonitor.getSystemIdleTime();
+    policy.sawRest(seconds, mouse);
     const at = clock();
     if (policy.sawIdle(seconds, at)) {
       end();
@@ -187,7 +196,7 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
       pages.forEach(tellStatus);
     }
   }
-  look();
+  look(); // now that the windows are shown
 
   let copy = null;
   try {

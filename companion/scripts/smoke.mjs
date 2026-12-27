@@ -31,7 +31,7 @@ const LONGEST_MS = 40000; // the app ends itself within 30 s
 // What a good run shows. The calls are the preload's allowlist, and the answers main's to one change it allows and two
 // that it must refuse.
 const RESIDENTS = 2;
-const CALLS = 'onSnapshot onStatus showTank openStatus quit chooseSave openSaveFolder setOption installScreensaver removeScreensaver reportLook';
+const CALLS = 'onSnapshot onStatus onScene showTank openStatus quit chooseSave openSaveFolder setOption installScreensaver removeScreensaver reportLook reportScene';
 const ANSWERS = 'true false false';
 const REMADE = 'app://aquarium/index.html?drag=1'; // the tank's window, made again by the change main allowed: borderless
 const WATER = 'none, then drag'; // only a window with no title bar is dragged by its water
@@ -94,40 +94,51 @@ export function networkUse(text) {
   return [...new Set(found)];
 }
 
+// look() or, for what is gone by now or not ours to read, other. The folders searched are full of other programs' files.
+function orElse(other, look) {
+  try {
+    return look();
+  } catch {
+    return other;
+  }
+}
+
 // The app's own files by name: its two, their temporary ones, the lock, and a data folder that carries its name.
 function isOwn(full, entry) {
   if (entry.isDirectory()) return /^azeroth[ -]?aquarium(?:-companion)?$/i.test(entry.name);
   if (/^(?:last-good|settings)\.json\.\d+(?:\.\d+)?\.tmp$/.test(entry.name) || ['last-good.json', 'settings.lock'].includes(entry.name)) return true;
-  return entry.name === 'settings.json' && fs.readFileSync(full, 'utf8').includes('"noFocus"');
+  return entry.name === 'settings.json' && entry.isFile() && orElse('', () => fs.readFileSync(full, 'utf8')).includes('"noFocus"');
 }
 
-const allFiles = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory())
-  .map((e) => path.relative(dir, path.join(e.parentPath, e.name))).sort();
+const entriesOf = (dir) => orElse([], () => fs.readdirSync(dir, { withFileTypes: true }));
+
+// Every file under a folder, by its full path, but for those in the folder except.
+const allFiles = (dir, except) => entriesOf(dir).flatMap((entry) => {
+  const full = path.join(dir, entry.name);
+  if (full === except) return [];
+  return entry.isDirectory() ? allFiles(full, except) : [full];
+});
 
 // ownFiles(roots) -> a Map from each of the app's own files under these folders to its size and time. It looks three levels
 // deep, and all the way down a data folder of the app's: writing over a file in there does not change the folder itself.
-export function ownFiles(roots) {
+// A checkout below one of them can have the app's own name too. So such a folder is listed without run, where the smoke's files
+// belong. A root inside run is searched all the same.
+export function ownFiles(roots, run = SMOKE) {
   const found = new Map();
   const note = (full) => {
-    const { size, mtimeMs } = fs.lstatSync(full);
-    found.set(full, `${size} ${mtimeMs}`);
+    const entry = orElse(null, () => fs.lstatSync(full));
+    if (entry) found.set(full, `${entry.size} ${entry.mtimeMs}`);
   };
   const walk = (dir, depth) => {
-    let entries = [];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      // Not there, or not ours to read.
-    }
-    for (const entry of entries) {
+    for (const entry of entriesOf(dir)) {
       const full = path.join(dir, entry.name);
       if (isOwn(full, entry)) {
         note(full);
-        if (entry.isDirectory()) for (const name of allFiles(full)) note(path.join(full, name));
+        if (entry.isDirectory()) allFiles(full, run).forEach(note);
       } else if (entry.isDirectory() && depth > 1 && entry.name !== 'node_modules') walk(full, depth - 1);
     }
   };
-  for (const root of roots) walk(root, 3);
+  for (const root of roots) walk(orElse(root, () => fs.realpathSync(root)), 3); // written as run is: the way to a root can be a link
   return found;
 }
 
@@ -183,7 +194,7 @@ export async function smoke(say) {
   const problems = judge({ code, stdout, asar, kept, saved: decode(fs.readFileSync(SAVE)).payload, strays: added(before, ownFiles(around)),
     network: log ? networkUse(log) : ['there is no network log to read'] });
   say(`the app's own files: data/ holds ${kept.names.join(', ') || 'nothing'}`);
-  say(`Chromium's own files in the empty home: ${allFiles(home).join(', ') || 'none'}`);
+  say(`Chromium's own files in the empty home: ${allFiles(home).map((file) => path.relative(home, file)).join(', ') || 'none'}`);
   return problems;
 }
 

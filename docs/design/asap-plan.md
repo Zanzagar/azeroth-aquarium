@@ -298,8 +298,9 @@ with `export` (§5).
 
   The last good snapshot lives in `%LOCALAPPDATA%\AzerothAquarium\last-good.json`, so the screensaver has a fallback.
 - **Its own files** (`settings.json` and `last-good.json`) are replaced in one step, and Spyglass deletes none of them. Two
-  copies that change the settings take turns through `settings.lock`, an empty file that Windows frees when a copy ends, also
-  after a crash ([the lock](owner-forks.md#decided-spyglass-lock-2026-12-25)).
+  copies that change either one take turns through `settings.lock`, an empty file that Windows frees when a copy ends, also
+  after a crash ([the lock](owner-forks.md#decided-spyglass-lock-2026-12-25)). A backup never takes the place of one of the
+  same account that was saved as late or later: `savedAt` decides there, not `seq`, which starts again after a reset.
 - **Freshness**, honestly labelled:
   - exact with WoW closed;
   - with WoW running, "as of" the last logout or `/reload`.
@@ -487,7 +488,7 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
     Explorer instructions for the intended folder. If the file or selection changed during the check,
     or anything is uncertain, leave all files in place.
   - Only after that confirmation, quit all copies and close screensaver settings. Show file name
-    extensions in File Explorer and delete only `Azeroth Aquarium.scr` in the verified folder. Leave
+    extensions in File Explorer and delete only `AzerothAquarium.scr` in the verified folder. Leave
     the folder and every other file in place. To confirm absence, relaunch the same
     `.\AzerothAquarium.exe --status` from that folder and press "Remove screensaver" again.
     Check that it reports the missing file and leaves the new Windows selection unchanged.

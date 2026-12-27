@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { isInside, leadsInside } = require('../../src/main/inside.js');
+const { isInside, clientFolder, wowFolderAround } = require('../../src/main/inside.js');
 
 const { win32, posix } = path;
 
@@ -39,11 +39,42 @@ test('what counts is where both paths lead: through a link, and for a folder tha
   fs.mkdirSync(at('wow', 'WTF'), { recursive: true });
   fs.mkdirSync(at('app'));
   fs.symlinkSync(at('wow'), at('app', 'link'));
-  const leads = (folder, target) => leadsInside(folder, target, { fs, path });
-  assert.equal(leads(at('wow'), at('app', 'link')), true);
-  assert.equal(leads(at('wow'), at('app', 'link', 'not', 'there', 'yet')), true);
-  assert.equal(leads(at('app', 'link'), at('wow', 'WTF')), true, 'the folder may be the link');
-  assert.equal(leads(at('wow'), at('app')), false);
-  assert.equal(leads(at('wow'), at('app', 'nothing')), false);
+  const around = (folders, target) => wowFolderAround(folders, target, { fs, path });
+  assert.equal(around(at('wow'), at('app', 'link')), at('wow'));
+  assert.equal(around(at('wow'), at('app', 'link', 'not', 'there', 'yet')), at('wow'));
+  assert.equal(around(at('app', 'link'), at('wow', 'WTF')), at('app', 'link'), 'the folder may be the link');
+  assert.equal(around(at('wow'), at('app')), null);
+  assert.equal(around(at('wow'), at('app', 'nothing')), null);
   assert.equal(isInside(at('wow'), at('app', 'link')), false, 'as written it is not');
+  // Of several WoW folders each one counts, whether it is there or not.
+  assert.equal(around([at('gone'), at('wow')], at('app', 'link')), at('wow'));
+  assert.equal(around([at('wow'), at('gone')], at('gone', 'app')), at('gone'));
+  assert.equal(around([at('gone'), at('wow')], at('app')), null);
+  // One of Blizzard's client folders counts too, by where the path leads, not by how it is written.
+  fs.mkdirSync(at('_ptr_', 'Interface'), { recursive: true });
+  fs.symlinkSync(at('_ptr_', 'Interface'), at('app', 'plain'));
+  fs.symlinkSync(at('app'), at('_beta_'));
+  assert.equal(around(at('wow'), at('app', 'plain', 'new')), at('_ptr_'));
+  assert.equal(around([], at('_beta_')), null);
+});
+
+test('a path runs through one of Blizzard\'s client folders when a part of it begins with that name, in any case', () => {
+  for (const [place, client] of [
+    ['C:\\Program Files (x86)\\World of Warcraft\\_forever_', 'C:\\Program Files (x86)\\World of Warcraft\\_forever_'],
+    ['D:\\WoW\\_Retail_\\Interface\\AddOns\\x', 'D:\\WoW\\_Retail_'],
+    ['D:\\_classic_\\x', 'D:\\_classic_'],
+    ['D:\\_classic_era_\\x', 'D:\\_classic_era_'],
+    ['D:\\_classic_ptr_', 'D:\\_classic_ptr_'],
+    ['D:\\_retail_ - Copy\\x', 'D:\\_retail_ - Copy'],
+    ['D:\\_anniversary_\\x', 'D:\\_anniversary_'],
+    ['D:\\_ptr_\\x', 'D:\\_ptr_'],
+    ['D:\\_ptr2_\\x', 'D:\\_ptr2_'],
+    ['D:\\_xptr_\\x', 'D:\\_xptr_'],
+    ['D:\\_beta_\\x', 'D:\\_beta_'],
+    ['\\\\server\\games\\_alpha_\\x', '\\\\server\\games\\_alpha_'],
+    ['/mnt/games/_forever_/x', '/mnt/games/_forever_'],
+    ['D:\\a\u2028b\\_retail_\\x', 'D:\\a\u2028b\\_retail_'], // Windows takes this line separator in a name
+  ]) assert.equal(clientFolder(place), client, place);
+  for (const place of ['C:\\Apps\\AzerothAquarium', 'C:\\World of Warcraft\\AzerothAquarium', 'C:\\forever\\x', 'C:\\_forever\\x', 'C:\\my_forever_\\x',
+    'C:\\_forevermore_\\x', 'C:\\_ptrs_\\x', 'C:\\_build_\\x', 'C:\\__pycache__\\x', '/']) assert.equal(clientFolder(place), null, place);
 });

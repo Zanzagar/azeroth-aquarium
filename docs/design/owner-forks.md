@@ -567,3 +567,16 @@ preview. 2D stays as a choice, and as what a PC gets that cannot draw the reef o
 The owner: "could we give the option for the player to have the fish tank extend to both of their monitors if they want?"
 The screensaver gets that choice beside the choice of one display. Until a player picks it, the tank stays on one display
 and the others show the reef without fish.
+
+<a id="decided-build-on-2026-12-26"></a>
+## Go on building without the fishing session (2026-12-26)
+
+The owner: "I will not be fishing yet. Write handoff to proceed with our next tasks (whether that is improving current systems
+or moving onto new milestoens)".
+
+- **Building ahead goes on,** for what exists and for new milestones. This extends [the overnight decision](#decided-overnight-build-2026-12-25)
+  beyond that night, with the same limits: each rung stays on its own branch and is stub-verified, and nothing of it is merged or
+  deployed before its gate. Living Barrel's gate is still a real fishing session on the installed recorder.
+- **The order after Living Barrel** stays as decided: [the Line Home](#decided-line-home-2026-12-25) first, its words before the rest, then
+  the in-game second screen. Keeper's Path follows. Its engines need nothing from the client, so they may be built beside them.
+- **The reviews, the checks and the desktop rule stand.** A new test on the owner's PC needs a new yes.

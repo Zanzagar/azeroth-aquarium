@@ -22,9 +22,10 @@ After that, every version release also uploads to CurseForge.
   GitHub only.
 - **Locally:** `make package` lints, tests, and builds `.release/AzerothAquarium` with the same pinned
   packager. It never uploads.
-- **Not yet run on GitHub.** The publish path was verified by reading the packager and evaluating the
-  workflow expressions, not by a real run. The first tag after any change to `release.yml` should be a
-  `-beta`/`-alpha` tag, checked end to end before any real release.
+- **The first run on GitHub** was a manual one on December 26, 2026 (run 51981923719, on `24e7791`): both jobs passed, the
+  companion's tests with the Lua ones included, and it kept the addon's zip (155 KB) and Spyglass's (159 MB) as artifacts
+  and published nothing. The part that only a pushed tag starts has still been checked by reading alone. So the first tag
+  after any change to `release.yml` should be a `-beta`/`-alpha` tag, checked end to end before any real release.
 
 ## Every release
 

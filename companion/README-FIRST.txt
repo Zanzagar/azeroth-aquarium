@@ -58,6 +58,7 @@ Before editing settings.json, use Quit in each viewer's tray menu. Close all Sta
 windows, including any opened from screensaver settings. Close screensaver settings too.
 For a newer settings file, update Spyglass instead of changing its version.
 In a new file, omit "v" or use the number 1, without quotes.
+As long as Spyglass cannot use that file, it does not make or update the screensaver.
 Spyglass replaces the complete file in one step. If an external editor changes or deletes it
 between the final read and the rename, Spyglass can overwrite the change or recreate the file.
 
@@ -161,9 +162,14 @@ In the shared data folder or any mixed folder, remove only this copy's installed
 in the zip. Leave all other files in place.
 
 All copies share your settings and the last saved tank.
-Only if this was your last copy, you can also remove settings.json, settings.lock, last-good.json
-and any .tmp file beside them from
+Only if this was your last copy, you can also open
 %LOCALAPPDATA%\AzerothAquarium
+and remove these files:
+- settings.json and last-good.json
+- settings.lock, but only if it is empty (0 KB)
+- files named after the first two with one or two numbers and .tmp, such as
+  settings.json.1234.0.tmp and last-good.json.1234.0.tmp
+Leave everything else there in place, also any other .tmp file.
 
 
 What it does not do

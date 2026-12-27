@@ -89,8 +89,26 @@ jobs:
           compression-level: 0 # it is a zip already
           if-no-files-found: error
 
+      # Run again for the same tag, it may find the zip there. A new build zips the same files with new times, so the files are
+      # compared, not the zips. The same ones are left as they are, and with anything else under that name the job stops.
       - name: Attach the zip to the GitHub Release (a pushed version tag only)
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }} # gh needs it, and only this step gets it
-        run: gh release upload "$GITHUB_REF_NAME" companion/dist/*.zip
+        run: |
+          zip=$(ls companion/dist/*.zip)
+          name=$(basename "$zip")
+          there=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
+          files() { python3 -I -c 'import hashlib, sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); print(*sorted((i.filename, hashlib.sha256(z.read(i)).hexdigest()) for i in z.infolist()), sep="\n")' "$1"; }
+          if ! grep -Fxq "$name" <<< "$there"; then
+            gh release upload "$GITHUB_REF_NAME" "$zip"
+          elif old=$(mktemp -d) &&
+              gh release download "$GITHUB_REF_NAME" --pattern "$name" --dir "$old" &&
+              files "$old/$name" > "$old/there" &&
+              files "$zip" > "$old/built" &&
+              diff "$old/there" "$old/built"; then
+            echo "$name is on the release already, with the same files in it."
+          else
+            echo "::error::The release already has $name, and it could not be shown to hold the files built here. It was left alone. Look at it, delete it on the release's page, and run this job again."
+            exit 1
+          fi

@@ -2,6 +2,7 @@
 // (asap-plan.md section 3.2, "States"). draw.js draws it; the tone picks its colour there.
 
 const DAMAGED = new Set(['torn', 'checksum', 'corrupt']);
+const TELLS_NOTHING = new Set([...DAMAGED, 'unreadable', 'newer']); // there is a save, but not what is in the tank
 const pad2 = (n) => String(n).padStart(2, '0');
 
 // When a copy was saved, by the PC's own clock: savedAt is the game server's time, and clockOffset how far that is ahead
@@ -34,13 +35,14 @@ export function bannerFor(view, timeText = localTime) {
 // tankView({ water, hosted, ready, failed, state, payload }) -> { waterOnly, banner }: what the tank page draws besides
 // its water. water: the page was asked for water alone; hosted: a host will tell it about a save; ready and failed: its
 // own sim runs, or could not start; state: the reader's status, null until a save has been read; payload: the AAQ 1
-// payload on show, or null. A tank is never called empty before both the sim and the save have answered.
+// payload on show, or null. A tank is never called empty before both the sim and the save have answered, nor when the save
+// did not read and there is no copy to show.
 export function tankView({ water, hosted, ready, failed, state, payload }) {
   if (water) return { waterOnly: true, banner: null };
   if (failed) return { waterOnly: true, banner: { text: 'The tank could not start', tone: 'error' } };
   const unread = state === null && payload === null;
   return {
-    waterOnly: !ready || (hosted && unread),
+    waterOnly: !ready || (hosted && unread) || (payload === null && TELLS_NOTHING.has(state)),
     banner: unread ? null : bannerFor({ state: state ?? 'ok', savedAt: payload ? savedOnPc(payload) : null }),
   };
 }

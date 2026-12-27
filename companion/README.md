@@ -50,9 +50,10 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   take focus* for the next viewer with a tray icon.
 - **Its own files** are in `%LOCALAPPDATA%\AzerothAquarium\`: `settings.json`, `last-good.json` (the last good copy of
   your tank) and one folder of Chromium's data per mode. `settings.lock` is always empty and belongs there. A failed or
-  interrupted write can leave a small file such as `last-good.json.1234.0.tmp`. Later runs leave it alone, and you can
-  delete it once all copies are closed. A save that was cut off can also leave a file such as `settings.json.1234.0.tmp`,
-  and the same goes for that. Elsewhere it makes the screensaver, beside the `.exe`. While it
+  interrupted write can leave a small file named after one of the first two with one or two numbers and `.tmp`, such as
+  `settings.json.1234.0.tmp` or `last-good.json.1234.0.tmp`. Later runs leave it alone, and you can delete it once all
+  copies are closed. Leave anything else in that folder alone, also another `.tmp` file or a `settings.lock` that is not
+  empty. Elsewhere it makes the screensaver, beside the `.exe`. While it
   replaces an older one, that file is kept there as `AzerothAquarium.scr.previous`. Making, replacing or
   checking one also leaves a copy of a small helper in Windows' temporary folder, which Electron makes to load it.
 - **If a settings save is pending**, Status shows a warning. Spyglass retries within a minute,
@@ -66,9 +67,11 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   the file between the final read and the rename, Spyglass can overwrite that change or
   recreate the file.
 - **If settings become unreadable**, disappear after launch, or use an unsupported
-  version, Status warns on the next attempted save. Startup checks the file too. Options, account
+  version, Status warns on the next attempted save, or when you press **Use as screensaver**.
+  Startup checks the file too. Options, account
   selection and window placement apply to this run only. The screensaver display picker is
   disabled. After detecting the problem, Spyglass leaves the file alone for the rest of this run.
+  It does not make or update the screensaver either, because it cannot tell which WoW folder to stay out of.
   Select **Quit** in the viewer’s tray menu. Close every screensaver settings and tank window.
   If there is no tray icon, close every Status and tank window.
   For a newer settings file, update Spyglass instead of changing its version.
@@ -115,7 +118,8 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 - **While it runs**, the tank is at night on the display you picked (*Tank on*; else the primary one). Every other
   display shows the reef without fish and without its jellyfish, or plain water if you chose *2D*. A display that cannot
   draw the reef or is too slow for it goes back to 2D by itself. The others keep it. It reads your save once, as it
-  starts; when the save does not read, the last good copy shows. It writes nothing but Chromium's own data.
+  starts; when the save does not read, the copy that the viewer last kept shows. It writes nothing but Chromium's
+  own data, so that copy can be older than the tank that the screensaver showed the time before.
 - **One tank across your displays**: with several of them, *Tank on* also offers *Both displays, as one tank* (*All
   displays, as one tank* with three or more). The displays must be side by side in Windows. One may stand higher or lower
   than another, or have another size, and each shows the whole height of the water. Your fish swim from one display to
@@ -127,6 +131,8 @@ Not affiliated with or endorsed by Blizzard Entertainment.
   stalls, a key pressed just as the two seconds end can look like the click that started the preview.
   Press another key or move the mouse to close the screensaver.
 - **It does not keep the displays on.** Your power plan decides that.
+- **Known limit:** when a display is added or removed while it runs, the screensaver does not adjust, so a new display
+  stays uncovered and the tank is gone if its display is, until the screensaver starts again.
 - **In Windows' dialog**, *Settings* opens the status panel, and the small preview stays blank. An option changed in
   that panel reaches a tank window that is already open when the app starts next.
 

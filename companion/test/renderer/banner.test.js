@@ -85,6 +85,18 @@ test('the page never calls a tank empty before it knows: only water until the si
   assert.deepEqual(tankView({ ...READY, hosted: false, state: null, payload: null }), { waterOnly: false, banner: null }, 'a page with no host');
 });
 
+test('a save that did not read, with no copy to show, gives water and its notice, and nothing about an empty tank', async () => {
+  const { tankView } = await loadBanner();
+  const empty = { seq: 1, savedAt: 1795010700, clockOffset: 0, residents: [] };
+  for (const [state, text, tone] of [['torn', 'Damaged: no earlier copy to show', 'error'], ['checksum', 'Damaged: no earlier copy to show', 'error'],
+    ['corrupt', 'Damaged: no earlier copy to show', 'error'], ['unreadable', 'Cannot open the save', 'error'],
+    ['newer', 'Made by a newer addon: update the companion', 'warn']]) {
+    assert.deepEqual(tankView({ ...READY, state, payload: null }), { waterOnly: true, banner: { text, tone } }, state);
+    assert.equal(tankView({ ...READY, state, payload: empty }).waterOnly, false, `${state}, and the copy on show is of an empty tank`);
+  }
+  assert.equal(tankView({ ...READY, state: 'ok', payload: empty }).waterOnly, false, 'a save of an empty tank');
+});
+
 test('a page whose sim could not start says so over its water, and a water-only page shows nothing else', async () => {
   const { tankView } = await loadBanner();
   const payload = { seq: 12, savedAt: 1795010700, clockOffset: 0 };

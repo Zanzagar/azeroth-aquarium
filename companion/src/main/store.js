@@ -10,7 +10,7 @@
 // kilobytes and change rarely, and a write is then finished when the call returns, also while the app is quitting.
 const nodeFs = require('node:fs');
 const nodePath = require('node:path');
-const { isInside, leadsInside, realPlace } = require('./inside.js');
+const { isInside, wowFolderAround, realPlace } = require('./inside.js');
 
 const SETTINGS = 'settings.json';
 const LAST_GOOD = 'last-good.json';
@@ -27,15 +27,16 @@ const ALONE = 0x10000000;
 
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
-// createStore({ dir, wowFolder, warn }) -> { read, write, change, makeFolder }
+// createStore({ dir, wowFolder, warn }) -> { read, change, makeFolder }
 //   dir        the companion's folder. The first write makes it.
-//   wowFolder  () -> the WoW folder in use now.
+//   wowFolder  () -> the WoW folder, or a list of all that are known.
 //   warn       (text) told of a temporary name whose file was left alone, a file or the lock that could not be closed, and
 //              settings that could not be read.
 //   pid        goes into the temporary names, so two copies of the app never share one.
 //   sleep      (ms) waits without giving way, as everything here does.
-// read(name) -> text (empty for malformed settings bytes), or null when missing. write(name, text) throws when it could not be stored.
-// change(name, edit, starting, canMerge) stores edit(text) or throws on a failed write.
+// read(name) -> text (empty for malformed settings bytes), or null when missing.
+// change(name, edit, starting, canMerge) stores edit(text) or throws on a failed write. The error has busy = true when another
+// copy of the app had the lock all the time.
 // Pass starting = false for settings already seen, true for the first
 // save. A generic edit may create a missing file.
 // Check each intervening edit with canMerge, even when out of retries.
@@ -54,8 +55,8 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
 
   // Every folder the companion makes is made here.
   function makeOutsideWow(folder) {
-    const wow = wowFolder();
-    if (leadsInside(wow, folder, { fs, path })) {
+    const wow = wowFolderAround(wowFolder(), folder, { fs, path });
+    if (wow !== null) {
       throw new Error(`${folder} is inside the WoW folder (${wow}), where the companion never writes`);
     }
     fs.mkdirSync(folder, { recursive: true });
@@ -106,7 +107,7 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
   }
 
   // The temporary files: name -> { fd, temp }. Each stays open from the moment it is made until it is published, and one
-  // that was not published is used by the next write or change of that name, through that descriptor. So nothing is opened
+  // that was not published is used by the next change of that name, through that descriptor. So nothing is opened
   // by a name that may be another file's by then, and nothing has to be removed by one
   // (owner-forks.md#decided-spyglass-cleanup-handle-2026-12-18). A run leaves one for each name at most, unless somebody
   // moves it or the folder, or Windows makes one and has no file handle left for it (EMFILE).
@@ -180,18 +181,12 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     forget(name);
   }
 
-  function write(name, text) {
-    const file = fileOf(name);
-    fillDraft(name, text);
-    publish(name, file);
-  }
-
   function change(name, edit, starting = null, canMerge = null) {
     const file = fileOf(name);
     const established = name === SETTINGS && starting === false;
-    const lock = hold(name);
+    const place = realPlace(dir, { fs, path }); // looked up before the lock, which counts only there
+    const lock = hold(place);
     try {
-      const place = realPlace(dir, { fs, path });
       for (let attempt = 0; attempt < 2; attempt += 1) {
         let current;
         let competing = starting || attempt > 0;
@@ -208,10 +203,9 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
         // arrived since we approved the contents seen during the flush.
         if (competing && current !== null && canMerge && !canMerge(current)) return false;
         const next = edit(current);
+        stayIn(place); // before a no as well, or the file of another folder could give it
         if (next === null) return true;
         fillDraft(name, next);
-        // The lock counts only where it was taken. Elsewhere another copy can have one.
-        if (realPlace(dir, { fs, path }) !== place) throw new Error(`${dir} leads to another folder than when the change began`);
         // Editors do not use our lock. Check again after flushing,
         // while there is still time to abandon the replacement.
         let latest;
@@ -222,6 +216,7 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
           return false;
         }
         if (latest === current) {
+          stayIn(place); // not sooner: a change that was seen has to reach the rules below
           publish(name, file);
           return true;
         }
@@ -240,23 +235,29 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     }
   }
 
+  // A lock counts only in the folder where it was taken. Elsewhere another copy can have one.
+  function stayIn(place) {
+    if (realPlace(dir, { fs, path }) !== place) throw new Error(`${dir} leads to another folder than when the change began`);
+  }
+
   // Two copies of the app can change a file at the same moment (the viewer, and the .scr's settings), and the second
   // would then undo the first. So a change has settings.lock open alone from the read to the rename, and this gives its
   // descriptor. Windows shares it with nobody, and closes it when the program ends, also when that is killed. So a lock is
   // never left behind, and nothing has to be deleted. The file is empty, is never written, and stays for good.
   // Measured with small files on 2026-12-25 (owner-forks.md#decided-spyglass-lock-2026-12-25): a folder opens like a file
   // there, so what has the name is looked at first.
-  function hold(name) {
-    const lock = path.join(dir, LOCK);
+  function hold(place) {
+    const lock = path.join(place, LOCK);
     for (let tries = 0; ; tries += 1) {
-      makeOutsideWow(dir); // at every try, because during a wait it can become a link to another folder
+      makeOutsideWow(dir); // both at every try, because during a wait it can become a link to another folder
+      stayIn(place);
       try {
         const entry = fs.lstatSync(lock, { throwIfNoEntry: false });
         if (entry && !entry.isFile()) throw new Error(`${lock} is not a file, and was left alone`);
         return fs.openSync(lock, nodeFs.constants.O_CREAT | ALONE);
       } catch (err) {
         if (err.code !== 'EBUSY') throw err;
-        if (tries === LOCK_TRIES) throw new Error(`another copy of the app is changing ${name}`);
+        if (tries === LOCK_TRIES) throw Object.assign(new Error(`${LOCK} is open in another copy of the app`), { busy: true });
         sleep(LOCK_WAIT_MS);
       }
     }
@@ -276,7 +277,7 @@ function createStore({ dir, wowFolder, warn, fs = nodeFs, path = nodePath, pid =
     return folder;
   }
 
-  return { read, write, change, makeFolder };
+  return { read, change, makeFolder };
 }
 
 module.exports = { SETTINGS, LAST_GOOD, createStore };
