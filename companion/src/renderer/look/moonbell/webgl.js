@@ -40,7 +40,8 @@ function compile(gl, vertex, fragment) {
   return program;
 }
 
-// openSurface({ createCanvas, allowSoftware, vertex, fragment, uniforms }) -> the surface:
+// openSurface({ createCanvas, allowSoftware, stencil, vertex, fragment, uniforms }) -> the surface. stencil: each pixel gets a number
+// besides, from 0 to 255, that a drawing can leave and ask for:
 //   canvas, gl;
 //   start()          compiles the two shaders and makes ready to draw solid shapes. started() says whether that is done;
 //   uniform          the shaders' uniforms by the names in uniforms, once started;
@@ -50,7 +51,7 @@ function compile(gl, vertex, fragment) {
 //   resize(width, height), in pixels;
 //   alive(), check() throw when the card is lost, and check() also when it reported an error;
 //   close()          releases everything, and may come twice.
-export function openSurface({ createCanvas, allowSoftware, vertex, fragment, uniforms }) {
+export function openSurface({ createCanvas, allowSoftware, stencil = false, vertex, fragment, uniforms }) {
   const canvas = createCanvas();
   const shapes = new Map();
   const uniform = {};
@@ -70,7 +71,7 @@ export function openSurface({ createCanvas, allowSoftware, vertex, fragment, uni
 
   // Throws when this computer cannot do it, or the card is lost already.
   function askTheCard() {
-    gl = canvas.getContext('webgl2', { alpha: true, antialias: true, depth: true, failIfMajorPerformanceCaveat: !allowSoftware });
+    gl = canvas.getContext('webgl2', { alpha: true, antialias: true, depth: true, stencil, failIfMajorPerformanceCaveat: !allowSoftware });
     if (!gl) throw unsupported('No WebGL 2 with a graphics card');
     const names = gl.getExtension('WEBGL_debug_renderer_info');
     const renderer = String(gl.getParameter(names ? names.UNMASKED_RENDERER_WEBGL : gl.RENDERER));

@@ -19,12 +19,14 @@ const GRAIN_MS = 100; // more than the idle clock and ours can differ by in a fe
 // Electron's names for input events (its InputEvent structure) that end it at once.
 const ENDS = new Set(['rawKeyDown', 'keyDown', 'mouseDown', 'mouseWheel', 'touchStart', 'pointerDown']);
 
-// createExitPolicy({ startedAt }) -> { sawInput, sawIdle, sawRest, nextDelay }. sawInput and sawIdle say when to end. Times
-// are in milliseconds on one clock.
+// createExitPolicy({ startedAt }) -> { sawInput, sawIdle, sawRest, sawDisplays, nextDelay }. sawInput and sawIdle say when to
+// end. Times are in milliseconds on one clock.
 //   sawInput(event, at)   Electron's input event in any window. For a mouseMove, x and y are the mouse's place on the desktop
-//                         in real pixels, for a window's own place starts anew on each display.
+//                         in real pixels, for a window's own place starts anew on each display. Without a place it only counts
+//                         as input that a window saw.
 //   sawIdle(seconds, at)  powerMonitor.getSystemIdleTime(), the whole seconds since the last input anywhere.
 //   sawRest(seconds, place)  the same seconds. place() asks the desktop for the mouse, in the same pixels as x and y.
+//   sawDisplays()         a display came, went or moved.
 function createExitPolicy({ startedAt }) {
   let first = null; // where the mouse was before it moved, as far as we can know
   let seenAt = -Infinity; // when a window of ours last saw any input
@@ -32,7 +34,7 @@ function createExitPolicy({ startedAt }) {
 
   function sawInput({ type, x, y }, at) {
     seenAt = at;
-    if (type !== 'mouseMove') return ENDS.has(type);
+    if (type !== 'mouseMove' || x === undefined) return ENDS.has(type);
     first ??= { x, y };
     return Math.hypot(x - first.x, y - first.y) > JITTER_PX;
   }
@@ -42,6 +44,12 @@ function createExitPolicy({ startedAt }) {
   // first sees the mouse, however far the hand has come by then.
   function sawRest(seconds, place) {
     if (first === null && seconds * 1000 >= GRACE_MS) first = place();
+  }
+
+  // Windows takes the mouse off a display that goes away, and counts the desktop's pixels from another corner once another display
+  // is the primary one [I]. Neither is a hand's move, so the mouse starts anew from where it is seen next.
+  function sawDisplays() {
+    first = null;
   }
 
   function sawIdle(seconds, at) {
@@ -69,7 +77,7 @@ function createExitPolicy({ startedAt }) {
     return Math.min(LOOK_MS, Math.max(1, Math.ceil(target - at)));
   }
 
-  return { sawInput, sawIdle, sawRest, nextDelay };
+  return { sawInput, sawIdle, sawRest, sawDisplays, nextDelay };
 }
 
 module.exports = { LOOK_MS, createExitPolicy };

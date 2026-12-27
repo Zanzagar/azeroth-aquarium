@@ -28,7 +28,8 @@ const GONE = 'gone';
 //               the way: then backupPending waits for the next try, and becomes true when that one fails too;
 //   copy        the last good copy from an earlier run, { account, payload }, or null;
 //   onSnapshot  (payload) called when the tank to show changes, with its AAQ 1 payload. No tank is ever taken down here;
-//   onStatus    (view) called after every read, whenever another save is watched, and when backupPending changes;
+//   onStatus    (view) called after every read, also when onSnapshot threw, whenever another save is watched, and when
+//               backupPending changes;
 //   warn        (text) told when a look failed for a reason of our own, such as a listener that threw, and when backupPending
 //               becomes true.
 // watch(save, none) watches { account, file }, or nothing when null. none is the state to tell of then: 'missing' unless the
@@ -77,12 +78,15 @@ function createPoller({ fs, clock, timers, copies, copy: firstCopy = null, onSna
     const verdict = result.status === 'ok' ? judge(own, result.payload) : null;
     state = result.status;
     stale = verdict === 'stale';
-    if (accepts(verdict)) {
-      copy = { account, payload: result.payload };
-      toKeep = copy;
-      onSnapshot(copy.payload);
+    try {
+      if (accepts(verdict)) {
+        copy = { account, payload: result.payload };
+        toKeep = copy;
+        onSnapshot(copy.payload);
+      }
+    } finally {
+      onStatus(view());
     }
-    onStatus(view());
   }
 
   async function keep() {

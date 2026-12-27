@@ -20,7 +20,7 @@
 // to companion/out/art/, or to --out. It takes about ten minutes, and longer beside other work.
 //
 // Usage: node scripts/check-art.mjs [--electron <binary>] [--out <folder>] (Linux only)
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,9 +32,9 @@ import { buildApp } from './build-app.mjs';
 
 const COMPANION = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const GRAPHICS = path.join(COMPANION, 'test', 'graphics');
-// TUNABLE: after this long Electron is hanging. The pictures of parts 1 and 2 take six minutes, and beside other work on the
-// computer they took more than ten.
-const LONGEST_MS = 1200000;
+// TUNABLE: once Electron has said nothing for so long, it hangs. A run of the app says something within 300 s (app.main.js), and the
+// slowest of reef.main.js's checks took 164 s, with much other work on the computer.
+const SILENCE_MS = 330000;
 const CHECKS = 12; // reef.main.js's: four views of the reef, the same four with fish, the catalogue, and three of a tank across two displays
 // The most a picture may differ from the study's: the mean over all colours, from 0 to 255, and the share of pixels more
 // than 32 away. The port draws at the final size what the study enlarges or shrinks, so the edges differ a little.
@@ -162,25 +162,40 @@ export function judgeApp(report) {
 }
 
 // Runs Electron with nothing of this user's within reach, and returns the lines of JSON it printed, with how it ended.
-function run(electron, home, args) {
+async function run({ electron, silenceMs }, home, args) {
   fs.rmSync(home, { recursive: true, force: true });
   fs.mkdirSync(home);
   const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home };
   for (const name of ['DISPLAY', 'WAYLAND_DISPLAY', 'XDG_SESSION_TYPE']) delete env[name];
-  const { status, stdout, stderr, error } = spawnSync(electron, ['--ozone-platform=headless', '--no-sandbox', '--disable-background-networking',
+  const child = spawn(electron, ['--ozone-platform=headless', '--no-sandbox', '--disable-background-networking',
     '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', `--user-data-dir=${home}`, ...args],
-  { env, cwd: COMPANION, encoding: 'utf8', timeout: LONGEST_MS, killSignal: 'SIGKILL' });
+  { env, cwd: COMPANION, stdio: ['ignore', 'pipe', 'pipe'] });
+  let [stdout, stderr, stopped, timer] = ['', '', '', null];
+  function waitOn() {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (child.exitCode === null) stopped = `It was stopped, for it had said nothing for ${silenceMs / 1000} s`;
+      child.kill('SIGKILL');
+      for (const stream of [child.stdout, child.stderr]) stream.destroy(); // Electron's other processes may hold them open
+    }, silenceMs);
+  }
+  waitOn();
+  child.stdout.setEncoding('utf8').on('data', (text) => {
+    stdout += text;
+    waitOn();
+  });
+  child.stderr.setEncoding('utf8').on('data', (text) => { stderr += text; });
+  const status = await new Promise((resolve, reject) => { child.once('error', reject).once('close', resolve); }).finally(() => clearTimeout(timer));
   const ended = Number(process.hrtime.bigint()) / 1e6; // as app.main.js has it
-  if (error) throw error;
   const reports = stdout.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
-  return { status, stderr, reports, ended };
+  return { status, stderr: [stderr, stopped].filter(Boolean).join('\n'), reports, ended };
 }
 
-async function checkPictures({ electron, out, say }, work, home) {
+async function checkPictures({ out, say, ...how }, work, home) {
   const page = path.join(work, 'page');
   await build({ absWorkingDir: COMPANION, entryPoints: ['reef.page.js', 'fish.page.js', 'panes.page.js'].map((name) => path.join(GRAPHICS, name)), outdir: page, bundle: true, format: 'iife' });
   fs.copyFileSync(path.join(GRAPHICS, 'reef.html'), path.join(page, 'reef.html'));
-  const { status, stderr, reports } = run(electron, home, [path.join(GRAPHICS, 'reef.main.js'), path.join(page, 'reef.html'), out]);
+  const { status, stderr, reports } = await run(how, home, [path.join(GRAPHICS, 'reef.main.js'), path.join(page, 'reef.html'), out]);
   for (const report of reports) say(JSON.stringify(report));
   const problems = reports.flatMap((report) => judge(report)
     .map((problem) => `${report.what}${report.width ? `, ${report.width}x${report.height} ${report.night ? 'night' : 'day'}` : ''}: ${problem}`));
@@ -190,7 +205,7 @@ async function checkPictures({ electron, out, say }, work, home) {
   return problems;
 }
 
-async function checkApp({ electron, out, say, runs }, work, home) {
+async function checkApp({ out, say, runs, ...how }, work, home) {
   const app = await buildApp({ outDir: path.join(work, 'app') });
   fs.copyFileSync(path.join(GRAPHICS, 'app.main.js'), path.join(app, 'check.main.js'));
   const about = JSON.parse(fs.readFileSync(path.join(app, 'package.json'), 'utf8'));
@@ -208,7 +223,7 @@ async function checkApp({ electron, out, say, runs }, work, home) {
       window: { display: '1', bounds: { 1: { x: 0, y: 0, width, height } } } }));
     const pictures = { ...(name && { picture: path.join(out, `${name}.png`) }), ...(withStatus && { statusPicture: path.join(out, 'status.png') }),
       ...(name && plan.other && { otherPicture: path.join(out, `${name}-other.png`) }) };
-    const { status, stderr, reports, ended } = run(electron, home,
+    const { status, stderr, reports, ended } = await run(how, home,
       [`--ozone-override-screen-size=${width},${height}`, app, JSON.stringify({ ...plan, qualities: SAVES[save].payload.residents.map(({ q }) => q), ...pictures, data })]);
     const what = name ?? [plan.mode, plan.stage, plan.input].filter(Boolean).join(', ');
     for (const { data: _, picture, otherPicture, statusPicture, sentAt, ...seen } of reports) {
@@ -221,16 +236,16 @@ async function checkApp({ electron, out, say, runs }, work, home) {
   return problems;
 }
 
-// checkArt({ electron, out, say, runs }) -> the problems of all of it, the pictures being in out. It touches nothing else
+// checkArt({ electron, out, say, runs, silenceMs }) -> the problems of all of it, the pictures being in out. It touches nothing else
 // there. runs are the plans for the whole app: all of them, unless a caller wants fewer.
-export async function checkArt({ electron, out: folder, say, runs = APP_RUNS }) {
+export async function checkArt({ electron, out: folder, say, runs = APP_RUNS, silenceMs = SILENCE_MS }) {
   if (!fs.existsSync(electron)) throw new Error(`${electron} is not there: run npm run smoke once, or give --electron`);
   const out = path.resolve(folder); // the tools below run in folders of their own
   fs.mkdirSync(out, { recursive: true });
   const work = fs.mkdtempSync(path.join(out, 'work-')); // the pages, the app, its saves, and an empty home for Electron
   const home = path.join(work, 'home');
   try {
-    return [...await checkPictures({ electron, out, say }, work, home), ...await checkApp({ electron, out, say, runs }, work, home)];
+    return [...await checkPictures({ electron, silenceMs, out, say }, work, home), ...await checkApp({ electron, silenceMs, out, say, runs }, work, home)];
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }

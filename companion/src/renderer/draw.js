@@ -23,11 +23,11 @@ const SURFACE = 0.04; // bubbles burst this far below the top
 const BUBBLE_COLUMNS = [0.08, 0.21, 0.34, 0.5, 0.63, 0.77, 0.9]; // where bubbles rise, across the width of a display
 const BUBBLES_PER_COLUMN = 3;
 const BUBBLE_RISE = 0.07; // of the water's height per second
-const PAD = 12; // text inset, in CSS pixels
+export const PAD = 12; // text inset, in CSS pixels
 const MESSAGE_AT = 0.42; // how far down the empty tank's text stands
 // TUNABLE: the least a look may leave that text, where the window has it. At its smallest size the longer line takes 309
 // pixels in Windows' own font, and squeezed further than this it is hard to read.
-const LEAST_ROOM = 240;
+export const LEAST_ROOM = 240;
 const TAU = Math.PI * 2;
 
 // fishBox(x, y, z, width, height) -> { cx, cy, side }: the in-game sprite's box, side

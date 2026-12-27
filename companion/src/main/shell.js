@@ -8,15 +8,14 @@ const { createCalls, registerBridge } = require('./bridge.js');
 const { readAddonVersion } = require('./addon-version.js');
 const { displayChoices, areStacked, tankPlaces } = require('./displays.js');
 const { createInstaller } = require('./install.js');
-const { parseCopy, formatCopy } = require('./last-good.js');
+const { parseCopy, formatCopy, readCopy } = require('./last-good.js');
 const { wowFolder, saveFile, sameAccount, findSaves, scanSaves } = require('./paths.js');
 const { POLL_MS, createPoller } = require('./poller.js');
-const { parseSettings, formatSettings, withOption, withAccount, withWindow, optionsOf, lookOf } = require('./settings.js');
+const { namedFolder, parseSettings, formatSettings, withOption, withAccount, withWindow, optionsOf, lookOf } = require('./settings.js');
 const { SETTINGS, LAST_GOOD } = require('./store.js');
 const { createTankWindow } = require('./tank-window.js');
 const { createOpener, hardenSession, reveal } = require('./windows.js');
 const { wowRunning } = require('./wow.js');
-const { namedFolder } = require('./settings.js');
 
 // How often it looks for new accounts, asks whether the PC runs on battery, and while the panel is open whether WoW runs,
 // and tries again to store a change.
@@ -56,6 +55,7 @@ async function startShell(electron, {
   hardenSession(electron, { appPath, fs, path, onRequest });
   Menu.setApplicationMenu(null);
   const { WATER } = await import('../renderer/palette.js');
+  const lastGood = await readCopy({ store, timers, warn }); // before anything shows
   const { openPage, tell } = createOpener(electron, { appPath, icon, background: WATER.day.bottom, path, warn });
 
   // --- The look of the tank: Moonbell, unless the player picked 2D. With 2D neither page is told anything of it.
@@ -191,15 +191,6 @@ async function startShell(electron, {
   checkSettings();
 
   // --- The save and its snapshots.
-  function lastGood() {
-    try {
-      return parseCopy(store.read(LAST_GOOD));
-    } catch (err) {
-      warn(`${LAST_GOOD} could not be read: ${err.message}`);
-      return null;
-    }
-  }
-
   // Another copy of the app may have stored a newer tank of this account since. So the backup is changed as the settings are:
   // under the lock, by what the file holds at that moment. One that was saved as late or later stays, by the server's time: a number
   // alone cannot tell, for they start again at 1 with a wiped or reinstalled WTF folder, and a late try may hold an old high one.
@@ -217,7 +208,7 @@ async function startShell(electron, {
     clock,
     timers,
     copies: { save: async (copy) => keepBackup(copy) },
-    copy: lastGood(),
+    copy: lastGood,
     onSnapshot: (payload) => tell(tank.win(), 'aaq:snapshot', payload),
     onStatus: () => {
       tellTank();
@@ -226,8 +217,14 @@ async function startShell(electron, {
     warn,
   });
 
+  // A page that cannot be told, for it was lost just now, is no reason to keep the same news from Status.
   function tellTank() {
-    tell(tank.win(), 'aaq:status', { state: poller.view().state, battery, ...tankLook() });
+    const status = { state: poller.view().state, battery, ...tankLook() };
+    try {
+      tell(tank.win(), 'aaq:status', status);
+    } catch (err) {
+      warn(`The tank could not be told how the save reads: ${err.message}`);
+    }
   }
 
   // Electron tells of a change to battery power on macOS only, so it is asked.
@@ -348,7 +345,10 @@ async function startShell(electron, {
   let repairPending = Boolean(screensaverLaunch?.repair);
   const screensaver = platform === 'win32' && app.isPackaged
     ? createInstaller({ ...screensaverLaunch, loadHelper, execPath, wowFolder: foldersToAvoid, programs, tell: screensaverWent, warn, fs, path,
-      begin: () => screensaverWent(null, true) })
+      begin() {
+        repairPending = false; // either button takes the repair's place (install.js), however long the search still takes
+        screensaverWent(null, true);
+      } })
     : { install: windowsOnly, remove: windowsOnly, repair: () => {}, earlier: () => null, isOutdated: () => false };
 
   // display-metrics-changed: Windows moved one, say, which can take the one tank across all of them away.
@@ -400,11 +400,32 @@ async function startShell(electron, {
     }
   }
 
-  // Asked only while the panel is open to show the answers.
+  // The screensaver goes by what settings.json says of its display, and the player may have picked another one in the .scr's settings
+  // since. So Status shows that, with the changes made here that the file does not have yet. All other settings are this copy's own.
+  // Until the first save is done, that alone looks at the file, for once it was seen it must never be made anew.
+  function readDisplay() {
+    if (settingsReadOnly || firstRun) return;
+    try {
+      const stored = parseStored(store.read(SETTINGS));
+      if (stored) settings = { ...settings, screensaverDisplay: unsaved.reduce((all, edit) => edit(all), stored).screensaverDisplay };
+    } catch {
+      // The next change, or the next use of the screensaver button, finds out what is wrong with the file, and says so.
+    }
+  }
+
+  // Asked only while the panel is open to show the answers. One that takes long never replaces a newer one, such as that of a panel
+  // opened since.
+  let asks = 0;
+  let answered = 0;
   async function check() {
+    const mine = ++asks;
     timers.clearTimeout(nextCheck);
     nextCheck = timers.setTimeout(check, SLOW_MS);
-    [wow, addon] = await Promise.all([wowRunning(programs.run), readAddonVersion(folder, files)]);
+    readDisplay();
+    const facts = await Promise.all([wowRunning(programs.run), readAddonVersion(folder, files)]);
+    if (mine < answered) return;
+    answered = mine;
+    [wow, addon] = facts;
     tellPanel();
   }
 

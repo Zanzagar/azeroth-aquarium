@@ -59,6 +59,11 @@ test('the 12 px are from the first position, not the last, so a slow hand ends i
   assert.deepEqual(ends.indexOf(true), 13);
 });
 
+test('a move without a place, for there was no display, is no start: the 12 px are from the first place that is known', () => {
+  const { input, move } = setUp();
+  assert.deepEqual([input('mouseMove', 100), move(500, 500), move(512, 500), move(513, 500)], [false, false, false, true]);
+});
+
 test('where the desktop says that the mouse lies counts after 2 s without input, unless a window saw the mouse before, and is asked once', () => {
   let asked = 0;
   const place = () => { asked += 1; return { x: 100, y: 100 }; };

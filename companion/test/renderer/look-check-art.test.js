@@ -146,6 +146,19 @@ test('the whole app is run with both saves, by day and by night at both sizes, o
   assert.deepEqual([...inputs].toSorted(), ['loading', 'reef', 'failed'].flatMap((stage) => ['key', 'click', 'move'].map((input) => `${stage} ${input}`)).toSorted());
 });
 
+test('the app on a real Electron finds every call that it makes of the display, the power and the tray in the check\'s stand-ins', () => {
+  const read = (...file) => fs.readFileSync(path.resolve(__dirname, '../..', ...file), 'utf8');
+  const main = path.resolve(__dirname, '../../src/main');
+  const app = fs.readdirSync(main).filter((file) => file.endsWith('.js') && file !== 'smoke.js').map((file) => fs.readFileSync(path.join(main, file), 'utf8')).join('\n');
+  const check = read('test', 'graphics', 'app.main.js');
+  for (const [name, least] of [['screen', 5], ['powerMonitor', 3], ['tray', 3]]) {
+    const asked = new Set([...app.matchAll(new RegExp(`\\b${name}\\.(\\w+)\\(`, 'g'))].map(([, call]) => call));
+    const [, given] = new RegExp(`\\n  ${name === 'tray' ? 'Tray: class ' : `${name}: `}\\{((?:.|\\n(?!  \\w))*)`).exec(check);
+    assert.ok(asked.size >= least, `${name}: ${[...asked]}`);
+    for (const call of asked) assert.match(given, new RegExp(`\\b${call}(\\(|:)`), `${name}.${call}`);
+  }
+});
+
 test('a run keeps whatever else is in the pictures\' folder, and takes its own work away also when it fails', async (t) => {
   const { APP_RUNS, checkArt } = await load();
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'look-check-art-'));
@@ -165,4 +178,29 @@ test('a run keeps whatever else is in the pictures\' folder, and takes its own w
     assert.match(problems.join(), /tank-960x600-day-empty: Electron ended with code/, folder);
     assert.deepEqual(fs.readdirSync(out, { recursive: true }).sort(), ['home', path.join('home', 'keep.txt'), 'page', path.join('page', 'keep.txt')], folder);
   }
+});
+
+test('an Electron that hangs is stopped once it has said nothing for too long, and one that is only slow is not', async (t) => {
+  const { APP_RUNS, checkArt } = await load();
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'look-check-hangs-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  // Three words with a pause after each, all in all far longer than the limit, and then the end, or silence. A helper of its own
+  // lives on for a while and holds on to its output, as Electron's do.
+  const electron = path.join(folder, 'electron');
+  fs.writeFileSync(electron, `#!${process.execPath}
+    require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 25000)'], { stdio: 'inherit' }).unref();
+    setTimeout(() => process.exit(9), 25000); // whatever the check does
+    let words = 0;
+    setInterval(() => {
+      if (words < 3) console.log(JSON.stringify({ what: 'catalogue', seen: [], mode: 'viewer', size: [], notes: [], qualities: [], word: words++ }));
+      else if (!process.argv.some((arg) => arg.endsWith('reef.main.js'))) process.exit(3);
+    }, 500);
+  `, { mode: 0o755 });
+  const said = [];
+  const began = performance.now();
+  const problems = await checkArt({ electron, out: folder, say: (line) => said.push(JSON.parse(line).word), runs: APP_RUNS.slice(0, 1), silenceMs: 1200 });
+  assert.deepEqual(said, [0, 1, 2, 0, 1, 2], 'what it said before still counts');
+  assert.match(problems.join('\n'), /Electron ended with code null after 3 of 12 checks\nIt was stopped, for it had said nothing for 1.2 s/);
+  assert.match(problems.at(-1), /^tank-960x600-day-empty: Electron ended with code 3 and 3 reports\n$/, 'also when a helper of it stays');
+  assert.ok(performance.now() - began < 25000);
 });

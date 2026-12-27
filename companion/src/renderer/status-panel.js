@@ -1,7 +1,7 @@
 // The status panel's controls: each status from main fills the page, and each control makes its one call on the bridge
 // (src/main/preload.js). The words are status-text.js's, the colours palette.js's.
 import { FONT_COLORS, WATER } from './palette.js';
-import { panelText } from './status-text.js';
+import { FOLDER_PROBLEM, panelText } from './status-text.js';
 
 const COLOURS = {
   '--gold': FONT_COLORS.normal,
@@ -55,7 +55,14 @@ export function createPanel(document, host) {
 
   const remove = get('remove-screensaver');
 
+  // Whether the save's folder opened, the last time it was asked for.
+  function showFolder(opened) {
+    get('folder-note').textContent = opened ? '' : FOLDER_PROBLEM;
+    get('folder-note').hidden = opened;
+  }
+
   function show(status) {
+    if (status.save?.file !== last?.save?.file) showFolder(true); // what was said was of another one
     // A failed save can leave a pending selection in an otherwise unchanged list.
     if (status.settingsReadOnly && !last?.settingsReadOnly) displays.forget();
     last = status;
@@ -105,7 +112,14 @@ export function createPanel(document, host) {
 
   for (const [name, colour] of Object.entries(COLOURS)) document.documentElement.style.setProperty(name, colour);
   get('show-tank').addEventListener('click', () => host.showTank());
-  get('open-folder').addEventListener('click', () => host.openSaveFolder());
+  let folderAsks = 0;
+  get('open-folder').addEventListener('click', async () => {
+    const mine = ++folderAsks;
+    const asked = last?.save?.file;
+    const opened = await host.openSaveFolder();
+    // The answer to the latest click counts, and only for the save that it was about.
+    if (mine === folderAsks && last?.save?.file === asked) showFolder(opened);
+  });
   get('account').addEventListener('change', ({ target }) => ask(host.chooseSave(target.value || null))); // '' is Newest save
   for (const name of OPTIONS) get(name).addEventListener('change', ({ target }) => ask(host.setOption(name, target.checked)));
   // A click, not a change: choosing the look that is chosen already is how a player tries it again after an error. The keys

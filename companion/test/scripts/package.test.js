@@ -449,10 +449,23 @@ test('the README says what a failed write can leave beside the app\'s own files,
   assert.doesNotMatch(read(COMPANION, 'README.md'), /hard link/i, 'settings need none, and a drive without them needs no advice');
 });
 
-test('the README names what the screensaver does not do yet when displays change', () => {
-  const about = read(COMPANION, 'README.md').split('## The screensaver')[1].split('## ')[0].replace(/\s+/g, ' ');
-  assert.ok(about.includes('**Known limit:** when a display is added or removed while it runs, the screensaver does not adjust, so a new display stays uncovered '
-    + 'and the tank is gone if its display is, until the screensaver starts again.'));
+test('both guides say what the screensaver does when a display comes or goes, and how large the fish are across displays', async () => {
+  const { texts } = await load();
+  const guide = read(COMPANION, 'README.md').split('## The screensaver')[1].split('## ')[0].replace(/\s+/g, ' ');
+  assert.ok(guide.includes('**When a display comes or goes** while it runs, the screensaver adjusts.'));
+  assert.ok(guide.includes('A new display is covered at once. If the tank\'s display goes, the tank moves to the primary one, and back once its own is there again.'));
+  assert.ok(guide.includes('Their size goes by that height, so on an upright display they are larger than in a tank on that display alone.'));
+  assert.ok(guide.includes('a mouse that moved more than about 12 pixels. On a display that Windows scales, that can be a few pixels more or less.'));
+  const download = texts().get('README-FIRST.txt').replace(/\s+/g, ' ');
+  assert.ok(download.includes('A new one is covered at once, and if the tank\'s display goes, the tank moves to the primary one until its own is there again.'));
+  assert.ok(download.includes('On an upright display they are larger than in a tank on that display alone.'));
+  for (const text of [guide, download]) assert.doesNotMatch(text, /does not adjust|Known limit/);
+});
+
+test('the README does not promise that a tank on top never covers Status, for Show tank brings it there', () => {
+  const guide = read(COMPANION, 'README.md').replace(/\s+/g, ' ');
+  assert.ok(guide.includes('The panel then stays on top too. It comes to the front when you open Status or change an option, and the tank does with *Show tank*.'));
+  assert.doesNotMatch(guide, /never covers it/);
 });
 
 test('both guides explain the optional numeric settings version without suggesting a downgrade', async () => {

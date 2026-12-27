@@ -226,8 +226,20 @@ test('settings or a last good copy that cannot be read do not stop it', async ()
   const t = setUp({ saves: { KEEPER: payloadOf(7) } });
   t.memory.fail('readFileSync', 'EACCES');
   await t.start();
+  await t.time.advance(499);
   assert.deepEqual(t.sentTo(t.tank(), 'aaq:snapshot'), [payloadOf(7)]);
   assert.ok(t.warnings.some((w) => /settings\.json/.test(w)) && t.warnings.some((w) => /last-good\.json/.test(w)), t.warnings.join('; '));
+});
+
+test('a last good copy that another program holds for a moment is read a little later, so its later tank stays over a restored older save', async () => {
+  const t = setUp({ saves: { KEEPER: payloadOf(8) }, lastGood: { v: 1, account: 'KEEPER', payload: payloadOf(9) } });
+  t.memory.fail('readFileSync', 'EBUSY', `${HOME}\\last-good.json`);
+  await t.start();
+  await t.time.advance(250);
+  assert.deepEqual([t.alive().length > 0, t.sentTo(t.tank(), 'aaq:snapshot')], [true, []], 'the displays are covered meanwhile');
+  t.memory.fail('readFileSync', null);
+  await t.time.advance(100);
+  assert.deepEqual([t.sentTo(t.tank(), 'aaq:snapshot'), t.warnings], [[payloadOf(9)], []]);
 });
 
 test('a page that loads late, or again, is told the same', async () => {
@@ -362,6 +374,21 @@ test('a mouse that rests on the line between two displays of different scales do
   }
   t.moveMouse(-13, 1200);
   assert.deepEqual(t.exits, [0]);
+});
+
+test('on a display that Windows scales the 12 px are only about that many: Electron tells the place in whole units of the display', async () => {
+  for (const from of [[400, 300], [401, 300], [400, 301], [401, 301]]) {
+    for (let k = 0; k < 16; k++) {
+      const [c, s] = [Math.cos(k * Math.PI / 8), Math.sin(k * Math.PI / 8)];
+      for (const [far, exits] of [[9, []], [16, [0]]]) { // 12, less or more what two pixels of a unit can hide each way
+        const t = setUp({ displays: MIXED });
+        t.moveMouse(...from);
+        await t.start();
+        t.moveMouse(Math.round(from[0] + far * c), Math.round(from[1] + far * s));
+        assert.deepEqual(t.exits, exits, `${far} px from ${from}, ${k}`);
+      }
+    }
+  }
 });
 
 test('a resting mouse does not end it when its window hears of the display\'s scale only after the first look at the mouse', async () => {
@@ -983,6 +1010,11 @@ test('a display that goes away, comes back or moves gets the whole tank arranged
   const { length } = t.windows;
   assert.deepEqual(await change('display-metrics-changed', ROW.slice(0, 2).map((d) => ({ ...d, workArea: d.bounds }))), both);
   assert.deepEqual([(await change('display-removed', [])).length, t.windows.length], [2, length], 'where nothing changed for the tank, or Windows has no display for a moment, the windows stay');
+  // Where only the other display moved, the page that runs the tank is a new one too, for it has to hear of the new page.
+  const before = t.alive();
+  const lower = { ...ROW[1], bounds: { ...ROW[1].bounds, y: 400 } };
+  assert.deepEqual(await change('display-metrics-changed', [ROW[0], lower]), [covers(`${HALF}1`, ROW[0], true), covers(`${HALF}0&follow=1`, lower, false)]);
+  assert.ok(before.every((win) => win.isDestroyed()));
   const above = { ...ROW[1], bounds: { ...ROW[1].bounds, x: 0, y: -1440 } };
   assert.deepEqual(await change('display-metrics-changed', [ROW[0], above]), [covers(WHOLE, ROW[0], true), covers('&water=1', above, false)]);
 
@@ -991,16 +1023,174 @@ test('a display that goes away, comes back or moves gets the whole tank arranged
   assert.deepEqual([t.exits, await change('display-added', ROW)], [[0], []], 'nothing comes back after its end');
 });
 
-test('without one tank across all of them, a display that goes away changes nothing for the others, as ever', async () => {
-  for (const settings of [{}, { screensaverDisplay: '1' }]) {
-    const t = setUp({ settings, displays: ROW.slice(0, 2) });
-    await t.start();
-    const { screen } = t.electron;
-    screen.displays = [ROW[0]];
-    screen.emit('display-removed', {}, ROW[1]);
-    await t.time.advance(0);
-    assert.deepEqual([t.windows.length, t.alive().length, t.exits], [2, 2, []]);
+test('once the displays no longer hold one tank, main takes no word and no scene from their pages', async () => {
+  const t = setUp({ settings: ALL, displays: ROW.slice(0, 2), saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  t.electron.screen.displays = [ROW[0], { ...ROW[1], bounds: { ...ROW[1].bounds, x: 0, y: -1440 } }];
+  t.electron.screen.emit('display-metrics-changed', {}, ROW[1], ['bounds']);
+  await t.time.advance(0);
+  const told = t.alive().map((win) => win.webContents.sent.length);
+  for (const win of t.alive()) {
+    assert.equal(await t.ask(win, 'reportScene', await sceneOf(2)), false);
+    for (const word of ['moonbell', 'failed']) assert.equal(await t.ask(win, 'reportLook', word), false);
   }
+  assert.deepEqual([t.alive().map((win) => win.webContents.sent.length), t.exits], [told, []]);
+});
+
+// --- Displays that come and go while it runs, whatever the player picked. One that Windows switches off goes away as well.
+
+// Windows says that the displays are these now. No display that is there may be bare at any moment of it, nor may the last window
+// close: then the app would end.
+async function changeDisplays(t, event, displays) {
+  const { screen } = t.electron;
+  screen.displays = displays;
+  const covered = () => assert.ok(screen.displays.every(({ bounds }) => bounds.width === 0 || t.alive().some((win) => win.visible && JSON.stringify(win.bounds) === JSON.stringify(bounds))),
+    `${event}: a display is bare`);
+  const before = t.alive();
+  for (const win of before) win.prependListener('closed', covered);
+  screen.emit(event, {}, displays[0], ...(event === 'display-metrics-changed' ? [['bounds', 'workArea']] : []));
+  if (displays.length > 0) covered();
+  for (const win of before) win.off('closed', covered);
+  await t.time.advance(0);
+  assert.deepEqual([t.exits, t.app.hasQuit], [[], false], event);
+}
+const PLACES = [['tank', 'night=1'], ['water', 'night=1&water=1']];
+// Each window that is there, by its display and what it shows.
+const shownBy = (t) => t.alive().map((win) => [win.bounds.x, PLACES.find(([, address]) => t.pageOf(win) === `index.html?${address}`)?.[0], win.fullScreen, win.level, win.visible]);
+const covers = (place, shows) => [place.bounds.x, shows, true, 'screen-saver', true];
+
+test('a display that is plugged in while it runs is covered at once, with what it shows for the player\'s choice, and the others keep their pictures', async () => {
+  const [primary, left, right] = ROW;
+  for (const [what, settings, before, after, isPicked] of [
+    ['nothing picked', {}, [primary], [primary, left]],
+    ['another display picked', { screensaverDisplay: '1' }, [primary, left], [primary, left, right]],
+    ['the display itself picked', { screensaverDisplay: '9' }, [primary, left], [primary, left, right], true],
+    ['one tank picked, and one above another', ALL, [primary, DISPLAYS[2]], [primary, DISPLAYS[2], left]],
+  ]) {
+    const t = setUp({ settings, displays: before, saves: { KEEPER: payloadOf(7) } });
+    await t.start();
+    const old = t.alive();
+    const told = old.map((win) => win.webContents.sent.length);
+    await changeDisplays(t, 'display-added', after);
+    const added = t.alive().at(-1);
+    assert.deepEqual(added.bounds, after.at(-1).bounds, what);
+    assert.deepEqual(shownBy(t).find(([x]) => x === added.bounds.x), covers(after.at(-1), isPicked ? 'tank' : 'water'), what);
+    assert.equal(added.focused, isPicked === true, `${what}: the keys stay with the tank's window`);
+    assert.deepEqual(t.sentTo(added, 'aaq:snapshot'), isPicked ? [payloadOf(7)] : [], what);
+    assert.deepEqual(t.sentTo(added, 'aaq:status').at(-1), { state: isPicked ? 'ok' : null, battery: false, ...REEF }, what);
+    assert.equal(t.alive().length, after.length, what);
+    // The tank leaves the primary display for the one that the player picked. No other window is touched.
+    const kept = old.filter((win) => !isPicked || win.bounds.x !== 0);
+    assert.ok(kept.every((win) => !win.isDestroyed()), what);
+    assert.deepEqual(kept.map((win) => win.webContents.sent.length), told.slice(old.length - kept.length), `${what}: nor told anything`);
+    assert.equal(shownBy(t).filter(([, shows]) => shows === 'tank').length, 1, what);
+    t.input(added, 'rawKeyDown', { key: 'a', code: 'KeyA' });
+    assert.deepEqual([t.exits, t.alive(), t.time.pending()], [[0], [], 0], what);
+  }
+});
+
+test('when the tank\'s display goes away the tank is on the primary one, and it moves back when that display is there again; the display between keeps its picture', async () => {
+  const [primary, left, right] = ROW;
+  const t = setUp({ settings: { screensaverDisplay: '1' }, displays: ROW, saves: { KEEPER: payloadOf(7) } });
+  await t.start();
+  const between = t.windows[2];
+  await changeDisplays(t, 'display-removed', [primary, right]);
+  assert.deepEqual(shownBy(t), [covers(right, 'water'), covers(primary, 'tank')]);
+  const tank = t.alive()[1];
+  assert.deepEqual([tank.focused, t.sentTo(tank, 'aaq:snapshot'), t.sentTo(tank, 'aaq:status').at(-1)], [true, [payloadOf(7)], { state: 'ok', battery: false, ...REEF }]);
+  t.electron.powerMonitor.onBattery = true;
+  await t.time.advance(500);
+  assert.deepEqual([tank, between].map((win) => t.sentTo(win, 'aaq:status').at(-1).battery), [true, true], 'news reaches those that are there');
+  await changeDisplays(t, 'display-added', ROW);
+  assert.deepEqual(shownBy(t).toSorted(([a], [b]) => a - b), [covers(left, 'tank'), covers(primary, 'water'), covers(right, 'water')]);
+  assert.equal(between.isDestroyed(), false);
+  assert.equal(t.windows.length, 3 + 1 + 2, 'no window is made that need not be');
+});
+
+test('displays that sleep, one after the other or all at once, and come back leave no window behind and none bare, and any input still ends it', async () => {
+  const [primary, left] = ROW;
+  const asleep = (display) => ({ ...display, bounds: { x: 0, y: 0, width: 0, height: 0 }, size: { width: 0, height: 0 } });
+  for (const settings of [{}, { screensaverDisplay: '1' }, ALL]) {
+    const t = setUp({ settings, displays: [primary, left], saves: { KEEPER: payloadOf(7) } });
+    await t.start();
+    const steps = [['display-removed', [primary]], ['display-removed', []], ['display-added', [primary]], ['display-added', [primary, left]],
+      ['display-metrics-changed', [primary, asleep(left)]], ['display-metrics-changed', [asleep(primary), asleep(left)]], ['display-metrics-changed', [primary, left]]];
+    for (const [event, displays] of steps) {
+      const before = t.alive().length;
+      await changeDisplays(t, event, displays);
+      await t.time.advance(700); // it looks at the PC's idle time meanwhile
+      const there = displays.filter(({ bounds }) => bounds.width > 0).length;
+      assert.equal(t.alive().length, there || before, `${event} ${displays.length}: a window for each display that is there, and as before while there is none`);
+      assert.ok(t.alive().every(({ bounds }) => bounds.width > 0));
+    }
+    const { length } = t.windows;
+    for (let i = 0; i < 3; i++) await changeDisplays(t, 'display-metrics-changed', [primary, { ...left, workArea: { ...left.workArea, height: 1400 - i } }]);
+    assert.equal(t.windows.length, length, 'nothing is made anew where nothing changed for it');
+    t.input(t.alive().at(-1), 'mouseDown', { x: 5, y: 5 });
+    assert.deepEqual([t.exits, t.alive(), t.time.pending()], [[0], [], 0]);
+  }
+});
+
+test('a mouse that Windows moves off a display that goes away does not end it; a move of the hand after that does', async () => {
+  const [primary, left] = ROW;
+  for (const settings of [{}, ALL]) {
+    for (const rest of [0, 5000]) {
+      const t = setUp({ settings, displays: [primary, left] });
+      t.moveMouse(-1000, 700);
+      await t.start();
+      await t.time.advance(rest);
+      t.moveMouse(-1000, 700);
+      await changeDisplays(t, 'display-removed', [primary]);
+      t.moveMouse(300, 700); // where Windows puts it
+      t.moveMouse(312, 700);
+      assert.deepEqual(t.exits, []);
+      t.moveMouse(313, 700);
+      assert.deepEqual(t.exits, [0]);
+    }
+  }
+});
+
+test('a mouse that lies still while the desktop gets another corner, for another display is the primary one now, does not end it', async () => {
+  const [primary, left] = ROW;
+  const t = setUp({ displays: [primary, left] });
+  t.moveMouse(400, 300);
+  await t.start();
+  await t.time.advance(5000);
+  const moved = [primary, left].map((d) => ({ ...d, bounds: { ...d.bounds, x: d.bounds.x + 2560, y: d.bounds.y - 226 } }));
+  await changeDisplays(t, 'display-metrics-changed', moved);
+  t.moveMouse(2960, 74); // the same place on the same display
+  assert.deepEqual(t.exits, []);
+  t.moveMouse(2973, 74);
+  assert.deepEqual(t.exits, [0]);
+});
+
+test('a mouse that moves while there is no display for a moment is no reason to end; from the next display on 13 px are', async () => {
+  const [primary] = ROW;
+  const t = setUp({ displays: [primary] });
+  t.moveMouse(400, 300);
+  await t.start();
+  await t.time.advance(5000);
+  await changeDisplays(t, 'display-removed', []);
+  t.inputElsewhere(); // the PC's idle time starts again for it
+  t.alive()[0].webContents.emit('input-event', {}, { type: 'mouseMove', x: 900, y: 900 });
+  await t.time.advance(3000);
+  assert.deepEqual(t.exits, [], 'nor does the idle time make one of it, for a window saw it');
+  await changeDisplays(t, 'display-added', [primary]);
+  t.moveMouse(900, 900);
+  t.moveMouse(912, 900);
+  assert.deepEqual(t.exits, []);
+  t.moveMouse(913, 900);
+  assert.deepEqual(t.exits, [0]);
+});
+
+test('a taskbar that hides, or the like, leaves the mouse its start: one long move after that ends it at once', async () => {
+  const t = setUp({ displays: ROW.slice(0, 2) });
+  t.moveMouse(400, 300);
+  await t.start();
+  await t.time.advance(5000);
+  t.electron.screen.emit('display-metrics-changed', {}, ROW[0], ['workArea']);
+  t.moveMouse(460, 300);
+  assert.deepEqual(t.exits, [0]);
 });
 
 test('the pages and main together: the fish of the save swim on both displays as one tank, and a look lost on either takes both to 2D', async (t) => {

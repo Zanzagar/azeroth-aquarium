@@ -23,6 +23,7 @@
 // frame took and should have taken, passed being 0 after a pause or a sleep (guard.js). ctx is a 2D context whose own scale is
 // ratio.
 
+import { LEAST_ROOM, PAD } from '../../draw.js';
 import { createGuard } from '../guard.js';
 import { openFish } from './fish.js';
 import { roomForText } from './layout.js';
@@ -36,14 +37,18 @@ const MESSAGE = Object.freeze({ at: 0.617, bottom: 0.703, width: 0.52 });
 // TUNABLE: the longer line in Windows' own font at its largest, 18 pixels high, which it has on any display (draw.js), takes 506 of the
 // page's pixels. The rest is air.
 const TEXT_WIDTH = 530;
+// Above every ornament: the highest, the arch, ends at 0.584 of the height. TUNABLE: at is as near to the usual place as that allows.
+const ABOVE = Object.freeze({ at: 0.5, bottom: 0.58, width: 1 });
 
-// On a page of a tank across several displays the ornaments stand elsewhere, so there the text moves aside for them.
+// On a page of a tank across several displays the ornaments stand elsewhere, so there the text moves aside for them. An upright
+// display beside a wide one may have no stretch where it could be read. There it stands above them, in the middle of the page.
 function messageOn(view) {
   if (!view.span) return MESSAGE;
   const { across } = view.span;
   const { from, to } = roomForText(view, TEXT_WIDTH);
   const middle = to - from < TEXT_WIDTH ? (from + to) / 2 : Math.min(to - TEXT_WIDTH / 2, Math.max(from + TEXT_WIDTH / 2, across / 2));
-  return { ...MESSAGE, middle, width: 2 * Math.min(middle - from, to - middle) / across };
+  const room = 2 * Math.min(middle - from, to - middle, middle - PAD, across - middle - PAD);
+  return room < LEAST_ROOM ? { ...ABOVE, middle: across / 2 } : { ...MESSAGE, middle, width: room / across };
 }
 
 // openMoonbell({ sceneryOnly, createCanvas, buildPiece, meshesAt, allowSoftware }) -> the look. All options but the first are

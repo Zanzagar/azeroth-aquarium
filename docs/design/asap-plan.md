@@ -377,7 +377,10 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
     Windows uses another screensaver or none, [guide the player through final removal in Explorer](owner-forks.md#decided-spyglass-explorer-2026-12-18).
 - **Screensaver windows:** one frameless, full-screen, always-on-top window per display, including negative x
   (screensaver-tech.md §2.2). It quits on a key, a click, the wheel, a mouse move over 12 px, or a drop in
-  `powerMonitor.getSystemIdleTime()` after a 2 s grace (GetLastInputInfo [L]).
+  `powerMonitor.getSystemIdleTime()` after a 2 s grace (GetLastInputInfo [L]). When Windows adds, removes or moves a
+  display meanwhile, main arranges the windows anew for the displays that are there, whatever the player picked. A window
+  whose display and content stay the same is kept, and new ones are there before old ones go. The mouse's 12 px then
+  count from where it is next.
 - **The look** ([owner, 2026-12-25](owner-forks.md#decided-moonbell-standard-2026-12-25)): the window and every display
   of the screensaver show the Moonbell reef, unless the player picked 2D in Status.
   - `settings.json` names a look only once the player picked one. Everybody else gets the standard look.
@@ -406,7 +409,11 @@ pure files copied unchanged from `AzerothAquarium/` at build time: `Core/Init`, 
     scenes come again. When the look of one page gives up, main sends all of them to 2D.
   - When Windows adds, removes or moves a display meanwhile, main arranges the tank anew over the displays that are there, on
     new pages.
-  - The simulation still runs for one display, so every fish keeps its size, pace and rests. Where it turns a fish, the fish
+  - The simulation still runs for one display. So on displays of one shape that lie flat, every fish keeps its size, pace and
+    rests. On others the fish follow the height of the whole glass. So on an upright display they are larger and faster than
+    in a tank on that display alone, and on a flat one that is narrower than its neighbour faster. With three or more
+    displays alike a fish near the glass can also be a little faster, by 12% at most on four of 1280 x 1024, for it comes
+    nearer to the two ends (`placeOf` in `renderer/look/moonbell/fish-swim.js`). Where the simulation turns a fish, the fish
     may swim on instead, and so gets through the whole tank (`renderer/look/roam.js`).
   - The ornaments stand once each, whole on the display where their place falls, and smaller only where that has no room for
     them. The rocks are as many to a display as on one, and rise at the two ends only. The pages work the arrangement out

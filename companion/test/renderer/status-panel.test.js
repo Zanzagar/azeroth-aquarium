@@ -31,7 +31,7 @@ class FakeElement {
   fire(name) { return this.listeners[name]({ target: this }); }
 }
 
-async function setUp({ answer = true } = {}) {
+async function setUp({ answer = true, answers = {} } = {}) {
   process.env.TZ = 'UTC';
   const ids = new Map();
   const document = {
@@ -43,7 +43,7 @@ async function setUp({ answer = true } = {}) {
   let onStatus;
   const host = { onStatus: (cb) => { onStatus = cb; } };
   for (const name of ['showTank', 'openStatus', 'quit', 'chooseSave', 'openSaveFolder', 'setOption', 'installScreensaver', 'removeScreensaver']) {
-    host[name] = async (...args) => { calls.push([name, ...args]); return answer; };
+    host[name] = async (...args) => { calls.push([name, ...args]); return name in answers ? answers[name]() : answer; };
   }
   const { createPanel } = await load();
   createPanel(document, host);
@@ -213,6 +213,50 @@ test('the screensaver\'s two buttons ask for theirs, and how it went shows under
   assert.equal(get('screensaver-note').broughtIntoView, 2, 'once: a later status does not take the page from the player');
   show(STATUS);
   assert.deepEqual([get('screensaver-note').hidden, get('screensaver-note').textContent, get('screensaver-note').broughtIntoView], [true, '', 2]);
+});
+
+test('when Windows does not open the save folder, a line under the buttons says so, until it does or another save is watched', async () => {
+  let opens = false;
+  const { get, show } = await setUp({ answers: { openSaveFolder: () => opens } });
+  const note = get('folder-note');
+  const said = () => [note.hidden, note.textContent];
+  const WORDS = 'Windows could not open this save\'s folder. It may not be there any more, or this Windows account may not open it.';
+  show(STATUS);
+  assert.match(read('status.html'), /<button type="button" id="open-folder">Open save folder<\/button><\/p>\n<p id="folder-note" role="status" hidden><\/p>/);
+  await get('open-folder').fire('click');
+  assert.deepEqual(said(), [false, WORDS]);
+  show({ ...STATUS, wow: true });
+  assert.deepEqual(said(), [false, WORDS], 'other news leaves it');
+  opens = true;
+  await get('open-folder').fire('click');
+  assert.deepEqual(said(), [true, '']);
+  opens = false;
+  await get('open-folder').fire('click');
+  assert.deepEqual(said(), [false, WORDS]);
+  show({ ...STATUS, save: { account: 'SECOND', file: SECOND } });
+  assert.deepEqual(said(), [true, '']);
+  // An answer about the one save that comes when another is watched already says nothing of that.
+  let answer;
+  opens = new Promise((resolve) => { answer = resolve; });
+  const click = get('open-folder').fire('click');
+  show(STATUS);
+  answer(false);
+  await click;
+  assert.deepEqual(said(), [true, '']);
+  // Nor does an answer to an earlier click that comes after the one to a later click, whatever each says.
+  for (const [earlier, later, shows] of [[false, true, [true, '']], [true, false, [false, WORDS]]]) {
+    const answers = [];
+    const clicks = [0, 1].map(() => {
+      opens = new Promise((resolve) => { answers.push(resolve); });
+      return get('open-folder').fire('click');
+    });
+    answers[1](later);
+    await clicks[1];
+    assert.deepEqual(said(), shows);
+    answers[0](earlier);
+    await clicks[0];
+    assert.deepEqual(said(), shows);
+  }
 });
 
 test('a change that main refuses is put back as it was', async () => {

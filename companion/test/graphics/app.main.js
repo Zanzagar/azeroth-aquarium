@@ -43,8 +43,10 @@ const display = { id: 1, label: '', scaleFactor: 1, bounds, workArea: bounds, si
 // To the left of the first and a little lower: two displays are seldom level.
 const displays = [display, ...(plan.other ? [{ ...display, id: 2, bounds: { ...bounds, x: -plan.width, y: Math.round(plan.height * 0.2) } }] : [])];
 let menu = [];
+let mouse = { x: 90, y: 60 }; // on a desktop where a pixel is a pixel
 const electron = { app, BrowserWindow, dialog, ipcMain, protocol, session, shell,
-  screen: { on() {}, getAllDisplays: () => displays, getPrimaryDisplay: () => display, getDisplayMatching: () => display },
+  screen: { on() {}, getAllDisplays: () => displays, getPrimaryDisplay: () => display, getDisplayMatching: () => display,
+    getCursorScreenPoint: () => mouse, dipToScreenPoint: (point) => point },
   powerMonitor: { on() {}, getSystemIdleTime: () => 3600, isOnBatteryPower: () => false },
   Menu: { setApplicationMenu() {}, buildFromTemplate: (items) => items },
   Tray: class { setToolTip() {} setContextMenu(items) { menu = items; } on() {} } };
@@ -292,11 +294,16 @@ async function screensaver() {
     await save(pageOf('index.html'), plan.picture);
   }
   if (plan.otherPicture) await save(pageOf(OTHER), plan.otherPicture);
-  const { webContents } = pageOf(plan.other ? OTHER : 'index.html');
+  const win = pageOf(plan.other ? OTHER : 'index.html');
+  const { webContents } = win;
+  const { x: left, y: top } = win.getBounds();
   sentAt = now();
   if (plan.input === 'key') webContents.sendInputEvent({ type: 'keyDown', keyCode: 'A' });
   else if (plan.input === 'click') webContents.sendInputEvent({ type: 'mouseDown', x: 9, y: 9, button: 'left', clickCount: 1 });
-  else for (const x of [100, 140]) webContents.sendInputEvent({ type: 'mouseMove', x, y: 60 });
+  else for (const x of [100, 140]) {
+    mouse = { x: left + x, y: top + 60 };
+    webContents.sendInputEvent({ type: 'mouseMove', x, y: 60 });
+  }
   await wait(5000);
   finish(3, { problem: 'it did not end' });
 }

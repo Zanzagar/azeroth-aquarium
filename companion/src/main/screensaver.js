@@ -11,12 +11,11 @@
 const { decode } = require('../shared/aaq1.js');
 const { judge, accepts } = require('../shared/snapshot.js');
 const { createPaneCalls, registerBridge } = require('./bridge.js');
-const { ALL, planWindows } = require('./displays.js');
+const { planWindows } = require('./displays.js');
 const { createExitPolicy } = require('./exitpolicy.js');
-const { parseCopy } = require('./last-good.js');
+const { readCopy } = require('./last-good.js');
 const { saveFile, sameAccount, scanSaves } = require('./paths.js');
 const { lookOf } = require('./settings.js');
-const { LAST_GOOD } = require('./store.js');
 const { createOpener, hardenSession, reveal } = require('./windows.js');
 
 // What a page of one tank across all displays says of its look when it goes to 2D (bridge.js, DRAWN).
@@ -65,7 +64,7 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
   let allReady = false;
   let gaveUp = false;
   let plan = []; // what stands on which display (displays.js)
-  let pages = []; // a window for each: { win, tank, ready }
+  let pages = []; // a window for each: { place, win, tank, ready }, where place is its part of the plan
   let isHeard = false; // whether the pages can say anything
   let nextLook = null;
   let ended = false;
@@ -116,11 +115,14 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
 
   // An input event as the exit policy takes it. Electron tells the mouse's place in units of the display it is on, so two
   // pixels on the line between displays of different scales can be hundreds of units apart. Hence the real pixels.
+  // While Windows reports no display, the mouse has no place.
+  const hasDisplay = () => screen.getAllDisplays().length > 0;
   const mouse = () => screen.dipToScreenPoint(screen.getCursorScreenPoint());
-  const onDesktop = ({ type }) => (type === 'mouseMove' ? { type, ...mouse() } : { type });
+  const onDesktop = ({ type }) => (type === 'mouseMove' && hasDisplay() ? { type, ...mouse() } : { type });
 
-  function cover({ bounds, tank, part }) {
-    const page = { tank, win: null, ready: false };
+  function cover(place) {
+    const { bounds, tank, part } = place;
+    const page = { place, tank, win: null, ready: false };
     page.win = openPage(addressOf({ tank, part }), { ...bounds, frame: false, roundedCorners: false, skipTaskbar: true }, () => {
       if (part) setReady(page, false); // also when it loads again
       tellTank(page);
@@ -136,10 +138,11 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
     return page;
   }
 
-  // What the pages of one tank across all displays say (bridge.js). sender is the web contents of the page.
+  // What the pages of one tank across all displays say (bridge.js). sender is the web contents of the page. After the displays
+  // changed they may show no tank together any more, and then nothing they say counts.
   function pageOf(sender) {
     const page = pages.find(({ win }) => !win.isDestroyed() && win.webContents === sender);
-    if (!page) throw new TypeError('not one of the tank\'s pages');
+    if (!page?.place.part) throw new TypeError('not one of the tank\'s pages');
     return page;
   }
   function sawLook(sender, word) {
@@ -158,31 +161,40 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
     for (const { win, tank } of pages) if (!tank) tell(win, 'aaq:scene', scene);
   }
 
-  // Covers every display. One tank across all of them is arranged anew, on new pages, when Windows adds, removes or moves one:
-  // a page shows only its part, and that could be of a display that is no longer there.
+  // Covers every display, and does so again when Windows adds, removes or moves one, or switches it off to sleep. A window with the same
+  // place as before stays as it is, so its picture does too. Only the pages of one tank across all displays are all new then, for each
+  // shows a part of what has changed. The new windows are there before the old ones go, so nothing is bare for a moment and
+  // the last window never closes.
+  const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   function arrange() {
     const next = ended ? [] : planWindows({ displays: screen.getAllDisplays(), primaryId: screen.getPrimaryDisplay()?.id, saved: settings.screensaverDisplay });
-    if (next.length === 0 || JSON.stringify(next) === JSON.stringify(plan)) return; // Windows may have none for a moment
+    if (next.length === 0 || isSame(next, plan)) return; // Windows may have none for a moment
     const old = pages;
     [allReady, gaveUp] = [false, false];
     plan = next;
-    pages = plan.map(cover);
-    for (const { win, tank } of pages) reveal(win, tank); // the tank's window takes the keys
+    pages = plan.map((place) => (!place.part && old.find((page) => isSame(page.place, place))) || cover(place));
+    for (const page of pages) if (!old.includes(page)) reveal(page.win, page.tank); // the tank's window takes the keys
     if (!isHeard && plan.some(({ part }) => part)) {
       isHeard = true;
       registerBridge(electron.ipcMain, createPaneCalls({ sawLook, sawScene }), warn, { saysWho: true });
     }
-    for (const { win } of old) {
-      win.off('closed', end);
-      win.destroy();
+    for (const page of old) {
+      if (pages.includes(page)) continue;
+      page.win.off('closed', end);
+      page.win.destroy();
     }
   }
   arrange();
-  if (settings.screensaverDisplay === ALL) for (const change of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(change, arrange);
+  for (const change of ['display-added', 'display-removed', 'display-metrics-changed']) {
+    screen.on(change, (_event, _display, metrics) => {
+      if (!metrics || metrics.some((metric) => metric !== 'workArea')) policy.sawDisplays(); // a taskbar that hides moves no mouse
+      arrange();
+    });
+  }
 
   function look() {
     const seconds = powerMonitor.getSystemIdleTime();
-    policy.sawRest(seconds, mouse);
+    if (hasDisplay()) policy.sawRest(seconds, mouse);
     const at = clock();
     if (policy.sawIdle(seconds, at)) {
       end();
@@ -198,12 +210,7 @@ async function startScreensaver(electron, { settings, folder, store, fs, path, c
   }
   look(); // now that the windows are shown
 
-  let copy = null;
-  try {
-    copy = parseCopy(store.read(LAST_GOOD));
-  } catch (err) {
-    warn(`${LAST_GOOD} could not be read: ${err.message}`);
-  }
+  const copy = await readCopy({ store, timers, warn });
   shown = await readTank({ account: settings.account, folder, copy, files: { fs: fs.promises, path } });
   pages.forEach(tellTank);
   pages.forEach(tellStatus);

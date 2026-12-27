@@ -141,6 +141,30 @@ async function lightAt(time) {
 // The marks of a frame that stand for it: from the first shaft on.
 const lightOf = ({ marks }, light) => { const from = marks.findIndex(({ op }) => op === 'fill'); return marks.slice(from, from + light.length); };
 
+// What moves in the reef of an empty tank but the light: the jellyfish, as they are drawn and where, and the bubbles above the
+// ornaments, which are the only lines in it.
+const movingIn = (marks) => marks.filter(({ op, shown }) => op === 'stroke' || (shown && !shown.draws[0]?.uniforms.spine))
+  .map(({ op, alpha, path: line, lineWidth, corner, right, down, shown }) => ({ op, alpha, line, lineWidth, corner, right, down, jelly: shown?.draws.map(({ uniforms }) => uniforms) }));
+// The same as the look itself draws them on the display own at a moment.
+async function movingAt(own, time) {
+  const { openMoonbell } = await import('../../src/renderer/look/moonbell/index.js');
+  const { createPainter } = await import('../../src/renderer/look/painter.js');
+  const { drawTank } = await import('../../src/renderer/draw.js');
+  const { spanOf, partFrom } = await import('../../src/renderer/look/panes.js');
+  const { createCanvases } = require('../helpers/look-canvas.js');
+  const span = spanOf(partFrom(new URLSearchParams(`${PANES}&pane=${own}`)), SIZE);
+  const canvases = createCanvases();
+  const painter = createPainter({ openLook: () => openMoonbell({ createCanvas: canvases.create }), drawFrame: drawTank });
+  const canvas = createCanvases().create(WIDTH, HEIGHT);
+  const view = { width: span.width, height: HEIGHT, ratio: 1, span, night: true, time, residents: [], positions: new Float64Array(0), waterOnly: false, waiting: false,
+    messageAlpha: 0, banner: null, passed: 1 / 30, due: 1 / 30 };
+  for (let i = 0; i < 200; i++) {
+    canvas.marks.length = 0;
+    if (painter.paint(canvas.getContext('2d'), view) && painter.isReady()) return movingIn(canvas.marks);
+  }
+  throw new Error(`no reef: ${painter.fallback()}`);
+}
+
 test('both pages draw the light, the bubbles and the jellyfish by one clock, that of the page which runs the tank', async (t) => {
   const first = await openFirst(t, G1.payload);
   first.run(20);
@@ -150,9 +174,15 @@ test('both pages draw the light, the bubbles and the jellyfish by one clock, tha
   untilReef(second, last.scene);
   second.scene(last.scene);
   const shown = second.frame();
-  assert.ok(last.scene[CLOCK] > 19);
-  const light = await lightAt(last.scene[CLOCK]);
+  const time = last.scene[CLOCK];
+  assert.ok(time > 19);
+  const light = await lightAt(time);
   near(lightOf(shown, light), light, 1e-6);
+  for (const [own, { marks }] of [shown, last.shown].entries()) {
+    const [moving, now] = [movingIn(marks), await movingAt(own, time)];
+    assert.ok(now.filter(({ jelly }) => jelly).length >= 1 && now.filter(({ op }) => op === 'stroke').length >= 12, `display ${own} has both`);
+    near(moving, now, 1e-6, `display ${own}`);
+  }
 });
 
 test('only the page that runs the tank writes the words and the time, each whole on its display', async (t) => {
@@ -361,6 +391,15 @@ test('a page without news holds its picture, and after two seconds shows the ree
   const back = next() ?? second.frame(60); // its display may not be due for a frame just then
   assert.deepEqual([fishOn(back, 0).length, jellies(back), back.reef], [3, 1, true], 'all of them in the first scene');
   assert.deepEqual(second.said, READY);
+});
+
+test('two seconds without news are two seconds on a display that draws only two frames in each, too', async (t) => {
+  const { second, next } = await openShowing(t);
+  assert.equal(fishOn(next(), 0).length, 3);
+  const frames = Array.from({ length: 4 }, () => second.frame(2));
+  assert.deepEqual(frames.slice(0, 3).map(isStill), [true, true, true]);
+  assert.ok(!isStill(frames[3]), 'after two seconds');
+  assert.deepEqual([frames[3].reef, fishOn(frames[3], 0).length], [true, 0]);
 });
 
 test('a page draws the last scene that it got, however many came since its last frame', async (t) => {

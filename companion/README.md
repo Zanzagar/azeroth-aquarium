@@ -29,13 +29,16 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 
 - **The tank window** opens where you last had it on each display. Closing it hides it: the tray icon's *Show tank*
   brings it back, and *Quit* ends the app. It looks at your save every 2 seconds, and shows a new one once the file
-  has been quiet for 1.5 seconds. When a save is damaged or only half written, the last good copy stays.
+  has been quiet for 1.5 seconds. When a save is damaged or only half written, the last good copy stays. If another
+  program keeps that copy, `last-good.json`, locked for more than a third of a second while the app starts, the app goes
+  on without it, so a save older than the copy then shows as the current one.
 - **The status panel** (the tray icon's *Status*) says what is on show and why, whether WoW is running, and which
   version of the addon is installed. With several accounts, *Newest save* follows the one that saved last, within about
   a minute. Picking an account keeps to it, even if its save disappears, until you choose *Newest save* again. The tank
   on show stays until the other save has been read.
   It also holds the window's three options:
-  - *Always on top*. The panel then stays on top too, so the tank never covers it.
+  - *Always on top*. The panel then stays on top too. It comes to the front when you open Status or change an option,
+    and the tank does with *Show tank*.
   - *Borderless*. Drag the window by its water.
   - *Do not take focus*: a click on the tank leaves WoW in front. Windows gives such a window no taskbar button, so
     use the tray icon to bring it back.
@@ -123,16 +126,20 @@ Not affiliated with or endorsed by Blizzard Entertainment.
 - **One tank across your displays**: with several of them, *Tank on* also offers *Both displays, as one tank* (*All
   displays, as one tank* with three or more). The displays must be side by side in Windows. One may stand higher or lower
   than another, or have another size, and each shows the whole height of the water. Your fish swim from one display to
-  the next, from left to right and back. The time and the text of an empty tank are on the primary display. When one
+  the next, from left to right and back. Their size goes by that height, so on an upright display they are larger than
+  in a tank on that display alone. The time and the text of an empty tank are on the primary display. When one
   display cannot draw the reef or is too slow for it, all of them go back to 2D together.
-- **It ends** on a key, a click, the wheel, a touch, or a mouse that moved more than 12 pixels. After its first 2
+- **It ends** on a key, a click, the wheel, a touch, or a mouse that moved more than about 12 pixels. On a display that
+  Windows scales, that can be a few pixels more or less. After its first 2
   seconds it also ends, within about a second, when Windows tells of input that none of its windows saw, such as a key
   typed into a program that kept the focus. Windows reports idle time in whole seconds. If startup
   stalls, a key pressed just as the two seconds end can look like the click that started the preview.
   Press another key or move the mouse to close the screensaver.
 - **It does not keep the displays on.** Your power plan decides that.
-- **Known limit:** when a display is added or removed while it runs, the screensaver does not adjust, so a new display
-  stays uncovered and the tank is gone if its display is, until the screensaver starts again.
+- **When a display comes or goes** while it runs, the screensaver adjusts. Some displays also go away for Windows when they
+  switch off. A new display is covered at once. If the tank's display goes, the tank moves to the primary one, and back
+  once its own is there again. The other displays keep their picture. One tank across your displays is arranged anew on
+  all of them. Wherever the tank is made anew, your fish start at new places.
 - **In Windows' dialog**, *Settings* opens the status panel, and the small preview stays blank. An option changed in
   that panel reaches a tank window that is already open when the app starts next.
 

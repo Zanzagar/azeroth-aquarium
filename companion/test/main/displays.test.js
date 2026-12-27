@@ -42,6 +42,20 @@ test('the tank is somewhere even when no display is the primary one', () => {
   assert.deepEqual(plan([], null, -1), []);
 });
 
+test('a display without any room, as one can be that sleeps, gets no window and counts as not there, whatever was chosen', () => {
+  const flat = (display, bounds) => ({ ...display, bounds: { ...display.bounds, ...bounds }, size: { width: 0, height: 0 } });
+  for (const none of [{ width: 0 }, { height: 0 }, { width: 0, height: 0 }]) {
+    assert.deepEqual(plan([PRIMARY, flat(LEFT, none)], '1'), [{ bounds: PRIMARY.bounds, tank: true }]);
+    assert.deepEqual(plan([flat(PRIMARY, none), LEFT]), [{ bounds: LEFT.bounds, tank: true }]);
+    assert.deepEqual(plan([PRIMARY, flat(LEFT, none)], 'all'), [{ bounds: PRIMARY.bounds, tank: true }], 'nor has it a part of one tank');
+    assert.deepEqual(plan([flat(PRIMARY, none)]), []);
+    // Status says the same of it.
+    assert.deepEqual(choices([PRIMARY, flat(LEFT, none)], '1'), [{ id: '2528732444', name: 'Display, 1920 x 1080 (primary)', chosen: true }]);
+    assert.deepEqual(tankPlaces([PRIMARY, flat(LEFT, none)]), [PRIMARY]);
+    assert.equal(areStacked([PRIMARY, flat(ABOVE, none)]), false);
+  }
+});
+
 const choices = (displays, saved = null) => displayChoices({ displays, primaryId: PRIMARY.id, saved });
 
 test('the panel\'s list names each display from left to right, its real size and which is the primary, with the tank\'s one chosen', () => {

@@ -327,6 +327,42 @@ test('a Common or Poor fish has no rim; a better one has a thin one, in the colo
   }
 });
 
+test('a rim never paints over its own fish, however far that comes towards the glass as it turns: each marks its pixels, and its rim keeps out of those', async () => {
+  const residents = [[251524, 3], [6291, 1], [251524, 2], [6643, 5]].map(([item, q]) => fishOf(item, { q }));
+  const view = viewOf(residents);
+  const { look, canvases } = await openLook();
+  finish(look, view);
+  assert.equal(glassOf(canvases).contexts.webgl2.getContextAttributes().stencil, true);
+  for (let i = 0; i < 2; i++) { // the second frame starts afresh
+    drawnFish(look, view);
+    const gl = glassOf(canvases).contexts.webgl2;
+    assert.equal(gl.cleared(), gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    const { draws } = gl.shown();
+    assert.deepEqual(draws.map(({ uniforms: { outline } }) => outline[0] > 0), [false, true, false, false, true, false, true]);
+    const [first, firstRim, common, second, secondRim, third, thirdRim] = draws.map(({ stencil }) => stencil);
+    assert.equal(common, null, 'one without a rim marks nothing');
+    const marks = [first, second, third].map(({ mark }) => mark);
+    assert.ok(new Set(marks).size === 3 && marks.every((mark) => mark > 0 && mark < 256), `${marks}`);
+    for (const [body, rim] of [[first, firstRim], [second, secondRim], [third, thirdRim]]) {
+      assert.deepEqual(body, { func: 'ALWAYS', mark: body.mark, op: ['KEEP', 'REPLACE', 'REPLACE'] }, 'also where another fish hides it');
+      assert.deepEqual(rim, { func: 'NOTEQUAL', mark: body.mark, op: ['KEEP', 'KEEP', 'KEEP'] });
+    }
+  }
+});
+
+test('with more rims than a pixel has numbers for, the marks are wiped before one is used again', async () => {
+  const view = viewOf(Array(256).fill(fishOf(6291, { q: 2 })));
+  const { look, canvases } = await openLook();
+  finish(look, view);
+  for (let i = 0; i < 2; i++) {
+    look.fish(createCanvases().create(1340, 650).getContext('2d'), view);
+    const gl = glassOf(canvases).contexts.webgl2;
+    const { draws } = gl.shown();
+    const steps = draws.flatMap(({ cleared, uniforms, stencil }) => (cleared ? [cleared] : uniforms.outline[0] === 0 ? [stencil.mark] : []));
+    assert.deepEqual(steps, [...Array.from({ length: 255 }, (_, k) => k + 1), gl.STENCIL_BUFFER_BIT, 1]);
+  }
+});
+
 test('any quality and any swim style the save may hold are drawn', async () => {
   const odd = [fishOf(6291, { style: 'moonwalk' }), fishOf(6291, { style: undefined }), fishOf(6291, { q: undefined }), fishOf(6291, { q: 5, style: '' })];
   const { look } = await openLook();
@@ -678,11 +714,13 @@ test('at every end of the simulated water the whole fish stays behind the glass,
       fish.forEach((one, n) => {
         const { item, y } = all[n];
         const reach = reachOf(item, one);
-        const [size, rim] = [one.size[0], one.outline[0] * width / 2];
-        const room = { left: one.x - reach.left * size, right: width - one.x - reach.right * size, top: one.y - reach.top * size, bottom: height - one.y - reach.bottom * size };
+        // Sideways and up and down, each by what the shader is told for it.
+        const [[across, up], [beside, over]] = [one.size, [one.outline[0] * width / 2, one.outline[1] * height / 2]];
+        const room = { left: one.x - reach.left * across - beside, right: width - one.x - reach.right * across - beside,
+          top: one.y - reach.top * up - over, bottom: height - one.y - reach.bottom * up - over };
         for (const [edge, pixels] of Object.entries(room)) {
-          if (edge === 'top' && y === surface.high) crest = Math.min(crest, pixels - rim);
-          else if (pixels - rim < least.room) least = { room: pixels - rim, edge, ...all[n] };
+          if (edge === 'top' && y === surface.high) crest = Math.min(crest, pixels);
+          else if (pixels < least.room) least = { room: pixels, edge, ...all[n] };
         }
       });
     }

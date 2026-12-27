@@ -144,19 +144,24 @@ void main() {
 
 // The WebGL side: shapes in the graphics card's memory, and one fish drawn at a time over the ones before.
 function openGlass(createCanvas, allowSoftware) {
-  const surface = openSurface({ createCanvas, allowSoftware, vertex: VERTEX, fragment: FRAGMENT,
+  const surface = openSurface({ createCanvas, allowSoftware, stencil: true, vertex: VERTEX, fragment: FRAGMENT,
     uniforms: ['motion', 'phase', 'spine', 'frills', 'joint', 'view', 'lens', 'depth', 'night', 'outline', 'colour'] });
   const { canvas, gl, uniform } = surface;
   const spine = new Float32Array(4 * (SPINE_PIECES + 1));
+  let mark = 0; // of the last fish with a rim, in the stencil
 
   function clear(width, height, night) {
     surface.resize(width, height);
     gl.viewport(0, 0, width, height);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    mark = 0;
     gl.uniform1f(uniform.night, night ? 1 : 0);
   }
 
-  // x, y and size are in the surface's pixels, and so is the thickness of the rim: { thick, colour }, or null for none.
+  // x, y and size are in the surface's pixels, and so is the thickness of the rim: { thick, colour }, or null for none. A fish that
+  // turns comes so near to the glass with its head or tail that the rim around that lies in front of the rest of it. So the fish
+  // leaves its mark on every pixel that it covers, also behind another one, and its rim keeps out of those. There are 255
+  // marks, and once they are used up all are wiped, for each serves only until its fish has its rim.
   function draw({ key, model, motion, joint }, { x, y, size, depth, heading, phase, rim }) {
     const { vertexArray, count } = surface.shapeOf(key);
     if (motion === 'spine') {
@@ -172,11 +177,24 @@ function openGlass(createCanvas, allowSoftware) {
     gl.uniform1f(uniform.depth, depth);
     gl.uniform2f(uniform.outline, 0, 0);
     gl.bindVertexArray(vertexArray);
+    if (rim) {
+      if (mark === 255) {
+        gl.clear(gl.STENCIL_BUFFER_BIT);
+        mark = 0;
+      }
+      mark += 1;
+      gl.enable(gl.STENCIL_TEST);
+      gl.stencilFunc(gl.ALWAYS, mark, 255);
+      gl.stencilOp(gl.KEEP, gl.REPLACE, gl.REPLACE);
+    }
     gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
     if (!rim) return;
+    gl.stencilFunc(gl.NOTEQUAL, mark, 255);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
     gl.uniform2f(uniform.outline, 2 * rim.thick / canvas.width, 2 * rim.thick / canvas.height);
     gl.uniform3f(uniform.colour, ...rim.colour);
     gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
+    gl.disable(gl.STENCIL_TEST);
   }
 
   return { ...surface, clear, draw };

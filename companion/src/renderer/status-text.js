@@ -187,6 +187,9 @@ const LOOK_PROBLEMS = {
   failed: 'The reef stopped with an error, so the tank is in 2D. Click Moonbell reef to try again.',
 };
 
+// Said under the button that was to open the save's folder.
+export const FOLDER_PROBLEM = 'Windows could not open this save\'s folder. It may not be there any more, or this Windows account may not open it.';
+
 function saveText({ save, wowFolder, settingsFile, settingsReadOnly }) {
   if (save) return save.file;
   const missing = `None found in ${wowFolder}.`;

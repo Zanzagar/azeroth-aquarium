@@ -56,6 +56,9 @@ const FADE_SECONDS = 3; // TUNABLE: long enough not to look like a flicker
 // TUNABLE: how long a page that follows another holds its last picture without news. Longer than any pause of a busy PC that is
 // worth hiding, and short enough that nobody takes the fish for frozen.
 const SILENCE_SECONDS = 2;
+// TUNABLE: the most of it that one frame can be. A PC that slept has heard nothing for hours, and does so at once. Half a second
+// is a frame of a display that draws two in a second, and the reef gives up on one that stays slower than that.
+const SILENT_FRAME_SECONDS = 0.5;
 // TUNABLE: how long the page that runs a tank waits in 2D for the others, once it has the reef ready itself. A display of 4K
 // has it five frames after one of 1080p, and a page that never comes must not keep the reef away for good.
 const WAIT_SECONDS = 10;
@@ -163,7 +166,7 @@ const inTank = (places) => roam?.follow(places) ?? places;
 function followFrame(dt, passed) {
   undrawn += passed;
   longest = Math.max(longest, passed);
-  silence = isNews ? 0 : silence + dt; // by dt, for a PC that slept has heard nothing for hours, and does so at once
+  silence = isNews ? 0 : silence + Math.min(passed, SILENT_FRAME_SECONDS);
   if (silence >= SILENCE_SECONDS && heard) {
     heard = null;
     keepPace();

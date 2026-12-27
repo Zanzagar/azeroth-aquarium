@@ -382,8 +382,16 @@ test('in 2D too the pages together are one picture, with as many bubbles and wav
 
 test('the text of an empty tank keeps clear of the ornaments of its display, whichever that is, and moves aside no farther than it has to', async () => {
   const THREE = { shapes: Array(3).fill('1920x1080'), pages: Array(3).fill([1920, 1080, 1]) };
-  for (const desk of [OWNER, THREE, { shapes: ['1920x1080', '1280x1024', '2560x1440'], pages: [[1920, 1080, 1], [1280, 1024, 1], [2560, 1440, 1]] }]) {
-    for (const own of desk.pages.keys()) {
+  // On these displays no stretch beside the ornaments holds a text that can be read, so it stands above them.
+  const LAST = { shapes: ['5120x1440', '1024x1280'], pages: [[2560, 720, 2], [512, 640, 2]] };
+  const FIRST = { shapes: ['1080x1920', '1920x1080'], pages: [[540, 960, 2], [1920, 1080, 1]] };
+  const EDGE = { shapes: ['768x1366', '1920x1080'], pages: [[768, 1366, 1], [1920, 1080, 1]] }; // 248 pixels are free there, but some of them are the page's edge
+  const THIRD = { shapes: ['1920x1080', '1920x1080', '1080x1920'], pages: [[1920, 1080, 1], [1920, 1080, 1], [1080, 1920, 1]] };
+  const [BESIDE, ABOVE] = [[0.59, 0.65], [0.45, 0.52]]; // how far down the first line stands
+  for (const [desk, pages, least, [high, low]] of [[OWNER, [0, 1], 0.99, BESIDE], [THREE, [0, 1, 2], 0.99, BESIDE],
+    [{ shapes: ['1920x1080', '1280x1024', '2560x1440'], pages: [[1920, 1080, 1], [1280, 1024, 1], [2560, 1440, 1]] }, [0, 1, 2], 0.99, BESIDE],
+    [LAST, [1], 0.95, ABOVE], [FIRST, [0], 0.99, ABOVE], [EDGE, [0], 0.99, ABOVE], [THIRD, [2], 0.99, ABOVE]]) {
+    for (const own of pages) {
       const page = await openPage(desk, own);
       page.ready();
       const marks = page.draw({ messageAlpha: 1 });
@@ -391,7 +399,8 @@ test('the text of an empty tank keeps clear of the ornaments of its display, whi
       const where = `${desk.shapes}, display ${own}`;
       // The longer line takes 28.1 times its height in Windows' own font (look-moonbell.test.js).
       const half = hint.height * 28.1 / 2;
-      assert.ok(hint.room >= 2 * half * 0.99 && title.place[0] === hint.place[0], `${where}: ${hint.room}`);
+      assert.ok(hint.room >= 2 * half * least && title.place[0] === hint.place[0], `${where}: ${hint.room}`);
+      assert.ok(title.place[1] > high && title.place[1] < low, `${where}: ${title.place[1]}`);
       const text = { left: hint.place[0] - half, right: hint.place[0] + half, bottom: hint.place[1] + hint.height / 2 };
       const middle = (page.from + page.to) / 2;
       let blocked = false;
@@ -418,7 +427,7 @@ test('the text of an empty tank keeps clear of the ornaments of its display, whi
 test('the text of an empty tank and the time stand whole on the display whose page writes them, in the middle of it and in its corner', async () => {
   const { EMPTY_TITLE, EMPTY_HINT } = await load();
   const scene = { messageAlpha: 1, banner: { text: 'As of 14:05', tone: 'info' } };
-  // The narrow ones have room for the text only at one side, left of the arch or right of the sea grass, and less of it than the text gets at least.
+  // The narrow ones have no room for the text beside the ornaments, only above them.
   const NARROW_FIRST = { shapes: ['1080x1920', '1920x1080'], pages: [[540, 960, 2], [1920, 1080, 1]] };
   const NARROW_LAST = { shapes: ['1920x1080', '1920x1080', '1080x1920'], pages: [[1920, 1080, 1], [1920, 1080, 1], [1080, 1920, 1]] };
   for (const [i, desk] of [OWNER, MIXED, NARROW_FIRST, NARROW_LAST].entries()) {

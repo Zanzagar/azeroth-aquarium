@@ -21,7 +21,7 @@ const fileOf = (payload) => clientFile(frame(JSON.stringify(payload)));
 const payloadOf = (seq, savedAt, extra = {}) => ({ ...G2.payload, seq, savedAt, ...extra });
 
 // With two, the other account has a save file of its own, second.
-function setUp({ copy = null, save = SAVE, two = false } = {}) {
+function setUp({ copy = null, save = SAVE, two = false, onSnapshot } = {}) {
   const time = createTime(1000000);
   const file = createSaveFile(FILE, time.clock);
   const second = createSaveFile(OTHER.file, time.clock);
@@ -39,7 +39,7 @@ function setUp({ copy = null, save = SAVE, two = false } = {}) {
     timers: time.timers,
     copies,
     copy,
-    onSnapshot: (payload) => told(snapshots, payload),
+    onSnapshot: onSnapshot ?? ((payload) => told(snapshots, payload)),
     onStatus: (view) => told(states, view),
     warn: (text) => warnings.push(text),
   });
@@ -538,6 +538,20 @@ test('Status is told how the save reads now, also when the page could not be tol
   t.listener.fails = true;
   await t.time.advance(3500);
   assert.deepEqual(t.states.at(-1), { save: SAVE, state: 'ok', stale: false, copy: { account: 'KEEPER', payload: G2.payload }, backupPending: true });
+});
+
+test('Status is told of a new save although the tank could not be, whether the backup of it was stored or not', async () => {
+  for (const failing of [false, true]) {
+    const t = setUp({ onSnapshot: () => { throw new Error('the page is gone'); } });
+    t.copies.failing = failing;
+    t.start();
+    await t.time.advance(4000);
+    assert.equal(t.state(), 'missing');
+    t.file.write(fileOf(G2.payload));
+    await t.time.advance(3500);
+    assert.deepEqual(t.states.at(-1), { save: SAVE, state: 'ok', stale: false, copy: { account: 'KEEPER', payload: G2.payload }, backupPending: failing });
+    assert.ok(t.warnings.includes('a look at the save failed: the page is gone'));
+  }
 });
 
 test('another save is watched from the start: nothing is said of it yet, and the first one\'s timer is gone', async () => {
