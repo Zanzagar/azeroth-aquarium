@@ -31,6 +31,13 @@ only passed automated tests.
 
 **New**
 
+- **A 3D reef.** Your fish swim in a drawn reef with light, plants and jellyfish, by day in the window and by night in the
+  screensaver. It is the standard look. *2D* is still there in Status, and Spyglass goes back to it by itself on a PC that is
+  too slow for the reef.
+- **The reef on every monitor.** While the screensaver runs, the other monitors show the same reef without fish.
+- **One tank across all your monitors**, if they stand side by side: choose *Both displays, as one tank* in Status, and your
+  fish swim from one to the next.
+- **Monitors that come and go** while the screensaver runs are covered at once, and your fish are never left on one that is gone.
 - **Your last saved tank on the desktop**, in a window that can stay on top, lose its border or leave the focus to WoW.
 - **A screensaver** with your tank at night on the monitor you choose. Spyglass sets it up, checks it and removes it.
 - **A status panel** that says what is on show, when it was saved, and from which account.
