@@ -55,6 +55,7 @@ Adapters\Export.lua
 Adapters\Away.lua
 Adapters\Living.lua
 Adapters\Ticker.lua
+Adapters\Line.lua
 Capture\Probe.lua
 Capture\Bench.lua
 Capture\CommTest.lua

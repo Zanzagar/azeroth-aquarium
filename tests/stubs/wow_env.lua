@@ -777,7 +777,24 @@ function M.new()
   api("GetZoneText", function() return ctl.zone.real end)
   api("C_Map.GetBestMapForUnit", function() return ctl.zone.map end)
   api("UnitGUID", function(unit) if unit == "player" then return ctl.playerGUID end end)
-  api("IsSwimming", function() return false end)
+  api("IsSwimming", function() return ctl.swimming == true end)
+  -- What the fishing row asks (Adapters/Line.lua). ForeverAPI d7ba56e docs/systems/PlayerScript.md:1447-1453, 1501-1507: one
+  -- boolean each. [I] IsPlayerMoving: whether it counts turning on the spot, no source read here says.
+  api("IsMounted", function() return ctl.mounted == true end)
+  api("IsPlayerMoving", function() return ctl.moving == true end)
+  -- ForeverAPI d7ba56e docs/systems/Unit.md:758-767: name, displayName, textureID, startTimeMs, endTimeMs, isTradeskill,
+  -- notInterruptible, spellID, isEmpowered, numEmpowerStages, castBarID; no values at all without a channel. No Fishing channel
+  -- has been seen yet (P52). ctl.channel = { name, startMs, endMs, spellID }, handed on as it is, or nil.
+  api("UnitChannelInfo", function(unit)
+    local channel = ctl.channel
+    if unit == "player" and channel then
+      return channel[1], channel[1], 136245, channel[2], channel[3], false, false, channel[4], false, 0
+    end
+  end)
+  -- The client's own words, enUS: docs/research/fishing-ui-addons.md section 4, and a client capture for the full bags
+  -- (Adapters/Catch.lua's ERR_INVENTORY_FULL). Whether UI_ERROR_MESSAGE brings the first two is P14.
+  env.ERR_FISH_NOT_HOOKED, env.ERR_FISH_ESCAPED = "No fish are hooked.", "Your fish got away!"
+  env.ERR_INV_FULL = "Inventory is full."
   api("GetInventoryItemID", function(_, slot) return ctl.equip[slot] end)
   api("GetWeaponEnchantInfo", function() return unpack(ctl.lure) end)
   ctl.spellNameCalls = {}
