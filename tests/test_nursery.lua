@@ -163,12 +163,13 @@ T.describe("A hatch", function()
     T.deepEq(restocked, { { item = 6291, traits = "roe 2" } })
   end)
 
-  T.it("pays nothing for a seasonal clutch, hatched or restocked", function()
+  -- docs/design/gdd.md:436 pays each restocked roe, as Sim/Game.lua pays a restocked seasonal catch. Only the hatch is power.
+  T.it("pays nothing for a seasonal fry, and the usual for each roe put back", function()
     local winter = { item = 13755 } -- Raw Winter Squid: docs/research/forever-fishing.md:197
     local fry, restocked, pay = hatch(aquarium({ clutch(5, winter) }), { 1 })
     T.eq(fry, 1)
     T.eq(restocked, 4)
-    T.deepEq(pay, { glimmer = 0, xp = 0 })
+    T.deepEq(pay, { glimmer = 4, xp = 4 })
   end)
 
   -- A respec (K55) can take Nursery Wing back while both slots are in use. No clutch is lost for it, or stuck.

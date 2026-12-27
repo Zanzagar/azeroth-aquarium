@@ -145,8 +145,8 @@ function Nursery.hatch(aq, clutchIndex, picks, ctx)
     end
   end
   local K11, K28 = ns.K.K11, ns.K.K28
-  local pay = { glimmer = #restocked * K11.restockGlimmer, xp = #restocked * K28.restock + #fry * K28.hatch }
-  if ns.Species.of(clutch.item).seasonal then pay = { glimmer = 0, xp = 0 } end -- it has no power (the ground rules)
+  local hatchXP = ns.Species.of(clutch.item).seasonal and 0 or K28.hatch -- a seasonal fish has no power (the ground rules)
+  local pay = { glimmer = #restocked * K11.restockGlimmer, xp = #restocked * K28.restock + #fry * hatchXP }
 
   table.remove(aq.nursery.clutch, clutchIndex)
   aq.nextId = id
