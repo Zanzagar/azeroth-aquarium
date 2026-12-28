@@ -13,6 +13,11 @@
 --   IsLineOut()   whether a line is out now, for all we know
 --   Refresh()     reads settings.line again. Only a plain false switches the row off. Then the client is not listened to, and once it
 --                 is on again the row starts from what is true then. The trip's sums go on meanwhile, as the trip panel's do
+--   keys          the one way in, and Adapters/LineKeys.lua's alone: function(hasCast, outAt) -> button, reel, reach, sound, as Sim/
+--                 Line.lua has them. It is asked each time a row that can name a key is worked out, so before it goes out, at each event
+--                 and at each look. hasCast: whether he cast in this session. outAt: when the line that is out went out, or nil. If it
+--                 fails, all four are unknown
+--   Ask()         asks it now
 -- In citations FA/ is ForeverAPI d7ba56e, docs/systems/.
 local _, ns = ...
 local Env = ns.Env
@@ -223,9 +228,10 @@ local busy -- what the line was told of him last: "mounted", "swimming", "runnin
 local map -- where he was when the page's wish was read last, or nil when nobody knew
 local isFighting, isLoading, isRunning = false, false, false -- by the events that begin and end them
 local row -- the row that went out last
-local hiddenAt -- when the line was told last whether something hides the row
+local hiddenAt -- when the line was told last that something hides the row, or nil when that nothing does
 local alarm -- when the timer that counts is due, or nil
 local lookAt -- when to look next at what has no event
+local hasCast = false -- whether a cast or a line of this session was told
 local caughtIn -- the number of the line whose loot the catch came out of that is being told, or nil
 
 -- A value that may be read, else nil: a secret must never be compared or looked up.
@@ -239,10 +245,14 @@ local function number(v)
   return type(v) == "number" and v or nil
 end
 
--- true, or false when something else is plainly in the hand, or nil: nothing, or no answer. FA/Item.md:558-560: the sixth and
--- seventh values are the class and the subclass.
+-- true, or false when the hand is plainly empty or holds something else, or nil: no answer. FA/Item.md:558-560: the sixth and seventh
+-- values are the class and the subclass.
 local function hasPole()
-  local item = number(Env.call("GetInventoryItemID", "player", MAIN_HAND))
+  local failures = Env.failures.GetInventoryItemID
+  local item = Env.call("GetInventoryItemID", "player", MAIN_HAND)
+  local isAnswer = type(Env.resolve("GetInventoryItemID")) == "function" and Env.failures.GetInventoryItemID == failures
+  if isAnswer and not Env.isSecret(item) and item == nil then return false end
+  item = number(item)
   if not item then return nil end
   local _, _, _, _, _, class, subclass = Env.call("C_Item.GetItemInfoInstant", item)
   class, subclass = number(class), number(subclass)
@@ -279,10 +289,13 @@ end
 
 -- The facts --------------------------------------------------------------------------------------------------------------
 
-local function tell(fact, ...) line:Tell(fact, clock, ...) end
+local function tell(fact, ...)
+  hasCast = hasCast or fact == "cast" or fact == "out"
+  line:Tell(fact, clock, ...)
+end
 
 local function hide(why)
-  hiddenAt = clock
+  hiddenAt = why and clock
   tell("hidden", why)
 end
 
@@ -395,6 +408,21 @@ end
 
 local update
 
+-- The rows of Sim/Line.lua that name a key, or would if one were known.
+local NAMES_KEY = { cast = true, hint = true, wait = true, turn = true }
+
+local function tellKeys()
+  local ok, button, reel, reach, sound = pcall(LineEars.keys, hasCast, lines.open and lines.open.at)
+  if not ok then
+    ns.Probe.RecordError("LineKeys", button)
+    button = nil
+  end
+  tell("button", button)
+  tell("reel", reel)
+  tell("reach", reach)
+  tell("sound", sound)
+end
+
 -- One timer of C_Timer.After counts at a time. It cannot be taken back, so one that an earlier one replaced does nothing.
 local arm
 function arm()
@@ -447,6 +475,10 @@ function update()
     lookAt = clock + TUNABLE.look
   end
   local now = isOn and line:Row(clock) or nil
+  if now and NAMES_KEY[now.state] and LineEars.keys then
+    tellKeys()
+    now = line:Row(clock)
+  end
   if not ns.Line.Same(now, row) then
     row = now
     ns.bus:Emit("LINE_ROW", now)
@@ -614,6 +646,11 @@ end
 function LineEars.IsLineOut()
   local open = lines and lines.open
   return open ~= nil and not open.over and Env.now() < open.ends
+end
+
+function LineEars.Ask()
+  clock = math.max(clock, Env.now())
+  update()
 end
 
 -- settings.line, read each time. A save without it, or a newer addon's, has not switched the row off.

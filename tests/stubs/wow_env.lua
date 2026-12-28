@@ -776,7 +776,10 @@ function M.new()
   api("GetSubZoneText", function() return ctl.zone.sub end)
   api("GetZoneText", function() return ctl.zone.real end)
   api("C_Map.GetBestMapForUnit", function() return ctl.zone.map end)
-  api("UnitGUID", function(unit) if unit == "player" then return ctl.playerGUID end end)
+  api("UnitGUID", function(unit)
+    if unit == "player" then return ctl.playerGUID end
+    if unit == "softinteract" then return ctl.softInteract end -- what the interact key would reach, or nil: Adapters/LineKeys.lua
+  end)
   api("IsSwimming", function() return ctl.swimming == true end)
   -- What the fishing row asks (Adapters/Line.lua). ForeverAPI d7ba56e docs/systems/PlayerScript.md:1447-1453, 1501-1507: one
   -- boolean each. [I] IsPlayerMoving: whether it counts turning on the spot, no source read here says.
@@ -795,6 +798,78 @@ function M.new()
   -- (Adapters/Catch.lua's ERR_INVENTORY_FULL). Whether UI_ERROR_MESSAGE brings the first two is P14.
   env.ERR_FISH_NOT_HOOKED, env.ERR_FISH_ESCAPED = "No fish are hooked.", "Your fish got away!"
   env.ERR_INV_FULL = "Inventory is full."
+  -- What the fishing row asks of bars, keys and settings (Adapters/LineKeys.lua). NOW/ = Blizzard's Forever source of build
+  -- 1.60.1.71619 (docs/research/fishing-ui-addons.md, "Paths"), FA/ = ForeverAPI d7ba56e docs/. A test fills the tables.
+  --   ctl.slots      action slot -> { kind, id }: GetActionInfo (FA/globals-undocumented.md:409; "spell", then the ID:
+  --                  NOW/Blizzard_ActionBar/Shared/ActionButton.lua:524-527; "macro": NOW/Blizzard_GamepadActionBars/ActionBarEditFrame.lua:767)
+  --   ctl.keys       { { key, command }, ... }: the bindings, in the order in which GetBindingKey names them (:441-443)
+  --   ctl.overrides  key -> command: an override binding, which GetBindingAction tells only when it is asked for
+  --   ctl.shortKeys  key -> the short form that GetBindingText gives when it is asked for one (ActionButton.lua:501)
+  --   ctl.focus      the edit box that he types in, or nil: GetCurrentKeyBoardFocus (:479)
+  --   ctl.known      spell -> true, ctl.addons folder -> true, ctl.cvars name -> text (FA/cvars.md:1544-1611 are the defaults)
+  ctl.slots, ctl.keys, ctl.overrides, ctl.shortKeys, ctl.known, ctl.addons = {}, {}, {}, {}, {}, {}
+  ctl.cvars = { SoftTargetInteract = "1", Sound_EnableAllSound = "1", Sound_EnableSFX = "1", Sound_MasterVolume = "1.0", Sound_SFXVolume = "1.0" }
+  env.Enum.ActionBarSet = { None = 0, Mkb = 1, Gamepad = 2, All = 3 } -- NOW/Blizzard_APIDocumentationGenerated/ActionBarFrameDocumentation.lua:1146-1157
+  api("GetActionInfo", function(slot)
+    local action = ctl.slots[slot]
+    if action then return action[1], action[2] end
+  end)
+  -- FA/systems/ActionBar.md:122-124: a list of slots, or no value at all. [I] It is none that finds nothing. A gamepad's slots lie behind the
+  -- 180 of the bars (MULTIBAR_7_ACTIONBAR_PAGE is 15: NOW/Blizzard_ActionBar/Shared/MultiActionBars.lua:8).
+  api("C_ActionBar.FindSpellActionButtons", function(spell, set)
+    local found = {}
+    for slot, action in pairs(ctl.slots) do
+      if action[1] == "spell" and action[2] == spell and (set ~= 1 or slot <= 180) then found[#found + 1] = slot end
+    end
+    if found[1] then return found end
+  end)
+  -- FA/systems/ActionBar.md:733-735. ctl.unusable: slot -> true. [I] Fishing is usable wherever nothing speaks against it.
+  ctl.unusable = {}
+  api("C_ActionBar.IsUsableAction", function(slot) return ctl.slots[slot] ~= nil and not ctl.unusable[slot], false end)
+  api("GetBindingKey", function(command)
+    local found = {}
+    for _, binding in ipairs(ctl.keys) do if binding[2] == command then found[#found + 1] = binding[1] end end
+    return unpack(found)
+  end)
+  api("GetBindingAction", function(key, checkOverride)
+    if checkOverride and ctl.overrides[key] then return ctl.overrides[key] end
+    for _, binding in ipairs(ctl.keys) do if binding[1] == key then return binding[2] end end
+    return ""
+  end)
+  api("GetBindingText", function(key, short) return key and (short == 1 and ctl.shortKeys[key] or key) or "" end)
+  api("IsBindingForGamePad", function(key) return ("-" .. key):find("-PAD", 1, true) ~= nil end) -- NOW/Blizzard_SharedXML/Shared/GamepadConstants.lua:1-30
+  env.Enum.SpellBookSpellBank = { Player = 0, Pet = 1 } -- NOW/Blizzard_APIDocumentationGenerated/SpellBookConstantsDocumentation.lua
+  api("GetCurrentKeyBoardFocus", function() return ctl.focus end)
+  -- NOW/Blizzard_UIParentPanelManager/Shared/UIParentPanelManager.lua:211-222, 1058-1076: no panel opens for the dead, nor beside a window
+  -- that wants the screen for itself. ctl.dead, ctl.noPanels.
+  api("UnitIsDead", function(unit) return unit == "player" and ctl.dead == true end)
+  api("CanOpenPanels", function() return not ctl.noPanels end)
+  api("C_SpellBook.IsSpellKnown", function(spell, bank) return bank == 0 and ctl.known[spell] == true end) -- FA/systems/SpellBook.md:557-559
+  api("C_CVar.GetCVar", function(name) return ctl.cvars[name] end) -- FA/systems/CVarScripts.md:31-37
+  api("C_AddOns.IsAddOnLoaded", function(name) return ctl.addons[name] == true, ctl.addons[name] == true end) -- FA/systems/AddOns.md:248-250
+  -- Blizzard's eight bars of twelve buttons, made when a test asks for them: each with its own .action and .bindingAction, on a bar that
+  -- is hidden or shown (NOW/Blizzard_ActionBar/Shared/ActionBar.lua:3-37, ActionButton.lua:480-496, MultiActionBars.xml:46-224 and
+  -- MultiActionBars.lua:1-8, ActionButtonUtil.lua:34-43). Only the main bar is shown from the start. ctl.page(n) turns it to page n.
+  function ctl.bars()
+    local names = {}
+    for i, bar in ipairs({ { "MainActionBar", 1, "ACTION", "ActionButton" }, { "MultiBarBottomLeft", 6, "MULTIACTIONBAR1" },
+      { "MultiBarBottomRight", 5, "MULTIACTIONBAR2" }, { "MultiBarLeft", 4, "MULTIACTIONBAR4" }, { "MultiBarRight", 3, "MULTIACTIONBAR3" },
+      { "MultiBar5", 13, "MULTIACTIONBAR5" }, { "MultiBar6", 14, "MULTIACTIONBAR6" }, { "MultiBar7", 15, "MULTIACTIONBAR7" } }) do
+      local name, page, command, prefix = unpack(bar)
+      local frame = newWidget("Frame", name, env.UIParent)
+      if i > 1 then frame:Hide() end
+      names[i] = prefix or name .. "Button"
+      for n = 1, 12 do
+        local button = newWidget("CheckButton", names[i] .. n, frame)
+        button.action, button.bindingAction = (page - 1) * 12 + n, command .. "BUTTON" .. n
+      end
+    end
+    env.ActionButtonUtil = { ActionBarButtonNames = names }
+  end
+  function ctl.page(page) for n = 1, 12 do env["ActionButton" .. n].action = (page - 1) * 12 + n end end
+  -- The same without a channel's stages: name, displayName, textureID, startTimeMs, endTimeMs, ... (FA/systems/Unit.md), and no values at
+  -- all while he casts nothing. ctl.casting = the name of the spell.
+  api("UnitCastingInfo", function(unit) if unit == "player" and ctl.casting then return ctl.casting, ctl.casting, 136245, 0, 0 end end)
   api("GetInventoryItemID", function(_, slot) return ctl.equip[slot] end)
   api("GetWeaponEnchantInfo", function() return unpack(ctl.lure) end)
   ctl.spellNameCalls = {}

@@ -8,9 +8,9 @@ local W = dofile("tests/stubs/wow_env.lua")
 
 -- The addon as the client loads it, read once: each test wants a client of its own. The self-test takes half of a login, so it is left out.
 -- What the row has nothing to do with is there only for a test that wants the whole: the windows, and the tank's seconds, which take
--- most of an hour at the water.
+-- most of an hour at the water. Adapters/LineKeys.lua has its own tests, so here nobody knows a key.
 local ASIDE = {}
-for path in ([[Adapters/Export Adapters/Ticker Capture/Bench Capture/CommTest UI/Renderer3D UI/TankBar UI/MoteView UI/CatchToast UI/LevelBanner
+for path in ([[Adapters/Export Adapters/LineKeys Adapters/Ticker Capture/Bench Capture/CommTest UI/Renderer3D UI/TankBar UI/MoteView UI/CatchToast UI/LevelBanner
   UI/TripSummary UI/ResidentCard UI/Roster UI/CodexWindow UI/Compartment UI/Options]]):gmatch("%S+") do ASIDE[path .. ".lua"] = true end
 local FILES = {}
 for path in io.lines("AzerothAquarium/AzerothAquarium.toc") do
@@ -1193,6 +1193,15 @@ T.describe("The fishing row where it is hidden", function()
     end
   end)
 
+  T.it("goes also when a look has just found nothing in the way, and a miss comes at that very moment", function()
+    local c = login()
+    cast(c)
+    to(c, 1005) -- the look
+    c.ns.TankWindow.watching = true
+    c.fire("UI_ERROR_MESSAGE", 1, c.env.ERR_FISH_ESCAPED)
+    T.eq(says(c), "-")
+  end)
+
   T.it("goes also when the client warns of a restriction at the moment of a miss", function()
     for i = 1, 2 do
       local c = login()
@@ -1894,7 +1903,7 @@ T.describe("Adapters/Line.lua", function()
       IsSwimming IsPlayerMoving C_Map.GetBestMapForUnit ERR_FISH_NOT_HOOKED ERR_FISH_ESCAPED ERR_INV_FULL C_Timer.After]]):gmatch("%S+") do
       READS[name] = true
     end
-    local LUA = { setmetatable = true, ipairs = true, type = true, math = true, table = true, CreateFrame = true }
+    local LUA = { setmetatable = true, ipairs = true, type = true, pcall = true, math = true, table = true, CreateFrame = true }
     local file = assert(io.open("AzerothAquarium/Adapters/Line.lua"))
     local code = file:read("*a"):gsub("%-%-[^\n]*", "")
     file:close()
