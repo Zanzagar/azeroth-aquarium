@@ -1,5 +1,5 @@
--- Breeding: two fish become a clutch of roe. Who may pair, how many roe, what they inherit, Frail, the parents' rest, and the
--- guarantee for a look the player is after. Implements docs/design/owner-forks.md#decided-breeding-2026-12-01 (inherited traits
+-- Breeding: two fish become a clutch of roe. Who may pair, how many roe, what they inherit, Frail, the parents' rest, the
+-- guarantee for a look the player is after, and the mythic marks that appear in a matching chamber. Implements docs/design/owner-forks.md#decided-breeding-2026-12-01 (inherited traits
 -- and mutations of two parents), #decided-played-hour-breeding-2026-12-07 (its clocks count played hours) and
 -- #decided-ground-rules-2026-12-01 (bad-luck protection; Glimmer never buys better odds). The rules are docs/design/gdd.md:427-437.
 -- Hatching, growing up and the Nursery's places are not here.
@@ -10,7 +10,8 @@
 -- ctx = { state, defs = ns.Genes.defs, seed = the account seed, played = the played seconds,
 --   moods = { [id] = ns.Care.mood's answer }, chambers = the save's aquarium.chambers, free = free Nursery slots,
 --   waiting = grown fry without a place, room = free places of display and Reserve together,
---   extras = { kelpTender = it is slotted, premiumFood = they had it }, talents = { [talent id] = rank } }
+--   extras = { kelpTender = it is slotted, premiumFood = they had it }, talents = { [talent id] = rank },
+--   mark = the mark that can appear in this chamber (K17), an allele of defs such as "Starlit" in the Twilight Grotto, or nil }
 --   Breeding.newState()               -> the state of a new account
 --   Breeding.canPair(a, b, ctx)       -> true, or nil and the first reason that holds: "same" fish, "species", "chamber" (not one, or
 --       not in one), "young" (one is no adult), "unreadable" traits, "mood" (one is not Content), "resting" (or spawning),
@@ -19,9 +20,12 @@
 --   Breeding.odds(defs, ga, gb, goal) -> the exact chance of the goal in each roe of two genomes, 0 to 1
 --   Breeding.percent(odds)            -> those odds as the screen shows them, a whole number
 --   Breeding.start(a, b, ctx)         -> spawn, XP, or nil and canPair's reason, and then nothing has changed. The save holds all
---       of it at once: the spawn at the end of state.nursery.clutch, its number, the guarantee's count and the parents' rest.
+--       of it at once: the spawn at the end of state.nursery.clutch, its number, the guarantees' counts and the parents' rest.
 --       spawn = { a, b = the parents' ids, gen = the roe's generation, item = their species, left = seconds until the roe are
---         ready, roe = { { traits, frail = true or nil, byPity = true or nil: only the guarantee gave it the goal }, ... } }
+--         ready, roe = { { traits, frail = true or nil, byPity = true or nil: only the guarantee gave it the goal,
+--         mutated = true or nil: it has a mark that no parent gave it }, ... } }
+--   Breeding.mythicLeft(state, talents) -> the roe without a mark until one is certain to take the chamber's, 1 for the next one.
+--       For a tooltip, where alone it shows (gdd.md:194)
 --   Breeding.tick(spawn, seconds, sulking, aquarium) -> whether the roe are ready. seconds: as far as the played clock went.
 --       sulking: a parent sulks, which holds the spawn (K3). aquarium: the save's, because that holds the parents' rest as well.
 local _, ns = ...
@@ -38,14 +42,18 @@ Breeding.TUNABLE = {
   redraws = 400, -- for the roe that the guarantee gives. At 24.5 % a draw, 400 misses in a row are one case in 10^48
 }
 
--- What one rank of a talent gives: a roe, played hours less of rest, a miss less (docs/design/keepers-path.md:204, :206, :208).
-local PER_RANK = { broodKeeper = 1, fondParents = 2, kindredSpawn = 1 }
+-- What one rank of a talent gives: a roe, played hours less of rest, a miss less for the goal and 25 roe less for the mark
+-- (docs/design/keepers-path.md:204, :206, :208, :207).
+local PER_RANK = { broodKeeper = 1, fondParents = 2, kindredSpawn = 1, mutationWatch = 25 }
 
 local ADULT = 3 -- a resident's stage
 
 function Breeding.newState() return { nursery = { clutch = {}, spawns = 0 }, pity = {} } end
 
 local function talent(ctx, id) return (ctx.talents[id] or 0) * PER_RANK[id] end
+
+-- Which roe without a mark is certain to take the chamber's, counted from the last one that did.
+local function mythicWithin(ctx) return ns.K.K17.mythicGuaranteedBy - talent(ctx, "mutationWatch") end
 
 local function genomeOf(fish, ctx) return ns.Genetics.deserialize(ctx.defs, fish.r.traits) end
 
@@ -132,6 +140,38 @@ local function favor(ctx, ga, gb, roe, draw)
   error("Breeding: the guarantee found no roe with the goal")
 end
 
+-- Whether defs know it, so that a wrong name fails with the first spawn there and not with the 500th roe.
+local function isMark(defs, name)
+  for _, locus in ipairs(defs.loci) do
+    for _, allele in ipairs(locus.name == "mark" and locus.alleles or {}) do
+      if allele == name then return name ~= "none" end
+    end
+  end
+  return false
+end
+
+-- K17 for one clutch: a roe without a mark can take ctx.mark, in one copy. roe = its genomes, which it changes. Returns
+-- { [the roe's place] = true } for those that took it, and the count after them. It is a rule beside the engine: as a rate in
+-- ns.Genes it would count each of the two copies.
+local function mutate(ctx, roe, rng)
+  local count, mutated = ctx.state.pity.mythic, {}
+  if not ctx.mark then return mutated, count end
+  if not isMark(ctx.defs, ctx.mark) then error("Breeding: no mark " .. tostring(ctx.mark), 3) end
+  local config, counters = { base = ns.K.K17.mythicMark, cap = mythicWithin(ctx) }, { mythic = count }
+  for i, genome in ipairs(roe) do
+    local hasNone = genome.mark[1] == "none" and genome.mark[2] == "none"
+    if hasNone and ns.Rolls.pity.trial(rng, config, counters, "mythic") then
+      genome.mark, mutated[i] = { "none", ctx.mark }, true
+    end
+  end
+  return mutated, counters.mythic
+end
+
+-- A count can stand past the guarantee once the talent is learned: then the next roe is certain.
+function Breeding.mythicLeft(state, talents)
+  return max(1, mythicWithin({ talents = talents }) - (state.pity.mythic or 0))
+end
+
 -- Everything is rolled here and saved, so no reload brings another clutch (docs/design/gdd.md:264). The seed holds the number of
 -- the spawn, so the same pair never has the same clutch again. All of it is worked out before the first thing is written.
 function Breeding.start(a, b, ctx)
@@ -149,10 +189,18 @@ function Breeding.start(a, b, ctx)
   local genomes, draw = {}, drawer("roe")
   for i = 1, sizeOf(ga, gb, ctx) do genomes[i] = draw() end
   local misses, given = favor(ctx, ga, gb, genomes, drawer("goal"))
-  if given then genomes[#genomes] = given end
+  if given then
+    -- Where a mark can come, the goal's guarantee neither takes one away nor brings one, unless the mark is the goal.
+    if ctx.mark and nursery.goal.trait ~= "mark" then given.mark = genomes[#genomes].mark end
+    genomes[#genomes] = given
+  end
+
+  local mutated, unmarked = mutate(ctx, genomes, Rolls.newStream(Rolls.seedFrom(seed, "mythic")))
 
   local roe, frail = {}, areKin(a.r, b.r) or nil
-  for i, genome in ipairs(genomes) do roe[i] = { traits = ns.Genetics.serialize(defs, genome), frail = frail } end
+  for i, genome in ipairs(genomes) do
+    roe[i] = { traits = ns.Genetics.serialize(defs, genome), frail = frail, mutated = mutated[i] }
+  end
   if given then roe[#roe].byPity = true end
   local gen = max(a.r.gen or 1, b.r.gen or 1) + 1 -- a wild fish has none saved: it is the first of its line
   local spawn = { a = a.id, b = b.id, gen = gen, item = a.r.item, left = secondsOf(ctx), roe = roe }
@@ -160,7 +208,7 @@ function Breeding.start(a, b, ctx)
   local ready = ctx.played + spawn.left
   local restA, restB = ready + restOf(ga, ctx), ready + restOf(gb, ctx)
 
-  nursery.spawns, nursery.clutch[#nursery.clutch + 1], pity.breed = number, spawn, misses
+  nursery.spawns, nursery.clutch[#nursery.clutch + 1], pity.breed, pity.mythic = number, spawn, misses, unmarked
   a.r.restUntil, b.r.restUntil = restA, restB -- from now on, so that neither starts another spawn during this one
   return spawn, xp
 end

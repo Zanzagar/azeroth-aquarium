@@ -514,6 +514,193 @@ T.describe("Tide's Favor for a goal", function()
   end)
 end)
 
+-- K17: 0.2 % of the roe spawned where the chamber's theme matches carry its mark, certain by the 500th. The caller names the mark
+-- in ctx.mark: Starlit in the Twilight Grotto (docs/design/gdd.md:418 and :492).
+T.describe("A mythic mark", function()
+  -- Which roe of a clutch are new carriers, as "-" and "M", one character each.
+  local function marks(spawn)
+    local text = ""
+    for _, roe in ipairs(spawn.roe) do text = text .. (roe.mutated and "M" or "-") end
+    return text
+  end
+  -- A plain pair's four roe where so many roe without a mark went before.
+  local function spawnAfter(count, with)
+    local ctx = context(with)
+    ctx.mark, ctx.state.pity.mythic = ctx.mark or "Starlit", count
+    return Breeding.start(fish(11), fish(12), ctx), ctx.state.pity.mythic
+  end
+
+  T.it("is certain in the 500th roe without one, and then the count starts again", function()
+    local spawn, count = spawnAfter(497)
+    T.eq(marks(spawn), "--M-")
+    T.eq(count, 1)
+  end)
+
+  -- Two carriers of all that is hidden, with a goal, so that some of the roe are the guarantee's.
+  local HIDDEN = { sheen = CARRIERS.sheen, mark = { "none", "Starlit" }, hardiness = MIXED.hardiness, growth1 = MIXED.growth1,
+    bounty1 = MIXED.bounty1, tempo = MIXED.tempo, fertility = { "0", "0" } }
+
+  T.it("is no part of any other chamber: its clutches are to the byte what they were before there was one", function()
+    local parts, forced = {}, 0
+    for seed = 1, 10 do
+      local clutches, counts, state = series(seed, 6, nil, GLEAM, HIDDEN)
+      for i, clutch in ipairs(clutches) do
+        for _, roe in ipairs(clutch) do
+          parts[#parts + 1] = roe.traits
+          forced = forced + (roe.byPity and 1 or 0)
+          T.eq(roe.mutated, nil)
+        end
+        parts[#parts + 1] = counts[i]
+      end
+      T.eq(state.pity.mythic, nil)
+    end
+    T.eq(forced, 3, "roe that the goal's guarantee gave")
+    T.eq(ns.Rolls.murmur3(table.concat(parts, " ")), 3160910798, "worked out with the code of commit 389e88e")
+  end)
+
+  T.it("leaves its count as it is in any other chamber, however high it stands", function()
+    local ctx = context()
+    ctx.state.pity.mythic = 499
+    T.eq(marks(Breeding.start(fish(11), fish(12), ctx)), "----")
+    T.eq(ctx.state.pity.mythic, 499)
+  end)
+
+  -- A roe's two copies of the mark.
+  local function copies(roe) return table.concat(Genetics.deserialize(defs, roe.traits).mark, "/") end
+
+  T.it("is one copy, and nothing else of the roe changes", function()
+    local spawn, plain = spawnAfter(499), Breeding.start(fish(11), fish(12), context())
+    T.eq(marks(spawn), "M---")
+    T.eq(copies(spawn.roe[1]), "none/Starlit")
+    local genomeOfIt = Genetics.deserialize(defs, spawn.roe[1].traits)
+    genomeOfIt.mark = { "none", "none" }
+    T.eq(Genetics.serialize(defs, genomeOfIt), plain.roe[1].traits)
+    for i = 2, 4 do T.eq(spawn.roe[i].traits, plain.roe[i].traits, "roe " .. i) end
+    T.eq(copies(spawnAfter(499, { mark = "m2" }).roe[1]), "none/m2", "the mark of another site")
+  end)
+
+  T.it("moves no other trait of any clutch, nor what the goal's guarantee does", function()
+    local hits = 0
+    for seed = 1, 10 do
+      local state = Breeding.newState()
+      state.pity.mythic = 499
+      local clutches, counts = series(seed, 6, { mark = "Starlit", state = state }, GLEAM, HIDDEN)
+      local plain, plainCounts = series(seed, 6, nil, GLEAM, HIDDEN)
+      T.deepEq(counts, plainCounts)
+      for i, clutch in ipairs(clutches) do
+        for n, roe in ipairs(clutch) do
+          local one, other = Genetics.deserialize(defs, roe.traits), Genetics.deserialize(defs, plain[i][n].traits)
+          one.mark, other.mark, hits = nil, nil, hits + (roe.mutated and 1 or 0)
+          T.deepEq(one, other)
+          T.eq(roe.byPity, plain[i][n].byPity)
+        end
+        T.eq(#clutch, #plain[i])
+      end
+    end
+    T.eq(hits, 9, "in one account every roe inherits a mark")
+  end)
+
+  T.it("neither comes to a roe that inherited one, of whatever kind, nor counts it", function()
+    for _, mark in ipairs({ "Starlit", "m2" }) do
+      local ctx = context({ mark = "Starlit" })
+      ctx.state.pity.mythic = 499
+      local spawn = Breeding.start(fish(11, { mark = { mark, mark } }), fish(12), ctx)
+      T.eq(marks(spawn), "----")
+      for _, roe in ipairs(spawn.roe) do T.eq(copies(roe), "none/" .. mark) end
+      T.eq(ctx.state.pity.mythic, 499)
+    end
+  end)
+
+  T.it("counts only the roe without one in a clutch that has both kinds", function()
+    local ctx = context({ mark = "Starlit" })
+    ctx.state.pity.mythic = 100
+    local spawn, without = Breeding.start(fish(11, { mark = { "none", "Starlit" } }), fish(12), ctx), 0
+    for _, roe in ipairs(spawn.roe) do without = without + (copies(roe) == "none/none" and 1 or 0) end
+    T.truthy(without > 0 and without < 4, without .. " of 4")
+    T.eq(ctx.state.pity.mythic, 100 + without)
+  end)
+
+  T.it("is certain 25 roe earlier for each rank of Mutation Watch: the 425th at rank 3", function()
+    local spawn, count = spawnAfter(422, { talents = { mutationWatch = 3 } })
+    T.eq(marks(spawn), "--M-")
+    T.eq(count, 1)
+    T.eq(marks((spawnAfter(472, { talents = { mutationWatch = 1 } }))), "--M-", "the 475th at rank 1")
+  end)
+
+  T.it("comes to one roe in 316 on average, the guarantee's among them", function()
+    -- 0.998 to the power of n is the chance that n roe pass without one: (1 - 0.998 ^ 500) / 0.002 = 316.2.
+    local config = { base = ns.K.K17.mythicMark, cap = Breeding.mythicLeft(Breeding.newState(), {}) }
+    T.near(ns.Rolls.pity.expectedTries(config), 316.2, 0.05)
+  end)
+
+  T.it("comes by itself to 0.2 % of the roe, long before the guarantee", function()
+    -- Nine roe a clutch, and the count always at its start: 9 marks are due in 4,500 roe, give or take 3.
+    local ctx = context({ mark = "Starlit", extras = { kelpTender = true, premiumFood = true }, talents = { broodKeeper = 1 } })
+    local a, b, seen = fish(11, { fertility = { "2", "2" } }), fish(12, { fertility = { "2", "2" } }), 0
+    for _ = 1, 500 do
+      for _, roe in ipairs(Breeding.start(a, b, ctx).roe) do seen = seen + (roe.mutated and 1 or 0) end
+      a.r.restUntil, b.r.restUntil, ctx.state.pity.mythic = nil, nil, 0
+    end
+    T.near(seen, 9, 3)
+  end)
+
+  T.it("raises at once for a mark that nobody knows, not first in the roe that takes it", function()
+    for _, mark in ipairs({ "none", "Gleam" }) do
+      local ctx = context({ mark = mark })
+      T.raises(function() Breeding.start(fish(11), fish(12), ctx) end, "no mark " .. mark)
+      T.deepEq(ctx.state, Breeding.newState())
+    end
+  end)
+
+  T.it("says how many roe are left until it is certain", function()
+    local function left(count, talents) return Breeding.mythicLeft({ pity = { mythic = count } }, talents or {}) end
+    T.eq(Breeding.mythicLeft(Breeding.newState(), {}), 500, "a new account")
+    T.eq(left(0), 500)
+    T.eq(left(499), 1, "the next one")
+    T.eq(left(0, { mutationWatch = 3 }), 425)
+    T.eq(left(424, { mutationWatch = 3 }), 1)
+    T.eq(left(480, { mutationWatch = 3 }), 1, "a talent learned past its own guarantee")
+  end)
+
+  T.it("can come to the very roe that the goal's guarantee gives: both, and both counts start again", function()
+    local ctx = context({ mark = "Starlit", seed = natural("---"), free = 3 })
+    Breeding.setGoal(ctx.state, GLEAM)
+    for _ = 1, 2 do Breeding.start(fish(11, CARRIERS), fish(12, CARRIERS), ctx) end
+    ctx.state.pity.mythic = 498
+    local spawn = Breeding.start(fish(11, CARRIERS), fish(12, CARRIERS), ctx)
+    T.eq(marks(spawn), "-M")
+    T.eq(copies(spawn.roe[2]), "none/Starlit")
+    T.eq(spawn.roe[2].byPity, true)
+    T.eq(shows(spawn.roe[2], GLEAM), true)
+    T.deepEq(ctx.state.pity, { breed = 0, mythic = 0 })
+  end)
+
+  T.it("is not the goal's affair: the roe drawn for it keeps the copies of the mark that the one in its place had", function()
+    local seen, with = { ["none/none"] = 0, ["none/Starlit"] = 0, ["Starlit/Starlit"] = 0 }, { mark = "Starlit" }
+    for seed = 1, 60 do
+      local drawn, inPlace = series(seed, 3, with, GLEAM, HIDDEN)[3][2], series(seed, 3, with, nil, HIDDEN)[3][2]
+      if drawn.byPity then
+        T.eq(copies(drawn), copies(inPlace), "account " .. seed)
+        seen[copies(drawn)] = seen[copies(drawn)] + 1
+      end
+    end
+    for pair, times in pairs(seen) do T.truthy(times > 0, pair) end
+  end)
+
+  T.it("is the goal itself at times: then the roe has its matched pair, and is not counted", function()
+    local goal, parents = { trait = "mark", look = "Starlit" }, { mark = { "none", "Starlit" }, fertility = { "0", "0" } }
+    local clutches, _, state = series(natural("---", nil, parents, goal), 3, { mark = "Starlit" }, goal, parents)
+    T.eq(copies(clutches[3][2]), "Starlit/Starlit")
+    T.eq(clutches[3][2].byPity, true)
+    T.eq(clutches[3][2].mutated, nil)
+    local without = 0
+    for _, clutch in ipairs(clutches) do
+      for _, roe in ipairs(clutch) do without = without + (copies(roe) == "none/none" and 1 or 0) end
+    end
+    T.eq(state.pity.mythic, without)
+  end)
+end)
+
 T.describe("The goal", function()
   T.it("clears the count when it changes, and only then", function()
     local state = Breeding.newState()
