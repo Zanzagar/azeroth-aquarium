@@ -411,7 +411,7 @@ T.describe("Opening", function()
       return says(c)[1]
     end
     T.eq(opens(), "Durotar")
-    c.ctl.zone.map = 1454 -- Orgrimmar
+    c.ctl.zone.map = 1427 -- Searing Gorge
     T.eq(opens(), "All species")
     c.ctl.zone.map = nil
     T.eq(opens(), "All species")
@@ -660,7 +660,7 @@ T.describe("A fish in the grid (ui-style.md row 10)", function()
   end)
 
   T.it("tells where and when as far as it knows them", function()
-    for _, case in ipairs({ { { map = 1454 }, "First caught on 11/14/26" }, { { ts = 0 }, "First caught in Elwynn Forest" },
+    for _, case in ipairs({ { { map = 1427 }, "First caught on 11/14/26" }, { { ts = 0 }, "First caught in Elwynn Forest" },
       { { map = 1426, ts = 0 }, "First caught in Dun Morogh" }, { { map = 0, ts = 0 }, nil } }) do
       local c = client()
       catch(c, SMALLFISH, case[1])
