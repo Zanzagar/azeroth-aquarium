@@ -690,7 +690,7 @@ T.describe("The fishing row's next change", function()
 end)
 
 T.describe("The page's wish", function()
-  local NEW, STAR = "A fish you have not met lives here.", "One at Hefty or better: second star"
+  local NEW, STAR = "A fish new to you may live here.", "One at Hefty or better: second star"
   local WISH, PLAIN = "[3] Cast / " .. NEW, "[3] Cast"
   local function here(...) return angler({ 100, "wish", { stay = 1, text = NEW } }, ...) end
 

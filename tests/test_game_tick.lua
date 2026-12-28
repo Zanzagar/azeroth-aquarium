@@ -11,6 +11,7 @@ local copy = ns.Util.deepCopy
 
 local SOUND, LUNKER = 3, 7
 local SMALLFISH, NO_PAGE = 6291, 1427 -- Raw Brilliant Smallfish, tier I; a map without a page
+assert(not ns.Pages.of(NO_PAGE), "it has a page now: take another map")
 local GLIMMER = 3600000 -- units of acc in one Glimmer
 
 -- A Common, Delicate fish of yield 1.0, as ns.CatchRoll gives it, with these fields changed.

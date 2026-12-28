@@ -12,6 +12,7 @@ local copy = ns.Util.deepCopy
 local RUNT, SOUND, HEFTY, PRIZE, LUNKER = 1, 3, 4, 5, 7
 -- Maps: Elwynn Forest 1429 asks for 6291 alone (Data/Pages.lua). 1427 has no page.
 local ELWYNN, NO_PAGE = 1429, 1427
+assert(not ns.Pages.of(NO_PAGE), "it has a page now: take another map")
 local SMALLFISH, MACKEREL = 6291, 6303
 
 -- A catch as ns.Living hands it over: Raw Brilliant Smallfish in Elwynn Forest, unless `over` says otherwise.

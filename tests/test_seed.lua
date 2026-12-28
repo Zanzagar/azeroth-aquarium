@@ -10,6 +10,7 @@ local copy = ns.Util.deepCopy
 
 -- Maps: Elwynn Forest 1429 asks for 6291 alone (Data/Pages.lua). 1427 has no page.
 local ELWYNN, NO_PAGE = 1429, 1427
+assert(not ns.Pages.of(NO_PAGE), "it has a page now: take another map")
 local SMALLFISH, SNAPPER, MACKEREL, ALBACORE = 6291, 6289, 6303, 6361
 -- What is no fish: Old Wagonwheel (junk), Aegwynn's Silver Coin, 10 Pound Mud Snapper (a trophy), Gaffer Jack (a quest item).
 local WAGONWHEEL, COIN, TROPHY, QUEST = 6455, 286264, 6292, 6717

@@ -23,7 +23,7 @@ Three parts, each worth having alone. Together they join the lake and the tank.
 
 *Elwynn, a pole in your hand, Fishing on key 3. The times are only an example: nobody has measured fishing here yet.*
 
-**0:00.** You stop at the lake. A small row fades in above the place of your cast bar: **[3] Cast**. Under it: "A fish you have not met lives here."
+**0:00.** You stop at the lake. A small row fades in above the place of your cast bar: **[3] Cast**. Under it: "A fish new to you may live here."
 
 **0:05.** You press 3. The line flies. The row shows a mouse with its right button lit: "Right-click the bobber at the splash". Nothing has been borrowed yet; this is the game as it is. Splash. You click the bobber, then the fish in the loot window.
 

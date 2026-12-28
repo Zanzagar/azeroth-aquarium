@@ -1816,19 +1816,19 @@ T.describe("The fishing row after a /reload while a line is out", function()
 end)
 
 T.describe("What the page wishes", function()
-  local MEET, FIRST = "A fish you have not met lives here.", "Its own fish, caught here: first star"
+  local MEET, FIRST = "A fish new to you may live here.", "Its own fish, caught here: first star"
   local BIG = "One at Hefty or better: second star"
-  local DUROTAR, NO_PAGE = 1411, 1434 -- Durotar's page has two fish (Data/Pages.lua). Stranglethorn (docs/research/forever-api.md) has
-  -- none yet
+  local DUROTAR, NO_PAGE = 1411, 1427 -- Durotar's page has two fish, and Searing Gorge has no page (Data/Pages.lua)
 
-  -- The Codex of the running game, as a save would bring it: caught = how many of each fish, seen = the best grade of each on the page.
-  local function codex(c, map, caught, seen, stars)
+  -- The Codex of the running game, as a save would bring it: caught = how many of each fish, seen = the best grade of each on the page,
+  -- optional = the fish that its stars ask for no more.
+  local function codex(c, map, caught, seen, stars, optional)
     local data, page = c.ns.game.db.codex, c.ns.Pages.of(map)
     data.species, data.pages = {}, {}
     for id, n in pairs(caught) do
       data.species[id] = { n = n, live = n, paid = true, grades = 0, sheens = 0, best = { w = 1, grade = 1, q = 1 }, first = { map = map, ts = 1, who = 1 } }
     end
-    data.pages[page.id] = { stars = stars, seen = seen, best = {} }
+    data.pages[page.id] = { stars = stars, seen = seen, best = {}, opt = optional }
   end
   local function wish(c) return c.row and c.row.lines[2] end
   -- He arrives on this map. No event tells of every way there, so the look once a second finds it.
@@ -1871,6 +1871,7 @@ T.describe("What the page wishes", function()
 
   T.it("is the next thing that this water has for him", function()
     local c = login({ pole = false, map = NO_PAGE })
+    T.eq(c.ns.Pages.of(NO_PAGE), nil)
     local function wishAt(map, ...)
       codex(c, map, ...)
       c.ctl.zone.map, c.ctl.equip[16] = map, POLE
@@ -1888,12 +1889,33 @@ T.describe("What the page wishes", function()
     T.eq(wishAt(ELWYNN, { [6291] = 2 }, {}, 0), FIRST, "caught elsewhere")
     T.eq(wishAt(ELWYNN, { [6291] = 2 }, { [6291] = 3 }, 1), BIG)
     T.eq(wishAt(ELWYNN, { [6291] = 2 }, { [6291] = 4 }, 2), nil)
-    T.eq(wishAt(DUROTAR, { [6303] = 2 }, { [6303] = 4 }, 2), MEET, "one that no star asks for")
+    T.eq(wishAt(DUROTAR, { [6303] = 2 }, { [6303] = 4 }, 2), nil, "for one that no star asks for nobody needs to come back")
     T.eq(wishAt(DUROTAR, { [6303] = 2, [6291] = 1 }, { [6303] = 3 }, 1), BIG)
     local page = c.ns.Pages.of(DUROTAR) -- no page of today has two that its stars ask for
     page.required, page.also = { 6303, 6291 }, {}
     T.eq(wishAt(DUROTAR, { [6303] = 2, [6291] = 1 }, { [6303] = 3, [6291] = 3 }, 1), "Each at Hefty or better: second star")
     T.deepEq(c.ctl.errors, {})
+  end)
+
+  -- K61: after 150 catches without it a page asks no more for a fish, so nobody is told that it may live there. And two pages ask for none.
+  T.it("asks for no fish that the page asks for no more, and for any where it asks for none", function()
+    local ANY, ANY_BIG = "Any but a seasonal fish: first star", "A Hefty one, not seasonal: second star"
+    local WESTFALL, HYJAL, ALBACORE = 1436, 2482, 6361
+    for _, case in ipairs({
+      { WESTFALL, {}, {}, 0, nil, MEET }, { WESTFALL, { [6291] = 1 }, { [6291] = 3 }, 1, { [ALBACORE] = true }, ANY_BIG },
+      { WESTFALL, { [6291] = 1 }, { [6291] = 4 }, 2, { [ALBACORE] = true }, nil },
+      { HYJAL, { [13758] = 1 }, { [13758] = 3 }, 1, { [13889] = true }, BIG }, { HYJAL, { [13758] = 1 }, { [13758] = 4 }, 2, { [13889] = true }, nil },
+      { 1419, {}, {}, 0, nil, ANY }, { 1419, { [6291] = 1 }, { [6291] = 3 }, 1, nil, ANY_BIG }, { 1419, { [6291] = 1 }, { [6291] = 4 }, 2, nil, nil },
+      { 2524, {}, {}, 0, nil, ANY }, { 2524, { [6291] = 1 }, { [6291] = 3 }, 1, nil, ANY_BIG }, { 2524, { [6291] = 1 }, { [6291] = 4 }, 2, nil, nil },
+    }) do
+      local map, caught, seen, stars, optional, want = unpack(case, 1, 6)
+      local c = login({ pole = false, map = NO_PAGE })
+      codex(c, map, caught, seen, stars, optional)
+      c.ctl.zone.map, c.ctl.equip[16] = map, POLE
+      c.fire("PLAYER_EQUIPMENT_CHANGED", 16)
+      T.eq(wish(c), want, c.ns.Pages.of(map).id .. " at " .. stars)
+      T.deepEq(c.ctl.errors, {})
+    end
   end)
 
   T.it("is not to be read once it is fulfilled", function()

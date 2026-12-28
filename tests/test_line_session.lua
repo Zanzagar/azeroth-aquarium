@@ -19,7 +19,7 @@ local NOW = 1795000000 -- the server's time at 1000 of the client's clock
 local ALONE = { CAST = "[3] Cast", WAIT = "(right) Right-click the bobber at the splash", REELED = "Right-click the bobber at the splash" }
 local BESIDE = { CAST = "Cast", WAIT = "Reel in at the splash", REELED = "Reel in at the splash" }
 local SILENT = { CAST = "", WAIT = "", REELED = "" }
-local CASTING, WISH = "Casting", " / A fish you have not met lives here."
+local CASTING, WISH = "Casting", " / A fish new to you may live here."
 
 -- The client -----------------------------------------------------------------------------------------------------------
 

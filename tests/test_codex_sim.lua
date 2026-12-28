@@ -14,6 +14,7 @@ local COMMON, UNCOMMON, RARE, EPIC, LEGENDARY = 1, 2, 3, 4, 5
 local SMALLFISH, MACKEREL, SQUID, BASS = 6291, 6303, 13755, 13756
 local ELWYNN, DUN_MOROGH, DUROTAR = 1429, 1426, 1411
 local NO_PAGE = 1427 -- Searing Gorge (tests/test_species.lua)
+assert(not ns.Pages.of(NO_PAGE), "it has a page now: take another map")
 local NOTHING = { w = 0, grade = 0, q = 0 }
 
 local function fish(over)

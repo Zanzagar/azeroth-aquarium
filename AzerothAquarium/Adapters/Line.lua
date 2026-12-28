@@ -381,18 +381,22 @@ end
 -- ns.Living has the Codex, and a page tells of its map alone: once for each stay there, and no species is named
 -- (docs/design/fishing-moment.md section 12).
 local WISH = {
-  species = "A fish you have not met lives here.",
+  species = "A fish new to you may live here.", -- the lists of what lives where are leads (docs/research/forever-fishing.md:13)
   first = "Its own fish, caught here: first star",
   second = "One at Hefty or better: second star", secondOfSeveral = "Each at Hefty or better: second star",
+  -- Where the page asks for no fish, or for none any more (ns.Codex.TUNABLE.anyFish)
+  any = "Any but a seasonal fish: first star", anySecond = "A Hefty one, not seasonal: second star",
 }
+-- Only a fish that the page's stars ask for is worth a word: one that nobody found in 150 catches is not asked for any more (K61).
 local function wishOf(place)
   local page = ns.Pages.of(place)
   if not page then return nil end
   local view, required = ns.Living.CodexPage(page.id), 0
   for _, fish in ipairs(view.rows) do
-    if fish.caught == 0 then return WISH.species end
+    if fish.required and fish.caught == 0 then return WISH.species end
     if fish.required then required = required + 1 end
   end
+  if required == 0 then return view.stars == 0 and WISH.any or view.stars == 1 and WISH.anySecond or nil end
   if view.stars == 0 then return WISH.first end
   if view.stars == 1 then return required > 1 and WISH.secondOfSeveral or WISH.second end
   return nil
