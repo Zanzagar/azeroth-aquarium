@@ -123,8 +123,10 @@ T.describe("What an order asks for", function()
   -- Raw Winter Squid and Raw Summer Bass are each away for half the year (docs/research/forever-fishing.md:361-362), so an
   -- order for one could be impossible all week.
   -- Junk 6301 and a Bloated fish 6643 (docs/research/forever-fishing.md:285, :235) are no species of a catch.
-  T.it("is never a seasonal species, nor an item that Data/Species.lua does not know as one", function()
-    T.eq(tally(draws("weekly", { pages = { page("elwynn", 1, 13755, 13756, 6301, 6643) } })).speciesFish, nil)
+  -- 19803 is a tournament fish: it bites on Sundays only, and no page asks for it.
+  T.it("is never a seasonal species or a tournament fish, nor an item that Data/Species.lua does not know as one", function()
+    T.eq(modules().Species.of(19803).court, true)
+    T.eq(tally(draws("weekly", { pages = { page("elwynn", 1, 13755, 13756, 6301, 6643, 19803) } })).speciesFish, nil)
     local found = 0
     each(draws("weekly", { pages = { page("elwynn", 1, 13755, SMALLFISH, 13756, 6301, 6643) } }), function(order)
       if order.item then found = found + 1; T.eq(order.item, SMALLFISH) end
@@ -732,7 +734,7 @@ T.describe("A repair of saved orders", function()
       T.deepEq(state.daily.list, { daily(), daily({ t = "anyFish", target = 10 }) })
       T.deepEq(Orders.repair(state), {})
     end
-    for _, item in ipairs({ 0, "6291", 6291.5, 6301, 6643, 13755 }) do -- the last three: junk, a Bloated fish, a seasonal one
+    for _, item in ipairs({ 0, "6291", 6291.5, 6301, 6643, 13755, 19803 }) do -- the last four: junk, a Bloated, a seasonal and a tournament fish
       local state = saved(weekly({ t = "speciesFish", target = 10, item = item }))
       T.deepEq(Orders.repair(state), { "orders.weekly.list.1 was damaged: now gone" })
     end

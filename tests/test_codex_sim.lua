@@ -233,15 +233,26 @@ T.describe("A fish of the Classic lists that nobody finds", function()
     end
   end)
 
-  T.it("never does for one that only a Forever sample gives the page (gdd.md:463)", function()
+  -- "No page can dead-end on LEAD data" (gdd.md:463), and a sample is one too (docs/research/forever-fishing.md:13).
+  T.it("does so for one that only a Forever sample gives the page as well", function()
     local codex = Codex.new() -- Mount Hyjal: 13758 Raw Redgill and 13889 Raw Whitescale Salmon, both of the samples
-    for n = 1, 500 do
+    for n = 1, 151 do
       local _, page, _, optional = catch(codex, fish({ item = 13758 }), 2482)
-      T.deepEq({ optional, page }, { {} }, "fish " .. n)
+      T.deepEq(optional, n == 150 and { 13889 } or {}, "fish " .. n)
+      T.deepEq(page, n == 150 and { id = "hyjal", from = 0, to = 1 } or nil, "fish " .. n)
     end
-    T.eq(Codex.pageView(codex, "hyjal").missing, 13889)
-    local _, page = catch(codex, fish({ item = 13889 }), 2482)
-    T.deepEq(page, { id = "hyjal", from = 0, to = 1 })
+    T.eq(Codex.pageView(codex, "hyjal").missing, nil)
+  end)
+
+  T.it("leaves no page of the game without a way to both stars, whatever bites there", function()
+    for _, page in ipairs(ns.Pages.all) do
+      local codex, other = Codex.new(), nil
+      for _, id in ipairs({ FRENZY, SAGEFISH, 8959, 6308 }) do
+        if not page.info[id] then other = id end
+      end
+      for _ = 1, 150 do catch(codex, fish({ item = other, grade = HEFTY }), page.maps[1]) end
+      T.eq(codex.pages[page.id].stars, 2, page.id)
+    end
   end)
 
   T.it("never does once it was caught there, be it at the 149th fish", function()
@@ -1107,13 +1118,13 @@ T.describe("Codex.repair", function()
     end
   end)
 
-  T.it("makes no fish optional that was found, or that only a sample gives the page, when it mends a lost list", function()
+  T.it("makes no fish optional that was found when it mends a lost list", function()
     local codex = Codex.new()
     catch(codex, fish({ item = SAGEFISH }), LOCH_MODAN)
     catch(codex, fish({ item = 13758 }), 2482)
     codex.pages.lochmodan.opt, codex.pages.hyjal.opt, codex.pages.later = 5, 5, { stars = 1, seen = {}, best = {}, opt = 5 }
     T.eq(#Codex.repair(codex), 3)
-    T.deepEq({ codex.pages.lochmodan.opt, codex.pages.hyjal.opt, codex.pages.later.opt }, { { [FRENZY] = true }, {}, {} })
+    T.deepEq({ codex.pages.lochmodan.opt, codex.pages.hyjal.opt, codex.pages.later.opt }, { { [FRENZY] = true }, { [13889] = true }, {} })
   end)
 
   -- The least that is certain: nothing in the save says that it was optional when it was found. It can be found again.
@@ -1344,7 +1355,7 @@ T.describe("A save of Living Barrel", function()
       { 6361, PRIZE, DUROTAR, { 0, 0 } },
       { 8365, HEFTY, ELWYNN, { 50, 40 } },
       { SQUID, HEFTY, DUROTAR, { 0, 0 } },
-      { 6289, SOUND, 1453, { 0, 0 } },
+      { 6289, SOUND, NO_PAGE, { 0, 0 } },
       { SMALLFISH, SOUND, false, { 0, 0 } },
     }) do
       local pay, page = catch(codex, fish({ item = step[1], grade = step[2] }), step[3])

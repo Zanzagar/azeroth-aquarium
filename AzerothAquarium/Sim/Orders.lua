@@ -39,7 +39,7 @@ local function mark(t, page) return t .. ":" .. (page or "") end
 -- [T] Only a fish that Data/Species.lua knows: nothing else here tells a new fish from junk.
 local function canName(item)
   local species, bloated, known = ns.Species.of(item)
-  return known and not bloated and not species.seasonal
+  return known and not bloated and not species.seasonal and not species.court
 end
 
 -- Calls add(page, item) for each thing that an order of this template could name now, or add() once if it names nothing.

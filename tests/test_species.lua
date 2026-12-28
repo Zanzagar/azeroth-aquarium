@@ -310,6 +310,10 @@ local EVERY = {
   { "lochmodan", "Loch Modan", 2, "ek", { 1432 }, { FRENZY, SAGEFISH } },
   { "silverpine", "Silverpine Forest", 2, "ek", { 1421 }, { ALBACORE, SAGEFISH } },
   { "westfall", "Westfall", 2, "ek", { 1436 }, { ALBACORE } },
+  { "stormwind", "Stormwind City", 2, "ek", { 1453 }, { SNAPPER } }, -- the four capitals: ffish:182
+  { "orgrimmar", "Orgrimmar", 2, "kalimdor", { 1454 }, { SNAPPER } },
+  { "thunderbluff", "Thunder Bluff", 2, "kalimdor", { 1456 }, { SNAPPER } },
+  { "darnassus", "Darnassus", 2, "kalimdor", { 1457 }, { SNAPPER } },
   { "ashenvale", "Ashenvale", 3, "kalimdor", { 1440 }, { ALBACORE, CATFISH, SAGEFISH } },
   { "duskwood", "Duskwood", 3, "ek", { 1431 }, { CATFISH } },
   { "hillsbrad", "Hillsbrad Foothills", 3, "ek", { 1424 }, { ALBACORE, SAGEFISH } },
@@ -387,27 +391,6 @@ T.describe("Pages.all", function()
   end)
 end)
 
--- The capitals of ffish:182. Living Barrel's tests of the window (Orgrimmar) and of the seeded fish (Stormwind City) want a map
--- without a page there, so these four wait for the rung's wiring.
-T.describe("Pages.held", function()
-  T.it("holds the four capitals with their one fish, and nothing else finds them", function()
-    local rows = {}
-    for i, page in ipairs(ns.Pages.held) do
-      rows[i] = { page.id, page.name, page.skill, page.band, page.region, page.maps[1], page.required[1], page.info[SNAPPER].src }
-      T.deepEq({ #page.maps, #page.required, #page.also }, { 1, 1, 0 }, page.id)
-      T.eq(ns.Pages.of(page.maps[1]), nil, page.id .. " by its map")
-      T.eq(ns.Pages.byID[page.id], nil, page.id .. " by its ID")
-    end
-    local src = "docs/research/forever-fishing.md:182"
-    T.deepEq(rows, {
-      { "stormwind", "Stormwind City", 2, "mid", "ek", 1453, SNAPPER, src },
-      { "orgrimmar", "Orgrimmar", 2, "mid", "kalimdor", 1454, SNAPPER, src },
-      { "thunderbluff", "Thunder Bluff", 2, "mid", "kalimdor", 1456, SNAPPER, src },
-      { "darnassus", "Darnassus", 2, "mid", "kalimdor", 1457, SNAPPER, src },
-    })
-  end)
-end)
-
 -- How the research writes the zones that it does not write as the client does.
 local WRITTEN = { barrens = { "Barrens" }, hinterlands = { "Hinterlands" }, silverpine = { "Silverpine" }, hillsbrad = { "Hillsbrad" },
   elwynn = { "Elwynn" }, tirisfal = { "Tirisfal" }, redridge = { "Redridge" }, stonetalon = { "Stonetalon" }, alterac = { "Alterac" },
@@ -415,13 +398,11 @@ local WRITTEN = { barrens = { "Barrens" }, hinterlands = { "Hinterlands" }, silv
   westernplaguelands = { "WPL", "Plaguelands" }, easternplaguelands = { "EPL", "Plaguelands" }, deadwind = { "Deadwind" },
   feralas = { "Feralas", "Jademir Lake" }, stormwind = { "Stormwind" } }
 
--- Calls visit(page, id, info) for each fish of each page, those that wait included.
+-- Calls visit(page, id, info) for each fish of each page.
 local function eachFish(visit)
-  for _, pages in ipairs({ ns.Pages.all, ns.Pages.held }) do
-    for _, page in ipairs(pages) do
-      for _, list in ipairs({ page.required, page.also }) do
-        for _, id in ipairs(list) do visit(page, id, page.info[id]) end
-      end
+  for _, page in ipairs(ns.Pages.all) do
+    for _, list in ipairs({ page.required, page.also }) do
+      for _, id in ipairs(list) do visit(page, id, page.info[id]) end
     end
   end
 end
@@ -448,10 +429,8 @@ T.describe("What a page knows of each fish", function()
       rows = rows + 1
     end)
     T.eq(rows, 112)
-    for _, pages in ipairs({ ns.Pages.all, ns.Pages.held }) do
-      for _, page in ipairs(pages) do
-        for _ in pairs(page.info) do told = told + 1 end
-      end
+    for _, page in ipairs(ns.Pages.all) do
+      for _ in pairs(page.info) do told = told + 1 end
     end
     T.eq(told, rows, "of no fish that its page does not list")
   end)
@@ -476,13 +455,12 @@ T.describe("Pages.Check", function()
 
   T.it("finds nothing wrong with the pages", function() T.deepEq(check(function() end), {}) end)
 
-  T.it("names each slip, on a page that waits too", function()
+  T.it("names each slip", function()
     for problem, change in pairs({
       ["page elwynn: a second one of this ID"] = function(p) p.tirisfal.id = "elwynn" end,
       ["page tirisfal: no name"] = function(p) p.tirisfal.name = "" end,
       ["page hyjal: no map"] = function(p) p.hyjal.maps = {} end,
       ["page hyjal: map 1429 is on page elwynn too"] = function(p) p.hyjal.maps = { 2482, 1429 } end,
-      ["page stormwind: map 1429 is on page elwynn too"] = function(_, own) own.Pages.held[1].maps = { 1429 } end,
       ["page hyjal: region east"] = function(p) p.hyjal.region = "east" end,
       ["page hyjal: skill 7"] = function(p) p.hyjal.skill, p.hyjal.band = 7, "mid" end,
       ["page westfall: band starter with skill 2"] = function(p) p.westfall.band = "starter" end,

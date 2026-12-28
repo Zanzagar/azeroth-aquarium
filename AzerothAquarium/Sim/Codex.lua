@@ -15,8 +15,8 @@
 --         that grade and sheen. Seeded fish count, so the first live catch of a seeded species is no first and is still paid.
 --       talent: Seasoned Hand's amount, codexOptionalAfter of ns.Talents.effects, or nil.
 --       paid: this catch earns the species' reward. page = { id, from, to } when it reached a star, else nil.
---       optional: the species, a list, that the page's stars stopped asking for at this catch: Classic lists have them there,
---         and nobody found one in 150 fish (K61). discovered: the species, if this is its first live catch on a page that does
+--       optional: the species, a list, that the page's stars stopped asking for at this catch: the lists have them there, and
+--         nobody found one in 150 fish (K61). discovered: the species, if this is its first live catch on a page that does
 --         not list it, else nil. Data/Species.lua must know it, or no view shows it: the page keeps it until then.
 --   Codex.count(codex, itemID, where, live)  one unit that is no fish. Without an item ID, such as money, it is not counted.
 --   Codex.reward(paid, page, item)           -> glimmer, xp
@@ -35,7 +35,7 @@
 --   Codex.repair(codex)                      -> notes. It mends the table where it stands and keeps what it does not know.
 --       A damaged value becomes the least that the rest of the codex proves. A species whose record is gone goes on from what
 --       the pages remember of it. A lost page starts again, and its stars can be earned again: nothing else remembers them.
---       A page's damaged count starts at 0. Its optional fish stay so. With their list damaged, those are the Classic ones that were
+--       A page's damaged count starts at 0. Its optional fish stay so. With their list damaged, those are the listed ones that were
 --       not found there: one found after it had turned optional is asked for again, since nothing else tells. A damaged count of
 --       such a page's stars becomes the most that can have been paid.
 local _, ns = ...
@@ -174,12 +174,12 @@ local function starsOf(page, entry)
   return starsOfAny(entry)
 end
 
--- The required fish that only the Classic lists give this page, and that were neither caught there nor turned optional yet.
+-- The required fish that were neither caught there nor turned optional yet. The Classic lists and the Forever samples are both
+-- leads (docs/research/forever-fishing.md:13), and a page asks for a sample's fish where no Classic list names one (Data/Pages.lua).
 local function waitedFor(page, entry)
   local waiting = {}
   for _, id in ipairs(page.required) do
-    local info = page.info[id]
-    if info and info.tag == "classic" and not entry.seen[id] and isAsked(entry, id) then waiting[#waiting + 1] = id end
+    if not entry.seen[id] and isAsked(entry, id) then waiting[#waiting + 1] = id end
   end
   return waiting
 end
@@ -189,8 +189,8 @@ local function makeOptional(entry, list)
   for _, id in ipairs(list) do entry.opt[id] = true end
 end
 
--- Counts a live fish on a page while a fish of the Classic lists is still to be found there: nobody has checked those for
--- Forever. After enough of them every such fish turns optional (docs/design/gdd.md:463, K61). Returns those that just did.
+-- Counts a live fish on a page while a listed fish is still to be found there. After enough of them every such fish turns optional, so
+-- that no page can stay stuck (docs/design/gdd.md:463, K61). Returns those that just did.
 local function heal(page, entry, talent)
   local waiting = waitedFor(page, entry)
   if #waiting == 0 then return waiting end

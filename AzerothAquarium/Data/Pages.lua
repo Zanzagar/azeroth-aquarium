@@ -6,7 +6,6 @@
 -- a lead until a catch confirms it. Names are enUS: read them at runtime.
 --   Pages.all         every page, from the easiest waters to the hardest
 --   Pages.list        the seven starter pages alone: those that Living Barrel's window has room for (UI/CodexWindow.lua)
---   Pages.held        pages that are ready and wait for the rung's wiring: no map and no ID finds them
 --   Pages.byID[id]
 --   Pages.of(uiMapID) -> page or nil
 --       page = { id, name, band, skill, region, forever, maps = { uiMapID, ... }, required = { speciesID, ... },
@@ -40,8 +39,6 @@ Pages.TUNABLE = {
 }
 
 -- One row a page. A zone in two bands has the lower one, since no text may tell its parts apart (gdd.md:900).
--- held = true: written, and not in the game yet. Living Barrel's tests take Stormwind City and Orgrimmar for maps without a page
--- (tests/test_seed.lua, tests/test_codexwindow.lua), so the slice that changes those takes these four marks away.
 local ZONES = {
   -- 1/25 (ffish:158). Zephras Isle, which has two maps: ffish:165, docs/research/fishing-log-addon.md:376.
   { id = "elwynn", name = "Elwynn Forest", skill = 1, region = "ek", maps = { 1429 } },
@@ -57,10 +54,10 @@ local ZONES = {
   { id = "lochmodan", name = "Loch Modan", skill = 2, region = "ek", maps = { 1432 } },
   { id = "silverpine", name = "Silverpine Forest", skill = 2, region = "ek", maps = { 1421 } },
   { id = "westfall", name = "Westfall", skill = 2, region = "ek", maps = { 1436 } },
-  { id = "stormwind", name = "Stormwind City", skill = 2, region = "ek", held = true, maps = { 1453 } },
-  { id = "orgrimmar", name = "Orgrimmar", skill = 2, region = "kalimdor", held = true, maps = { 1454 } },
-  { id = "thunderbluff", name = "Thunder Bluff", skill = 2, region = "kalimdor", held = true, maps = { 1456 } },
-  { id = "darnassus", name = "Darnassus", skill = 2, region = "kalimdor", held = true, maps = { 1457 } },
+  { id = "stormwind", name = "Stormwind City", skill = 2, region = "ek", maps = { 1453 } },
+  { id = "orgrimmar", name = "Orgrimmar", skill = 2, region = "kalimdor", maps = { 1454 } },
+  { id = "thunderbluff", name = "Thunder Bluff", skill = 2, region = "kalimdor", maps = { 1456 } },
+  { id = "darnassus", name = "Darnassus", skill = 2, region = "kalimdor", maps = { 1457 } },
   -- 55/150 (ffish:160)
   { id = "ashenvale", name = "Ashenvale", skill = 3, region = "kalimdor", maps = { 1440 } },
   { id = "duskwood", name = "Duskwood", skill = 3, region = "ek", maps = { 1431 } },
@@ -141,21 +138,17 @@ local FISH = {
   { id = 13756, line = 362, seasonal = true, classic = { "azshara", "tanaris", "hinterlands", "feralas", "stranglethorn" } },
 }
 
-Pages.all, Pages.list, Pages.held, Pages.byID = {}, {}, {}, {}
+Pages.all, Pages.list, Pages.byID = {}, {}, {}
 local zones, byMap = {}, {}
 local settled = {} -- the fish whose zones the research has in full
 for _, page in ipairs(ZONES) do
   page.band = Pages.TUNABLE.bandOfSkill[page.skill] or Pages.TUNABLE.bandWithoutSkill
   page.required, page.also, page.info = {}, {}, {}
   zones[page.id] = page
-  if page.held then
-    Pages.held[#Pages.held + 1] = page
-  else
-    Pages.all[#Pages.all + 1] = page
-    if page.band == "starter" then Pages.list[#Pages.list + 1] = page end
-    Pages.byID[page.id] = page
-    for _, map in ipairs(page.maps) do byMap[map] = page end
-  end
+  Pages.all[#Pages.all + 1] = page
+  if page.band == "starter" then Pages.list[#Pages.list + 1] = page end
+  Pages.byID[page.id] = page
+  for _, map in ipairs(page.maps) do byMap[map] = page end
 end
 
 -- A page asks for the fish that the Classic lists give its zone. [T] The samples' fish are extras, except where a page would ask
@@ -235,8 +228,6 @@ function Pages.Check(catalog, species)
       end
     end
   end
-  for _, pages in ipairs({ Pages.all, Pages.held }) do
-    for _, page in ipairs(pages) do checkPage(page) end
-  end
+  for _, page in ipairs(Pages.all) do checkPage(page) end
   return problems
 end

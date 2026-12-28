@@ -8,8 +8,8 @@ local ns = W.loadAddon((W.new()))
 local Seed, Game = ns.Seed, ns.Game
 local copy = ns.Util.deepCopy
 
--- Maps: Elwynn Forest 1429 asks for 6291 alone (Data/Pages.lua). 1453 has no page.
-local ELWYNN, NO_PAGE = 1429, 1453
+-- Maps: Elwynn Forest 1429 asks for 6291 alone (Data/Pages.lua). 1427 has no page.
+local ELWYNN, NO_PAGE = 1429, 1427
 local SMALLFISH, SNAPPER, MACKEREL, ALBACORE = 6291, 6289, 6303, 6361
 -- What is no fish: Old Wagonwheel (junk), Aegwynn's Silver Coin, 10 Pound Mud Snapper (a trophy), Gaffer Jack (a quest item).
 local WAGONWHEEL, COIN, TROPHY, QUEST = 6455, 286264, 6292, 6717
@@ -85,7 +85,7 @@ T.describe("The Codex", function()
     local state, info = Seed.living({ row(SMALLFISH, { qty = 3, ts = TIME + 5 }), row(MACKEREL, { qty = 2, map = NO_PAGE }),
       row(SMALLFISH, { ts = TIME + 90, map = NO_PAGE }) })
     T.eq(record(state, SMALLFISH), ("n 4 live 0 paid false map 1429 ts %d who 0"):format(TIME + 5))
-    T.eq(record(state, MACKEREL), ("n 2 live 0 paid false map 1453 ts %d who 0"):format(TIME))
+    T.eq(record(state, MACKEREL), ("n 2 live 0 paid false map 1427 ts %d who 0"):format(TIME))
     T.eq(residents(state), "6291 6291 6291 6303")
     T.deepEq(info, { damaged = false, rows = 3, fish = 6, residents = 4 })
     T.deepEq(ns.Codex.summary(state.codex), { caught = 2, total = 27 })

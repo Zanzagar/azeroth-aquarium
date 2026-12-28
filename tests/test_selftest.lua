@@ -113,6 +113,7 @@ T.describe("SelfTest", function()
 
   T.it("is fast at login: the quick set takes under 5 ms of CPU here (the full set about 10)", function()
     local _, _, ns = boot()
+    collectgarbage() -- or what the boot left is swept inside the time that is measured
     local t0 = os.clock()
     for _ = 1, 10 do ns.SelfTest:Run("login", false) end
     local each = (os.clock() - t0) / 10

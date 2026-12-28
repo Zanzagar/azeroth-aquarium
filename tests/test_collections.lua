@@ -165,6 +165,23 @@ T.describe("The Trophy Wall (gdd.md:476, K61)", function()
   end)
 
   -- K61: "a plaque for a seasonal species is for show and adds nothing". owner-forks.md, V40: the for-show plaques return.
+  T.it("takes no plaque without a key, nor one whose key would make it one for show", function()
+    local state = Collections.newState()
+    for _, key in ipairs({ "", "show:", "show:lunker:6291" }) do
+      T.eq(Collections.plaque(state, key), false, key)
+      T.eq(Collections.plaque(state, key, { bonus = false }), false, key)
+    end
+    T.deepEq(state, Collections.newState())
+  end)
+
+  T.it("counts no plaque past the highest number that a save holds", function()
+    local state = Collections.newState()
+    state.trophies.derby = 2 ^ 53 - 2
+    for _ = 1, 2 do T.eq(Collections.plaque(state, "derby"), false) end
+    T.eq(state.trophies.derby, 2 ^ 53 - 1)
+    T.deepEq(Collections.repair(state), {})
+  end)
+
   T.it("has plaques for show, which hang there and add nothing", function()
     local shows = { squid = { species = 13755 }, bass = { species = 13756 }, relic = { bonus = false } }
     local state = Collections.newState()
