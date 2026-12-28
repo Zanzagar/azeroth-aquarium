@@ -47,8 +47,8 @@ LineEars.TUNABLE = TUNABLE
 -- cast    the newest cast { n, at, guid, out = its line was told out, ended = a STOP came before }, or nil once another spell was cast
 -- other   whether another spell was cast after it, by which a chest may have been opened
 -- names   whether UnitChannelInfo has ever named a line of ours. From then on its silence means that no line is out
--- open    the line that was told out last and not told gone { n, at, from, ends, over = when its loot or a miss came: it is not out }
--- went    the line that was told gone last { n, at }
+-- open    the line that was told out last and not told gone { n, at, from, ends, over = when its loot or a miss came: it is not out, missed }
+-- went    the line that was told gone last { n, at, missed = its miss came: a line has one }
 -- loot    the open loot, or nil, and loots, the last ones: { n, at = when it was heard, over = when it closed }
 
 local Lines = {}
@@ -83,7 +83,7 @@ end
 function Lines:Gone(at)
   local open = self.open
   if not open then return end
-  self.open, self.went = nil, { n = open.n, at = at }
+  self.open, self.went = nil, { n = open.n, at = at, missed = open.missed }
   self.tell("gone", open.n)
 end
 
@@ -153,11 +153,11 @@ function Lines:Break(at)
 end
 
 -- The number of the line that loot or a miss belongs to now, or nil. A line that had its loot is done. In its first second nobody can
--- have taken anything from a line, so that is of the one before it. The last case is a cast whose line was never told out.
-local function ownerOf(self, at)
+-- have taken anything from a line, so that is of the one before it, but for a second miss. The last case is a cast whose line was never told out.
+local function ownerOf(self, at, isMiss)
   local open, went, cast, loot = self.open, self.went, self.cast, self.loots[#self.loots]
   local done = loot and loot.n or 0
-  local isBefore = went and went.n > done and at <= went.at + TUNABLE.after
+  local isBefore = went and went.n > done and at <= went.at + TUNABLE.after and not (isMiss and went.missed)
   if open and open.n > done and not (isBefore and at < (open.from or open.at) + LINE.rest) then return open.n end
   if isBefore then return went.n end
   if cast and cast.n > done and not cast.out and at >= cast.at + LINE.land and at <= cast.at + LINE.longest then return cast.n end
@@ -193,9 +193,9 @@ function Lines:Loot(at, isFishing)
 end
 
 function Lines:Miss(at, kind)
-  local n = ownerOf(self, at)
+  local n, open, went = ownerOf(self, at, true), self.open, self.went
   if not n then return end
-  if self.open and self.open.n == n then self.open.over = at end
+  if open and open.n == n then open.over, open.missed = at, true elseif went and went.n == n then went.missed = true end
   self.tell("miss", n, kind)
 end
 

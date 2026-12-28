@@ -1,5 +1,5 @@
 # The Line Home: the minutes at the water
-Date: 2026-12-25 · Status: **decided** on 2026-12-25: 1 B, 2 B, 3 B and 4 A of section 13 ([the owner's answers](owner-forks.md#decided-line-home-2026-12-25)). Nothing here is built, drawn or seen in the client. A critic re-read the sources the same day; the corrections are in the text.
+Date: 2026-12-25 · Status: **decided** on 2026-12-25: 1 B, 2 B, 3 B and 4 A of section 13 ([the owner's answers](owner-forks.md#decided-line-home-2026-12-25)). Step 1 is built on a branch and only stub-verified ([section 15](#15-step-1-as-built)). Nothing here has been seen in the client. A critic re-read the sources the same day; the corrections are in the text.
 
 The owner asked for "our own fishing UI during the fishing process that improves the default experience". This joins two concepts, "The Quiet Line" and "The Line Home", into one proposal. The research is in `docs/research/fishing-ui-addons.md` (short: RES).
 
@@ -307,3 +307,46 @@ It says the addon "never casts, loots, uses, moves or deletes". That was Claude'
 - **"Restocked" may confuse:** the real fish is in the bag while the tank's one swims off. The tooltip explains it once.
 - **The default place** may cover action bars or the bobber on some screens. P64 looks at it on the owner's.
 - **Not known:** whether a fishing line reads as we expect; whether the borrowed key reaches the bobber; how soon a bite can come; how model 201000 and the dark shape look at this size; what a crash leaves behind. No fishing session has been recorded yet.
+
+## 15. Step 1 as built
+
+Written December 27, 2026. **All of it is stub-verified, on the branch `rung/line-home`, not merged and not deployed.** Nobody has seen the row, and no fishing has been recorded. So the exit of section 10 ("20 fish, each with one true line, with and without another fishing addon") is met on the simulated client only. What the real one must show is in `docs/client-checklist.md`, "Line Home trial".
+
+| File in `AzerothAquarium/` | What it does | Tests |
+|---|---|---|
+| `Sim/Line.lua` | the states of section 4 and every word: it is told what happened, and knows what the row says at any time | `tests/test_line.lua` |
+| `Adapters/Line.lua` | hears the client's events and decides which line each belongs to; sends the row out as `LINE_ROW` | `tests/test_line_ears.lua` |
+| `Adapters/LineKeys.lua` | which key casts, how the player reels, whether the game can be heard, other fishing addons. It only reads | `tests/test_line_keys.lua` |
+| `UI/LineRow.lua` | draws the row; its place, and moving it in Edit Mode | `tests/test_linerow.lua` |
+| all of them, in the whole addon | twenty lines, and what can come between | `tests/test_line_session.lua` |
+
+Beside these: the four casts in `Data/FishingSpells.lua`, account schema 6 in `Core/SavedData.lua`, the "Fishing row" checkbox in `UI/Options.lua`, the toast's place in `UI/CatchToast.lua`, and in `UI/Popups.lua` no sound while a line is out.
+
+**The contract between the two `Line.lua`:**
+
+1. Each cast has a number, counted from 1 in a session. The adapter alone decides which line an event belongs to, and tells it with that number.
+2. The newest line that has been out counts for the row. What is told of an older one changes nothing there, but its catch counts for the trip.
+3. A line only moves forward: out, gone, missed, loot, closed. What is told of a step that it has reached or passed changes nothing.
+4. So with one event of a line missing, doubled, late or secret the row is right or says less, but for three seconds at most. With more it may be wrong, and is right again with the next line.
+
+**What differs from the text above, and why**
+
+| Above | As built | Why |
+|---|---|---|
+| "In the tank" (section 4) | "Joined the tank", "To the Reserve", "No room: restocked" | the trip panel's words. They stay true when the fish is moved later |
+| Glimmer in the row (section 4) | only for a fish that went back to the water | it is what the fish was given back for |
+| A trip ends when the pole leaves the hand, on mounting or at a loading screen (section 4) | the closing line comes then, once something was caught. The sums go on until five played minutes without a cast or a catch, or a `/reload` | so the line and the trip panel always say the same |
+| "Swimming, mounted, running: row hidden" (section 7) | a catch, a miss and the closing line finish their seconds first | they ask for no key press, and they are still true |
+| The key cap (section 3) | only for a key that casts now: a button of Blizzard's bars that he can see and use, and no window, text box or other cast in the way. On another addon's bar or in a macro: "Cast" without a cap | a wrong key is the worst that the row can say (P63) |
+| One line for each fish (section 4) | a stack, or two fish in one loot, share a row: the best one, "and 1 more" | one row for each line that was cast |
+| nothing | a fish whose receipt comes when the next line is out already has no row, and counts in the closing line | it would stand over a line that it is not from |
+| Two places touched in Living Barrel (section 10) | four files: `Core/SavedData.lua`, `UI/Options.lua`, `UI/CatchToast.lua`, `UI/Popups.lua`. The view got no new field | the switch, the saved place and the silent toast need them. Kinship comes with step 3 |
+
+**Numbers to tune.** Each stands with its reason in the `TUNABLE` table of its file, all provisional.
+
+| Table | Numbers (seconds, or units on the screen) |
+|---|---|
+| `Sim/Line.lua` | prompt 10, land 1.5, rest 1, channel 30, longest 31, nearEnd 0.5, reeled 4, loot 60, receipt 1, catch 3, miss 3, closing 4 |
+| `Adapters/Line.lua` | after 2, look 1, spare 1, loots 8 |
+| `UI/LineRow.lua` | bottom 240, iconLeft 4, textTop 5, keyRoom 26 |
+| `UI/CatchToast.lua` | bottom 250 |

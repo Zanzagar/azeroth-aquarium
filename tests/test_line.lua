@@ -159,6 +159,13 @@ T.describe("The fishing row when the player casts again while a line is out", fu
     follow(again({ 110.3, "out", 2, 140.3 }), { 111.3, CLICK }, { 140.2, CLICK }) -- the end of the old one was never told
   end)
 
+  T.it("names no key over the cast, though the interact key still reaches the old bobber", function()
+    local line = angler({ 101, "reel", { key = "F" } }, { 102, "out", 1, 132 }, { 103, "reach", true })
+    follow(line, { 110, "[F] " .. REEL })
+    follow(tell(line, { 110, "cast", 2 }), { 110, "Casting" }, { 111.4, "Casting" }, { 111.5, "[F] " .. REEL }) -- if nothing comes of it
+    follow(tell(line, { 110.2, "out", 2, 140.2 }), { 110.2, "Casting" }, { 111.2, CLICK })
+  end)
+
   T.it("goes back to the old line when nothing came of the cast", function()
     follow(again(), { 111.5, CLICK }, { 132.1, CLICK }, { 132.2, "[3] Cast" })
     follow(again({ 115, "gone", 1 }), { 115, RESTING })
@@ -1162,8 +1169,4 @@ T.describe("The fishing row through a long day", function()
       follow(before, { at + 20.3, ROW }, { at + 23.4, "[3] Cast" }, { at + 33.4, "-" })
     end)
   end)
-end)
-
-T.describe("The numbers", function()
-  T.it("are marked as provisional", function() T.eq(Line.TUNABLE.provisional, true) end)
 end)

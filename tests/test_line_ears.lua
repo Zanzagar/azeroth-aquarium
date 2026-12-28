@@ -204,6 +204,7 @@ T.describe("Which line an event belongs to", function()
     T.eq(outThen(loot(110), { "LootOver", 0 }, stopped(113), loot(114)), "loot 1, closed 1, gone 1", "or told it late")
     T.eq(told(sent(100), loot(110), { "LootOver", 0 }, loot(113)), "cast 1, loot 1, closed 1", "nor that it was out")
     T.eq(outThen({ "Miss", 110, "early" }, loot(110.5)), "miss 1 early, loot 1", "a miss is none")
+    T.eq(goneThen({ "Miss", 110, "early" }, loot(110.5)), "miss 1 early, loot 1")
     T.eq(goneThen(loot(110.1), { "Miss", 110.2, "early" }), "loot 1", "and none comes behind the loot")
   end)
 
@@ -220,6 +221,10 @@ T.describe("Which line an event belongs to", function()
     T.eq(outThen({ "Miss", 110, "early" }, stopped(110)), "miss 1 early, gone 1")
     T.eq(goneThen({ "Miss", 112, "escaped" }), "miss 1 escaped")
     T.eq(goneThen({ "Miss", 112.1, "escaped" }), "")
+    -- One click ends a line, so the next miss is the next line's.
+    local again = { sent(110.5), started(110.5, true, 110.5, 140.5), { "Miss", 111.25, "early" } }
+    T.eq(goneThen({ "Miss", 110, "escaped" }, unpack(again)), "miss 1 escaped, cast 2, out 2 140.5, miss 2 early")
+    T.eq(outThen({ "Miss", 110, "escaped" }, stopped(110), unpack(again)), "miss 1 escaped, gone 1, cast 2, out 2 140.5, miss 2 early")
     T.eq(told(sent(100), { "Miss", 110, "early" }), "cast 1, miss 1 early")
     T.eq(goneThen({ "Full", "No room." }, loot(110.1), { "Full", "No room." }, { "LootOver", 0 }, { "Full", "No room." }), "loot 1, full 1 No room., closed 1")
   end)
@@ -754,6 +759,27 @@ T.describe("The fishing row for a miss", function()
     c.fire("UI_ERROR_MESSAGE", 1, c.env.ERR_FISH_ESCAPED)
     T.eq(says(c), "It got away. / More fishing skill helps.")
     T.eq(until_(c, 1020), "1007.3 Casting, 1008.3 " .. WAIT)
+  end)
+
+  -- He presses again at once and clicks too soon. Whether the client's words or the end of the line comes first is P14.
+  T.it("tells of the next line's miss too, however soon it follows", function()
+    for _, isWordFirst in ipairs({ true, false }) do
+      local c = login()
+      local function miss(words)
+        if not isWordFirst then stop(c) end
+        c.fire("UI_ERROR_MESSAGE", 1, words)
+        if isWordFirst then stop(c) end
+      end
+      cast(c)
+      to(c, 1005)
+      miss(c.env.ERR_FISH_ESCAPED)
+      to(c, 1005.5)
+      cast(c)
+      to(c, 1006.25)
+      miss(c.env.ERR_FISH_NOT_HOOKED)
+      T.eq(says(c), "That was early. Wait for the splash.")
+      T.eq(until_(c, 1010), "1009.25 Cast")
+    end
   end)
 
   T.it("knows it by the client's own words", function()
