@@ -1,22 +1,31 @@
 -- The list of Feats: what each one asks for, what it is worth, and its words on the card. Implements
 -- docs/design/brief.md#decided-lean-ups-2026-12-01: "One WoW-style achievement list with titles; no separate deed track." The
--- list is docs/design/feats.md sections 3 and 6 (feats below); Sim/Feats.lua is the engine that reads it. Pure data; the TOC loads
--- it after Data/Pages.lua, whose pages some Feats name.
+-- list is docs/design/feats.md sections 3 and 6 (feats below); Sim/Feats.lua is the engine that reads it. And what the Feats bring
+-- besides XP, feats sections 4 and 5, under docs/design/owner-forks.md#decided-power-from-levels-2026-12-07: "The 19 point
+-- milestones are looks and titles." Pure data; the TOC loads it after Data/Constants.lua, which has the thresholds of the point
+-- milestones, and after Data/Pages.lua, whose pages some Feats name.
 --
 -- 129 of the 155 are here. The other 26 wait for their design, because the owner's V39 and V45 change them
 -- (docs/design/owner-forks.md:314-317): the Depths without Relic Hunter, and the whole Night Watch. Their ids stay free.
 --
--- ns.FeatsData = { version, facts, rows }
+-- ns.FeatsData = { version, facts, rows, milestones, metas, singles, titles }
 --   version  of the list (feats:504)
 --   facts    { [name] = { kind, rung, moment } }: FACTS below
 --   rows     the Feats in the document's order: { id, key, cat, points, need, rung, retro, outside, hidden, name, text }. The first
 --            eight are the engine's (Sim/Feats.lua). hidden: nobody sees it before it is earned (K210). name and text: the
 --            two lines of its card
+--   milestones  what the 19 point milestones bring: [n] = { n, at, name, reef, parts }. at: Feat points, from K205. reef: the stage
+--            of the Heritage Reef that it is, 1 to 6 (K208). parts: what it brings, as REWARDS below has it
+--   metas    what a meta brings: [id] = { parts }, its title, its emblem and its keepsake in this order
+--   singles  the same for another Feat with a reward of its own
+--   titles() -> every title that Feats bring, in a new list: { key, text, milestone = n or feat = id }. key is what the save holds
+--            for the one that is worn, "milestone:<n>" or "feat:<id>". Those of the Keeper's ranks are "rank:<level>" and not in it
 local _, ns = ...
 
--- Every text of this file: { the name, what the player does for it }. Each fits its card in one line: 361 wide on the ribbon in
--- 16 high letters, and 400 wide below it in 12 high ones, of a card that is 516 wide (Blizzard_LegacySystemTemplates.xml:164-207
--- and Blizzard_LegacyChallengeButton.lua:2). tests/test_feats_data.lua says how that was judged.
+-- Every text of this file. First the Feats: { the name, what the player does for it }. Each fits its card in one line: 361 wide on
+-- the ribbon in 16 high letters, and 400 wide below it in 12 high ones, of a card that is 516 wide
+-- (Blizzard_LegacySystemTemplates.xml:164-207 and Blizzard_LegacyChallengeButton.lua:2). tests/test_feats_data.lua says how that was
+-- judged. Then the rewards.
 local L = {
   firstSplash = { "First Splash", "Catch a fish into the aquarium." },
   apprenticeOfTheLine = { "Apprentice of the Line", "Reach Fishing 75 on any character." },
@@ -157,6 +166,69 @@ local L = {
   tenThousandFish = { "Ten Thousand Fish", "Catch 10,000 fish on one character." },
   blueprintBearer = { "Blueprint Bearer", "Loot the blueprint of a Fishing Rack or a Fishing Hut." },
   lordsPole = { "The Lord's Pole", "Loot the Ravaged Fishing Pole from Lord Angler." },
+
+  -- The names of the point milestones.
+  reef1 = "Heritage Reef I",
+  reef2 = "Heritage Reef II",
+  reef3 = "Heritage Reef III",
+  reef4 = "Heritage Reef IV",
+  reef5 = "Heritage Reef V",
+  reef6 = "The finished Reef",
+  greatBobber = "The Great Bobber",
+  aquarist = "Title \"Aquarist\"",
+  moonlitShallows = "Lighting mood \"Moonlit Shallows\"",
+  bubbleColumn = "Bubble column",
+  goldTrim = "Gold trim",
+  codexCover = "Codex cover",
+  standard = "The Standard",
+  anglersRest = "Vista \"Angler's Rest\"",
+  restockSchool = "The Restock School",
+  heritageLight = "Heritage light",
+  hammerhead = "A rare visitor, the violet hammerhead",
+  waterfall = "Waterfall",
+  featTrim = "The Feat trim",
+
+  -- The parts of a reward, each a noun phrase, so that a list of them reads well after "brings". title: %s is the title alone.
+  title = "the title \"%s\"",
+  coral = "coral",
+  risingBubbles = "rising bubbles",
+  bobber = "a bobber that dips with a splash when you click it",
+  moonlight = "moonlight for any chamber",
+  barnacleRock = "a barnacle rock",
+  seaweed = "seaweed",
+  columnOfBubbles = "a column of bubbles for any chamber",
+  goldFrame = "a gold frame for the water of any chamber",
+  coralTree = "a coral tree",
+  sparkles = "sparkles over the reef",
+  parchment = "parchment pages for the Codex",
+  banner = "a banner for your crest",
+  journeymansHook = "its first emblem, the Journeyman's Hook",
+  fishingBackdrop = "a backdrop for any chamber",
+  lagoonCoral = "lagoon coral",
+  bushCoral = "bush coral",
+  school = "a school of the fish you restocked, behind the glass",
+  goldLight = "a gold light for any chamber",
+  azsharaBubbles = "bubbles from Azshara",
+  coralTube = "a coral tube",
+  visitor = "a violet hammerhead among your visitors",
+  fallingWater = "a waterfall for the back wall of any chamber",
+  woodFrame = "a wooden frame for the water of any chamber",
+  abyssalCorals = "corals of the Abyssal Maw",
+  greatPearl = "the Great Pearl",
+  emblem = "an emblem for your crest",
+  altar = "the Angler's Altar",
+  chart = "the Codex cover \"Chart\"",
+  crab = "a dark-diamond crab on the floor of Brookwater",
+  pinkMurloc = "a pink look for the murloc gleaner",
+  vortex = "the bubble column \"Vortex\"",
+  titanChest = "a Titan chest for the floor of any chamber",
+  tropicalFrog = "the look of a tropical frog for the croaker",
+  seaSerpent = "a sea serpent that circles behind the glass of the Tidal Court",
+  orca = "an orca that cruises Saltreach",
+  dwarvenSign = "a Dwarven fishing sign for your shared chamber",
+  whiteTurtle = "a white look for the turtle steward",
+  tram = "a view from the Deeprun Tram as a backdrop",
+  tramSound = "the sound of the water around it",
 }
 
 -- Every fact that a Feat asks for: what it counts, and after the colon the module or the field of the save that keeps it. Some of
@@ -442,7 +514,121 @@ local LIST = {
     { 12, "lordsPole", 0, every("looted", 285094) } }, -- docs/research/forever-fishing.md:116
 }
 
-ns.FeatsData = { version = 1, facts = FACTS, rows = {} }
+-- REWARDS. A reward has a part for each thing that the player sees or hears. All of it is looks and titles: "None carries power"
+-- (feats:18). It is granted when it is earned, whatever has shipped (feats:288). A part is
+--   { kind, text, rung, title, piece, src, art, fallback, needsStyleRow }
+--   kind      what it is, in the words of the table of feats:290. Beside those there are an emblem for the crest, a livery, which is
+--             the look of a companion, and an ambience, which is a sound. "living decor" is also what feats:351 calls a showpiece
+--   text      its words for the player
+--   rung      the one that can show it. Until then its card says "arrives with R6"
+--   title     a text with one %s, where the player's name stands
+--   piece     the id of its row in Data/Decor.lua, for whoever hands it out. src: the line that the number comes from
+--   art       what it is drawn or played with, a list of { what it is = its ID, src = the line that the ID comes from }: the
+--             fileID of a model, of a texture or of an icon; a creature's display; a visual, which is a spell's visual kit; a
+--             sound, which is a SOUNDKIT's number; the name of an atlas; the layout of a nine-slice. The first is the thing itself
+--   fallback  what the documents put in its place where that cannot be drawn: feats:290 and :316, and docs/design/gdd.md section
+--             6.8 for a piece, a companion and a backdrop. nil where they name none, or where nothing can go wrong. It is a
+--             word for whoever draws the part, and no text for a window
+--   needsStyleRow  true when docs/design/ui-style.md has no row for it yet, so no window shows it. The owner approved the
+--             three that this is about (X1 and X2, docs/design/owner-forks.md:337-338): the crest, the Standard and the Codex cover
+local WOW, BOSS = "docs/research/wow-assets.md:", "docs/research/boss-and-shore-assets.md:"
+local ICONS = "decor icons"
+
+local function model(fileID, line) return { model = fileID, src = WOW .. line } end
+local function display(id, line) return { display = id, src = WOW .. line } end
+local function texture(fileID, line) return { texture = fileID, src = WOW .. line } end
+local function icon(fileID, src) return { icon = fileID, src = src } end
+
+-- A piece that has its row in Data/Decor.lua, which is flat until rung 6.
+local function piece(text, id, line)
+  return { kind = "cosmetic", text = text, rung = 2, piece = id, src = WOW .. line, fallback = ICONS }
+end
+-- A title is a text, so rung 2 can show it.
+local function title(text)
+  return { kind = "title", text = L.title:format((text:gsub("%s*%%s%s*", ""))), rung = 2, title = text }
+end
+-- What needs a model in the scene, a look of a chamber or a visitor comes with rung 6 (feats:288).
+local function later(kind, text, fallback, ...)
+  return { kind = kind, text = text, rung = 6, fallback = fallback, art = ... and { ... } }
+end
+-- The crest and its banner are of rung 2 (feats:355), once they have their row.
+local function crest(kind, text, ...)
+  return { kind = kind, text = text, rung = 2, art = { ... }, needsStyleRow = true }
+end
+local function cover(text, fallback, ...)
+  local part = later("Codex cover", text, fallback, ...)
+  part.needsStyleRow = true
+  return part
+end
+
+-- The point milestones in their order (feats:290-310): { its name, the stage of the Reef, its parts }.
+local MILESTONES = {
+  { L.reef1, reef = 1, piece(L.coral, 201354, 303), later("cosmetic", L.risingBubbles, ICONS, model(165411, 382)) },
+  -- The splash of a click: its model, and its sound.
+  { L.greatBobber, later("toy", L.bobber, ICONS, model(201000, 318), model(469402, 392), { sound = 8437, src = WOW .. 411 }) },
+  { L.aquarist, title("Aquarist %s") },
+  -- A scene light and fog, whose values come with rung 6. The fallback is for the case that they do not reach the fish (P3).
+  { L.moonlitShallows, later("lighting", L.moonlight, "a water-tint preset") },
+  { L.reef2, reef = 2, later("cosmetic", L.barnacleRock, ICONS, model(201352, 304)),
+    later("cosmetic", L.seaweed, ICONS, model(200840, 301)) },
+  { L.bubbleColumn, later("effect", L.columnOfBubbles, ICONS, model(199932, 383)) },
+  { L.goldTrim, later("trim", L.goldFrame, nil, { layout = "Dialog", src = "docs/research/blizzlike-ui.md:117" }) },
+  { L.reef3, reef = 3, piece(L.coralTree, 201355, 302), later("cosmetic", L.sparkles, ICONS, model(166027, 388)) },
+  -- The second is for the cells of what is still missing.
+  { L.codexCover, cover(L.parchment, nil, texture(130661, 203), texture(130660, 204)) },
+  { L.standard, crest("banner", L.banner, { texture = 1093802, src = BOSS .. 345 },
+      { atlas = "BossBanner-BgBanner-Top", src = BOSS .. 345 }, { atlas = "BossBanner-BgBanner-Mid", src = BOSS .. 345 },
+      { atlas = "BossBanner-BgBanner-Bottom", src = BOSS .. 345 }),
+    -- No line of docs/research has this icon. ui-style.md has it out of the client's own table of files, which it calls MAN.
+    crest("emblem", L.journeymansHook, icon(236573, "docs/design/ui-style.md, section 3")) },
+  { L.anglersRest, later("backdrop", L.fishingBackdrop, "a light-and-tint mood of the same name", texture(4723316, 367)) },
+  { L.reef4, reef = 4, later("cosmetic", L.lagoonCoral, ICONS, model(1103146, 308)),
+    later("cosmetic", L.bushCoral, ICONS, model(344225, 306)) },
+  { L.restockSchool, later("living decor", L.school, "faint icons", model(219404, 323)) },
+  { L.heritageLight, later("lighting", L.goldLight, "a water-tint preset") },
+  { L.reef5, reef = 5, later("cosmetic", L.azsharaBubbles, ICONS, model(201286, 384)),
+    later("cosmetic", L.coralTube, ICONS, model(306867, 307)), title("%s the Reefwright") },
+  { L.hammerhead, later("visitor", L.visitor, "a sprite", display(12198, 112)) },
+  { L.waterfall, later("effect", L.fallingWater, ICONS, model(200202, 333), model(200203, 333)) }, -- one of the two
+  { L.featTrim, later("trim", L.woodFrame, "a light-and-tint mood of the same name", texture(130672, 205)) },
+  { L.reef6, reef = 6, later("cosmetic", L.abyssalCorals, ICONS, display(129919, 329), display(129920, 329)),
+    later("cosmetic", L.greatPearl, ICONS, display(112666, 330)), title(ns.KP.K205.topTitle) },
+}
+
+-- The metas of the list by their ids (feats:359-369): { title, emblem, keepsake }. Fathoms Deep, 821, waits with its Feat.
+local function emblem(fileID, src) return crest("emblem", L.emblem, icon(fileID, src)) end
+local METAS = {
+  -- The visual with its own model, and the invisible creature on which it plays (P5).
+  [118] = { title("%s the Unhurried"), emblem(132931, WOW .. 344),
+    later("cosmetic", L.altar, ICONS, { visual = 247439, src = BOSS .. 374 }, { model = 1450066, src = BOSS .. 374 },
+      { display = 11686, src = BOSS .. 360 }) },
+  -- Its picture lies over the first atlas. The other atlas is the fallback.
+  [219] = { title("%s the Chartmaker"), emblem(237382, WOW .. 345),
+    cover(L.chart, "the page of the quest log", icon(237382, WOW .. 345),
+      { atlas = "delve-entrance-background-the-waterworks", src = WOW .. 256 },
+      { atlas = "QuestLog-main-background", src = WOW .. 232 }) },
+  [309] = { title("%s the Discerning"), emblem(134122, WOW .. 341), later("living decor", L.crab, nil, display(147042, 88)) },
+  [412] = { title("Bloodline Sage %s"), emblem(134431, WOW .. 342), later("livery", L.pinkMurloc, "an icon sprite", display(15396, 98)) },
+  [521] = { title("%s of the Glass"), emblem(136245, "docs/research/forever-api.md:341"),
+    later("effect", L.vortex, ICONS, model(2398189, 395)) },
+  [522] = { title("%s of the Endless Tide"), emblem(2743565, BOSS .. 332),
+    later("living decor", L.seaSerpent, nil, display(138221, 109)) },
+  [610] = { title("Hoardwarden %s"), emblem(133784, WOW .. 343), later("cosmetic", L.titanChest, ICONS, model(199748, 333)) },
+  [717] = { title("%s the Well-Travelled"), emblem(134433, WOW .. 342),
+    later("livery", L.tropicalFrog, "an icon sprite", display(6297, 92)) },
+  [906] = { title("%s of Four Seasons"), emblem(134120, WOW .. 341), later("living decor", L.orca, nil, display(4591, 105)) },
+  [1006] = { title("%s the Neighbourly"), emblem(2743564, BOSS .. 332), later("cosmetic", L.dwarvenSign, ICONS, model(197506, 333)) },
+}
+
+-- Two more Feats have a reward of their own (feats:372-373). If the tram cannot be told by its map (P18), both of its parts go to
+-- point milestone 11.
+local SINGLES = {
+  [511] = { later("livery", L.whiteTurtle, "an icon sprite", display(2307, 111)) },
+  [712] = { later("backdrop", L.tram, "today's water gradient", texture(131834, 354)),
+    later("ambience", L.tramSound, nil, { sound = 6755, src = WOW .. 418 }) },
+}
+
+ns.FeatsData = { version = 1, facts = FACTS, rows = {}, milestones = {}, metas = {}, singles = {} }
 for _, group in ipairs(LIST) do
   for _, feat in ipairs(group) do
     local number, key, points, need = unpack(feat)
@@ -450,4 +636,23 @@ for _, group in ipairs(LIST) do
     ns.FeatsData.rows[#ns.FeatsData.rows + 1] = { id = group.block + number, key = key, cat = group.cat, points = points, need = need,
       rung = feat.rung or 2, retro = feat.retro, outside = feat.outside, hidden = group.hidden, name = name, text = text }
   end
+end
+
+for n, milestone in ipairs(MILESTONES) do
+  ns.FeatsData.milestones[n] = { n = n, at = ns.KP.K205.points[n], name = milestone[1], reef = milestone.reef,
+    parts = { select(2, unpack(milestone)) } }
+end
+for id, parts in pairs(METAS) do ns.FeatsData.metas[id] = { parts = parts } end
+for id, parts in pairs(SINGLES) do ns.FeatsData.singles[id] = { parts = parts } end
+
+function ns.FeatsData.titles()
+  local out = {}
+  local function add(whose, id, reward)
+    for _, part in ipairs(reward and reward.parts or {}) do
+      if part.title then out[#out + 1] = { key = whose .. ":" .. id, text = part.title, [whose] = id } end
+    end
+  end
+  for n, milestone in ipairs(ns.FeatsData.milestones) do add("milestone", n, milestone) end
+  for _, row in ipairs(ns.FeatsData.rows) do add("feat", row.id, ns.FeatsData.metas[row.id]) end
+  return out
 end
