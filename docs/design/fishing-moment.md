@@ -349,7 +349,7 @@ Beside these: the four casts in `Data/FishingSpells.lua`, account schema 6 in `C
 
 **Limits we know of.**
 
-- What ends a line and leaves no trace, Escape perhaps, looks like reeling in for 2 s.
+- What ends a line and leaves no trace looks like reeling in for 2 s: Escape perhaps, a talk with an NPC, or another pole in the hand.
 - What has no event is seen at the next look, a second later at most: that you begin to swim, or to type. So long a key may stand there that does nothing.
 - If the client never tells that a loading screen is over, the row and every toast wait for the next one. The entry into the world comes before that end, and a toast would run its time behind the picture.
 

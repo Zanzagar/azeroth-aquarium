@@ -47,6 +47,8 @@ LineEars.TUNABLE = TUNABLE
 -- other   whether another spell was cast after it, by which a chest may have been opened
 -- brokeAt when he last did what ends a line, since that cast's line went out: another spell, a step, a mob's loot. A line that ends within
 --         LINE.reeled of it, by its event or by a look, was not reeled in
+-- before  what cast, other and brokeAt were before the last other spell { guid = its name, at, cast, other, brokeAt }, for the client may refuse
+--         it, or nil
 -- names   whether UnitChannelInfo has ever named a line of ours. From then on its silence means that no line is out
 -- open    the line that was told out last and not told gone { n, at, from, ends, over = when its loot or a miss came: it is not out, missed }
 -- went    the line that was told gone last { n, at, missed = its miss came: a line has one, untouched = it broke or lasted to its end }
@@ -59,7 +61,7 @@ LineEars.Lines = Lines
 function Lines.new(tell) return setmetatable({ tell = tell, count = 0, loots = {} }, Lines) end
 
 local function newCast(self, at, guid)
-  self.count, self.other = self.count + 1, false
+  self.count, self.other, self.before = self.count + 1, false, nil
   self.cast = { n = self.count, at = at, guid = guid }
   return self.cast
 end
@@ -71,11 +73,20 @@ function Lines:Sent(at, guid)
   self.tell("cast", newCast(self, at, guid).n)
 end
 
-function Lines:Other(at) self.cast, self.other, self.brokeAt = nil, true, at end
+function Lines:Other(at, guid)
+  self.before = guid and { guid = guid, at = at, cast = self.cast, other = self.other, brokeAt = self.brokeAt } or nil
+  self.cast, self.other, self.brokeAt = nil, true, at
+end
 
--- The cast of this name failed, so the next channel is none of its. A second press fails too, under a name of its own.
+-- The cast of this name failed, so the next channel is none of its. A second press fails too, under a name of its own. Another spell that
+-- the client refused ended no line, and all is as it was before.
 function Lines:Failed(guid)
-  local cast = self.cast
+  local cast, before = self.cast, self.before
+  if guid and before and guid == before.guid then
+    self.cast, self.other, self.before = before.cast, before.other, nil
+    if self.brokeAt == before.at then self.brokeAt = before.brokeAt end
+    return
+  end
   if not guid or not cast or guid ~= cast.guid or cast.out then return end
   self.cast = nil
   self.tell("gone", cast.n)
@@ -218,6 +229,13 @@ function Lines:Miss(at, kind)
   if not n then return end
   if open and open.n == n then open.over, open.missed = at, true elseif went and went.n == n then went.missed = true end
   self.tell("miss", n, kind)
+end
+
+-- A loot window closed in which nobody saw a slot. A fish's would have said so, thus it was an empty mob's. Nobody told of the loot before
+-- the line's end.
+function Lines:Empty(at)
+  local n = not self.open and ownerOf(self, at)
+  if n then broke(self, n) end
 end
 
 function Lines:Full(words)
@@ -553,7 +571,7 @@ function handlers.UNIT_SPELLCAST_SENT(_, _, guid, spell)
   if ns.FISHING_CASTS[spell] then
     lines:Sent(clock, plain(guid))
   elseif not ns.FISHING_SPELLS[spell] then -- the recipe window is no cast
-    lines:Other(clock)
+    lines:Other(clock, plain(guid))
   end
 end
 
@@ -599,7 +617,9 @@ handlers.LOOT_OPENED = handlers.LOOT_READY
 -- In our captures a window's last one comes with no slot left, and a first one before it while the slots still stand. The look finds
 -- the end that nobody told.
 function handlers.LOOT_CLOSED()
-  if (number(Env.call("GetNumLootItems")) or 0) == 0 then lines:LootOver(clock) end
+  if (number(Env.call("GetNumLootItems")) or 0) ~= 0 then return end
+  lines:Empty(clock)
+  lines:LootOver(clock)
 end
 
 -- (errorType, message): the client's own words, never English ones. That the two misses come this way is P14.

@@ -797,6 +797,68 @@ T.describe("The fishing row when he breaks his line", function()
     end
   end)
 
+  -- "Out of range." and the like: 49 of 900 casts in our captures, each at the very moment of its SENT. The line stays out.
+  T.it("keeps the words for a line that he reels in behind a spell that the client refused", function()
+    local function refused(c, guid)
+      c.fire("UNIT_SPELLCAST_SENT", "player", "", guid, OTHER)
+      c.fire("UNIT_SPELLCAST_FAILED", "player", guid, OTHER)
+    end
+    for _, wait in ipairs({ 0.4, 1.5, 1.95 }) do
+      local c = login()
+      cast(c)
+      to(c, 1005)
+      refused(c, "Cast-3-refused")
+      T.eq(says(c), WAIT)
+      to(c, 1005 + wait)
+      stop(c)
+      T.eq(says(c), WAIT, "reeled in after " .. wait)
+      to(c, c.ctl.clock + 0.2)
+      opens(c, BOBBER, true)
+      T.eq(says(c), WAIT)
+      T.deepEq(c.ctl.errors, {})
+    end
+    local c = login()
+    cast(c)
+    to(c, 1005)
+    spell(c) -- this one was cast
+    refused(c, "Cast-3-refused")
+    stop(c)
+    T.eq(says(c), "Cast", "a spell before it still broke the line")
+  end)
+
+  T.it("takes the refusal of a spell for no word on the Fishing cast behind it", function()
+    local c = login()
+    to(c, 1001)
+    c.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-3-refused", OTHER)
+    c.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-3-ours", FISHING)
+    c.fire("UNIT_SPELLCAST_FAILED", "player", "Cast-3-refused", OTHER)
+    c.ctl.channel = { SECRET, 1001000, 1031000, SECRET } -- so only that cast says that the line is his
+    c.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, SECRET)
+    to(c, 1005)
+    T.eq(says(c), WAIT)
+    stop(c)
+    T.eq(says(c), WAIT)
+    T.deepEq(c.ctl.errors, {})
+  end)
+
+  -- 26 of 743 windows in our captures never listed a slot. window 4.26: the STOP, a READY, an OPENED 0.26 s later and a CLOSED at once.
+  T.it("says Cast as the empty loot of a mob closes, and a fish that comes all the same has its words", function()
+    local c = login()
+    cast(c)
+    to(c, 1005)
+    stop(c)
+    c.ctl.loot = { isFishing = false, slots = {} }
+    c.fire("LOOT_READY", false)
+    to(c, 1005.26)
+    c.fire("LOOT_OPENED", false)
+    T.eq(says(c), WAIT)
+    c.fire("LOOT_CLOSED")
+    T.eq(says(c), "Cast")
+    opens(c, BOBBER, true)
+    T.eq(says(c), WAIT)
+    T.deepEq(c.ctl.errors, {})
+  end)
+
   T.it("says nothing while he jumps, and Cast behind it", function()
     local c = login()
     cast(c)
@@ -982,7 +1044,7 @@ T.describe("The fishing row when the client leaves an event out, or tells it twi
     T.eq(said("CHANNEL wait STOP READY CLOSED receipt"), "0 Cast, 2 Casting, 3 WAIT, 11 WAIT, 11 FISH, 14 Cast, 24 -", "both")
     T.eq(said("SENT START wait READY CLOSED receipt"), USUAL, "its end")
     T.eq(said("SENT START wait STOP READY receipt"), "0 Cast, 1 Casting, 2 WAIT, 11 WAIT, 11 FISH, 14 Cast, 24 -", "the closing of its loot")
-    T.eq(said("SENT START wait STOP CLOSED"), "0 Cast, 1 Casting, 2 WAIT, 11 WAIT, 13 Cast, 23 -", "all that Adapters/Catch.lua goes by")
+    T.eq(said("SENT START wait STOP CLOSED"), "0 Cast, 1 Casting, 2 WAIT, 11 WAIT, 11 Cast, 21 -", "all that Adapters/Catch.lua goes by")
   end)
 
   T.it("says the same with one of them late", function()
