@@ -3,12 +3,12 @@
 One page, current truth. Correct a line where it stands; history lives in git.
 
 - **Development** — Claude Code. Reserve Codex for review.
-  [Resume here](docs/handoffs/2026-12-26-next-tasks.md) · [Switch agents](docs/handoffs/README.md)
+  [Resume here](docs/handoffs/2026-12-28-keepers-path.md) · [Switch agents](docs/handoffs/README.md)
 - **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. Forever loaded schema 4 and
   recorded two AFK timer runs. Export 19 still has no fish. The default is **Pause the tank**.
   Keep watch is display-only. The full-screen view still needs client verification.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
-- **Open tasks in order** ([details](docs/handoffs/2026-12-26-next-tasks.md#the-tasks-in-order)). The owner will not fish yet and wants
+- **Open tasks in order** ([details](docs/handoffs/2026-12-28-keepers-path.md)). The owner will not fish yet and wants
   [building to go on](docs/design/owner-forks.md#decided-build-on-2026-12-26).
   1. **R1 Living Barrel** is complete on `rung/r1-living-barrel`, with main merged in. Two reviews of the whole branch approved it at `86ea0c4`
      on December 27, and their nine small points are closed (`425532d`): 2,704 addon tests, stub-verified. It is merged and deployed only after a
