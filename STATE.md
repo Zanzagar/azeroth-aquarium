@@ -18,8 +18,9 @@ One page, current truth. Correct a line where it stands; history lives in git.
      branch approve it, the full picture check passes, 1,629 companion tests (WSL-verified). Left: a Windows build with WoW closed, one run on
      the owner's PC, which needs a new yes, and the merge.
   3. **[The Line Home](docs/design/owner-forks.md#decided-line-home-2026-12-25)**, our own fishing screen: its first step, the words,
-     stands on `rung/line-home`, on top of Living Barrel. It is built and
-     each part is approved (`0f21fd0`, 3,054 tests, stub-verified); two independent checks are still to run. Which events a real cast sends is known only after a fishing session.
+     stands on `rung/line-home`, on top of Living Barrel. Step 1 is
+     finished (`410ccca`, 3,071 tests, stub-verified): every part is reviewed, and independent checks found what was still untrue, which is fixed.
+     Which events a real cast sends is known only after a fishing session.
   4. **R2 Keeper's Path**, its engines beside it, each approved and stub-verified, none wired in yet. Levels, talents, breeding, rested hours, orders,
      special food, companions, the four new waters, decor and the daily stall are together on `rung/engines` (`0a33441`, 3,626 tests), with 47 Codex
      pages, the homes of finds, coins and trophies, the guild engines and the last of the bloodlines. The stall needs a longer list of pieces before rung 2: only three name it as their source.
