@@ -24,10 +24,10 @@ end
 
 -- Every reason to keep a fish wherever there is room, first to last (gdd.md:222).
 local REASONS = { { "species", { species = true } }, { "grade", { grade = true } }, { "sheen", { sheen = true } },
-  { "rare", { q = 3 } }, { "lunker", { lunker = true } } }
+  { "rare", { q = 3 } }, { "lunker", { lunker = true } }, { "rumour", { rumour = true } } }
 
 T.describe("The Keep rule", function()
-  T.it("keeps a first of the Codex, a Rare or better fish and a Lunker, each for its own reason", function()
+  T.it("keeps a first of the Codex, a Rare or better fish, a Lunker and a rumour's fish, each for its own reason", function()
     for _, row in ipairs(REASONS) do
       T.eq(decided(caught(row[2]), 1, 1), "display " .. row[1])
       T.eq(decided(caught(row[2]), 0, 1), "reserve " .. row[1])
@@ -46,14 +46,15 @@ T.describe("The Keep rule", function()
   end)
 
   T.it("gives the first reason that holds when several do", function()
-    local fish = { species = true, grade = true, sheen = true, q = 4, lunker = true }
+    local fish = { species = true, grade = true, sheen = true, q = 4, lunker = true, rumour = true }
     local named = {}
     for i, row in ipairs(REASONS) do
       named[i] = decided(caught(fish), 1, 1)
       fish[row[1] == "rare" and "q" or row[1]] = nil
     end
     named[#named + 1] = decided(caught(fish), 1, 1)
-    T.deepEq(named, { "display species", "display grade", "display sheen", "display rare", "display lunker", "display slot" })
+    T.deepEq(named, { "display species", "display grade", "display sheen", "display rare", "display lunker", "display rumour",
+      "display slot" })
   end)
 
   T.it("restocks a keeper that finds the display and the Reserve full, and says what it was wanted for", function()
@@ -101,7 +102,7 @@ T.describe("A keeper with no place left anywhere", function()
         T.eq(KeepRule.decide(caught(row[2]), { display = 0, reserve = 0 }, "rule"), "the answer", row[1])
       end
       T.eq(KeepRule.decide(caught({ q = 2 }), { display = 0, reserve = 0 }, "all"), "the answer")
-    end), "species 1, grade 1, sheen 1, rare 3, lunker 1, all 2")
+    end), "species 1, grade 1, sheen 1, rare 3, lunker 1, rumour 1, all 2")
   end)
 
   T.it("is the only case that whenFull is asked about", function()
