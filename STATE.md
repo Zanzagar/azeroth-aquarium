@@ -11,15 +11,19 @@ One page, current truth. Correct a line where it stands; history lives in git.
 - **Open tasks in order** ([details](docs/handoffs/2026-12-26-next-tasks.md#the-tasks-in-order)). The owner will not fish yet and wants
   [building to go on](docs/design/owner-forks.md#decided-build-on-2026-12-26).
   1. **R1 Living Barrel** is complete on `rung/r1-living-barrel`, with main merged in. Two reviews of the whole branch approved it at `86ea0c4`
-     on December 27: 2,683 addon tests, stub-verified. Their small points are being closed. It is merged and deployed only after a real
-     fishing session, which then follows "R1 trial" in that branch's `docs/client-checklist.md`.
-  2. **DC2 Moonbell** on `side/dc2-moonbell` at `9ece560`: the reef is the standard look and stands on the other displays without fish.
-     [One tank across both displays](docs/design/owner-forks.md#decided-both-monitors-2026-12-25) is built and waits for its review. Then
-     main goes in, the remarks left over from DC1, two reviews and one run on the owner's PC, which needs a new yes.
+     on December 27, and their nine small points are closed (`425532d`): 2,704 addon tests, stub-verified. It is merged and deployed only after a
+     real fishing session, which then follows "R1 trial" in that branch's `docs/client-checklist.md`.
+  2. **DC2 Moonbell** on `side/dc2-moonbell` at `6bf74b0`, with main merged in, is complete: the reef is the standard look, stands on the other
+     displays without fish, and [one tank can span both](docs/design/owner-forks.md#decided-both-monitors-2026-12-25). Two reviews of the whole
+     branch approve it, the full picture check passes, 1,629 companion tests (WSL-verified). Left: a Windows build with WoW closed, one run on
+     the owner's PC, which needs a new yes, and the merge.
   3. **[The Line Home](docs/design/owner-forks.md#decided-line-home-2026-12-25)**, our own fishing screen: its first step, the words,
-     is being built on `rung/line-home`, from Living Barrel. Which events a real cast sends is known only after a fishing session.
-  4. **R2 Keeper's Path**, its engines beside it. The first wave of briefs (levels, talents, breeding) is checked against Living Barrel's code
-     and ready to build. Guild engines wait on `rung/r3-guild-waters`.
+     stands on `rung/line-home`, on top of Living Barrel. Step 1 is
+     finished (`410ccca`, 3,071 tests, stub-verified): every part is reviewed, and independent checks found what was still untrue, which is fixed.
+     Which events a real cast sends is known only after a fishing session.
+  4. **R2 Keeper's Path**, its engines beside it, each approved and stub-verified, none wired in yet. Levels, talents, breeding, rested hours, orders,
+     special food, companions, the four new waters, decor and the daily stall are together on `rung/engines` (`0a33441`, 3,626 tests), with 47 Codex
+     pages, the homes of finds, coins and trophies, the guild engines and the last of the bloodlines. The stall needs a longer list of pieces before rung 2: only three name it as their source.
   5. **Two choices wait for the owner,** measured on the real engine: how fast the first Keeper levels come, and what a full Reserve does. The
      private page "Two early-game choices" has six options for each.
   6. **After a fishing session** (`/aquarium checklist`): pull the save at once, before 400 more loot windows. It gates R1 and the Catch slice. Then

@@ -580,3 +580,11 @@ or moving onto new milestoens)".
 - **The order after Living Barrel** stays as decided: [the Line Home](#decided-line-home-2026-12-25) first, its words before the rest, then
   the in-game second screen. Keeper's Path follows. Its engines need nothing from the client, so they may be built beside them.
 - **The reviews, the checks and the desktop rule stand.** A new test on the owner's PC needs a new yes.
+
+<a id="decided-reef-run-2026-12-28"></a>
+## One run of the finished reef on the owner's two screens (2026-12-28)
+
+Asked whether the finished reef may run on both screens once WoW is closed and nobody is at the PC, for about ten minutes, the owner
+answered "yes". It covers one run: the window, the reef on each screen, one tank across both in the reef and in 2D, and the start after
+the waiting time. The rules of the [earlier runs](#decided-moonbell-run-2026-12-25) hold: its own folder, only Spyglass and the screensaver
+dialog controlled, the screensaver settings put back, everything cleaned up. If it goes well, the branch is merged.
