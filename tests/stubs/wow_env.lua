@@ -106,6 +106,7 @@ local TEMPLATE_CHILDREN = {
 --   MaximizeMinimizeButtonFrameTemplate  Maximize Minimize IsMinimized SetOnMaximizedCallback SetOnMinimizedCallback;
 --                                        MaximizeButton MinimizeButton
 --   GameTooltipTemplate                  nothing beyond the widget's own; eight GameTooltip_ helpers are recorded
+--   KeyBindingTemplate                   KeyIcon KeyBind
 --   TalentFrameStarGridTemplate          SetStars Layout; stride childXPadding isHorizontal starPool
 --   AnimatedShineTemplate                Start Stop; Shine1 to Shine4
 --   Popups                               StaticPopupDialogs StaticPopup_Show StaticPopup_Hide StaticPopup_OnClick
@@ -412,6 +413,18 @@ inPart("AnimatedShineTemplate", {
   end
 end)
 
+-- KeyBindingTemplate (SUPT:2292-2310): a key's picture over the whole frame, and its name in Number16Font, black, in the middle.
+inPart("KeyBindingTemplate", {}, function(frame, _, make)
+  frame:SetSize(40, 35)
+  frame.KeyIcon = make("Texture", nil, frame)
+  frame.KeyIcon:SetPoint("TOPLEFT")
+  frame.KeyIcon:SetPoint("BOTTOMRIGHT")
+  frame.KeyIcon:SetAtlas("newplayertutorial-icon-key")
+  frame.KeyBind = make("FontString", nil, frame)
+  frame.KeyBind.__font = "Number16Font"
+  frame.KeyBind:SetPoint("CENTER", frame.KeyIcon)
+end)
+
 -- Whether a button is enabled, for the buttons that say so here: an ordinary button of this stub answers nothing. Click is
 -- the left button's, released, and runs OnClick alone, or nothing on a disabled button. The calls are recorded as on any
 -- button. A test that is the mouse itself reads a script with GetScript, so that is where a script the client would not
@@ -708,9 +721,22 @@ function M.new()
   function impl.SetFrameLevel(self, level) self.__level = level end
   function impl.CreateTexture(self, name) return newWidget("Texture", name, self) end
   function impl.CreateMaskTexture(self, name) return newWidget("MaskTexture", name, self) end
-  function impl.CreateFontString(self, name) return newWidget("FontString", name, self) end
+  function impl.CreateFontString(self, name, _, font)
+    local s = newWidget("FontString", name, self)
+    s.__font = font
+    return s
+  end
+  function impl.SetFontObject(self, font)
+    self.__calls[#self.__calls + 1] = { "SetFontObject", font }
+    self.__font = font
+  end
+  -- The stub knows no letters. A test that lays text out gives ctl.stringWidth(text, font) -> its width; without it nobody knows.
+  function impl.GetStringWidth(self) return ctl.stringWidth and ctl.stringWidth(rawget(self, "__text") or "", rawget(self, "__font")) end
   function impl.CreateLine(self, name) return newWidget("Line", name, self) end
-  function impl.CreateAnimationGroup(self, name) return newWidget("AnimationGroup", name, self) end
+  function impl.CreateAnimationGroup(self, name)
+    self.__calls[#self.__calls + 1] = { "CreateAnimationGroup", name }
+    return newWidget("AnimationGroup", name, self)
+  end
   function impl.CreateAnimation(self, atype, name) return newWidget(atype or "Animation", name, self) end
   function impl.CreateActor(self) local a = newWidget("ModelSceneActor", nil, self); return a end
   function impl.SetDisplayInfo(self, id) self.__displayID = id; self.__modelFileID = ctl.displayToFile[id] end

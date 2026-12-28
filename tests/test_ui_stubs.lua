@@ -57,6 +57,7 @@ local TEMPLATES = {
   TalentFrameStarGridTemplate = { gives = "SetStars Layout starPool stride childXPadding",
     refuses = "OnLoad OnShow MarkDirty SetFixedWidth SetMinimumWidth GetLayoutChildren layoutFramesGoingRight" },
   AnimatedShineTemplate = { gives = "Start Stop Shine1 Shine2 Shine3 Shine4", refuses = "Update timer Shine5" },
+  KeyBindingTemplate = { gives = "KeyIcon KeyBind", refuses = "UnboundText" }, -- that one is KeybindReminder.xml's
 }
 
 T.describe("The stub client gives a part of each template and refuses the rest by name", function()
@@ -185,6 +186,31 @@ T.describe("The parts of a template", function()
       T.falsy(pcall(bar.FillArea[ask]), ask .. " of nothing")
       T.raises(function() bar.Fill[ask](bar.Fill) end, "fill has its atlas's own size")
     end
+  end)
+end)
+
+T.describe("KeyBindingTemplate", function()
+  T.it("is a key's picture with its name in the middle", function()
+    local cap = make(client(), "KeyBindingTemplate")
+    T.deepEq({ cap:GetSize() }, { 40, 35 })
+    T.deepEq(cap.KeyIcon.__points, { { "TOPLEFT" }, { "BOTTOMRIGHT" } })
+    T.deepEq(lastCall(cap.KeyIcon, "SetAtlas"), { "SetAtlas", "newplayertutorial-icon-key" })
+    T.eq(cap.KeyBind.__points[1][1], "CENTER")
+    T.eq(cap.KeyBind.__points[1][2], cap.KeyIcon)
+  end)
+end)
+
+T.describe("The width of a text", function()
+  T.it("is what the test says of the text and its font, and nothing without a test's word", function()
+    local env, ctl = client()
+    local text = env.CreateFrame("Frame"):CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    text:SetText("Cast")
+    T.eq(text:GetStringWidth(), nil)
+    ctl.stringWidth = function(said, font) return said .. " in " .. font end
+    T.eq(text:GetStringWidth(), "Cast in GameFontNormal")
+    text:SetFontObject("GameFontNormalSmall")
+    T.eq(text:GetStringWidth(), "Cast in GameFontNormalSmall")
+    T.eq(make(env, "KeyBindingTemplate").KeyBind:GetStringWidth(), " in Number16Font")
   end)
 end)
 

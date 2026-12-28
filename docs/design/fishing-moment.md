@@ -59,8 +59,8 @@ You read no manual, chose no key and aimed at nothing. And every fish you caught
 
 | Piece | Size and place | Made from |
 |---|---|---|
-| **The row** | 248 x 32, centred 8 above Blizzard's cast bar (208 x 11). Its spot is read at the first cast (before that: 240 above the bottom centre, T). It can be moved. Clicks pass through, except on the closing line of a trip | our own frame on `UIParent`, strata MEDIUM; fades in 0.2 s |
-| Key cap | 32 x 28 at the left; black key name | `KeyBindingTemplate`, 40 x 35 at scale 0.8 [V `NOW/Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:2292`] |
+| **The row** | 248 x 32, centred 8 above Blizzard's cast bar (208 x 11). Its spot is read once a line has been out for a second, and counts from the next time the row fades in (before that, and without that bar: 240 above the bottom centre, T). It can be moved. Clicks pass through, except on the closing line of a trip | our own frame on `UIParent`, strata MEDIUM; fades in 0.2 s |
+| Key cap | 32 x 28 at the left, wider to the left for a long name; black key name | `KeyBindingTemplate`, 40 x 35 at scale 0.8 [V `NOW/Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:2292`] |
 | Mouse picture, same place | 21 x 28 | atlas `newplayertutorial-icon-mouse-leftbutton` or `-rightbutton`, 52 x 69 [V client table] |
 | Words | 208 x 28, text 8 from its left edge. One line: `GameFontHighlightLarge`. Two lines: `GameFontNormal` over `GameFontHighlightSmall` | atlas `ui-castingbar-textbox`, the plate under Blizzard's own bar [V `CastingBarFrame.xml:198`] |
 | Fish icon | 28 x 28 with its quality border, inside the plate at its left; the words then start right of it. The cap's place stays free for the cap | `D/ui-style.md` row 32 |

@@ -30,7 +30,9 @@ local L = {
 -- TUNABLE: numbers that no document gives. Provisional defaults.
 local TUNABLE = {
   provisional = true,
-  bottom = 250, -- from the screen's lower edge: clear of one Blizzard alert, up to 101 high, on its stack at 128
+  -- From the screen's lower edge: 12 above the fishing row, which is 32 high and stands at 240 (docs/design/fishing-moment.md section 3; UI/
+  -- LineRow.lua), and clear of one Blizzard alert, up to 101 high, on its stack at 128.
+  bottom = 284,
   textLeft = 10, -- from the icon, as Blizzard's own name line stands (AlertFrameSystems.xml:1013)
   textWidth = 180, -- up to the art's right edge
   textTop = 5, -- above the icon's top, as Blizzard's own label stands (AlertFrameSystems.lua:453-456)

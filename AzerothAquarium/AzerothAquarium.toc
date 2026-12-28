@@ -70,6 +70,7 @@ UI\Popups.lua
 UI\CatchToast.lua
 UI\LevelBanner.lua
 UI\TripSummary.lua
+UI\LineRow.lua
 UI\ResidentCard.lua
 UI\Roster.lua
 UI\CodexWindow.lua

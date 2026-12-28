@@ -1351,6 +1351,8 @@ T.describe("A login", function()
       return made[#made]
     end
     local ns = W.boot(env)
+    ns.db.settings.line = false -- the fishing row is no popup: tests/test_linerow.lua
+    ns.LineEars.Refresh()
     local before = #made
     made[before + 1] = ns.Popups.frame
     ns.bus:Emit("LIVING_CATCH", fish({ firsts = { species = true }, reason = "species" }))
