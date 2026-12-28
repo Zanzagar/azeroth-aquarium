@@ -10,7 +10,8 @@
 --
 -- On ns.bus: LINE_ROW(row or nil), each time the row changes. A row: Sim/Line.lua. UI/LineRow.lua draws it.
 -- ns.LineEars (call with a dot):
---   IsLineOut()   whether a line is out now, for all we know
+--   IsLineOut()   whether a line is out now, for all we know. The client is asked too: nobody may have told that it went out, or the row is
+--                 off and nobody listens
 --   Refresh()     reads settings.line again. Only a plain false switches the row off. Then the client is not listened to, and once it
 --                 is on again the row starts from what is true then. The trip's sums go on meanwhile, as the trip panel's do
 --   keys          the one way in, and Adapters/LineKeys.lua's alone: function(hasCast, outAt) -> button, reel, reach, sound, as Sim/
@@ -645,7 +646,9 @@ end
 
 function LineEars.IsLineOut()
   local open = lines and lines.open
-  return open ~= nil and not open.over and Env.now() < open.ends
+  if open and not open.over and Env.now() < open.ends then return true end
+  local _, from, _, spell = channel()
+  return ns.FISHING_CASTS[spell] == true and not (open and from and from == open.from) -- that one is over, though the client names it still
 end
 
 function LineEars.Ask()

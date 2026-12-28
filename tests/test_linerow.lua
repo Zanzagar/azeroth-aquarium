@@ -7,7 +7,7 @@ local W = dofile("tests/stubs/wow_env.lua")
 
 -- What the row uses of the addon, in the TOC's order. "A trip" at the end runs the whole.
 local FILES = {}
-for _, path in ipairs({ "Core/Init.lua", "Core/EventBus.lua", "Sim/Resident.lua", "Sim/Line.lua", "Data/Constants.lua", "Adapters/WoWEnv.lua",
+for _, path in ipairs({ "Core/Init.lua", "Core/EventBus.lua", "Core/SavedData.lua", "Sim/Resident.lua", "Sim/Line.lua", "Data/Constants.lua", "Adapters/WoWEnv.lua",
   "UI/Kit.lua", "UI/Popups.lua", "UI/CatchToast.lua", "UI/LineRow.lua" }) do
   FILES[#FILES + 1] = assert(loadfile("AzerothAquarium/" .. path))
 end
@@ -30,6 +30,8 @@ local ICONS = 5000000
 -- A client at 1000 with the row's files loaded, and a pole in the player's hand since then. opts:
 --   lacks     names of atlases and templates that the client says it does not have
 --   letter    how wide a letter is, as a share of its height
+--   settings  the saved settings (a new save's, but for those that nothing here reads)
+--   early     runs with env before the addon loads
 -- c.world is what the client answers (combat, instance), c.line the real ns.Line, c.opened the windows asked for, c.frames and c.textures what was
 -- made, c.isAsked whether anybody asked if a secret value is one.
 local function client(opts)
@@ -59,6 +61,11 @@ local function client(opts)
   env.CreateFrame = function(...)
     local frame = create(...)
     c.frames[#c.frames + 1] = frame
+    -- ForeverAPI docs/widgets/Frame.md:83: point, relativeTo, relativePoint, offsetX, offsetY.
+    rawset(frame, "GetPoint", function(self, i)
+      local p = self.__points[i]
+      if p then return p[1], p[2], p[3], p[4], p[5] end
+    end)
     local makeTexture = frame.CreateTexture
     rawset(frame, "CreateTexture", function(...)
       c.textures[#c.textures + 1] = makeTexture(...)
@@ -68,9 +75,11 @@ local function client(opts)
   end
   local ns = { Catalog = { byID = {} }, Probe = { Guard = function(_, fn) return fn end }, TankWindow = { IsWatching = function() return false end },
     Away = { Presence = function(kind) c.presence[#c.presence + 1] = kind end, loading = false },
-    TripSummary = { Show = function() c.opened[#c.opened + 1] = "trip" end } }
+    TripSummary = { Show = function() c.opened[#c.opened + 1] = "trip" end }, LineEars = { IsLineOut = function() return false end } }
+  env.UIParent:SetSize(1600, 900)
+  if opts.early then opts.early(env) end
   for _, chunk in ipairs(FILES) do setfenv(chunk, env)("AzerothAquarium", ns) end
-  ns.db = { settings = { sound = true, popups = true } }
+  ns.db = { settings = opts.settings or { sound = true, popups = true, line = true, places = {} } }
   ns.bus = ns.EventBus.new(function(err) error(err, 0) end)
   for _, name in ipairs(ns.moduleOrder) do
     local module = ns.modules[name]
@@ -117,8 +126,14 @@ end
 
 local function rowOf(c) return c.env.AzerothAquariumLine end
 
+-- Whether the row shows the example of Edit Mode.
+local function isExample(c)
+  local f = rowOf(c)
+  return f ~= nil and f:IsShown() and f.First:IsShown() and rawget(f.First, "__text") == "Fishing row"
+end
+
 -- What must hold of the row whenever a test looks at it. No picture of it glows and nothing in it is animated. It and its parts take no click
--- but on the closing line. Its words end inside the plate, 8 from the right edge, and none is cut, but for a fish's name, which the client ends in
+-- but on the closing line and on the example in Edit Mode. Its words end inside the plate, 8 from the right edge, and none is cut, but for a fish's name, which the client ends in
 -- dots at that edge, and a find's name, which it writes on two lines.
 local function inspect(c)
   local f, parts = rowOf(c), {}
@@ -137,7 +152,7 @@ local function inspect(c)
       if call[1] == "SetBlendMode" or call[1] == "CreateAnimationGroup" or call[1] == "SetMaxLines" then error("the row calls " .. call[1], 0) end
     end
     if part == f then
-      T.eq(takesClicks, c.row ~= nil and c.row.closing == true, "whether the row takes a click")
+      T.eq(takesClicks, isExample(c) or c.row ~= nil and c.row.closing == true, "whether the row takes a click")
     else
       T.eq(takesClicks, false, "a part of the row takes a click")
     end
@@ -395,7 +410,8 @@ T.describe("The fishing row wears", function()
     tell(c, { "button", { key = "3" } })
     local cap = rowOf(c).Cap
     T.eq(lastCall(cap.KeyIcon, "SetAtlas")[1], "newplayertutorial-icon-key", "the picture is not the template's alone")
-    T.eq(cap.KeyIcon.__points[1][2], cap, "over the whole cap")
+    T.eq(cap.KeyIcon.__points[1][1], "ALL", "over the whole cap")
+    T.eq(cap.KeyIcon.__points[1][2], cap)
     T.deepEq(cap.KeyBind.__points, { { "CENTER" } })
   end)
 end)
@@ -588,6 +604,9 @@ T.describe("Words that do not fit", function()
     tell(c, { "cast", 1 }, { "out", 1 })
     pass(c, 1)
     T.deepEq(lastCall(rowOf(c).First, "SetTextScale"), { 192 / 220 })
+    tell(c, { "gone", 1 }, { "loot", 1 }, { "catch", 1, fish({ reason = "full" }), "Raw Brilliant Smallfish" })
+    T.eq(says(c), "{6291} Raw Brilliant Smallfish / No room: restocked")
+    T.deepEq(lastCall(rowOf(c).Second, "SetTextScale"), { 160 / 180 })
   end)
 
   T.it("a second line that is too wide goes, and the first is one line then", function()
@@ -788,15 +807,6 @@ T.describe("The fishing row's place", function()
     end
   end)
 
-  T.it("leaves room for the toast above it, 12 from the row's upper edge", function()
-    local c = angler()
-    c.ns.bus:Emit("LIVING_CATCH", fish({ firsts = { species = true }, w = 600 }))
-    local toast
-    for _, frame in ipairs(c.frames) do
-      if frame:GetObjectType() == "Button" and frame ~= rowOf(c) then toast = frame end
-    end
-    T.deepEq(toast.__points, { { "BOTTOM", 0, placeOf(c)[2] + rowOf(c):GetHeight() + 12 } })
-  end)
 end)
 
 T.describe("The fishing row comes and goes", function()
@@ -952,17 +962,399 @@ T.describe("A click on the fishing row", function()
   end)
 end)
 
+-- Edit Mode --------------------------------------------------------------------------------------------------------------
+
+local EXAMPLE = "Fishing row / Drag to move, right-click to reset"
+local NAME = "AzerothAquariumLine"
+
+-- Blizzard says that Edit Mode opens, and a frame later that has been drawn, or that it closes.
+local function editMode(c, isOpen, draw)
+  c.env.EventRegistry:TriggerEvent(isOpen and "EditMode.Enter" or "EditMode.Exit")
+  if isOpen then (draw or pass)(c, 0.05) end
+end
+
+-- The mouse on the row. The client brings a frame only what it is registered for, and nothing while it takes no mouse.
+local function takes(c, method, button)
+  local f = rowOf(c)
+  T.eq(f:IsVisible() and lastCall(f, "EnableMouse")[1], true, "it takes the mouse")
+  T.truthy((" " .. table.concat(lastCall(f, method) or {}, " ") .. " "):find(" " .. button .. " ", 1, true), method .. " " .. button)
+end
+local function clicks(c, button)
+  takes(c, "RegisterForClicks", button .. "Up")
+  rowOf(c):GetScript("OnClick")(rowOf(c), button)
+end
+local function dragStarts(c)
+  takes(c, "RegisterForDrag", "LeftButton")
+  T.deepEq(lastCall(rowOf(c), "SetMovable"), { true })
+  rowOf(c):GetScript("OnDragStart")(rowOf(c), "LeftButton")
+end
+-- The client gives a frame that it has moved an anchor to the screen.
+local function dragTo(c, point, relativePoint, x, y)
+  rowOf(c):ClearAllPoints()
+  rowOf(c):SetPoint(point, c.env.UIParent, relativePoint, x, y)
+end
+local function drops(c) rowOf(c):GetScript("OnDragStop")(rowOf(c)) end
+local function drag(c, ...)
+  dragStarts(c)
+  dragTo(c, ...)
+  drops(c)
+end
+-- Whether the row hangs on the mouse. After each move it must be out of the client's own layout cache.
+local function hangs(c)
+  local last, was
+  for _, call in ipairs(rowOf(c).__calls) do
+    if call[1] == "StartMoving" or call[1] == "StopMovingOrSizing" or call[1] == "SetUserPlaced" then last, was = call, last end
+  end
+  if not last or last[1] == "StartMoving" then return last ~= nil end
+  T.deepEq({ was[1], last[1], last[2] }, { "StopMovingOrSizing", "SetUserPlaced", false })
+  return false
+end
+local function anchor(c)
+  local f = rowOf(c)
+  T.eq(#f.__points, 1)
+  local point, of, relativePoint, x, y = unpack(f.__points[1])
+  T.eq(of, c.env.UIParent)
+  return { point = point, relativePoint = relativePoint, x = x, y = y }
+end
+local function at(point, relativePoint, x, y) return { point = point, relativePoint = relativePoint, x = x, y = y } end
+
+-- The row goes, and comes back from nothing.
+local function comesAgain(c)
+  endsLine(c)
+  tell(c, { "pole", true })
+  pass(c, 0.2)
+end
+
+T.describe("In Edit Mode the fishing row", function()
+  T.it("shows an example, also to one who has never taken a pole, and nothing once it is closed", function()
+    local c = client()
+    tell(c, { "pole", false })
+    editMode(c, true)
+    pass(c, 0.2)
+    T.eq(says(c), EXAMPLE)
+    T.deepEq(placeOf(c), WITHOUT)
+    T.eq(rowOf(c):GetScript("OnUpdate"), nil)
+    editMode(c, false)
+    T.eq(lastCall(rowOf(c), "EnableMouse")[1], false, "from the first moment on")
+    pass(c, 0.2)
+    T.deepEq({ says(c), rowOf(c):IsShown() }, { "-", false })
+    for _, frame in ipairs(c.frames) do T.eq(frame:IsVisible() and frame:GetScript("OnUpdate") or nil, nil, "no work for each frame") end
+  end)
+
+  T.it("says nothing of what happens meanwhile, and what is true then as soon as it is closed", function()
+    local c = angler()
+    tell(c, { "cast", 1 }, { "out", 1 })
+    editMode(c, true)
+    T.eq(says(c), EXAMPLE)
+    T.eq(rowOf(c):GetFrameStrata(), "HIGH", "above the frames of Edit Mode that take the mouse")
+    pass(c, 2)
+    tell(c, { "gone", 1 }, { "loot", 1 }, { "catch", 1, fish(), "Raw Brilliant Smallfish" }, { "closed", 1 })
+    T.eq(c.row.state, "catch")
+    T.eq(says(c), EXAMPLE)
+    editMode(c, false)
+    T.eq(says(c), "{6291} Raw Brilliant Smallfish / Sound · Restocked, +4 Glimmer")
+    T.eq(rowOf(c):GetFrameStrata(), "MEDIUM")
+    T.deepEq(placeOf(c), WITHOUT)
+    editMode(c, true)
+    tell(c, { "pole", false })
+    T.eq(c.row.closing, true)
+    clicks(c, "LeftButton")
+    T.deepEq(c.opened, {}, "a click on the example opens nothing")
+    drag(c, "TOPLEFT", "TOPLEFT", 40, -60)
+    editMode(c, false)
+    T.eq(says(c), "This trip: 1 restocked / +4 Glimmer")
+    clicks(c, "RightButton")
+    T.deepEq({ c.opened, anchor(c) }, { {}, at("TOPLEFT", "TOPLEFT", 40, -60) }, "it is no example any more")
+    dragStarts(c)
+    T.eq(hangs(c), false)
+    clicks(c, "LeftButton")
+    T.deepEq(c.opened, { "trip" })
+    editMode(c, true)
+    pass(c, 3.9)
+    T.truthy(c.row)
+    c.ctl.advance(0.5)
+    send(c)
+    T.deepEq({ c.row, says(c) }, { nil, EXAMPLE })
+  end)
+
+  -- docs/design/ui-style.md Rule 6: "save the position on drop".
+  T.it("can be dragged, and is there from then on, in later sessions too", function()
+    local c = angler()
+    castBar(c)
+    editMode(c, true)
+    dragStarts(c)
+    T.eq(hangs(c), true)
+    dragTo(c, "TOPLEFT", "TOPLEFT", 40.5, -60.5)
+    T.deepEq(c.ns.db.settings.places, {}, "it is still under the mouse")
+    drops(c)
+    T.eq(hangs(c), false)
+    T.deepEq(c.ns.db.settings.places, { [NAME] = at("TOPLEFT", "TOPLEFT", 41, -60) }, "in whole numbers")
+    editMode(c, false)
+    T.eq(says(c), "[3] Cast")
+    T.deepEq(anchor(c), at("TOPLEFT", "TOPLEFT", 40.5, -60.5), "it does not jump")
+    waits(c, 1)
+    comesAgain(c)
+    T.deepEq(anchor(c), at("TOPLEFT", "TOPLEFT", 41, -60), "wherever the cast bar is")
+    editMode(c, true)
+    drag(c, "BOTTOM", "CENTER", -3.4, 7)
+    T.deepEq(c.ns.db.settings.places, { [NAME] = at("BOTTOM", "CENTER", -3, 7) })
+
+    local later = client({ settings = c.env.CopyTable(c.ns.db.settings) })
+    castBar(later)
+    tell(later, { "button", { key = "3" } })
+    T.deepEq(anchor(later), at("BOTTOM", "CENTER", -3, 7))
+    comesAgain(later)
+    editMode(later, true)
+    T.deepEq(anchor(later), at("BOTTOM", "CENTER", -3, 7))
+    T.deepEq(later.ns.db.settings, c.ns.db.settings)
+  end)
+
+  T.it("goes back above the cast bar with a right click, as that stands now", function()
+    local c = angler()
+    local bar = castBar(c)
+    editMode(c, true)
+    drag(c, "TOPLEFT", "TOPLEFT", 40, -60)
+    clicks(c, "LeftButton")
+    T.deepEq(anchor(c), at("TOPLEFT", "TOPLEFT", 40, -60))
+    clicks(c, "RightButton")
+    T.deepEq(placeOf(c), ABOVE)
+    T.deepEq(c.ns.db.settings.places, {})
+    bar.rect = { 572.8, 399.2, 166.4, 8.8 }
+    clicks(c, "RightButton")
+    T.deepEq(placeOf(c), { 0, 508 })
+    editMode(c, false)
+    comesAgain(c)
+    T.deepEq(placeOf(c), { 0, 508 })
+    editMode(c, true)
+    dragStarts(c)
+    dragTo(c, "TOPLEFT", "TOPLEFT", 40, -60)
+    clicks(c, "RightButton")
+    T.eq(hangs(c), false, "he takes it back while it hangs on the mouse")
+    drops(c)
+    T.deepEq(placeOf(c), { 0, 508 })
+    T.deepEq(c.ns.db.settings.places, {})
+  end)
+
+  T.it("stands above the cast bar the first time already, for Edit Mode shows that too, at the latest a frame later", function()
+    local c = client()
+    tell(c, { "pole", false })
+    local bar = castBar(c)
+    bar:Hide()
+    editMode(c, true, function()
+      bar:Show()
+      pass(c, 0.05)
+    end)
+    T.deepEq(placeOf(c), ABOVE)
+  end)
+
+  T.it("is dropped where it hangs when Edit Mode is closed first", function()
+    local c = angler()
+    editMode(c, true)
+    dragStarts(c)
+    dragTo(c, "LEFT", "LEFT", 30, 5)
+    editMode(c, false)
+    T.deepEq({ says(c), hangs(c) }, { "[3] Cast", false })
+    T.deepEq(c.ns.db.settings.places, { [NAME] = at("LEFT", "LEFT", 30, 5) })
+  end)
+
+  -- Blizzard's Edit Mode stays open through a fight: nothing in EditModeManager.lua hears of one.
+  T.it("goes in the next frame when a fight begins, lets go of the mouse, and is an example again after it", function()
+    local c = client()
+    tell(c, { "pole", false })
+    editMode(c, true)
+    pass(c, 0.2)
+    dragStarts(c)
+    dragTo(c, "LEFT", "LEFT", 30, 5)
+    c.world.combat = true
+    pass(c, 0.05)
+    T.deepEq({ says(c), rowOf(c):IsShown(), hangs(c), lastCall(rowOf(c), "EnableMouse")[1] }, { "-", false, false, false })
+    T.deepEq(c.ns.db.settings.places, { [NAME] = at("LEFT", "LEFT", 30, 5) })
+    drops(c) -- the mouse button comes up later
+    T.deepEq(c.ns.db.settings.places, { [NAME] = at("LEFT", "LEFT", 30, 5) })
+    pass(c, 5)
+    T.eq(says(c), "-")
+    c.world.combat = false
+    pass(c, 0.3)
+    T.eq(says(c), EXAMPLE)
+    c.world.combat = true
+    pass(c, 0.05)
+    editMode(c, false)
+    c.world.combat = false
+    pass(c, 1)
+    T.eq(says(c), "-")
+  end)
+
+  T.it("is not there when it opens in a fight or in an instance, and gives way to what hides a popup", function()
+    for what, set in pairs({ combat = function(c, on) c.world.combat = on end, instance = function(c, on) c.world.instance = on end,
+      loading = function(c, on) c.ns.Away.loading = on end, watch = function(c, on) c.ns.TankWindow.IsWatching = function() return on end end,
+      window = function(c, on) c.env.MerchantFrame:SetShown(on) end }) do
+      local c = client()
+      tell(c, { "pole", false })
+      set(c, true)
+      editMode(c, true)
+      T.eq(c.ns.Popups.Blocked(), what)
+      pass(c, 0.3)
+      T.eq(rowOf(c) and says(c) or "-", "-", what)
+      set(c, false)
+      pass(c, 0.3)
+      T.eq(says(c), EXAMPLE, what)
+      set(c, true)
+      pass(c, 0.05)
+      T.eq(says(c), "-", what)
+    end
+  end)
+
+  T.it("lets go of the mouse when the whole interface is hidden", function()
+    local c = client()
+    editMode(c, true)
+    dragStarts(c)
+    dragTo(c, "LEFT", "LEFT", 30, 5)
+    rowOf(c):GetScript("OnHide")(rowOf(c)) -- the client runs it for a frame whose parent is hidden, and this stub does not
+    T.eq(hangs(c), false)
+    T.deepEq(c.ns.db.settings.places, { [NAME] = at("LEFT", "LEFT", 30, 5) })
+  end)
+
+  T.it("shows no example while the row is switched off", function()
+    local c = client()
+    tell(c, { "pole", false })
+    c.ns.db.settings.line = false
+    editMode(c, true)
+    pass(c, 0.3)
+    T.eq(rowOf(c), nil)
+    c.ns.db.settings.line = true
+    pass(c, 0.3)
+    T.eq(says(c), EXAMPLE)
+    c.ns.db.settings.line = false
+    pass(c, 0.3)
+    T.eq(says(c), "-")
+  end)
+
+  -- ns.readOnly: a newer addon wrote the save (Main.lua).
+  T.it("keeps its place for the session alone beside a newer addon's save, and writes nothing into that", function()
+    local saved = at("TOP", "TOP", 7, -8)
+    local c = client({ settings = { sound = true, popups = true, line = true, places = { [NAME] = saved } } })
+    c.ns.readOnly = true
+    editMode(c, true)
+    T.deepEq(anchor(c), saved)
+    drag(c, "LEFT", "LEFT", 90, 15)
+    editMode(c, false)
+    comesAgain(c)
+    T.deepEq(anchor(c), at("LEFT", "LEFT", 90, 15))
+    T.deepEq(c.ns.db.settings.places, { [NAME] = at("TOP", "TOP", 7, -8) })
+    editMode(c, true)
+    clicks(c, "RightButton")
+    editMode(c, false)
+    comesAgain(c)
+    T.deepEq(placeOf(c), WITHOUT)
+    T.deepEq(c.ns.db.settings.places, { [NAME] = at("TOP", "TOP", 7, -8) })
+  end)
+
+  T.it("keeps its own place when what is saved, or what the client says of a move, is no place", function()
+    for what, places in pairs({ ["a word"] = { [NAME] = "TOP" }, ["half a place"] = { [NAME] = { point = "TOP", x = 1, y = 2 } },
+      ["a fraction"] = { [NAME] = at("TOP", "TOP", 7.5, -8) }, ["no table"] = 5 }) do
+      local c = client({ settings = { line = true, places = places } })
+      editMode(c, true)
+      T.deepEq(placeOf(c), WITHOUT, what)
+    end
+    for what, answer in pairs({ nothing = function() end, secret = function() return "TOP", nil, "TOP", SECRET, SECRET end,
+      ["a point nobody knows"] = function() return "MIDDLE", nil, "TOP", 1, 2 end }) do
+      local c = client()
+      editMode(c, true)
+      dragStarts(c)
+      rawset(rowOf(c), "GetPoint", answer)
+      drops(c)
+      T.deepEq(c.ns.db.settings.places, {}, what)
+      editMode(c, false)
+      comesAgain(c)
+      T.deepEq(placeOf(c), WITHOUT, what)
+    end
+  end)
+
+  T.it("cannot be moved on a client that does not tell of Edit Mode, and is there all the same", function()
+    local c = client({ early = function(env) env.EventRegistry = nil end })
+    tell(c, { "button", { key = "3" } })
+    pass(c, 0.2)
+    T.eq(says(c), "[3] Cast")
+    T.deepEq(c.ctl.errors, {})
+  end)
+end)
+
+-- How high the lower edge of the toast is: the one Button on the screen that is 276 wide.
+local function toastOf(c)
+  local toast
+  for _, frame in ipairs(c.frames) do
+    if frame:GetObjectType() == "Button" and frame:GetWidth() == 276 and frame:IsVisible() then toast = frame end
+  end
+  T.eq(#toast.__points, 1)
+  T.deepEq({ toast.__points[1][1], toast.__points[1][2] }, { "BOTTOM", 0 })
+  return toast.__points[1][3]
+end
+-- A new species is caught, and its toast goes again.
+local function toastOfCatch(c)
+  c.ns.bus:Emit("LIVING_CATCH", fish({ firsts = { species = true }, w = 600 }))
+  local height = toastOf(c)
+  pass(c, 6)
+  return height
+end
+
+-- docs/design/fishing-moment.md section 3, "The toast": "its lower edge 12 above the row", which is 32 high.
+T.describe("The toast above the fishing row", function()
+  T.it("stands 12 above the place where the row is, and where it comes next", function()
+    local c = client()
+    tell(c, { "pole", false })
+    T.eq(toastOfCatch(c), 240 + 44, "there has been no row yet")
+    c = angler()
+    local bar = castBar(c)
+    T.eq(toastOfCatch(c), 240 + 44)
+    waits(c, 1)
+    T.eq(toastOfCatch(c), 240 + 44, "the row will come at 208, but it stands at 240 still")
+    endsLine(c)
+    T.eq(toastOfCatch(c), 208 + 44, "and now it is gone")
+    comesAgain(c)
+    T.eq(toastOfCatch(c), 208 + 44)
+    bar.rect = { 572.8, 399.2, 166.4, 8.8 }
+    waits(c, 2)
+    T.deepEq(placeOf(c), ABOVE)
+    T.eq(toastOfCatch(c), 508 + 44, "with the next line the row may come there, under the toast")
+    bar.rect = { 572.8, 700, 166.4, 8.8 }
+    waits(c, 3)
+    T.deepEq(placeOf(c), ABOVE)
+    T.eq(toastOfCatch(c), 208 + 44, "no toast fits above where it comes next, but one does above where it is")
+    bar.rect = { 572.8, 79.2, 166.4, 8.8 }
+    waits(c, 4)
+    comesAgain(c)
+    T.deepEq(placeOf(c), { 0, 108 })
+    T.eq(toastOfCatch(c), 250, "its own place, which is higher")
+  end)
+
+  T.it("stands at its own place, 250, when the player has moved the row or switched it off", function()
+    local c = angler()
+    editMode(c, true)
+    drag(c, "TOPLEFT", "TOPLEFT", 40, -60)
+    editMode(c, false)
+    T.eq(toastOfCatch(c), 250)
+    editMode(c, true)
+    clicks(c, "RightButton")
+    editMode(c, false)
+    T.eq(toastOfCatch(c), 284)
+    c.ns.db.settings.line = false
+    T.eq(toastOfCatch(c), 250)
+  end)
+end)
+
 -- The whole addon ------------------------------------------------------------------------------------------------------
 
 local POLE, FISHING, SMALLFISH, ELWYNN = 6256, 7620, 6291, 1429
 local BOBBER = "GameObject-0-1-2-3-35591-00000B0B01"
 
--- A login at 1000 with a pole in the hand and Fishing on key 3.
-local function login()
+-- A login at 1000 with a pole in the hand and Fishing on key 3, on this save of the account's (none: a new install).
+local function login(account)
   local env, ctl = W.new()
-  local c = { env = env, ctl = ctl, frames = {}, world = {} }
+  local c = { env = env, ctl = ctl, frames = {}, world = {}, sounds = {} }
   ctl.clock, ctl.zone.map = 1000, ELWYNN
+  env.UIParent:SetSize(1600, 900)
   ctl.items[POLE], ctl.equip[16] = { instant = { POLE, "", "", "", 0, 2, 20 } }, POLE
+  ctl.api("PlaySound", function(kit) c.sounds[#c.sounds + 1] = kit end)
   ctl.api("InCombatLockdown", function() return c.world.combat == true end)
   ctl.api("IsInInstance", function() return false, "none" end)
   ctl.api("C_RestrictedActions.GetAddOnRestrictionState", function() return 0 end)
@@ -974,7 +1366,7 @@ local function login()
     c.frames[#c.frames + 1] = create(...)
     return c.frames[#c.frames]
   end
-  c.ns, c.fire = W.loadAddon(env), ctl.fire
+  c.ns, c.fire = W.loadAddon(env, nil, { AzerothAquariumDB = account }), ctl.fire
   c.fire("ADDON_LOADED", "AzerothAquarium")
   c.ns.bus:On("LINE_ROW", function(row) c.row = row end)
   c.fire("PLAYER_LOGIN")
@@ -986,9 +1378,10 @@ local function goes(c, seconds)
   local start = c.ctl.clock
   for i = 1, math.floor(seconds * 20 + 0.5) do
     c.ctl.advance(start + i / 20 - c.ctl.clock)
-    local f = rowOf(c)
-    local update = f and f:IsVisible() and f:GetScript("OnUpdate")
-    if update then update(f, 0.05) end
+    for _, f in ipairs(c.frames) do
+      local update = f:IsVisible() and f:GetScript("OnUpdate")
+      if update then update(f, 0.05) end
+    end
   end
 end
 
@@ -1047,6 +1440,51 @@ T.describe("A trip in the client", function()
     goes(c, 0.2)
     T.eq(says(c), "(right) Right-click the bobber at the splash")
     T.deepEq(c.ctl.errors, {})
+  end)
+
+  -- docs/design/fishing-moment.md section 4: "None of ours from cast to loot".
+  T.it("has no sound of ours while a line is out, though nobody told that it went out", function()
+    local c = login()
+    c.env.MerchantFrame:Show()
+    c.ns.bus:Emit("LIVING_CATCH", fish({ firsts = { species = true }, w = 600 }))
+    goes(c, 0.5)
+    c.ctl.channel = { "Fishing", c.ctl.clock * 1000, (c.ctl.clock + 30) * 1000, FISHING }
+    c.env.MerchantFrame:Hide()
+    goes(c, 0.4)
+    T.eq(toastOf(c), 284, "the toast is there")
+    T.deepEq(c.sounds, {})
+  end)
+
+  T.it("is dragged in Edit Mode, also with a line out, gives way to a fight, and is there after a /reload", function()
+    local c = login()
+    casts(c, "Cast-1")
+    goes(c, 2)
+    editMode(c, true, goes)
+    T.eq(says(c), EXAMPLE)
+    dragStarts(c)
+    dragTo(c, "TOP", "TOP", 12.5, -30.25)
+    rawset(rowOf(c), "GetPoint", function() return "TOP", nil, "TOP", 12.5, -30.25 end)
+    c.world.combat = true
+    c.fire("PLAYER_REGEN_DISABLED")
+    goes(c, 0.05)
+    T.deepEq({ says(c), hangs(c), rowOf(c):IsShown() }, { "-", false, false })
+    c.world.combat, c.ctl.channel = false, nil
+    c.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", nil, FISHING)
+    c.fire("PLAYER_REGEN_ENABLED")
+    goes(c, 0.3)
+    T.eq(says(c), EXAMPLE)
+    editMode(c, false)
+    goes(c, 5) -- the fight hid what came of the line
+    T.eq(says(c):match("^%[3%] Cast"), "[3] Cast", says(c))
+    T.deepEq(anchor(c), at("TOP", "TOP", 13, -30))
+    c.fire("PLAYER_LOGOUT")
+    T.deepEq({ c.ctl.errors, c.ns.db.capture.errors }, { {}, {} })
+    local saved = c.env.CopyTable(c.env.AzerothAquariumDB)
+    T.deepEq(saved.settings.places, { [NAME] = at("TOP", "TOP", 13, -30) })
+    local again = login(saved)
+    goes(again, 0.2)
+    T.eq(says(again):match("^%[3%] Cast"), "[3] Cast")
+    T.deepEq(anchor(again), at("TOP", "TOP", 13, -30))
   end)
 
   T.it("makes no row for one who never takes a pole", function()

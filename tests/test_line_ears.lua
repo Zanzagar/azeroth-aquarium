@@ -1290,13 +1290,45 @@ T.describe("The fishing row of a player who rides, swims or runs", function()
     T.eq(says(c), "-")
   end)
 
+  -- UI/Popups.lua asks as a popup starts, which may be before the next look: a sound then could be taken for the bite.
+  T.it("knows, for one who asks, of a line that went out though nobody told", function()
+    local c = login()
+    c.ctl.channel = { "Fishing", 1000000, 1030000, FISHING }
+    T.eq(c.ears.IsLineOut(), true)
+    T.deepEq(c.rows[#c.rows][2], "Cast", "to be asked changes nothing")
+    to(c, 1010)
+    opens(c, BOBBER, true)
+    T.eq(c.ears.IsLineOut(), false, "its loot has come, and the client names it still")
+    to(c, 1010.2)
+    c.ctl.loot, c.ctl.channel = nil, { "Fishing", 1010100, 1040100, FISHING }
+    T.eq(c.ears.IsLineOut(), true, "the next one")
+    c.ctl.channel = { "Fishing", 1010000.5, 1040100, FISHING }
+    T.eq(c.ears.IsLineOut(), true, "and when nobody can tell since when")
+    c.ctl.channel = { "Cannibalize", 1010100, 1040100, OTHER }
+    T.eq(c.ears.IsLineOut(), false)
+    c.ctl.channel = nil
+    T.eq(c.ears.IsLineOut(), false)
+    c = login()
+    for _, time in ipairs({ 1001, 1011 }) do -- the client never says since when: its loot has come, and what it names now is the next one
+      c.ctl.channel = { "Fishing", SECRET, (time + 29) * 1000, FISHING }
+      to(c, time)
+      T.eq(c.ears.IsLineOut(), true, time)
+      to(c, time + 8)
+      opens(c, BOBBER, true)
+      c.ctl.loot = nil
+      c.fire("LOOT_CLOSED")
+    end
+    T.eq(c.ears.IsLineOut(), true, "when in doubt a popup is silent")
+    T.deepEq(c.ctl.errors, {})
+  end)
+
   T.it("finds the line again when the client told of a run that was over, or of none", function()
     local c = login()
     cast(c)
     to(c, 1005.5)
     c.fire("PLAYER_STARTED_MOVING") -- told late: he stands, and the channel goes on
     T.eq(says(c), "-")
-    T.eq(c.ears.IsLineOut(), false)
+    T.eq(c.ears.IsLineOut(), true, "the client says so")
     T.eq(until_(c, 1010), "1006 Casting, 1007 " .. WAIT)
     T.eq(c.ears.IsLineOut(), true)
   end)
@@ -1513,9 +1545,9 @@ T.describe("The fishing row after a /reload while a line is out", function()
     for _, spell in ipairs({ SECRET, FISHING, 1240948, OTHER }) do
       SECRETS[FISHING] = true
       local c = reload({ "Fishing", 990000, 1020000, spell })
+      T.eq(c.ears.IsLineOut(), false)
       SECRETS[FISHING] = nil
       T.eq(says(c), "Cast")
-      T.eq(c.ears.IsLineOut(), false)
       T.deepEq(c.ctl.errors, {})
     end
   end)
@@ -1702,7 +1734,7 @@ T.describe("The fishing row when the player does not want it", function()
     cast(c)
     to(c, 1005)
     set(c, false)
-    T.eq(c.ears.IsLineOut(), false, "nobody listens")
+    T.eq(c.ears.IsLineOut(), true, "nobody listens, but the client says so when it is asked")
     to(c, 1007)
     set(c, true)
     T.eq(says(c), WAIT)

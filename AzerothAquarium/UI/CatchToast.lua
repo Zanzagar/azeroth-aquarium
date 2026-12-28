@@ -30,9 +30,7 @@ local L = {
 -- TUNABLE: numbers that no document gives. Provisional defaults.
 local TUNABLE = {
   provisional = true,
-  -- From the screen's lower edge: 12 above the fishing row, which is 32 high and stands at 240 (docs/design/fishing-moment.md section 3; UI/
-  -- LineRow.lua), and clear of one Blizzard alert, up to 101 high, on its stack at 128.
-  bottom = 284,
+  bottom = 250, -- from the screen's lower edge: clear of one Blizzard alert, up to 101 high, on its stack at 128
   textLeft = 10, -- from the icon, as Blizzard's own name line stands (AlertFrameSystems.xml:1013)
   textWidth = 180, -- up to the art's right edge
   textTop = 5, -- above the icon's top, as Blizzard's own label stands (AlertFrameSystems.lua:453-456)
@@ -40,6 +38,7 @@ local TUNABLE = {
 }
 CatchToast.TUNABLE = TUNABLE
 
+local ABOVE_ROW = 12 -- from the fishing row's upper edge (docs/design/fishing-moment.md section 3)
 local RARE = 3 -- its place in K14's tiers
 local LESSER_SOUND, GREATER_SOUND = 51402, 31578 -- SOUNDKIT.UI_RAID_LOOT_TOAST_LESSER_ITEM_WON, UI_EPICLOOT_TOAST
 local LOOT_TOAST = "Interface\\LootFrame\\LootToast" -- fileID 609618: the older art, for a client without the atlases
@@ -72,7 +71,6 @@ local function line(toast, font, above, rows)
 end
 
 local function build(toast)
-  toast:SetPoint("BOTTOM", 0, TUNABLE.bottom)
   toast.Ground = toast:CreateTexture(nil, "BACKGROUND")
   toast.Ground:SetAllPoints(toast)
   toast.Icon = picture(toast, "BORDER", 52, 52)
@@ -108,10 +106,22 @@ local function content(data)
     place = L.DOT:format(quality, L.PLACE[data.action]) }
 end
 
+-- Above the fishing row (UI/LineRow.lua) while that has its own place and stands higher than ours, or comes higher next, unless the
+-- screen ends there. A toast is drawn only as it comes, so it never jumps: it has no merge (UI/Popups.lua).
+local function place(toast)
+  local bottom, highest = TUNABLE.bottom, UIParent:GetHeight() - toast:GetHeight()
+  for _, top in ipairs({ ns.LineRow.Tops() }) do
+    if top + ABOVE_ROW <= highest then bottom = math.max(bottom, top + ABOVE_ROW) end
+  end
+  toast:ClearAllPoints()
+  toast:SetPoint("BOTTOM", 0, bottom)
+end
+
 local function draw(toast, data)
   local shown = content(data)
   toast.greater = shown.greater
   toast:SetSize(276, shown.greater and 96 or 80)
+  place(toast)
   if not Kit.Atlas(toast.Ground, shown.greater and "LootToast-MoreAwesome" or "LootToast-LessAwesome", LOOT_TOAST) then
     toast.Ground:SetTexCoord(0.28222656, 0.55175781, 0.578125, 0.953125)
   end

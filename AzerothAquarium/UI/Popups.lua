@@ -205,7 +205,7 @@ local function start(p)
   current = p
   how.frame:SetAlpha(0) -- its first frame fades it in
   how.frame:Show()
-  if new then Kit.Sound(how.sound(p.data)) end
+  if new and not ns.LineEars.IsLineOut() then Kit.Sound(how.sound(p.data)) end -- else it could be taken for the bite
 end
 
 -- The queue ------------------------------------------------------------------------------------------------------------

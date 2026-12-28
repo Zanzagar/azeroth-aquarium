@@ -214,6 +214,29 @@ T.describe("The width of a text", function()
   end)
 end)
 
+T.describe("EventRegistry", function()
+  T.it("tells every owner's last callback for an event, whatever another one does, and refuses the rest", function()
+    local env, ctl = client()
+    local registry, heard = env.EventRegistry, {}
+    local function hear(name) return function(...) heard[#heard + 1] = { name, ... } end end
+    local first, second = {}, {}
+    registry:RegisterCallback("EditMode.Enter", hear("never"), first)
+    registry:RegisterCallback("EditMode.Enter", hear("enter"), first)
+    registry:RegisterCallback("EditMode.Enter", function() error("boom", 0) end, second)
+    registry:RegisterCallback("EditMode.Exit", hear("exit"), second)
+    registry:TriggerEvent("EditMode.Enter")
+    T.deepEq(heard, { { "enter", first } })
+    T.deepEq(ctl.errors, { "boom" })
+    registry:TriggerEvent("EditMode.Exit")
+    T.deepEq(heard[2], { "exit", second })
+    registry:TriggerEvent("EditMode.Other")
+    T.eq(#heard, 2)
+    T.raises(function() registry:RegisterCallback("EditMode.Enter", nil, first) end, "a string and a function")
+    T.raises(function() registry:RegisterCallback("EditMode.Enter", print) end, "does not model a callback without an owner")
+    T.raises(function() registry:UnregisterCallback("EditMode.Enter", first) end, "does not model UnregisterCallback")
+  end)
+end)
+
 T.describe("PanelDragBarTemplate", function()
   local function drag(bar, script) bar:GetScript(script)(bar, "LeftButton") end
   local function moves(target)

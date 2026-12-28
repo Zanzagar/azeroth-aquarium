@@ -1,10 +1,11 @@
 -- Our Blizzlike Settings category (docs/design/ui-style.md row 27; docs/design/asap-plan.md section 2.2): one vertical
 -- layout, "Azeroth Aquarium".
 -- "When AFK" (docs/design/owner-forks.md#decided-afk-choice-2026-12-07: pause the tank, or keep watch; Pause is the default:
--- #decided-round3-defaults-2026-12-07), "Sounds" (ui-style.md Rule 5's one mute) and "Toasts and banners" are account-wide,
--- AzerothAquariumDB.settings.afk, .sound and .popups (Core/SavedData.lua), and the client's Settings system reads and writes
--- them there itself (AddOnSettingMixin: UI/Blizzard_Settings_Shared/Blizzard_Setting.lua:388-445). Nothing pops up to offer
--- the choice: the lantern's tooltip names it and says where it lives (UI/TankWindow.lua).
+-- #decided-round3-defaults-2026-12-07), "Sounds" (ui-style.md Rule 5's one mute), "Toasts and banners" and "Fishing row"
+-- (docs/design/owner-forks.md#decided-line-home-2026-12-25: its words can be switched off) are account-wide,
+-- AzerothAquariumDB.settings.afk, .sound, .popups and .line (Core/SavedData.lua), and the client's Settings system reads and
+-- writes them there itself (AddOnSettingMixin: UI/Blizzard_Settings_Shared/Blizzard_Setting.lua:388-445). Nothing pops up to
+-- offer the choice of "When AFK": the lantern's tooltip names it and says where it lives (UI/TankWindow.lua).
 -- The others of Living Barrel (docs/design/ui-style.md section 3, Options; docs/design/gdd.md:714) are read and written by
 -- functions of ours: the Keep rule and the hunger reminder for the account, the tank's look and its most 3D models for the
 -- character, and in a dev build the fast care clock for nobody.
@@ -154,6 +155,12 @@ function Options:OnAddonLoaded()
   local popups = Settings.RegisterAddOnSetting(category, VARIABLE .. "Popups", "popups", saved, VarType.Boolean,
     "Toasts and banners", true)
   Settings.CreateCheckbox(category, popups, "Show a toast for a notable catch, and a banner for a new Keeper level.")
+  local line = Settings.RegisterAddOnSetting(category, VARIABLE .. "FishingRow", "line", saved, VarType.Boolean, "Fishing row",
+    true)
+  -- It is written by then (Blizzard_Setting.lua:124-137).
+  line:SetValueChangedCallback(function() ns.LineEars.Refresh() end)
+  Settings.CreateCheckbox(category, line, "A small row of words that says what your next press does, then what you caught. "
+    .. "Move it in Edit Mode. No addon can tell when a fish bites. This one does not either.")
   if has({ "RegisterProxySetting" }) then addProxies(category, saved) end
   Settings.RegisterAddOnCategory(category)
   self.category = category

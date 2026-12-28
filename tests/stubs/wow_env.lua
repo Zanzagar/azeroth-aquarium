@@ -113,6 +113,7 @@ local TEMPLATE_CHILDREN = {
 --                                        StaticPopup_IsAnyDialogShown StaticPopup_StandardEditBoxOnEscapePressed: a text,
 --                                        two buttons and an edit box, as the release and the rename popup have
 --   MenuUtil.CreateContextMenu           CreateTitle CreateButton CreateDivider, one level deep
+--   EventRegistry                        RegisterCallback(event, function, owner) TriggerEvent(event)
 --   ColorManager.GetColorDataForItemQuality, ColoredProgressBarMixin.ColorType, six game windows as hidden frames
 --
 -- As everywhere in this stub, a widget's C method that has no code here is recorded in __calls and answers nothing, a
@@ -1208,6 +1209,27 @@ function M.new()
     playSound(856)
     return menuHandle
   end)
+
+  -- EventRegistry, by which Blizzard's Edit Mode says that it opens and closes (UI/Blizzard_SharedXMLBase/GlobalCallbackRegistry.lua:1;
+  -- CallbackRegistry.lua:112-143, 184-223; UI/Blizzard_EditMode/Shared/EditModeManager.lua:105, 124). An owner has one callback for an
+  -- event, which is given the owner. An error in one goes to the error handler, and the others still run (securecallfunction).
+  assert(present("EventRegistry"))
+  local callbacks = {}
+  env.EventRegistry = refusing("EventRegistry", {
+    RegisterCallback = function(event, func, owner, ...)
+      if type(event) ~= "string" or type(func) ~= "function" then error("RegisterCallback requires a string and a function", 3) end
+      if type(owner) ~= "table" or select("#", ...) > 0 then refuse("EventRegistry", "a callback without an owner, or with more", 4) end
+      callbacks[event] = callbacks[event] or {}
+      callbacks[event][owner] = func
+      return owner
+    end,
+    TriggerEvent = function(event)
+      for owner, func in pairs(callbacks[event] or {}) do
+        local ok, err = pcall(func, owner)
+        if not ok then env.geterrorhandler()(err) end
+      end
+    end,
+  })
 
   -- Controller helpers ---------------------------------------------------------------------
   function ctl.fire(event, ...)

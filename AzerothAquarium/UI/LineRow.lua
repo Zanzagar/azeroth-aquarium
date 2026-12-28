@@ -5,9 +5,15 @@
 -- It draws what LINE_ROW on ns.bus brings (Adapters/Line.lua), when it brings it, and nothing else. What a row says, and when, is decided in
 -- Sim/Line.lua, whose header has its fields. This file knows no event and no name of fishing, and asks the client only about frames.
 -- Nobody can know a bite, so nothing here moves, glows or sounds, and a row changes only as a new one comes. The one motion is the fade.
--- It borrows nothing: clicks pass through the row, but for the trip's closing line, which opens the trip summary.
+-- It borrows nothing: clicks pass through the row, but for the trip's closing line, which opens the trip summary, and for the example.
+-- That one stands there while Blizzard's Edit Mode is open: the player drags it where he wants the row, and a right click takes the row
+-- back to its own place above the cast bar. settings.line switches the row off (Adapters/Line.lua reads it), settings.places keeps its place
+-- (both Core/SavedData.lua).
 -- Evidence: stub-verified only (tests/test_linerow.lua). How it looks, and whether a Fishing cast shows in Blizzard's cast bar at all, is for
 -- ui-style.md section 9, probe 13. The row has a place without that bar too.
+--
+-- ns.LineRow.Tops()   for the toast above it (UI/CatchToast.lua): how high the row's upper edge is, from the screen's lower one, where it comes
+--                     next, and where it stands if it is there. Nothing when the player has moved the row or switched it off
 -- In citations UI/ is Blizzard's Forever source, as in ui-style.md's path keys.
 local _, ns = ...
 local Env, Kit = ns.Env, ns.Kit
@@ -47,10 +53,17 @@ local SECOND = { "GameFontHighlightSmall" }
 -- The parts of a catch's second line that go when it is too wide, in this order. What became of the fish stays.
 local GOES = { "more", "glimmer", "grade", "special" }
 
+local NAME = "AzerothAquariumLine" -- the frame's, and so its place's in settings.places
+local EXAMPLE = { lines = { "Fishing row", "Drag to move, right-click to reset" } } -- in Edit Mode. It names no key, for none would do anything
+
 local frame -- made with the first row
-local row -- what it shows, or nil while it fades out and after
+local truth -- the row that LINE_ROW brought last, or nil
+local row -- what it shows: truth, EXAMPLE, or nil while it fades out and after
 local alpha = 0
 local spot -- its place above Blizzard's cast bar, { x, y } from the middle of the screen's lower edge, or nil
+local standsAt -- how high it stands when it is at its own place
+local chosen -- where the player put it in this session, as settings.places has it, or false once he took it back
+local isMoving = false -- whether it hangs on the mouse
 
 -- A plain number of the client's, else nil: a secret one says nothing.
 local function number(v) return not Env.isSecret(v) and type(v) == "number" and v or nil end
@@ -81,15 +94,20 @@ end
 
 -- A catch's second line, without the parts that are too much for it. Returns whether anything is left.
 local function writeParts(parts, room)
-  local left, gone = {}, {}
+  local gone, count, isEnough, width = {}
   for _, kind in ipairs({ "nothing", unpack(GOES) }) do
-    gone[kind], left = true, {}
+    gone[kind] = true
+    local left = {}
     for _, part in ipairs(parts) do
       if not gone[part.kind] then left[#left + 1] = part end
     end
-    if write(frame.Second, ns.Line.Join(left), room, SECOND) then return left[1] ~= nil end
+    if #left ~= count then -- else it is the text that was too wide already
+      count = #left
+      isEnough, width = write(frame.Second, ns.Line.Join(left), room, SECOND)
+      if isEnough then return count > 0 end
+    end
   end
-  writeWhole(frame.Second, ns.Line.Join(left), room, SECOND)
+  frame.Second:SetTextScale(room / width)
   return true
 end
 
@@ -126,6 +144,105 @@ local function drawWords()
   if top == frame.Name then top:SetTextColor(Kit.QualityColor(row.q)) end -- behind the font's own. The player's too, and white for a find
   stand(top, isTwo and "TOPLEFT" or "LEFT", left, isTwo and -TUNABLE.textTop or 0)
   stand(frame.Second, "BOTTOMLEFT", left, TUNABLE.textTop)
+end
+
+-- Its place --------------------------------------------------------------------------------------------------------------
+
+-- Where a frame is on the screen, its scale reckoned in: left, bottom, width, height, or nothing.
+local function rectOf(name)
+  local left, bottom, width, height = Env.call(name .. ".GetScaledRect", Env.resolve(name))
+  left, bottom, width, height = number(left), number(bottom), number(width), number(height)
+  if left and bottom and width and height then return left, bottom, width, height end
+end
+
+-- The place above Blizzard's cast bar, or nil: another addon may have replaced it, and the player can hang it on his portrait.
+local function aboveCastBar()
+  local bar = Env.resolve("PlayerCastingBarFrame")
+  if type(bar) ~= "table" then return nil end
+  local isVisible = Env.call("PlayerCastingBarFrame.IsVisible", bar)
+  local isKnown, isAttached = pcall(bar.IsAttachedToPlayerFrame, bar) -- nil is a no: the bar has never hung there
+  if Env.isSecret(isVisible) or Env.isSecret(isAttached) or not isVisible or not isKnown or isAttached then return nil end
+  local left, bottom, width, height = rectOf("PlayerCastingBarFrame")
+  local screenLeft, screenBottom, screenWidth, screenHeight = rectOf("UIParent")
+  local scale = number(Env.call("UIParent.GetEffectiveScale", UIParent))
+  if not left or not screenLeft or not scale then return nil end
+  local x, y = left + width / 2 - screenLeft - screenWidth / 2, bottom + height - screenBottom
+  if math.abs(x) > screenWidth / 2 or y < 0 or y > screenHeight then return nil end -- moved out of sight
+  return { x = math.floor(x / scale + 0.5), y = math.floor(y / scale + 0.5) + ABOVE_BAR }
+end
+
+-- The player's settings and places. What is no table holds nothing: beside a newer addon's save nobody knows their shape.
+local function settings()
+  local found = type(ns.db) == "table" and ns.db.settings
+  return type(found) == "table" and found or {}
+end
+local function places()
+  local found = settings().places
+  return type(found) == "table" and found or {}
+end
+
+-- Where the player moved the row. Nowhere: false or nil.
+local function moved()
+  if chosen ~= nil then return chosen end
+  local place = places()[NAME]
+  return ns.SavedData.IsPlace(NAME, place) and place or nil
+end
+
+-- place: or false, for its own one. The session keeps it as well, for beside a newer addon's save nothing is written.
+local function keep(place)
+  chosen = place
+  if not ns.readOnly then places()[NAME] = place or nil end
+end
+
+-- The one function that places the row. It never moves by itself while it can be seen: this runs as it comes in from nothing, and as the
+-- player takes it back.
+local function place()
+  local by = moved()
+  frame:ClearAllPoints()
+  if by then return frame:SetPoint(by.point, UIParent, by.relativePoint, by.x, by.y) end
+  standsAt = spot and spot.y or TUNABLE.bottom
+  frame:SetPoint("BOTTOM", UIParent, "BOTTOM", spot and spot.x or 0, standsAt)
+end
+
+function LineRow.Tops()
+  if moved() or settings().line == false then return end
+  local next = (spot and spot.y or TUNABLE.bottom) + HEIGHT
+  if frame and frame:IsShown() then return next, standsAt + HEIGHT end
+  return next
+end
+
+-- The mouse ------------------------------------------------------------------------------------------------------------
+
+local function onDragStart()
+  if row ~= EXAMPLE then return end
+  isMoving = true
+  frame:StartMoving()
+end
+
+-- The end of a move, once: at the drop, or before it when the row goes. As in UI/Kit.lua, the frame is told to stay out of the client's
+-- layout cache, and the anchor to the screen that the client has given it is kept in whole numbers. GetPoint "may return nothing"
+-- (ForeverAPI d7ba56e, docs/widgets/Frame.md:83).
+local function letGo()
+  if not isMoving then return end
+  isMoving = false
+  frame:StopMovingOrSizing()
+  frame:SetUserPlaced(false)
+  local point, _, relativePoint, x, y = frame:GetPoint(1)
+  x, y = number(x), number(y)
+  local by = x and y and { point = point, relativePoint = relativePoint, x = math.floor(x + 0.5), y = math.floor(y + 0.5) }
+  if ns.SavedData.IsPlace(NAME, by) then keep(by) end
+end
+
+local function onClick(_, button)
+  if row == EXAMPLE and button == "RightButton" then
+    letGo()
+    keep(false)
+    spot = aboveCastBar()
+    place()
+  elseif row and row.closing and button == "LeftButton" then
+    ns.Away.Presence("click") -- like one on the tank (docs/design/idle-progression.md section 2.1)
+    ns.TripSummary.Show()
+  end
 end
 
 -- The row --------------------------------------------------------------------------------------------------------------
@@ -168,12 +285,6 @@ local function drawCap(key)
   cap:SetPoint("RIGHT", frame, "LEFT", KEY_RIGHT / scale, 0) -- in its own scale
 end
 
-local function onClick()
-  if not row or not row.closing then return end
-  ns.Away.Presence("click") -- like one on the tank (docs/design/idle-progression.md section 2.1)
-  ns.TripSummary.Show()
-end
-
 local function words(f, font)
   local s = f:CreateFontString(nil, "ARTWORK", font)
   s:SetJustifyH("LEFT")
@@ -182,13 +293,18 @@ local function words(f, font)
 end
 
 local function build()
-  local f = CreateFrame("Button", "AzerothAquariumLine", UIParent)
+  local f = CreateFrame("Button", NAME, UIParent)
   f:Hide()
-  f:SetFrameStrata("MEDIUM")
   f:SetSize(WIDTH, HEIGHT)
   f:SetClampedToScreen(true)
   f:SetHitRectInsets(PLATE_LEFT, 0, 0, 0) -- a click beside the plate goes through, always
+  f:SetMovable(true)
+  f:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  f:RegisterForDrag("LeftButton")
   f:SetScript("OnClick", ns.Probe.Guard("LineRow:click", onClick))
+  f:SetScript("OnDragStart", ns.Probe.Guard("LineRow:drag", onDragStart))
+  f:SetScript("OnDragStop", ns.Probe.Guard("LineRow:drop", letGo))
+  f:SetScript("OnHide", ns.Probe.Guard("LineRow:hide", letGo)) -- also when the whole interface is hidden: then no drop may come
   f.Plate = f:CreateTexture(nil, "BACKGROUND")
   f.Plate:SetSize(WIDTH - PLATE_LEFT, PLATE_HEIGHT)
   f.Plate:SetPoint("RIGHT")
@@ -214,39 +330,8 @@ local function draw()
   drawWords()
 end
 
--- Its place --------------------------------------------------------------------------------------------------------------
-
--- Where a frame is on the screen, its scale reckoned in: left, bottom, width, height, or nothing.
-local function rectOf(name)
-  local left, bottom, width, height = Env.call(name .. ".GetScaledRect", Env.resolve(name))
-  left, bottom, width, height = number(left), number(bottom), number(width), number(height)
-  if left and bottom and width and height then return left, bottom, width, height end
-end
-
--- The place above Blizzard's cast bar, or nil: another addon may have replaced it, and the player can hang it on his portrait.
-local function aboveCastBar()
-  local bar = Env.resolve("PlayerCastingBarFrame")
-  if type(bar) ~= "table" then return nil end
-  local isVisible = Env.call("PlayerCastingBarFrame.IsVisible", bar)
-  local isKnown, isAttached = pcall(bar.IsAttachedToPlayerFrame, bar) -- nil is a no: the bar has never hung there
-  if Env.isSecret(isVisible) or Env.isSecret(isAttached) or not isVisible or not isKnown or isAttached then return nil end
-  local left, bottom, width, height = rectOf("PlayerCastingBarFrame")
-  local screenLeft, screenBottom, screenWidth, screenHeight = rectOf("UIParent")
-  local scale = number(Env.call("UIParent.GetEffectiveScale", UIParent))
-  if not left or not screenLeft or not scale then return nil end
-  local x, y = left + width / 2 - screenLeft - screenWidth / 2, bottom + height - screenBottom
-  if math.abs(x) > screenWidth / 2 or y < 0 or y > screenHeight then return nil end -- moved out of sight
-  return { x = math.floor(x / scale + 0.5), y = math.floor(y / scale + 0.5) + ABOVE_BAR }
-end
-
--- The one function that places the row. It never moves while it can be seen, so this runs only as it comes in from nothing.
-local function place()
-  frame:ClearAllPoints()
-  frame:SetPoint("BOTTOM", UIParent, "BOTTOM", spot and spot.x or 0, spot and spot.y or TUNABLE.bottom)
-end
-
 -- A line is out for certain: one second after it went out, and so its bar is up.
-local function isOut() return row ~= nil and (row.state == "wait" or row.state == "turn") end
+local function isOut() return truth ~= nil and (truth.state == "wait" or truth.state == "turn") end
 
 -- As the row comes to one of the two, and a frame later: at a /reload the bar may come up behind the row.
 local readPlace = ns.Probe.Guard("LineRow:place", function()
@@ -265,8 +350,7 @@ local fade = ns.Probe.Guard("LineRow:fade", function(_, elapsed)
   if not row then frame:Hide() end
 end)
 
-local function hear(new)
-  local wasOut = isOut()
+local function show(new)
   row = new
   if not row and not frame then return end
   frame = frame or build()
@@ -275,10 +359,52 @@ local function hear(new)
     draw()
     frame:Show()
   end
-  frame:EnableMouse(row ~= nil and row.closing == true)
+  frame:EnableMouse(row ~= nil and (row == EXAMPLE or row.closing == true))
+  -- Edit Mode has frames at MEDIUM that take the mouse (UI/Blizzard_EditMode/Shared/EditModeSystemTemplates.xml:11).
+  frame:SetFrameStrata(row == EXAMPLE and "HIGH" or "MEDIUM")
   frame:SetScript("OnUpdate", fade)
   fade(frame, 0)
+end
+
+local function hear(new)
+  local wasOut = isOut()
+  truth = new
+  if row ~= EXAMPLE then show(truth) end
   if isOut() and not wasOut then Env.call("C_Timer.After", 0, readPlace) end
 end
 
-function LineRow:OnAddonLoaded() ns.bus:On("LINE_ROW", hear) end
+-- Edit Mode ------------------------------------------------------------------------------------------------------------
+
+local editor -- shown, and so at work in each frame, only while Edit Mode is open
+
+-- Edit Mode stays open through a fight. That ends the example all the same, and so does whatever else hides a popup, until it is over.
+local function look()
+  local is = editor:IsShown() and settings().line ~= false and not ns.Popups.Blocked()
+  if is == (row == EXAMPLE) then return end
+  if is then
+    spot = aboveCastBar() -- Edit Mode shows the bar too
+    show(EXAMPLE)
+  else
+    letGo()
+    show(truth)
+  end
+end
+
+-- The example comes with the next frame, when everything of Edit Mode has its place, and goes at once.
+local function onEditMode(isOpen)
+  return ns.Probe.Guard("LineRow:edit", function()
+    if not editor then
+      editor = CreateFrame("Frame", nil, UIParent)
+      editor:SetScript("OnUpdate", ns.Probe.Guard("LineRow:look", look))
+    end
+    editor:SetShown(isOpen)
+    if not isOpen then look() end
+  end)
+end
+
+function LineRow:OnAddonLoaded()
+  ns.bus:On("LINE_ROW", hear)
+  local registry = Env.resolve("EventRegistry") -- without it the row cannot be moved
+  Env.call("EventRegistry.RegisterCallback", registry, "EditMode.Enter", onEditMode(true), LineRow)
+  Env.call("EventRegistry.RegisterCallback", registry, "EditMode.Exit", onEditMode(false), LineRow)
+end

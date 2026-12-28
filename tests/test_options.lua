@@ -1,6 +1,7 @@
 -- UI/Options.lua, the settings that Living Barrel adds to the Azeroth Aquarium category: the Keep rule, the toasts and
 -- banners, the hunger reminder, the tank's look, its most 3D models, and a dev build's fast care clock (docs/design/
--- ui-style.md section 3, Options, and row 27; docs/design/gdd.md:714). When AFK and Sounds are in tests/test_watch.lua.
+-- ui-style.md section 3, Options, and row 27; docs/design/gdd.md:714); and the Line Home's one, the fishing row (docs/design/
+-- fishing-moment.md section 6). When AFK and Sounds are in tests/test_watch.lua.
 -- Driven as a player does it, by the controls of the panel, and seen where he sees it: in what he catches, reads and looks at.
 -- Stub-verified only: that Forever shows the category is ui-style.md section 9, probe 8.
 -- A login takes 25 ms here, so tests share a client where they can.
@@ -287,6 +288,43 @@ T.describe("Toasts and banners, and the hunger reminder", function()
   end)
 end)
 
+-- docs/design/owner-forks.md#decided-line-home-2026-12-25, 3 B: "The words can be switched off."
+T.describe("The fishing row", function()
+  local POLE = 6256 -- a Fishing Pole: a weapon of the kind that Fishing asks for (tests/test_linerow.lua)
+  local c = client({ early = function(c)
+    c.ctl.items[POLE], c.ctl.equip[16] = { instant = { POLE, "", "", "", 0, 2, 20 } }, POLE
+  end })
+
+  -- Whether the row can be seen, once the 0.2 s are over in which it comes and goes.
+  local function isThere()
+    local row = c.env.AzerothAquariumLine
+    for _ = 1, 5 do
+      local update = row:IsVisible() and row:GetScript("OnUpdate")
+      if update then update(row, 0.05) end
+    end
+    return row:IsVisible()
+  end
+
+  T.it("goes at once when he switches it off, and is back at once when he switches it on", function()
+    local settings = c.env.AzerothAquariumDB.settings
+    T.eq(shows(c, "Fishing row"), true)
+    T.eq(isThere(), true, "he has a pole in his hand")
+    tick(c, "Fishing row", false)
+    T.eq(settings.line, false)
+    T.eq(isThere(), false)
+    tick(c, "Fishing row", true)
+    T.eq(settings.line, true)
+    T.eq(isThere(), true)
+    T.deepEq(c.ctl.errors, {})
+  end)
+
+  -- docs/design/fishing-moment.md section 6 has the last two sentences.
+  T.it("says what it is, how to move it, and that nobody can tell a bite", function()
+    T.eq(control(c, "Fishing row").tooltip, "A small row of words that says what your next press does, then what you caught. "
+      .. "Move it in Edit Mode. No addon can tell when a fish bites. This one does not either.")
+  end)
+end)
+
 T.describe("The tank's look and its most 3D models", function()
   local c = client()
   local win = c.ns.TankWindow
@@ -370,7 +408,7 @@ T.describe("The fast care clock (docs/design/gdd.md:714: debug time controls, de
   T.it("is not in a release", function()
     local c, names = client({ version = "v0.2.0" }), {}
     for i, one in ipairs(open(c)) do names[i] = one.name end
-    T.deepEq(names, { "When AFK", "Sounds", "Toasts and banners", "Hunger reminder", "Keep rule", "Tank look", "Most 3D models" })
+    T.deepEq(names, { "When AFK", "Sounds", "Toasts and banners", "Fishing row", "Hunger reminder", "Keep rule", "Tank look", "Most 3D models" })
   end)
 end)
 
@@ -382,7 +420,7 @@ local function values(c)
 end
 
 local DEFAULTS = { { "dropdown", "When AFK", "pause" }, { "checkbox", "Sounds", true }, { "checkbox", "Toasts and banners", true },
-  { "checkbox", "Hunger reminder", true }, { "dropdown", "Keep rule", "rule" }, { "dropdown", "Tank look", "2d" },
+  { "checkbox", "Fishing row", true }, { "checkbox", "Hunger reminder", true }, { "dropdown", "Keep rule", "rule" }, { "dropdown", "Tank look", "2d" },
   { "slider", "Most 3D models", 12 }, { "checkbox", "Fast care clock", false } }
 
 T.describe("The panel from login to login", function()
@@ -396,6 +434,7 @@ T.describe("The panel from login to login", function()
     end
     pick(c, "Keep rule", "Keep everything")
     tick(c, "Toasts and banners", false)
+    tick(c, "Fishing row", false)
     tick(c, "Hunger reminder", false)
     pick(c, "Tank look", "3D scene")
     slide(c, "Most 3D models", 30)
@@ -403,23 +442,23 @@ T.describe("The panel from login to login", function()
     account, character = copy(c.env.AzerothAquariumDB), copy(c.env.AzerothAquariumCharDB)
     T.deepEq(values(client({ account = account, char = character })), {
       { "dropdown", "When AFK", "pause" }, { "checkbox", "Sounds", true }, { "checkbox", "Toasts and banners", false },
-      { "checkbox", "Hunger reminder", false }, { "dropdown", "Keep rule", "all" }, { "dropdown", "Tank look", "scene" },
+      { "checkbox", "Fishing row", false }, { "checkbox", "Hunger reminder", false }, { "dropdown", "Keep rule", "all" }, { "dropdown", "Tank look", "scene" },
       { "slider", "Most 3D models", 30 }, { "checkbox", "Fast care clock", false } })
   end)
 
   -- Core/SavedData.lua mends the account's values; ns.TankWindow reads the character's with a check.
   T.it("shows the default for a damaged value at the next login, and Blizzard's Defaults button brings back every other", function()
-    account.settings.keep, account.settings.popups, account.settings.verbosity = 7, "no", 2
+    account.settings.keep, account.settings.popups, account.settings.verbosity, account.settings.line = 7, "no", 2, 0
     character.ui.renderMode, character.ui.modelCap = "hologram", 2.5
     local c = client({ account = account, char = character })
     T.deepEq(values(c), DEFAULTS)
     T.deepEq(c.env.AzerothAquariumDB.settings,
-      { afk = "pause", sound = true, verbosity = 1, popups = true, keep = { mode = "rule" }, places = {} })
+      { afk = "pause", sound = true, verbosity = 1, popups = true, line = true, keep = { mode = "rule" }, places = {} })
     pick(c, "When AFK", "Keep watch")
     pick(c, "Keep rule", "Keep everything")
     pick(c, "Tank look", "3D models")
     slide(c, "Most 3D models", 0)
-    for _, name in ipairs({ "Sounds", "Toasts and banners", "Hunger reminder" }) do tick(c, name, false) end
+    for _, name in ipairs({ "Sounds", "Toasts and banners", "Fishing row", "Hunger reminder" }) do tick(c, name, false) end
     tick(c, "Fast care clock", true)
     for _, one in ipairs(open(c)) do one.setting:SetValueToDefault() end
     T.deepEq(values(c), DEFAULTS)
@@ -433,7 +472,7 @@ T.describe("A client or a save that cannot take them all", function()
     for _, name in ipairs({ "CreateSlider", "CreateSliderOptions", "SetLabelFormatter", "MinimalSliderWithSteppersMixin" }) do
       local c, names = client({ lacks = { name } }), {}
       for i, one in ipairs(open(c)) do names[i] = one.name end
-      T.deepEq(names, { "When AFK", "Sounds", "Toasts and banners", "Hunger reminder", "Keep rule", "Tank look",
+      T.deepEq(names, { "When AFK", "Sounds", "Toasts and banners", "Fishing row", "Hunger reminder", "Keep rule", "Tank look",
         "Fast care clock" }, name)
       T.deepEq(c.ctl.errors, {})
     end

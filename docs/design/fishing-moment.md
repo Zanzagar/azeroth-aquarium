@@ -59,7 +59,7 @@ You read no manual, chose no key and aimed at nothing. And every fish you caught
 
 | Piece | Size and place | Made from |
 |---|---|---|
-| **The row** | 248 x 32, centred 8 above Blizzard's cast bar (208 x 11). Its spot is read once a line has been out for a second, and counts from the next time the row fades in (before that, and without that bar: 240 above the bottom centre, T). It can be moved. Clicks pass through, except on the closing line of a trip | our own frame on `UIParent`, strata MEDIUM; fades in 0.2 s |
+| **The row** | 248 x 32, centred 8 above Blizzard's cast bar (208 x 11). Its spot is read once a line has been out for a second, and counts from the next time the row fades in (before that, and without that bar: 240 above the bottom centre, T). It can be moved while Blizzard's Edit Mode is open: there it shows an example to drag, and a right-click takes it back to this spot. Clicks pass through, except on that example and on the closing line of a trip | our own frame on `UIParent`, strata MEDIUM; fades in 0.2 s |
 | Key cap | 32 x 28 at the left, wider to the left for a long name; black key name | `KeyBindingTemplate`, 40 x 35 at scale 0.8 [V `NOW/Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:2292`] |
 | Mouse picture, same place | 21 x 28 | atlas `newplayertutorial-icon-mouse-leftbutton` or `-rightbutton`, 52 x 69 [V client table] |
 | Words | 208 x 28, text 8 from its left edge. One line: `GameFontHighlightLarge`. Two lines: `GameFontNormal` over `GameFontHighlightSmall` | atlas `ui-castingbar-textbox`, the plate under Blizzard's own bar [V `CastingBarFrame.xml:198`] |
@@ -68,7 +68,7 @@ You read no manual, chose no key and aimed at nothing. And every fish you caught
 | Its surface | 18 below the water's top edge | the tank's own tint, with a 1-unit light edge |
 | Its bobber | 24 x 24 | the game's model 201000; until that is seen working, atlas `Cursor_Fishing_32` at 20 x 20 [V they exist] |
 | Its line | 1.5 thick, white at half strength, from the water's top right corner to the bobber | `CreateLine` |
-| The toast | Living Barrel's own, its lower edge 12 above the row | `D/ui-style.md` row 18 |
+| The toast | Living Barrel's own, its lower edge 12 above the row, but never below its own 250. At 250 too when you have moved the row or switched it off, or when no toast fits above it | `D/ui-style.md` row 18 |
 
 If the big or pinned tank is already open, the line hangs there and no small one opens. **One rule to learn: a key cap means that key works now; a row without a cap means it is resting, or that we do not know your key.** Shape says it, not colour.
 
@@ -127,7 +127,7 @@ If the big or pinned tank is already open, the line hangs there and no small one
 
 - It comes after the first catch, when its line and toast have faded, through Living Barrel's polite popup queue. Never at login, never while a line is out, never over a game window. It comes **once**. Casting puts it away for good, and the closing line of that trip then says where the choices are. Nothing asks again: the owner ruled out "pop-up offers" (`D/brief.md:111-112` V).
 - A flat panel (`DefaultPanelFlatTemplate`, 300 x 190, `UICheckButtonTemplate`) above the row. It shows only the lines whose part is installed. If the game is muted, the third line becomes "Mark the bobber for me". If Fishing has no key, or a gamepad is in use, the first line is missing.
-- The same choices stand under Options > AddOns, plus: show the row; ignore a second press for 0.5 to 3.0 s; move and reset. The options page also says: "No addon can tell when a fish bites. This one does not either." One button there puts the game's settings back, for the day something went wrong (section 7, rule 3).
+- The same choices stand under Options > AddOns, plus: show the row; ignore a second press for 0.5 to 3.0 s. The row is moved, and put back, in Blizzard's Edit Mode (section 3), which the tooltip says. The options page also says: "No addon can tell when a fish bites. This one does not either." One button there puts the game's settings back, for the day something went wrong (section 7, rule 3).
 - **Mark the bobber** (off unless chosen): a still 48 x 48 fishing cursor over the real bobber. It shows where to look, not when to press.
 
 ## 7. What is borrowed, and how it goes back

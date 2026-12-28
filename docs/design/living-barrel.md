@@ -39,6 +39,8 @@ logs     = { restock = {}, catchLog = {}, unknownIDs = {}, clock = {}, pedigree 
 settings gains verbosity = 1 (0: no reminder line), popups = true, keep = { mode = "rule" } ("rule" or "all": section 8), places = {}
 settings.places = { [frame name of a UI/Kit window] = { point, relativePoint, x, y } }: the anchor to the screen where the player's last drag
              left it. x and y may be below 0.
+             Account schema 6 (the Line Home's words) adds line = true (the fishing row is shown) and one name to places, AzerothAquariumLine.
+             A schema 5 save is repaired on its way there as it was at schema 5.
 
 resident = { item = speciesID, at = "brook" or "reserve", grade = 1..7, w = hundredths of a pound, q = 1..5,
              traits = Genetics.serialize's string, stage = 3, careSec = 0, fedUntil = playedSec, makeUntil = 0, acc = 0, flags = 0,
@@ -222,7 +224,7 @@ The other T rules are in section 7. Both full: the fish is restocked with its ow
 | `TankWindow.TUNABLE` | `UI/TankWindow.lua` | wellTop 78, fightLine false, makingUp "Peckish", glint 0.5, gradeStep: even steps from Runt to Colossal |
 | `TankBar.TUNABLE` | `UI/TankBar.lua` | narrow 440, barWidth 150, track 19, gap 4, groupGap 8, countUp 0.5, buyRest 1, refreshEvery 1. full, small: the controls' widths. steps: what shrinks first. pictures: the small buttons' |
 | `MoteView.TUNABLE` | `UI/MoteView.lua` | motes 60, moteSize 24, moteGrows 3, glints 40, glintEach 5, glintSize 14, pairSize 24, pairAlpha 0.6, refreshEvery 1 |
-| `CatchToast.TUNABLE` | `UI/CatchToast.lua` | bottom 284 (12 above the fishing row), textLeft 10, textWidth 180, textTop 5, lineGap 2 |
+| `CatchToast.TUNABLE` | `UI/CatchToast.lua` | bottom 250 (or 12 above the fishing row, when that is higher and at its own place), textLeft 10, textWidth 180, textTop 5, lineGap 2 |
 | `LevelBanner.TUNABLE` | `UI/LevelBanner.lua` | margin 10, gap 3, textWidth 398 |
 | `TripSummary.TUNABLE` | `UI/TripSummary.lua` | margin 8, gap 6, textWidth 195, textTop 14, textGap 2, countInset 8, footerLines 3, footerHeight 55 |
 | `ResidentCard.TUNABLE` | `UI/ResidentCard.lua` | footer 294, nameWidth 260, icon 96, margin 18, gutter 16, rowHeight 17, sumTop 14, traitsTop 52, glimmerTop 166, originTop 192, buttonTop 258, buttonGap 6, refreshEvery 1, buttonWidth: 104, 64, 80, 64 |
