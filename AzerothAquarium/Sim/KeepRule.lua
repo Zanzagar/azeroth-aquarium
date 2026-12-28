@@ -13,7 +13,7 @@ local RARE = 3 -- its place in K14's tiers
 local function reasonFor(fish, free)
   local firsts = fish.firsts
   return firsts.species and "species" or firsts.grade and "grade" or firsts.sheen and "sheen"
-    or fish.q >= RARE and "rare" or fish.lunker and "lunker"
+    or fish.q >= RARE and "rare" or fish.lunker and "lunker" or fish.rumour and "rumour"
     or free.display > 0 and "slot" or nil
 end
 
@@ -24,8 +24,9 @@ function KeepRule.whenFull(_, reason)
   return { action = "restock", reason = "full", wanted = reason }
 end
 
--- fish = { firsts = { species, grade, sheen }, q, lunker }, free = { display, reserve }: open places. mode: "all" keeps every
--- fish, and any other word is the rule. Returns { action = "display", "reserve" or "restock", reason, wanted }.
+-- fish = { firsts = { species, grade, sheen }, q, lunker, rumour }, free = { display, reserve }: open places. rumour: what
+-- ns.Legends.wants says, or nil for no. mode: "all" keeps every fish, and any other word is the rule. Returns { action = "display",
+-- "reserve" or "restock", reason, wanted }.
 function KeepRule.decide(fish, free, mode)
   local reason = mode == "all" and "all" or reasonFor(fish, free)
   if not reason then return { action = "restock", reason = "repeat" } end
