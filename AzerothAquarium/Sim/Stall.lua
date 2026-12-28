@@ -88,7 +88,9 @@ local function mostSlots()
 end
 
 -- The stock of a day, from the account and the day (gdd.md:738). [T] What the player owns comes last, so a new piece shows while
--- there is one. Among the new pieces each is as likely as the others, and so is each among his own.
+-- there is one. But where all the new ones would just fit into the slots, one of them waits for another day, if he owns enough to
+-- fill its place: else the stall would show the same pieces each day until he buys one (V12: "looking at the store each day").
+-- Among the new pieces each is as likely as the others, and so is each among his own.
 local function draw(state, day, ctx)
   local new, owned = {}, {}
   for _, entry in ipairs(ctx.pool) do
@@ -96,7 +98,8 @@ local function draw(state, day, ctx)
     list[#list + 1] = entry.id
   end
   local rng, most = ns.Rolls.newStream(ns.Rolls.seedFrom("stall", ctx.seed, day)), mostSlots()
-  local rows = ns.Rolls.sample(rng, new, most)
+  local waits = #new >= TUNE.slots and #new <= most and #new + #owned > most
+  local rows = ns.Rolls.sample(rng, new, waits and #new - 1 or most)
   for _, id in ipairs(ns.Rolls.sample(rng, owned, most - #rows)) do rows[#rows + 1] = id end
   state.day, state.rows, state.bought = day, rows, {}
 end

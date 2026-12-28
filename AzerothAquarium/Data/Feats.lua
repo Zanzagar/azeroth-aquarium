@@ -433,10 +433,10 @@ local LIST = {
     { 9, "helpingFin", 5, count("companions", 1) },
     { 10, "fourCompanions", 10, count("companions", 4), rung = 6 }, -- rung 2 has two of them
     { 11, "fullRoster", 25, count("companions", 7), rung = 6 },
-    -- The 50 and the 75 wait for more rows in Data/Decor.lua: those of the Codex pages, of the stall and of later rungs.
+    -- The 75 needs the pieces of rung 7 (Data/Decor.lua).
     { 12, "homelyWaters", 5, count("decor", 25) },
     { 13, "wellAppointed", 10, count("decor", 50) },
-    { 14, "treasureKeeper", 25, count("decor", 75) },
+    { 14, "treasureKeeper", 25, count("decor", 75), rung = 7 },
     { 15, "setPiece", 5, count("sets", 1), rung = 6 },
     { 16, "fourSets", 10, count("sets", 4), rung = 6 },
     { 17, "comfortEverywhere", 10, count("comfortEverywhere", 1), rung = 6 },

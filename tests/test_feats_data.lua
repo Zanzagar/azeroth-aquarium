@@ -5,8 +5,8 @@ local T = ...
 
 -- The modules in the TOC's order, Sim before Data.
 local ns = {}
-for _, file in ipairs({ "Sim/Rolls.lua", "Sim/Feats.lua", "Data/Constants.lua", "Data/Species.lua", "Data/Pages.lua",
-  "Data/Companions.lua", "Data/Chambers.lua", "Data/Feats.lua" }) do
+for _, file in ipairs({ "Sim/Rolls.lua", "Sim/Feats.lua", "Data/Constants.lua", "Data/Catalog.lua", "Data/Species.lua", "Data/Pages.lua",
+  "Data/Companions.lua", "Data/Chambers.lua", "Sim/Decor.lua", "Data/Decor.lua", "Data/Feats.lua" }) do
   assert(loadfile("AzerothAquarium/" .. file))("AzerothAquarium", ns)
 end
 local Feats, rows, facts = ns.Feats, ns.FeatsData.rows, ns.FeatsData.facts
@@ -270,7 +270,7 @@ local LATER = {
   [5] = { 401, 402, 403, 404, 405, 406, 407, 408, 409, 412, 1004, 1005 },
   [6] = { 505, 506, 507, 508, 510, 511, 515, 516, 517, 518, 519, 520, 521 },
   [7] = { 210, 211, 212, 213, 219, 522, 706, 709, 710, 711, 712, 713, 714, 715, 716, 717, 820, 901, 902, 903, 904, 906, 1001, 1006,
-    1210 },
+    1210, 514 },
   [8] = { 410, 411 },
 }
 
@@ -293,6 +293,27 @@ local function most(rung)
 end
 
 T.describe("A rung", function()
+  -- The counts of the tables, where a Feat asks for so many of something. most() below gives any number and proves the rung alone.
+  T.it("has as many species and pieces of decor as its Feats ask for, but for one that waits for more fish", function()
+    local function there(rung)
+      local species, owned = 0, {}
+      for _, row in ipairs(ns.Species.list) do species = species + (row.seasonal and 0 or 1) end
+      for _, piece in ipairs(ns.DecorData.rows) do
+        -- The three gold piles ask for coins of which nobody knows that Forever has 30 (docs/design/feats.md:178).
+        if not piece.held and piece.rung <= rung and piece.source ~= "coins" then owned[piece.id] = 1 end
+      end
+      return { species = species, decor = ns.Decor.unique(owned) }
+    end
+    local short = {}
+    for _, row in ipairs(rows) do
+      for _, way in ipairs(waysOf(row)) do
+        local has = way.atLeast and there(row.rung or 2)[way.fact]
+        if has and has < way.atLeast then short[#short + 1] = ("%d: %d of %d"):format(row.id, has, way.atLeast) end
+      end
+    end
+    T.deepEq(short, { "204: 27 of 30" })
+  end)
+
   local shipped = keySet(ids(byID))
   for _, list in pairs(LATER) do
     for _, id in ipairs(list) do shipped[id] = nil end

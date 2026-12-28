@@ -484,6 +484,41 @@ T.describe("The pool", function()
     end
   end)
 
+  -- Every buyer comes through the point where just as many pieces are new to him as the stall has slots.
+  T.it("changes on most days however many of its pieces the player owns", function()
+    local real = Stall.pool(ns.DecorData, 2)
+    for _, talents in ipairs({ {}, { stallSlots = 1 } }) do
+      for owns = 0, #real do
+        local state, same, before, shown = Stall.newState(), 0, nil, {}
+        local owned = {}
+        for i = 1, owns do owned[real[i].id] = 1 end
+        for day = DAY, DAY + 59 do
+          local today = ids(Stall.today(state, day, ctx({ seed = SEED, pool = real, owned = owned, talents = talents })))
+          for _, id in ipairs(today) do shown[id] = true end
+          table.sort(today)
+          local pieces = table.concat(today, " ")
+          same, before = same + (pieces == before and 1 or 0), pieces
+        end
+        local where = owns .. " owned, " .. (talents.stallSlots or 0) .. " more slot"
+        T.truthy(same <= 20, where .. ": the same on " .. same .. " of 60 days")
+        for i = owns + 1, #real do T.truthy(shown[real[i].id], where .. ": never saw " .. real[i].id) end
+      end
+    end
+  end)
+
+  T.it("leaves no slot empty while there is a piece for it, however many of them the player owns", function()
+    for size = 4, 7 do
+      for owns = 0, size do
+        local owned = {}
+        for i = 1, owns do owned[990000 + i] = 1 end
+        for day = DAY, DAY + 9 do
+          local c = ctx({ pool = pool(size), owned = owned, talents = { stallSlots = 1 } })
+          T.eq(#Stall.today(Stall.newState(), day, c), math.min(size, 5), size .. " pieces, " .. owns .. " owned")
+        end
+      end
+    end
+  end)
+
   -- docs/design/milestone-readiness.md:63-65: rung 2 opens the offers of all levels that rung 1 passed at once.
   T.it("has a keepsake for each of the ten milestone offers that open at once, and none twice", function()
     local pools = { keepsake = Stall.pool(ns.DecorData, 2), provision = ns.Offers.PROVISIONS }
