@@ -609,7 +609,7 @@ There is no separate FEATS message (feats.md §9). The R9 and R11 additions bump
 - Boards are for the guild, plus a party board for the length of a party derby (fork 9 D: `owner-forks.md#decided-round2-confirmed-2026-12-07`), with no realm-wide records (fishing-log-addon.md:448). A modified client can still invent catches, and the boards say "honour system" (fishing-log-addon.md:479).
 
 **Trial and Veteran accounts** cannot send addon messages [L] (forever-api.md:287).
-- The client switches to watch-only when a real send on a route that should work (GUILD while in a guild, PARTY while grouped) fails with a code other than 3, 11 or 12; a debug flag can force such a failure for R3's exit (§14). A guildless, ungrouped character simply sends nothing, which proves nothing. For one Trial or Veteran account this follows a constraint the decision itself lists (`owner-forks.md#decided-social-2026-12-01`); if every account fails this way, that is the P8 failure, and the decided fallback applies (`owner-forks.md#decided-social-fallback-2026-12-01`).
+- The client switches to watch-only when a real send on a route that should work (GUILD while in a guild, PARTY while grouped) fails with a code other than 3, 8, 11 or 12; a debug flag can force such a failure for R3's exit (§14). A guildless, ungrouped character simply sends nothing, which proves nothing. For one Trial or Veteran account this follows a constraint the decision itself lists (`owner-forks.md#decided-social-2026-12-01`); if every account fails this way, that is the P8 failure, and the decided fallback applies (`owner-forks.md#decided-social-fallback-2026-12-01`).
 - Whether such accounts *receive* is part of P8. The tank stays fully playable solo, tokens still work, and power rewards never depend on social Feats (feats.md §7).
 
 ### 6.11 Rested bonus
@@ -935,7 +935,7 @@ Every rung is **client-loadable**: `make deploy` copies `AzerothAquarium/` into 
 **Side rung after R2: W2 Night Watch** (asap-plan.md §1; idle-progression.md §8).
 
 **R3 Guild Waters.**
-- *In:* HELLO, BOARD (podium and badged records), DERBY (flat water, seed-check, plausibility), FEED (opt-in), tokens with the chat filter, export strings, watch-only and local-only modes, the Guild Waters panel, and a debug flag that forces a send failure with a code other than 3, 11 or 12 (dev builds, like `/aquarium fast`); the P20 commtest extension.
+- *In:* HELLO, BOARD (podium and badged records), DERBY (flat water, seed-check, plausibility), FEED (opt-in), tokens with the chat filter, export strings, watch-only and local-only modes, the Guild Waters panel, and a debug flag that forces a send failure with a code other than 3, 8, 11 or 12 (dev builds, like `/aquarium fast`); the P20 commtest extension.
 - *Out:* gene gifts (R5) and VISIT (R7).
 - *Gate:* P8 and P17. *Fallback:* the decided one (`owner-forks.md#decided-social-fallback-2026-12-01`).
 - *Done when (client-verified):* if P8 passed, two guild accounts see each other's HELLO and boards and finish a 30-min derby (K66), and the debug flag's forced send failure flips one client to watch-only. If P8 failed, the decided fallback ships, and this exit stands in for v1.0: after its real send failure the client shows the watch-only notice, or the local-only notice if receiving failed too; the panel shows the player's own weekly board; an export string copied from one client imports on a second with its checksum intact; and a pasted token reaches the second client's chat, as a link if P17 passed.
