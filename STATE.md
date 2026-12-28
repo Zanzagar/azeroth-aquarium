@@ -18,11 +18,11 @@ One page, current truth. Correct a line where it stands; history lives in git.
      branch approve it, the full picture check passes, 1,629 companion tests (WSL-verified). Left: a Windows build with WoW closed, one run on
      the owner's PC, which needs a new yes, and the merge.
   3. **[The Line Home](docs/design/owner-forks.md#decided-line-home-2026-12-25)**, our own fishing screen: its first step, the words,
-     is being built on `rung/line-home`, from Living Barrel. The state machine and the listener are approved (`ef7b8bf`); the keys, the row, its
-     setting and a played session are being built. Which events a real cast sends is known only after a fishing session.
+     is being built on `rung/line-home`, from Living Barrel. The state machine, the listener and the key hint are approved (`d8c04ab`); the row on
+     the screen, its setting and a played session are being built. Which events a real cast sends is known only after a fishing session.
   4. **R2 Keeper's Path**, its engines beside it, each approved and stub-verified, none wired in yet. Levels, talents, breeding, rested hours, orders,
-     special food, companions, the four new waters, decor and the daily stall are together on `rung/engines` (`d7d74a1`). The Codex pages are being
-     built on `rung/r2-codex`. The stall needs a longer list of pieces before rung 2: only three name it as their source. Guild engines wait on `rung/r3-guild-waters`.
+     special food, companions, the four new waters, decor and the daily stall are together on `rung/engines` (`0e1ab99`, 3,300 tests), with 47 Codex
+     pages and the homes of finds, coins and trophies. The stall needs a longer list of pieces before rung 2: only three name it as their source. Guild engines wait on `rung/r3-guild-waters`.
   5. **Two choices wait for the owner,** measured on the real engine: how fast the first Keeper levels come, and what a full Reserve does. The
      private page "Two early-game choices" has six options for each.
   6. **After a fishing session** (`/aquarium checklist`): pull the save at once, before 400 more loot windows. It gates R1 and the Catch slice. Then
