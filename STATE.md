@@ -21,9 +21,10 @@ One page, current truth. Correct a line where it stands; history lives in git.
      stands on `rung/line-home`, on top of Living Barrel. Step 1 is
      finished (`410ccca`, 3,071 tests, stub-verified): every part is reviewed, and independent checks found what was still untrue, which is fixed.
      Which events a real cast sends is known only after a fishing session.
-  4. **R2 Keeper's Path**, its engines beside it, each approved and stub-verified, none wired in yet. Levels, talents, breeding, rested hours, orders,
-     special food, companions, the four new waters, decor and the daily stall are together on `rung/engines` (`0a33441`, 3,626 tests), with 47 Codex
-     pages, the homes of finds, coins and trophies, the guild engines and the last of the bloodlines. The stall needs a longer list of pieces before rung 2: only three name it as their source.
+  4. **R2 Keeper's Path.** Every engine of rungs 2 to 8 is built, approved and stub-verified, on `rung/engines` (`2aeb6f3`); none is wired in. On
+     `rung/r2-keepers-path` (`a329d73`, 4,313 tests) they stand with Living Barrel and the Line Home, ready for the wiring, which is planned in
+     eight waves. **It waits for the owner:** [the order of December 26](docs/design/owner-forks.md#decided-build-on-2026-12-26) puts the in-game
+     second screen first.
   5. **Two choices wait for the owner,** measured on the real engine: how fast the first Keeper levels come, and what a full Reserve does. The
      private page "Two early-game choices" has six options for each.
   6. **After a fishing session** (`/aquarium checklist`): pull the save at once, before 400 more loot windows. It gates R1 and the Catch slice. Then
