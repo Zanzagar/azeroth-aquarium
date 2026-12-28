@@ -93,7 +93,7 @@ local function addsNothing(opts)
 end
 
 function Collections.plaque(state, key, opts)
-  if key == "" or type(key) == "string" and key:sub(1, #SHOW) == SHOW then return false end
+  if type(key) ~= "string" or key == "" or key:sub(1, #SHOW) == SHOW then return false end
   local plaques, show = state.trophies, SHOW .. key
   if plaques[show] or not plaques[key] and opts and addsNothing(opts) then key = show end
   return enter(plaques, key)

@@ -2,7 +2,7 @@
 -- Implements docs/design/brief.md#decided-brief-2026-12-01 and #decided-gdd-plan-2026-12-01. The rules are
 -- docs/design/gdd.md:191 (K12), :240 (K61), :249 (K70), :463, :464, :470 and :480; the saved shape is
 -- docs/design/living-barrel.md sections 1 and 7, and two fields of a page that came after it, both nil until they are needed:
---   n = the live fish caught there while a fish of the Classic lists was still to be found, opt = { [speciesID] = true }
+--   n = the live fish caught there while a required fish was still to be found, opt = { [speciesID] = true }
 -- Pure: no WoW API, no clock. It writes into the codex it is given, so its caller answers for ns.readOnly.
 --   Codex.new()                              -> an empty codex
 --   Codex.record(codex, unit, where, live, talent) -> firsts, paid, page, optional, discovered. One fish.

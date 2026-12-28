@@ -719,6 +719,13 @@ T.describe("The stars in words (ui-style.md section 6)", function()
     T.deepEq(tip(c, stars), { "title: 0 of 3 stars", words("Raw Slitherskin Mackerel and Raw Brilliant Smallfish") })
     T.eq(button(c, "All species"):GetScript("OnEnter"), nil)
   end)
+
+  T.it("name no fish on a page that asks for none any more", function()
+    local c = client({ map = 2521 }) -- Zephras Isle asks for the Smallfish alone
+    for _ = 1, 150 do catch(c, MACKEREL, { map = 2521 }) end
+    c.codex.Show()
+    T.deepEq(tip(c, button(c, "Zephras Isle")), { "title: 1 of 3 stars", words("any fish but a seasonal one") })
+  end)
 end)
 
 T.describe("While it is open", function()

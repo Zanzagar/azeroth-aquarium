@@ -26,6 +26,7 @@ local L = {
   STARS = "%d of %d stars",
   STAR = { "1 star: Charted", "2 stars: Surveyed, %s at Hefty or better", "3 stars: its Legend, arrives with R7" },
   AND = " and ",
+  ANY = "any fish but a seasonal one", -- for a page that asks for none, or for none any more (Codex.TUNABLE.anyFish)
   REWARD = { "1 star: %d Glimmer, %d XP", "2 stars: %d Glimmer, %d XP" }, -- none for the third before its rung
   NEXT = "Next missing: %s, %s",
   UNKNOWN = "?", NOT_YET = "Not caught yet",
@@ -118,6 +119,7 @@ local function tellStars(owner, view)
     for _, row in ipairs(view.rows) do
       if row.required then asked[#asked + 1] = Env.itemName(row.item) end
     end
+    if not asked[1] then asked[1] = L.ANY end
     Env.call("GameTooltip_SetTitle", tooltip, L.STARS:format(view.stars, #L.STAR))
     for _, words in ipairs(L.STAR) do
       Env.call("GameTooltip_AddNormalLine", tooltip, words:format(table.concat(asked, L.AND)))

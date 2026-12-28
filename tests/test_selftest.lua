@@ -120,8 +120,7 @@ T.describe("SelfTest", function()
     T.truthy(each < 0.005, ("took %.4f s"):format(each))
   end)
 
-  -- The last two stand behind the timed test on purpose: before it, the garbage they leave adds 2 to 3 ms to its 5.
-  -- This one: what a client that rolls otherwise would show, whichever part of the roll it is that differs.
+  -- What a client that rolls otherwise would show, whichever part of the roll it is that differs.
   T.it("shows a roll with any other field, and one with a field more", function()
     local _, _, ns = boot()
     local roll, fields = ns.CatchRoll.roll, {}
