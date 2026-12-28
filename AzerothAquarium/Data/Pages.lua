@@ -188,7 +188,7 @@ end
 local REGION = { ek = true, kalimdor = true, none = true }
 local TAG = { classic = true, sampled = true }
 
--- Check(ns.Catalog, ns.Species) -> list of problems, empty when the pages are sound. It reads those that wait as well.
+-- Check(ns.Catalog, ns.Species) -> list of problems, empty when the pages are sound.
 function Pages.Check(catalog, species)
   local problems, pageOfID, pageOfMap = {}, {}, {}
   local function checkFish(bad, page, id, asked)

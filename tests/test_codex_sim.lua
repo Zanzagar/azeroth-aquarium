@@ -1364,7 +1364,7 @@ T.describe("A save of Living Barrel", function()
     end
   end)
 
-  -- A page whose Classic fish were all caught has nothing to mend, so its record keeps Living Barrel's fields and no other.
+  -- A page whose required fish were all caught has nothing to mend, so its record keeps Living Barrel's fields and no other.
   T.it("gets no new field on the pages it has finished", function()
     local codex = livingBarrel()
     for _, step in ipairs({ { SMALLFISH, ELWYNN }, { 8365, ELWYNN }, { MACKEREL, DUROTAR }, { SMALLFISH, 2521 }, { SMALLFISH, DUN_MOROGH } }) do

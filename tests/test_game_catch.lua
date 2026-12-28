@@ -10,8 +10,8 @@ local Game = ns.Game
 local copy = ns.Util.deepCopy
 
 local RUNT, SOUND, HEFTY, PRIZE, LUNKER = 1, 3, 4, 5, 7
--- Maps: Elwynn Forest 1429 asks for 6291 alone (Data/Pages.lua). 1453 has no page.
-local ELWYNN, NO_PAGE = 1429, 1453
+-- Maps: Elwynn Forest 1429 asks for 6291 alone (Data/Pages.lua). 1427 has no page.
+local ELWYNN, NO_PAGE = 1429, 1427
 local SMALLFISH, MACKEREL = 6291, 6303
 
 -- A catch as ns.Living hands it over: Raw Brilliant Smallfish in Elwynn Forest, unless `over` says otherwise.
@@ -315,14 +315,14 @@ T.describe("A catch also", function()
   T.it("leaves its row in the logs", function()
     local game, db = fullBarrel(11)
     local logs = db.logs
-    T.eq(logs.catchLog[1], "1;1766600002;fish;6291;3;50;1;display;1453")
+    T.eq(logs.catchLog[1], "1;1766600002;fish;6291;3;50;1;display;1427")
     T.deepEq(logs.restock, {})
     catch(game, { caught = 6643, bloated = true, q = 2 }, { itemID = 6643, map = NO_PAGE })
     game:Catch(event({ itemID = 6455, kind = "junk" }))
-    T.eq(logs.catchLog[5], "11;1766600002;fish;6643;3;50;2;restock;1453", "the item as it was caught")
+    T.eq(logs.catchLog[5], "11;1766600002;fish;6643;3;50;2;restock;1427", "the item as it was caught")
     T.eq(logs.catchLog[6], "12;1766600002;junk;6455;;;;log;1429")
     T.eq(#logs.catchLog, 6)
-    T.deepEq(logs.restock, { "11;1766600002;6643;3;50;2;1453" })
+    T.deepEq(logs.restock, { "11;1766600002;6643;3;50;2;1427" })
     T.deepEq(logs.unknownIDs, {})
   end)
 
