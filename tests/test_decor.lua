@@ -7,7 +7,7 @@ local T = ...
 local function load()
   local ns = {}
   for _, file in ipairs({ "Core/Util.lua", "Sim/Aquarium.lua", "Sim/Talents.lua", "Sim/Chamber.lua", "Sim/Decor.lua",
-    "Data/Constants.lua", "Data/Catalog.lua", "Data/Talents.lua", "Data/Chambers.lua", "Data/Decor.lua" }) do
+    "Data/Constants.lua", "Data/Catalog.lua", "Data/Talents.lua", "Data/Chambers.lua", "Data/Pages.lua", "Data/Decor.lua" }) do
     assert(loadfile("AzerothAquarium/" .. file))("AzerothAquarium", ns)
   end
   return ns
@@ -21,8 +21,8 @@ local function talents(ranks) return ns.Talents.effects(ranks, 6) end
 local DOCS = {}
 -- A line of a document, and "" past its end.
 local function line(src)
-  local path, number = src:match("^(docs/research/[%w-]+%.md):(%d+)$")
-  assert(path, "no line of a research document: " .. src)
+  local path, number = src:match("^(docs/%l+/[%w-]+%.md):(%d+)$")
+  assert(path, "no line of a document: " .. src)
   if not DOCS[path] then
     DOCS[path] = {}
     for text in io.lines(path) do table.insert(DOCS[path], text) end
@@ -30,8 +30,11 @@ local function line(src)
   return DOCS[path][tonumber(number)] or ""
 end
 
--- Whether the line names this very number, and not a longer one that holds it.
-local function names(src, number) return (" " .. line(src) .. " "):find("%D" .. number .. "%D") ~= nil end
+-- Whether the line of the research names this very number, and not a longer one that holds it.
+local function names(src, number)
+  assert(src:find("^docs/research/"), "no line of the research: " .. src)
+  return (" " .. line(src) .. " "):find("%D" .. number .. "%D") ~= nil
+end
 
 T.describe("The list of decor", function()
   -- gdd.md:518-523, with each set's source. "held": gdd.md:514 gives Blackfathom two pieces, and no document the second one's ID.
@@ -58,11 +61,12 @@ T.describe("The list of decor", function()
     })
   end)
 
-  -- gdd.md:474-475: what fished junk, treasure and coins turn into. feats.md:292 and :299: two stages of the Heritage Reef.
+  -- gdd.md:474-475: what fished junk, treasure and coins turn into. feats.md:292 and :299: two stages of the Heritage Reef. The
+  -- stall's: owner-forks.md, V12.
   T.it("has the pieces outside of a set, by source", function()
     local bySource = {}
     for _, piece in ipairs(ns.DecorData.rows) do
-      if not piece.set then
+      if not piece.set and piece.source ~= "page" then -- those have a test of their own
         local ids = bySource[piece.source] or {}
         bySource[piece.source], ids[#ids + 1] = ids, piece.id
         T.eq(piece.rung, 2, piece.id)
@@ -73,6 +77,7 @@ T.describe("The list of decor", function()
       finds = { 190400, 196976, 196982, 200829, 196998, 196999, "icon:6455", "icon:6352", "icon:6307" },
       coins = { 200137, 200136, 200135 },
       Feats = { 201354, 201355 },
+      stall = { 201490, 200952, 219372, 195179, 201292, 200819, 200822, 194204, 189085, 189086 },
     })
   end)
 
@@ -86,12 +91,46 @@ T.describe("The list of decor", function()
         T.eq(ns.DecorData.byID[piece.id], piece)
         seen[piece.id], count = true, count + 1
         local item = tostring(piece.id):match("^icon:(%d+)$")
-        T.eq(piece.kind, item and "icon" or "model", piece.id)
-        T.truthy(names(piece.src, item or piece.id), piece.src .. " does not name " .. piece.id)
+        if piece.source ~= "page" then
+          T.eq(piece.kind, item and "icon" or "model", piece.id)
+          T.truthy(names(piece.src, item or piece.id), piece.src .. " does not name " .. piece.id)
+        end
       end
     end
-    T.eq(count, 11 + 9 + 3 + 2)
+    T.eq(count, 11 + 9 + 3 + 2 + 10 + 47)
     for id in pairs(ns.DecorData.byID) do T.truthy(seen[id], id) end
+  end)
+
+  -- docs/design/consolidation.md, D3: "one source per decor piece". So a loose piece of the stall is one that no plan keeps for
+  -- another place. The two files here are pitches, which the decided plans replaced.
+  T.it("sells at the stall what no design document names, but for five pieces of two old pitches", function()
+    local new, found = {}, {}
+    for _, piece in ipairs(ns.DecorData.rows) do
+      if piece.source == "stall" and not piece.set then new[piece.id] = true end
+    end
+    local list, files = assert(io.popen("find docs/design -name '*.md'")), 0
+    for path in list:lines() do
+      local file, seen = path:match("^docs/design/(.+)$"), {}
+      local handle = assert(io.open(path))
+      local text = handle:read("*a"):gsub("\226\128\147", "-") -- an en dash
+      handle:close()
+      files = files + 1
+      for number in text:gmatch("%d+") do
+        if new[tonumber(number)] then seen[tonumber(number)] = true end
+      end
+      for first, last in text:gmatch("(%d%d%d%d%d%d+)%-(%d%d%d%d%d%d+)") do -- such as the lanterns 199855-199858
+        for id in pairs(new) do
+          if id >= tonumber(first) and id <= tonumber(last) then seen[id] = true end
+        end
+      end
+      if file ~= "living-barrel.md" and next(seen) then found[file] = seen end -- that is the contract, which may name them
+    end
+    list:close()
+    T.truthy(files > 30, "only " .. files .. " documents")
+    T.deepEq(found, {
+      ["feats/collector.md"] = { [201490] = true, [200822] = true, [189085] = true },
+      ["pitches/collectors-atlas.md"] = { [200952] = true, [200819] = true },
+    })
   end)
 
   -- gdd.md:514: "with decor icons as the fallback".
@@ -104,7 +143,7 @@ T.describe("The list of decor", function()
       else
         T.truthy(names(piece.iconSrc, piece.icon), piece.iconSrc .. " does not name " .. piece.icon)
       end
-      if piece.kind == "icon" then T.eq("icon:" .. item, piece.id, "its own item's icon") end
+      if piece.source == "finds" and piece.kind == "icon" then T.eq("icon:" .. item, piece.id, "its own item's icon") end
     end
   end)
 
@@ -124,6 +163,42 @@ T.describe("The list of decor", function()
       end
     end
     T.truthy(prices.small < prices.medium and prices.medium < prices.large and prices.large < prices.centrepiece, "dearer by size")
+  end)
+end)
+
+-- gdd.md:191 (K12): a page's second star pays "the page's own decor piece, never a piece of a set".
+T.describe("The piece of a page", function()
+  T.it("is there for each of the 47 pages, a small flat one that the page alone gives", function()
+    local pieces, n = {}, 0
+    for _, piece in ipairs(ns.DecorData.rows) do
+      if piece.source == "page" then
+        pieces[piece.id], n = piece, n + 1
+        T.deepEq({ piece.kind, piece.size, piece.set, piece.rung, piece.display }, { "icon", "small", nil, 2, false }, piece.id)
+        T.truthy(line(piece.src):find("the page's own decor piece", 1, true), piece.src)
+      end
+    end
+    T.eq(n, 47)
+    for _, page in ipairs(ns.Pages.all) do
+      local id = ns.DecorData.pagePiece(page.id)
+      T.eq(id, "page:" .. page.id)
+      T.truthy(pieces[id], id)
+      pieces[id] = nil
+    end
+    T.eq(next(pieces), nil)
+  end)
+
+  T.it("is none for a page that there is not", function()
+    T.eq(ns.DecorData.pagePiece("badlands"), nil)
+    T.eq(ns.DecorData.pagePiece(nil), nil)
+  end)
+
+  -- The icons of Data/Catalog.lua: a Brilliant Smallfish, a Longjaw Mud Snapper, a Bristle Whisker Catfish and a Glossy Mightfish.
+  -- No list has a fish of the last two pages, so theirs is INV_Misc_Fish_02 (wow-assets.md:140).
+  T.it("shows the first fish that its page lists, and a common one where the page lists none", function()
+    for id, icon in pairs({ elwynn = 133894, thunderbluff = 133918, redridge = 133916, azshara = 134301, darkspear = 133888,
+      blastedlands = 133888 }) do
+      T.eq(ns.DecorData.byID["page:" .. id].icon, icon, id)
+    end
   end)
 end)
 
@@ -172,7 +247,7 @@ T.describe("What stands in a chamber", function()
 
   -- No repair sees to a later rung's chamber, so its list may have a gap or something that is no piece.
   T.it("counts in a list with gaps as well, and takes only pieces for pieces", function()
-    local gap = { [3] = { id = 201331, x = 1, y = 2, layer = 0 }, [4] = "damaged", [5] = { x = 1 }, note = { id = BARREL } }
+    local gap = { [3] = { id = 201331, x = 1, y = 2, layer = 0 }, [4] = "damaged", [5] = { x = 1 }, note = { id = 190304 } } -- a whole set
     uses(gap, ns.K.K36.pieceCost[ns.DecorData.byID[201331].size], 1)
     T.deepEq(Decor.sets(gap), { "azshara" })
   end)
@@ -183,6 +258,7 @@ T.describe("What stands in a chamber", function()
     uses(placed(ROWBOAT), 4, 1)
     uses(placed(CARCASS), 8, 1)
     uses(placed(BARREL, CARCASS, BARREL, "icon:6455"), 11, 4)
+    uses(placed("page:elwynn", "page:hyjal"), 2, 2) -- no decor of the Feats
   end)
 
   T.it("uses nothing while it is empty, as Living Barrel saves a chamber", function()
@@ -230,6 +306,19 @@ T.describe("A set", function()
   T.it("of Blackfathom is never complete", function()
     complete(placed(STATUE), "")
     complete(placed(STATUE, STATUE, 990001, "held"), "")
+  end)
+end)
+
+-- tests/testlib.lua: the check that the shares below go by.
+T.describe("T.near", function()
+  -- A tolerance below zero has room for nothing: a slip of the test's own, which passed wherever the numbers were equal.
+  T.it("takes no tolerance but a number from 0", function()
+    for _, eps in ipairs({ -1e-9, -1, 0 / 0, "0.1" }) do
+      T.raises(function() T.near(1, 1, eps) end, "tolerance", tostring(eps))
+    end
+    T.near(1, 1, 0)
+    T.near(1, 1.5, 0.5)
+    T.raises(function() T.near(1, 1.5, 0) end, "expected 1.5")
   end)
 end)
 
@@ -548,7 +637,18 @@ T.describe("The unique pieces", function()
         T.eq(Decor.unique({ [piece.id] = 1 }), 1, piece.source .. " " .. piece.id)
       end
     end
-    for _, source in ipairs({ "postcard", "stall", "plaque", "relic", "finds", "coins", "Feats" }) do T.truthy(sources[source], source) end
+    for _, source in ipairs({ "postcard", "stall", "plaque", "relic", "finds", "coins", "Feats", "page" }) do T.truthy(sources[source], source) end
+  end)
+
+  -- feats.md:166, AQ12: 25 pieces. It opens with rung 2 (feats.md:102), so what that rung ships has to be enough.
+  T.it("can be 25 in rung 2, even without a second star on any page", function()
+    local owned = {}
+    for _, piece in ipairs(ns.DecorData.rows) do
+      if piece.rung <= 2 and not piece.held and piece.source ~= "page" then owned[piece.id] = 1 end
+    end
+    T.eq(Decor.unique(owned), 9 + 3 + 2 + 13)
+    for _, page in ipairs(ns.Pages.all) do owned[ns.DecorData.pagePiece(page.id)] = 1 end
+    T.eq(Decor.unique(owned), 27 + 47)
   end)
 
   -- feats.md:100: seasonal decor and Night Watch finds "never advance a scoring feat". There are no such pieces yet.
@@ -648,6 +748,19 @@ T.describe("The repair", function()
       mends(function(aq) aq.decor = value or nil end, { "aquarium.decor was damaged: now what stands" },
         function(aq) aq.decor = { [BARREL] = 2, [RACK] = 1, ["icon:6455"] = 1 } end)
     end
+  end)
+
+  -- A save damaged by hand may have an ID as a number and as a text. Ten of them, since the order in a table is chance.
+  T.it("tells of two IDs that print alike in one order, the number first", function()
+    local aq, notes = aquarium({}), {}
+    aq.chambers.brook.decor = {}
+    for i, id in ipairs({ 189085, 189091, 189092, 189093, 190304, 190400, 190677, 191096, 196976, 199713 }) do
+      aq.chambers.brook.decor[i] = at(id)
+      aq.decor[id], aq.decor[tostring(id)] = 0.5, 0.5
+      notes[2 * i - 1] = "aquarium.decor." .. id .. " was damaged: now 1"
+      notes[2 * i] = "aquarium.decor." .. id .. " was damaged: now 0"
+    end
+    T.deepEq(Decor.repair(aq), notes)
   end)
 
   T.it("gives no second copy of a piece for an entry that it drops", function()

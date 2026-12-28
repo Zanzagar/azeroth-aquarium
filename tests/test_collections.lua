@@ -8,7 +8,7 @@ local T = ...
 -- The modules in the TOC's order, Data after Sim, so that a Sim file that reads a table at file level fails here.
 local ns = {}
 for _, file in ipairs({ "Core/Util.lua", "Sim/Rolls.lua", "Sim/Classify.lua", "Sim/Codex.lua", "Sim/Collections.lua", "Sim/Talents.lua",
-  "Data/Constants.lua", "Data/Catalog.lua", "Data/Species.lua", "Data/Pages.lua", "Data/Finds.lua", "Data/Talents.lua" }) do
+  "Data/Constants.lua", "Data/Catalog.lua", "Data/Species.lua", "Data/Pages.lua", "Data/Finds.lua", "Data/Decor.lua", "Data/Talents.lua" }) do
   assert(loadfile("AzerothAquarium/" .. file))("AzerothAquarium", ns)
 end
 local Collections = ns.Collections
@@ -62,6 +62,32 @@ T.it("The data cites for each piece, pile and quest fish a line of the research 
   for _, row in pairs(ns.Finds) do check(row.piece, row.src) end
   for _, row in ipairs(ns.CoinPiles) do check(row.piece, row.src) end
   for item, row in pairs(ns.QuestFish) do check(item, row.src) end
+end)
+
+-- A piece goes into the save by the ID that Data/Finds.lua gives it, and is placed by the one that Data/Decor.lua has.
+T.describe("The pieces of the finds and the coins", function()
+  T.it("are the decor of those two sources, each piece of them and no other", function()
+    local given, listed = { finds = {}, coins = {} }, { finds = {}, coins = {} }
+    for _, row in pairs(ns.Finds) do given.finds[row.piece] = row.src end
+    for _, row in ipairs(ns.CoinPiles) do given.coins[row.piece] = row.src end
+    for _, piece in ipairs(ns.DecorData.rows) do
+      if listed[piece.source] then listed[piece.source][piece.id] = piece.src end
+    end
+    T.deepEq(listed, given)
+  end)
+
+  -- gdd.md:514: a model that does not load shows its icon instead. Clams have different icons, and each brings its own bed.
+  T.it("fall back to the icon of an item that brings them, wherever it is a find's icon", function()
+    local n = 0
+    for _, piece in ipairs(ns.DecorData.rows) do
+      local item = piece.source == "finds" and tonumber(piece.iconSrc:match("item (%d+)$"))
+      if item then
+        T.eq(ns.Finds[item].piece, piece.id, "the icon of item " .. item)
+        n = n + 1
+      end
+    end
+    T.eq(n, 8, "all but the second chest, whose icon is another one")
+  end)
 end)
 
 T.describe("The home of a catch (gdd.md:269-275)", function()

@@ -4,7 +4,7 @@
 -- Sim/Collections.lua applies it. Pure data.
 -- src is where the piece's own ID comes from. The item's is in the comment, ffish being docs/research/forever-fishing.md.
 -- A piece's id is the fileID of its model, or "icon:" .. itemID where no model is known and the item's own icon stands in the
--- tank. Data/Decor.lua (branch rung/engines) has the same ids, and the save holds them, so they never change.
+-- tank. Data/Decor.lua has the same ids, and the save holds them, so they never change.
 local _, ns = ...
 
 local ASSETS, FISHING = "docs/research/wow-assets.md:", "docs/research/forever-fishing.md:"

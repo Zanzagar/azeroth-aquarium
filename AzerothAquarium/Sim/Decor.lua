@@ -193,7 +193,11 @@ function Decor.repair(state)
   for id in pairs(stands) do
     if state.decor[id] == nil then wrong[#wrong + 1] = id end
   end
-  table.sort(wrong, function(a, b) return tostring(a) < tostring(b) end)
+  table.sort(wrong, function(a, b) -- by what the notes say, and of two that print alike the number first
+    local x, y = tostring(a), tostring(b)
+    if x ~= y then return x < y end
+    return type(a) < type(b)
+  end)
   for _, id in ipairs(wrong) do
     state.decor[id] = isID(id) and (stands[id] or 0) or nil
     note("decor.", tostring(id), " was damaged: ", isID(id) and "now " .. state.decor[id] or "dropped")

@@ -7,8 +7,8 @@ local T = ...
 -- The modules in the TOC's order, Sim before Data, so that a Sim file that reads a Data table at file level fails here.
 local function load()
   local ns = {}
-  for _, file in ipairs({ "Core/Util.lua", "Sim/Rolls.lua", "Sim/Talents.lua", "Sim/Stall.lua",
-    "Data/Constants.lua", "Data/Catalog.lua", "Data/Talents.lua", "Data/Decor.lua" }) do
+  for _, file in ipairs({ "Core/Util.lua", "Sim/Rolls.lua", "Sim/Talents.lua", "Sim/Stall.lua", "Sim/Offers.lua",
+    "Data/Constants.lua", "Data/Catalog.lua", "Data/Species.lua", "Data/Pages.lua", "Data/Talents.lua", "Data/Decor.lua" }) do
     assert(loadfile("AzerothAquarium/" .. file))("AzerothAquarium", ns)
   end
   return ns
@@ -435,12 +435,17 @@ T.describe("A piece that left the pool", function()
 end)
 
 T.describe("The pool", function()
-  -- gdd.md:519: the Booty Bay docks are the one set with the stall as its source. The three ids are its table's.
-  T.it("is the decor whose source is the stall: today the three pieces of the Booty Bay docks, from rung 2 on", function()
-    local entries = Stall.pool(ns.DecorData, 2)
-    T.deepEq(ids(entries), { 189093, 189092, 189091 })
-    for _, entry in ipairs(entries) do T.eq(entry, ns.DecorData.byID[entry.id]) end
-    T.deepEq(ids(Stall.pool(ns.DecorData, 7)), { 189093, 189092, 189091 })
+  -- gdd.md:519: the Booty Bay docks are the one set with the stall as its source. The first three ids are its table's.
+  T.it("is the decor whose source is the stall: the Booty Bay docks and ten more pieces, from rung 2 on", function()
+    local REAL = { 189093, 189092, 189091, 201490, 200952, 219372, 195179, 201292, 200819, 200822, 194204, 189085, 189086 }
+    local entries, sizes = Stall.pool(ns.DecorData, 2), {}
+    T.deepEq(ids(entries), REAL)
+    for _, entry in ipairs(entries) do
+      T.eq(entry, ns.DecorData.byID[entry.id])
+      sizes[entry.size] = true
+    end
+    T.deepEq(sizes, { small = true, medium = true, large = true }, "something for each purse")
+    T.deepEq(ids(Stall.pool(ns.DecorData, 7)), REAL)
     T.deepEq(Stall.pool(ns.DecorData, 1), {})
   end)
 
@@ -458,8 +463,41 @@ T.describe("The pool", function()
   T.it("sells with the real pieces", function()
     local me = player({ pool = Stall.pool(ns.DecorData, 2) })
     local rows = me.look(DAY)
-    T.eq(#rows, 3)
+    T.eq(#rows, 4)
     for _, row in ipairs(rows) do T.eq(me.buy(DAY, row.id), ns.DecorData.byID[row.id].price) end
+  end)
+
+  -- owner-forks.md, V12: "things were exciting looking at the store each day". The three pieces of the docks were the same each day.
+  T.it("shows other real pieces than the day before, for sixty days, and each of them in that time", function()
+    local real = Stall.pool(ns.DecorData, 2)
+    for _, seed in ipairs({ 1, SEED, 4294967295 }) do
+      local state, shown, before = Stall.newState(), {}, nil
+      for day = DAY, DAY + 59 do
+        local today = ids(Stall.today(state, day, ctx({ seed = seed, pool = real })))
+        for _, id in ipairs(today) do shown[id] = true end
+        table.sort(today)
+        local pieces = table.concat(today, " ")
+        T.truthy(pieces ~= before, "account " .. seed .. ", day " .. day .. ": " .. pieces .. " again")
+        before = pieces
+      end
+      for _, entry in ipairs(real) do T.truthy(shown[entry.id], "account " .. seed .. " never saw " .. entry.id) end
+    end
+  end)
+
+  -- docs/design/milestone-readiness.md:63-65: rung 2 opens the offers of all levels that rung 1 passed at once.
+  T.it("has a keepsake for each of the ten milestone offers that open at once, and none twice", function()
+    local pools = { keepsake = Stall.pool(ns.DecorData, 2), provision = ns.Offers.PROVISIONS }
+    T.eq(ns.Offers.checkPools(pools), true)
+    for _, seed in ipairs({ 1, SEED, 4294967295 }) do
+      local offers, kept = ns.Offers.newState(), {}
+      T.eq(#ns.Offers.openEarned(offers, 50, { account = seed, rung = 2, owned = {}, pools = pools }), 10)
+      for level, offer in pairs(offers) do
+        T.truthy(offer.k, "account " .. seed .. " has no keepsake at " .. level)
+        T.eq(kept[offer.k], nil, "account " .. seed .. " has a piece twice")
+        kept[offer.k] = true
+        T.eq(ns.DecorData.byID[offer.k].source, "stall")
+      end
+    end
   end)
 end)
 

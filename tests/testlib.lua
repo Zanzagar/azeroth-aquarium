@@ -33,6 +33,7 @@ end
 
 function T.near(actual, expected, eps, msg)
   eps = eps or 1e-9
+  if not (type(eps) == "number" and eps >= 0) then error("near: a tolerance of " .. fmt(eps), 2) end
   -- Asks what is near, not what is far, for a NaN is neither. Two infinities are the same, but their difference is a NaN.
   local isNear = type(actual) == "number" and (actual == expected or math.abs(actual - expected) <= eps)
   if not isNear then
