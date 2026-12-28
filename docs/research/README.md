@@ -71,6 +71,7 @@ These came after the critic's pass. Each one's own V/L/I tags stand until a late
 | `R/curator-standalone-client.md` | Curator's standalone client (the "Curator Forever" app): a tray sync-and-install tool that polls Curator's SavedVariables and rewrites a Feed.lua stub; never touches the running game; licences allow ideas only. | owner-forks.md#decided-companion-order-2026-12-07 (round3-apply wf_b760f538-b2f) |
 | [Fishing-interface addons](fishing-ui-addons.md) | What one-key fishing addons do well and badly, and what an addon may do while the line is out. | [The Line Home](../design/owner-forks.md#decided-line-home-2026-12-25) |
 | [Original 3D fish for Spyglass](spyglass-3d-tools.md) | Blender, local and hosted tools, catalog variety and two offline model studies. | [Desktop art decision](../design/owner-forks.md#decided-spyglass-original-3d-2026-12-18) |
+| [Fish dishes](cooked-fish.md) | The 28 cooked items made from our fish: item, fish, Cooking rank, spell and recipe, from the client's own tables. | [The two-key pantry](../design/owner-forks.md#decided-food-pantry-2026-12-01) |
 
 ## Premise errors (the brief versus the evidence)
 
