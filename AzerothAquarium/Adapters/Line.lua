@@ -11,7 +11,7 @@
 -- On ns.bus: LINE_ROW(row or nil), each time the row changes. A row: Sim/Line.lua. UI/LineRow.lua draws it.
 -- ns.LineEars (call with a dot):
 --   IsLineOut()   whether a line is out now, for all we know. The client is asked too: nobody may have told that it went out, or the row is
---                 off and nobody listens
+--                 off and nobody listens. So a toast is silent, though its fish is in the bag, if the client still names that fish's channel
 --   Refresh()     reads settings.line again. Only a plain false switches the row off. Then the client is not listened to, and once it
 --                 is on again the row starts from what is true then. The trip's sums go on meanwhile, as the trip panel's do
 --   keys          the one way in, and Adapters/LineKeys.lua's alone: function(hasCast, outAt) -> button, reel, reach, sound, as Sim/
@@ -23,7 +23,7 @@
 local _, ns = ...
 local Env = ns.Env
 
-local LINE = ns.Line.TUNABLE -- what both files need: land, channel and longest
+local LINE = ns.Line.TUNABLE -- what both files need: land, rest, channel, longest, nearEnd and reeled
 
 local LineEars = {}
 ns.LineEars = LineEars
@@ -32,7 +32,6 @@ ns.RegisterModule("LineEars", LineEars)
 -- TUNABLE: numbers that no document gives. Provisional defaults. Those that Sim/Line.lua needs too are its own (ns.Line.TUNABLE).
 local TUNABLE = {
   provisional = true,
-  after = 2, -- seconds in which loot, a miss or full bags still belong to a line that went: the way from the server (P1, P14)
   look = 1, -- seconds between two looks at what has no event, as Adapters/Catch.lua's WATCH_SECONDS
   spare = 1, -- seconds past its end in which a line's own event may still come. Then it is taken for gone without one
   loots = 8, -- the last loots that a late receipt can belong to: more than can wait for one at a time
@@ -46,9 +45,11 @@ LineEars.TUNABLE = TUNABLE
 -- count   the number of the newest cast
 -- cast    the newest cast { n, at, guid, out = its line was told out, ended = a STOP came before }, or nil once another spell was cast
 -- other   whether another spell was cast after it, by which a chest may have been opened
+-- brokeAt when he last did what ends a line, since that cast's line went out: another spell, a step, a mob's loot. A line that ends within
+--         LINE.reeled of it, by its event or by a look, was not reeled in
 -- names   whether UnitChannelInfo has ever named a line of ours. From then on its silence means that no line is out
 -- open    the line that was told out last and not told gone { n, at, from, ends, over = when its loot or a miss came: it is not out, missed }
--- went    the line that was told gone last { n, at, missed = its miss came: a line has one }
+-- went    the line that was told gone last { n, at, missed = its miss came: a line has one, untouched = it broke or lasted to its end }
 -- loot    the open loot, or nil, and loots, the last ones: { n, at = when it was heard, over = when it closed }
 
 local Lines = {}
@@ -70,7 +71,7 @@ function Lines:Sent(at, guid)
   self.tell("cast", newCast(self, at, guid).n)
 end
 
-function Lines:Other() self.cast, self.other = nil, true end
+function Lines:Other(at) self.cast, self.other, self.brokeAt = nil, true, at end
 
 -- The cast of this name failed, so the next channel is none of its. A second press fails too, under a name of its own.
 function Lines:Failed(guid)
@@ -80,11 +81,19 @@ function Lines:Failed(guid)
   self.tell("gone", cast.n)
 end
 
+-- Nobody reeled in line n, which has gone.
+local function broke(self, n)
+  local went = self.went
+  if went and went.n == n then went.untouched = true end
+  self.tell("broke", n)
+end
+
 function Lines:Gone(at)
   local open = self.open
   if not open then return end
-  self.open, self.went = nil, { n = open.n, at = at, missed = open.missed }
+  self.open, self.went = nil, { n = open.n, at = at, missed = open.missed, untouched = at >= open.ends - LINE.nearEnd }
   self.tell("gone", open.n)
+  if self.brokeAt and at <= self.brokeAt + LINE.reeled then broke(self, open.n) end
 end
 
 -- A channel began. named, from and ends: whether UnitChannelInfo names one, since when and until when, or nil. isFishing: it names
@@ -104,8 +113,11 @@ function Lines:Started(at, named, from, ends, isFishing)
   elseif open and isRecent and cast.out and not (from and open.from) then
     return false -- told twice, for all that can be read
   end
+  if not isOurs and not isFishing then self.brokeAt = at end
   self:Gone(at) -- a player has one channel at a time
-  if not isOurs then
+  if isOurs then
+    self.brokeAt = nil
+  else
     if not isFishing then return false end
     cast = newCast(self, at) -- nobody told of its cast
   end
@@ -115,9 +127,10 @@ function Lines:Started(at, named, from, ends, isFishing)
   return true
 end
 
--- A channel ended. While the client still names one, it was the old line's, behind the START of a new one.
-function Lines:Stopped(at, named)
+-- A channel ended. While the client still names one, it was the old line's, behind the START of a new one. isBusy: he runs, rides or swims.
+function Lines:Stopped(at, named, isBusy)
   if named then return end
+  if isBusy then self.brokeAt = at end
   if not self.open and self.cast then self.cast.ended = true end
   self:Gone(at)
 end
@@ -148,16 +161,19 @@ end
 
 -- What ends every line: no pole, a loading screen, the row switched off.
 function Lines:Break(at)
+  self.brokeAt = at
   self:Gone(at)
   self.cast = nil
 end
 
 -- The number of the line that loot or a miss belongs to now, or nil. A line that had its loot is done. In its first second nobody can
--- have taken anything from a line, so that is of the one before it, but for a second miss. The last case is a cast whose line was never told out.
-local function ownerOf(self, at, isMiss)
+-- have taken anything from a line, so that is of the one before it, but for a second miss, or a click too early behind a line on which nobody had
+-- clicked. The last case is a cast whose line was never told out. miss: its kind, or nil for a loot.
+local function ownerOf(self, at, miss)
   local open, went, cast, loot = self.open, self.went, self.cast, self.loots[#self.loots]
   local done = loot and loot.n or 0
-  local isBefore = went and went.n > done and at <= went.at + TUNABLE.after and not (isMiss and went.missed)
+  local isBefore = went and went.n > done and at <= went.at + LINE.reeled
+    and not (miss and (went.missed or miss == "early" and open and went.untouched))
   if open and open.n > done and not (isBefore and at < (open.from or open.at) + LINE.rest) then return open.n end
   if isBefore then return went.n end
   if cast and cast.n > done and not cast.out and at >= cast.at + LINE.land and at <= cast.at + LINE.longest then return cast.n end
@@ -175,8 +191,13 @@ end
 -- say. The client shows one loot at a time, a line has one, and no fish bites so soon after the last one that a read could be of a
 -- new line.
 function Lines:Loot(at, isFishing)
-  if isFishing == false or not isFishing and self.other then return self:LootOver(at) end
   local loots, open = self.loots, self.open
+  if isFishing == false then
+    self.brokeAt = at
+    local n = not open and ownerOf(self, at) -- nobody told of the loot before the line's end
+    if n then broke(self, n) end
+  end
+  if isFishing == false or not isFishing and self.other then return self:LootOver(at) end
   local loot = loots[#loots]
   if not loot or at > loot.at + ns.Catch.SAME_WINDOW_SECONDS then
     local n = ownerOf(self, at)
@@ -193,7 +214,7 @@ function Lines:Loot(at, isFishing)
 end
 
 function Lines:Miss(at, kind)
-  local n, open, went = ownerOf(self, at, true), self.open, self.went
+  local n, open, went = ownerOf(self, at, kind), self.open, self.went
   if not n then return end
   if open and open.n == n then open.over, open.missed = at, true elseif went and went.n == n then went.missed = true end
   self.tell("miss", n, kind)
@@ -262,16 +283,18 @@ local function hasPole()
 end
 
 -- The player's channel: whether the client names one, since when and until when in seconds, and its spell, each nil when it cannot
--- be read (FA/Unit.md:758-767; P52). One whose end has passed is none, and one that began longer ago than a line lasts is no line.
+-- be read (FA/Unit.md:758-767; P52), and whether the client keeps that spell secret. One whose end has passed is none, and one that began
+-- longer ago than a line lasts is no line.
 local function channel()
   local name, _, _, from, ends, _, _, spell = Env.call("UnitChannelInfo", "player")
   local now = Env.now()
   from, ends = number(from), number(ends)
   from, ends = from and from / 1000, ends and ends / 1000
   if not Env.isSecret(name) and name == nil or ends and ends <= now then return false end
-  if from and not (from <= now and from > now - LINE.longest) then return true end
+  local isUnread = Env.isSecret(spell)
+  if from and not (from <= now and from > now - LINE.longest) then return true, nil, nil, nil, isUnread end
   if ends and ends > now + LINE.longest then ends = nil end
-  return true, from, ends, number(spell)
+  return true, from, ends, number(spell), isUnread
 end
 
 -- What the open loot is, for Lines:Loot. The client's own word may come late (IsFishingLoot: Adapters/Catch.lua), so a no of it
@@ -302,19 +325,30 @@ end
 
 -- What hides a popup hides the row, but for a dialog and a game window: the loot's own is one. ns.Popups.Blocked() names those two
 -- last, so nothing else holds then. As a fight or a loading screen begins it may not know of it yet, so both have a mark here.
--- Whoever may be riding or swimming, for all that the client keeps secret, sees no row either.
+-- The dead can cast nothing, so they see none. Nor does whoever may be dead, riding or swimming, or have a line out that nobody told
+-- (P52), for all that the client keeps secret.
 local function tellHidden()
   local why = ns.Popups.Blocked()
   if why == "combat" then isFighting = false end -- from now on it knows, also when the fight is over
   if why == "dialog" or why == "window" then why = nil end
-  if not why and (Env.isSecret(Env.call("IsMounted")) or Env.isSecret(Env.call("IsSwimming"))) then why = "secret" end
+  if not why then
+    local dead = Env.call("UnitIsDeadOrGhost", "player")
+    local _, _, _, _, isUnread = channel()
+    local isSecret = Env.isSecret(dead) or Env.isSecret(Env.call("IsMounted")) or Env.isSecret(Env.call("IsSwimming"))
+      or isUnread and not lines.open
+    why = isSecret and "secret" or dead and "dead" or nil
+  end
   hide(isLoading and "loading" or why or isFighting and "fight" or nil)
 end
 
--- Turning on the spot ends no line, and nobody knows whether the client calls it moving: so a line that is out proves that he stands.
+-- A jump has no event of its own.
+local function isFalling() return plain(Env.call("IsFalling")) == true end
+
+-- Turning on the spot ends no line, and nobody knows whether the client calls it moving: so a line that is out proves that he stands. Else one
+-- who jumped does so once he is down.
 local function readRunning()
   local moves = plain(Env.call("IsPlayerMoving"))
-  if moves == false or moves == true and not lines.open then isRunning = moves end
+  if moves == false then isRunning = isRunning and not lines.open and isFalling() elseif moves == true and not lines.open then isRunning = true end
 end
 
 -- Each of the three ends a line as it begins. Should the client name its channel all the same, the next look finds it again.
@@ -449,7 +483,7 @@ end
 
 local ALWAYS = { "PLAYER_EQUIPMENT_CHANGED", "PLAYER_ENTERING_WORLD", "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED" }
 local AWAKE = { "LOOT_READY", "LOOT_OPENED", "LOOT_CLOSED", "UI_ERROR_MESSAGE", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
-  "ADDON_RESTRICTION_STATE_CHANGED", "PLAYER_MOUNT_DISPLAY_CHANGED", "PLAYER_STARTED_MOVING", "PLAYER_STOPPED_MOVING" }
+  "ADDON_RESTRICTION_STATE_CHANGED", "PLAYER_MOUNT_DISPLAY_CHANGED", "PLAYER_STARTED_MOVING", "PLAYER_STOPPED_MOVING", "PLAYER_DEAD" }
 local AWAKE_PLAYER = { "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_FAILED_QUIET", "UNIT_SPELLCAST_CHANNEL_START",
   "UNIT_SPELLCAST_CHANNEL_STOP" } -- his own alone
 
@@ -505,7 +539,7 @@ function handlers.LOADING_SCREEN_ENABLED()
 end
 
 -- No loot window outlives a loading screen. The end of "loading" itself has no event: Blocked() may say it a frame longer, and then
--- the next look finds it.
+-- the next look finds it. If the client never tells LOADING_SCREEN_DISABLED, Blocked() says it until the next loading screen, and nothing shows.
 function handlers.LOADING_SCREEN_DISABLED()
   isLoading = false
   handlers.LOOT_CLOSED()
@@ -519,7 +553,7 @@ function handlers.UNIT_SPELLCAST_SENT(_, _, guid, spell)
   if ns.FISHING_CASTS[spell] then
     lines:Sent(clock, plain(guid))
   elseif not ns.FISHING_SPELLS[spell] then -- the recipe window is no cast
-    lines:Other()
+    lines:Other(clock)
   end
 end
 
@@ -530,14 +564,28 @@ handlers.UNIT_SPELLCAST_FAILED_QUIET = handlers.UNIT_SPELLCAST_FAILED
 -- (unit, castGUID, spellID). The ID of a channel can differ from its cast's, and may be secret (P52). Nobody can cast in a fight
 -- (docs/research/fishing-ui-addons.md section 10), so a line that goes out ends one of whose end nobody told.
 function handlers.UNIT_SPELLCAST_CHANNEL_START(_, _, spell)
-  local named, from, ends, itsSpell = channel()
+  local named, from, ends, itsSpell, isUnread = channel()
   if lines:Started(clock, named, from, ends, named and ns.FISHING_CASTS[itsSpell or number(spell)]) then
     isFighting = false
+    tellHidden()
+  elseif isUnread and not lines.open then
     tellHidden()
   end
 end
 
-function handlers.UNIT_SPELLCAST_CHANNEL_STOP() lines:Stopped(clock, (channel())) end
+-- Whether the client itself says so by now or not: the next look asks it. That he lives again only a look finds.
+function handlers.PLAYER_DEAD()
+  lines:Break(clock)
+  hide("dead")
+end
+
+-- The line of one who jumps ends in the air. Then nothing shows, as for one who runs, until a look finds him on the ground.
+function handlers.UNIT_SPELLCAST_CHANNEL_STOP()
+  isRunning = isRunning or isFalling()
+  tellBusy()
+  if plain(Env.call("UnitIsDeadOrGhost", "player")) == true then handlers.PLAYER_DEAD() end
+  lines:Stopped(clock, (channel()), busy ~= nil)
+end
 
 -- Which of the two comes, and how often, is P1. A first read can list nothing, a mob's too (fixtures/captures/README.md): then the next
 -- one tells whose it is.
@@ -590,7 +638,7 @@ function handlers.PLAYER_STARTED_MOVING()
 end
 
 function handlers.PLAYER_STOPPED_MOVING()
-  isRunning = false
+  isRunning = isFalling()
   tellBusy()
 end
 

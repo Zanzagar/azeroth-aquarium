@@ -22,6 +22,7 @@
 -- Facts about a line:
 --   cast n, out n ends     a Fishing cast was sent; its line is out, until then. ends: nil when unknown
 --   gone n                 it is not out any more
+--   broke n                nor did anybody reel it in: he jumped, cast something else, looted a mob. A loot of its own may still come
 --   miss n kind            "early" (that was early) or "escaped" (it got away)
 --   loot n, closed n       its loot opened, and closed or is empty
 --   full n words           the bags have no room for it, in the client's own words, or nil for ours
@@ -82,7 +83,7 @@ local TUNABLE = {
   channel = 30, -- a line whose end is not told: the game's own (docs/research/fishing-ui-addons.md section 10)
   longest = 31, -- and no line lasts longer, whatever its end was said to be: a second for two clocks
   nearEnd = 0.5, -- a line that goes so close to its end ran out: two clocks, and the way from the server
-  reeled = 4, -- reeled in, and no loot yet (section 4)
+  reeled = 2, -- a line that went, until its loot, a miss or full bags: the way from the server (P1, P14). What comes later belongs to no line
   loot = 60, -- a loot whose closing was never told: time to make room for it
   receipt = 1, -- from the loot to the receipt: 0.04 s in fixtures/replay, and time for a slow server
   catch = 3, -- a catch's row (section 4)
@@ -322,6 +323,13 @@ function HEAR.gone(self, now, n)
   if front then front.over = now < ends - TUNABLE.nearEnd and now + TUNABLE.reeled or min(now, ends) end
 end
 
+-- Nobody reeled it in, so nobody waits for its loot any more. A loot that is open stays open.
+function HEAR.broke(self, now, n)
+  HEAR.gone(self, now, n)
+  local front = self.front
+  if n == front.n and front.step == GONE then front.over = min(front.over, now) end
+end
+
 -- One click on the bobber ends the line, so there is one miss at most, and none once there was loot. It comes before the closing line.
 function HEAR.miss(self, now, n, kind)
   local front = forward(self, now, n, MISSED)
@@ -396,11 +404,9 @@ function HEAR.lapse(self, now)
 end
 
 -- What ends a line that is out, or that the last cast may still bring, whether its end is told or not
--- (docs/research/fishing-ui-addons.md section 10). Nobody waits for its loot any more, but a loot window that is open stays open.
+-- (docs/research/fishing-ui-addons.md section 10).
 local function breakLine(self, now)
-  local front = self.front
-  forward(self, now, front.n, GONE)
-  if front.step == GONE then front.over = min(front.over, now) end
+  HEAR.broke(self, now, self.front.n)
   self.broken = self.cast.n
 end
 

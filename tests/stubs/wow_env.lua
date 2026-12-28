@@ -805,13 +805,20 @@ function M.new()
   api("C_Map.GetBestMapForUnit", function() return ctl.zone.map end)
   api("UnitGUID", function(unit)
     if unit == "player" then return ctl.playerGUID end
-    if unit == "softinteract" then return ctl.softInteract end -- what the interact key would reach, or nil: Adapters/LineKeys.lua
+    if unit == "softinteract" then return ctl.softInteract end -- what the game finds in front of him, or nil: Adapters/LineKeys.lua
+    -- What the interact key acts on (NOW/Blizzard_FrameXML/Bindings_Camelot.xml:1140-1142). [I] His target before the other: no source read here
+    -- says which. Blizzard's own comment, that this one can start an auto-attack and "softinteract" cannot, fits it
+    -- (NOW/Blizzard_GamepadTargeting/Bindings.xml:7). P53. ctl.target.
+    if unit == "anyinteract" then return ctl.target or ctl.softInteract end
   end)
   api("IsSwimming", function() return ctl.swimming == true end)
   -- What the fishing row asks (Adapters/Line.lua). ForeverAPI d7ba56e docs/systems/PlayerScript.md:1447-1453, 1501-1507: one
   -- boolean each. [I] IsPlayerMoving: whether it counts turning on the spot, no source read here says.
   api("IsMounted", function() return ctl.mounted == true end)
   api("IsPlayerMoving", function() return ctl.moving == true end)
+  -- FA/systems/Unit.md:468-478: one boolean. ctl.falling. [I] It is true through a jump too, which has no event of its own: no source read here
+  -- says so.
+  api("IsFalling", function() return ctl.falling == true end)
   -- ForeverAPI d7ba56e docs/systems/Unit.md:758-767: name, displayName, textureID, startTimeMs, endTimeMs, isTradeskill,
   -- notInterruptible, spellID, isEmpowered, numEmpowerStages, castBarID; no values at all without a channel. No Fishing channel
   -- has been seen yet (P52). ctl.channel = { name, startMs, endMs, spellID }, handed on as it is, or nil.
@@ -870,6 +877,7 @@ function M.new()
   -- NOW/Blizzard_UIParentPanelManager/Shared/UIParentPanelManager.lua:211-222, 1058-1076: no panel opens for the dead, nor beside a window
   -- that wants the screen for itself. ctl.dead, ctl.noPanels.
   api("UnitIsDead", function(unit) return unit == "player" and ctl.dead == true end)
+  api("UnitIsDeadOrGhost", function(unit) return unit == "player" and ctl.dead == true end) -- FA/systems/Unit.md:1448-1450
   api("CanOpenPanels", function() return not ctl.noPanels end)
   api("C_SpellBook.IsSpellKnown", function(spell, bank) return bank == 0 and ctl.known[spell] == true end) -- FA/systems/SpellBook.md:557-559
   api("C_CVar.GetCVar", function(name) return ctl.cvars[name] end) -- FA/systems/CVarScripts.md:31-37

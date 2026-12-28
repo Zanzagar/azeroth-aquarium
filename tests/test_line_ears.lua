@@ -94,8 +94,8 @@ T.describe("Which line an event belongs to", function()
     T.eq(told(cast[1], cast[2], cast[3], started(110.1, true, 100, 130)), "cast 1, out 1 130, cast 2, gone 1, out 2 nil",
       "though the client still tells of the old one, whose times say nothing then")
     -- Any other channel ends it too: a player has one at a time.
-    T.eq(told(cast[1], cast[2], started(115, true, 115, 118)), "cast 1, out 1 130, gone 1")
-    T.eq(told(cast[1], cast[2], { "Other" }, started(100.5, true, 100.5, 104)), "cast 1, out 1 130, gone 1")
+    T.eq(told(cast[1], cast[2], started(115, true, 115, 118)), "cast 1, out 1 130, gone 1, broke 1")
+    T.eq(told(cast[1], cast[2], { "Other", 100.5 }, started(100.5, true, 100.5, 104)), "cast 1, out 1 130, gone 1, broke 1")
     T.eq(told(cast[1], { "Other" }, started(100.5, true, 100.5, 104)), "cast 1")
   end)
 
@@ -225,12 +225,40 @@ T.describe("Which line an event belongs to", function()
     local again = { sent(110.5), started(110.5, true, 110.5, 140.5), { "Miss", 111.25, "early" } }
     T.eq(goneThen({ "Miss", 110, "escaped" }, unpack(again)), "miss 1 escaped, cast 2, out 2 140.5, miss 2 early")
     T.eq(outThen({ "Miss", 110, "escaped" }, stopped(110), unpack(again)), "miss 1 escaped, gone 1, cast 2, out 2 140.5, miss 2 early")
+    -- A line that ran out has none to come, when the next one is out already.
+    local next_ = { sent(130.3), started(130.4, true, 130.4, 160.4), { "Miss", 131.2, "early" } }
+    for end_, n in pairs({ [130] = 2, [129.6] = 2, [129.4] = 1 }) do
+      T.eq(outThen(stopped(end_), unpack(next_)), "gone 1, cast 2, out 2 160.4, miss " .. n .. " early", end_)
+    end
+    T.eq(outThen({ "Break", 125 }, sent(125.5), started(125.5, true, 125.5, 155.5), { "Miss", 126.2, "early" }), "gone 1, broke 1, cast 2, out 2 155.5, miss 2 early",
+      "nor has one that broke")
+    T.eq(outThen(stopped(125), loot(125.1, false), sent(125.5), started(125.5, true, 125.5, 155.5), { "Miss", 126.2, "early" }),
+      "gone 1, broke 1, cast 2, out 2 155.5, miss 2 early", "by a mob's loot that is told behind its end")
+    T.eq(outThen(stopped(129.6), { "Miss", 129.7, "early" }), "gone 1, miss 1 early", "but he may have clicked at its very end")
+    T.eq(outThen(stopped(129.6), next_[1], next_[2], { "Miss", 131.2, "escaped" }), "gone 1, cast 2, out 2 160.4, miss 1 escaped", "nothing bites so soon")
     T.eq(told(sent(100), { "Miss", 110, "early" }), "cast 1, miss 1 early")
     T.eq(goneThen({ "Full", "No room." }, loot(110.1), { "Full", "No room." }, { "LootOver", 0 }, { "Full", "No room." }), "loot 1, full 1 No room., closed 1")
   end)
 
+  T.it("says of a line that it broke when he did what ends one just before, or as it ended", function()
+    local spell, broke = { "Other", 110 }, "gone 1, broke 1"
+    T.eq(outThen(spell, stopped(110.1)), broke)
+    T.eq(outThen(spell, stopped(112)), broke)
+    T.eq(outThen(spell, stopped(112.1)), "gone 1", "that spell did not end it")
+    T.eq(outThen(spell, look(111, true), look(111.9, false)), broke, "nobody told of its end")
+    T.eq(outThen(spell, sent(110.1), stopped(110.2, true), started(110.2, true, 110.2, 140.2), stopped(111.9)), "cast 2, gone 1, broke 1, out 2 140.2, gone 2",
+      "and nothing of the next one")
+    T.eq(outThen(spell, sent(110.1, "b"), stopped(110.2), { "Failed", "b" }), "cast 2, gone 1, broke 1, gone 2", "though he pressed his key again behind it")
+    T.eq(outThen(started(115, true, 115, 118)), broke, "another channel, whose cast nobody told")
+    T.eq(outThen(loot(110, false), stopped(110.1)), broke, "a mob's loot")
+    T.eq(goneThen(loot(112, false)), "broke 1", "or told behind the end")
+    T.eq(goneThen(loot(112.1, false)), "")
+    -- A lure, pressed on the way between a cast and its line.
+    T.eq(told(sent(100), { "Other", 100.05 }, started(100.1, true, 100.1, 130.1, true), stopped(100.2)), "cast 1, out 2 130.1, gone 2, broke 2")
+  end)
+
   T.it("forgets the line and its cast when they are broken", function()
-    T.eq(outThen({ "Break", 110 }, stopped(110.1), loot(115)), "gone 1")
+    T.eq(outThen({ "Break", 110 }, stopped(110.1), loot(115)), "gone 1, broke 1")
     T.eq(told(sent(100), { "Break", 101 }, loot(110)), "cast 1")
   end)
 
@@ -713,14 +741,17 @@ T.describe("The fishing row and loot that is not out of the water", function()
     stop(c)
     T.eq(until_(c, 1010), "")
     opens(c, MOB)
-    T.eq(until_(c, 1030), "1013 Cast, 1023 -", "or just after it went")
+    T.eq(says(c), "Cast", "or just after it went: so nobody reeled it in")
+    T.eq(c.ears.IsLineOut(), false)
+    T.eq(until_(c, 1030), "1020 -")
     c.ctl.loot = nil
     cast(c)
     to(c, 1035)
     c.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-3-chest", OTHER)
     stop(c)
+    T.eq(says(c), "Cast")
     opens(c, IDS.CHEST)
-    T.eq(until_(c, 1050), "1039 Cast, 1049 -", "a chest's")
+    T.eq(until_(c, 1050), "1045 -", "a chest's")
     T.deepEq(c.ctl.errors, {})
   end)
 
@@ -745,6 +776,90 @@ T.describe("The fishing row and loot that is not out of the water", function()
     stop(c)
     opens(c, BOBBER, false)
     T.eq(until_(c, 1030), "")
+  end)
+end)
+
+-- What ends a line beside a hand on the bobber: docs/research/fishing-ui-addons.md section 10. Its bobber is gone, so no word may ask for it.
+T.describe("The fishing row when he breaks his line", function()
+  local function spell(c) c.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-3-other", OTHER) end
+
+  T.it("says Cast at once when another spell did", function()
+    for name, ends in pairs({ told = stop, silent = function(c) c.ctl.channel = nil end }) do
+      local c = login()
+      cast(c)
+      to(c, 1005.5)
+      spell(c)
+      to(c, 1005.6)
+      ends(c)
+      T.eq(until_(c, 1010), name == "told" and "" or "1006 Cast", name)
+      T.eq(says(c), "Cast")
+      T.deepEq(c.ctl.errors, {})
+    end
+  end)
+
+  T.it("says nothing while he jumps, and Cast behind it", function()
+    local c = login()
+    cast(c)
+    to(c, 1005.5)
+    c.ctl.falling = true
+    stop(c)
+    T.eq(says(c), "-")
+    c.fire("PLAYER_STOPPED_MOVING")
+    T.eq(until_(c, 1006.4), "", "he is still in the air at the look")
+    c.ctl.falling = nil
+    T.eq(until_(c, 1020), "1007 Cast, 1017 -")
+    cast(c)
+    to(c, 1021.1)
+    c.ctl.falling = true
+    stop(c)
+    to(c, 1021.2)
+    cast(c) -- the line goes out, and he jumps once more before a look
+    to(c, 1021.9)
+    stop(c)
+    c.ctl.falling = nil
+    T.eq(until_(c, 1024.5), "1022 Cast")
+    cast(c)
+    to(c, 1025.5)
+    c.ctl.api("IsFalling", function() return SECRET end)
+    stop(c)
+    T.eq(says(c), WAIT, "nobody can read it")
+    T.deepEq(c.ctl.errors, {})
+  end)
+
+  -- That the end comes behind the first step, by the way to the server and back, is an assumption: no capture shows it.
+  T.it("says Cast behind a step, though a look falls between it and the end of the line", function()
+    for _, isTold in ipairs({ true, false }) do
+      local c = login()
+      cast(c)
+      to(c, 1005.95)
+      c.ctl.moving = true
+      c.fire("PLAYER_STARTED_MOVING")
+      to(c, 1006.02) -- the look at 1006 found the channel again
+      if isTold then stop(c) else c.ctl.channel = nil end
+      T.eq(says(c), "-")
+      to(c, 1006.3)
+      c.ctl.moving = false
+      c.fire("PLAYER_STOPPED_MOVING")
+      T.eq(says(c), isTold and "Cast" or "Casting")
+      T.eq(until_(c, 1010), isTold and "" or "1007 Cast")
+      T.eq(says(c), "Cast")
+    end
+  end)
+
+  T.it("keeps the words when the other spell was long before, or he cast again since", function()
+    local c = login()
+    cast(c)
+    to(c, 1005)
+    spell(c)
+    to(c, 1007.1)
+    stop(c)
+    T.eq(says(c), WAIT, "a line that lay on for 2 s was not broken by it")
+    c = login()
+    spell(c)
+    cast(c)
+    to(c, 1001.5)
+    stop(c)
+    T.eq(says(c), WAIT)
   end)
 end)
 
@@ -867,7 +982,7 @@ T.describe("The fishing row when the client leaves an event out, or tells it twi
     T.eq(said("CHANNEL wait STOP READY CLOSED receipt"), "0 Cast, 2 Casting, 3 WAIT, 11 WAIT, 11 FISH, 14 Cast, 24 -", "both")
     T.eq(said("SENT START wait READY CLOSED receipt"), USUAL, "its end")
     T.eq(said("SENT START wait STOP READY receipt"), "0 Cast, 1 Casting, 2 WAIT, 11 WAIT, 11 FISH, 14 Cast, 24 -", "the closing of its loot")
-    T.eq(said("SENT START wait STOP CLOSED"), "0 Cast, 1 Casting, 2 WAIT, 11 WAIT, 15 Cast, 25 -", "all that Adapters/Catch.lua goes by")
+    T.eq(said("SENT START wait STOP CLOSED"), "0 Cast, 1 Casting, 2 WAIT, 11 WAIT, 13 Cast, 23 -", "all that Adapters/Catch.lua goes by")
   end)
 
   T.it("says the same with one of them late", function()
@@ -954,12 +1069,13 @@ T.describe("The fishing row when the client leaves an event out, or tells it twi
     T.eq(until_(c, 1030), "1011.2 " .. WAIT)
   end)
 
+  -- A channel whose spell the client keeps secret may be a line, and then his key would throw it away: so the row says nothing (P52).
   T.it("takes a channel for a line without its cast only when it is plainly Fishing", function()
-    for spell, text in pairs({ [FISHING] = "Casting", [OTHER] = "Cast", [1240948] = "Cast", [SECRET] = "Cast" }) do
+    for spell, text in pairs({ [FISHING] = "Casting", [OTHER] = "Cast", [1240948] = "Cast", [SECRET] = "-" }) do
       local c = login()
       c.ctl.channel = { SECRET, SECRET, SECRET, SECRET }
       c.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, spell)
-      T.eq(says(c), text)
+      T.eq(says(c), spell == FISHING and text or "-")
       c = login()
       c.ctl.channel = { "Fishing", 1000000, 1030000, spell }
       c.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, SECRET)
@@ -974,7 +1090,7 @@ T.describe("The fishing row when the client leaves an event out, or tells it twi
     c.ctl.channel, SECRETS[FISHING] = { "Fishing", 1000000, 1030000, SECRET }, true
     c.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, FISHING)
     SECRETS[FISHING] = nil
-    T.eq(says(c), "Cast", "and nobody can read what this one is")
+    T.eq(says(c), "-", "and nobody can read what this one is")
   end)
 
   T.it("knows a line whose first look failed, and its end", function()
@@ -986,7 +1102,7 @@ T.describe("The fishing row when the client leaves an event out, or tells it twi
     to(c, 1005.5)
     T.eq(says(c), WAIT)
     c.ctl.channel = nil
-    T.eq(until_(c, 1015), "1006 " .. WAIT .. ", 1010 Cast")
+    T.eq(until_(c, 1015), "1006 " .. WAIT .. ", 1008 Cast")
   end)
 
   T.it("finds its line again after one answer of the client that failed", function()
@@ -1129,9 +1245,9 @@ T.describe("The fishing row where it is hidden", function()
     c.ctl.channel = { "Cannibalize", 1005500, 1015500, OTHER }
     c.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, OTHER)
     T.eq(says(c), "-", "some other channel")
-    to(c, 1007.5)
+    to(c, 1007)
     c.fire("PLAYER_REGEN_ENABLED")
-    T.eq(says(c), WAIT)
+    T.eq(says(c), "Cast", "which ended the line")
   end)
 
   T.it("forgets a fight of whose end it cannot hear", function()
@@ -1256,6 +1372,51 @@ T.describe("The fishing row where it is hidden", function()
     T.eq(until_(c, 1012), "1011 " .. WAIT, "nothing came of it")
   end)
 
+  T.it("is not there for the dead, who can cast nothing, nor for a ghost", function()
+    local c = login()
+    cast(c)
+    to(c, 1005.5)
+    c.ctl.dead = true -- he drowned, say
+    stop(c)
+    T.eq(says(c), "-", "with the end of the line")
+    T.eq(until_(c, 1020), "")
+    c.ctl.dead = nil
+    T.eq(until_(c, 1040), "1021 Cast, 1031 -", "no word of the line")
+    cast(c)
+    to(c, 1045)
+    c.fire("PLAYER_REGEN_DISABLED")
+    c.st.fighting, c.ctl.dead = true, true
+    to(c, 1046)
+    stop(c)
+    c.st.fighting = false
+    c.fire("PLAYER_REGEN_ENABLED")
+    T.eq(until_(c, 1060), "", "nor behind the fight in which he fell")
+    c.ctl.dead = nil
+    T.eq(until_(c, 1062), "1061 Cast")
+    c.ctl.dead = true
+    c.fire("PLAYER_DEAD")
+    T.eq(says(c), "-", "at once, for his key does nothing any more")
+    T.eq(until_(c, 1064), "")
+    c.ctl.dead = nil
+    T.eq(until_(c, 1066), "1065 Cast")
+    c.fire("PLAYER_DEAD")
+    T.eq(says(c), "-", "though the client says no more yet")
+    T.eq(until_(c, 1068), "1067 Cast", "and nothing came of it")
+    c.ctl.dead = true
+    T.eq(until_(c, 1069), "1069 -", "nor for longer than a second when nobody told")
+    c.ctl.dead = nil
+    to(c, 1070)
+    cast(c)
+    to(c, 1075.5)
+    c.ctl.dead = true
+    stop(c)
+    c.ctl.dead = nil
+    T.eq(until_(c, 1076), "1076 Cast", "nor is that line called reeled in when he lives again at once")
+    T.deepEq(c.ctl.errors, {})
+    c = login({ before = function(made) made.ctl.api("UnitIsDeadOrGhost", function() return SECRET end) end })
+    T.deepEq(c.rows, {}, "nor while nobody can say it")
+  end)
+
   T.it("stays beside a dialog and a game window, such as the loot's own", function()
     local c = login()
     cast(c)
@@ -1376,7 +1537,15 @@ T.describe("The fishing row of a player who rides, swims or runs", function()
     c.ctl.moving = true
     c.fire("PLAYER_EQUIPMENT_CHANGED", 11)
     T.eq(until_(c, 1010), "")
+    c.ctl.moving, c.ctl.falling = nil, true
+    T.eq(until_(c, 1015), "", "or call him falling, on a deck that sinks, say")
     T.eq(says(c), WAIT)
+    c.fire("PLAYER_STARTED_MOVING")
+    c.fire("PLAYER_STOPPED_MOVING")
+    T.eq(until_(c, 1020), "1016 Casting, 1017 " .. WAIT)
+    c = login()
+    c.ctl.falling = true
+    T.eq(until_(c, 1005), "", "nor does that take Cast away from one who did not jump")
   end)
 
   T.it("says nothing while the client keeps it secret", function()
@@ -1552,7 +1721,7 @@ T.describe("The fishing row after a /reload while a line is out", function()
     local c = reload({ "Fishing", 990000, 1020000, FISHING })
     to(c, 1004.5)
     c.ctl.channel = nil
-    T.eq(until_(c, 1010), "1005 " .. WAIT .. ", 1009 Cast")
+    T.eq(until_(c, 1010), "1005 " .. WAIT .. ", 1007 Cast")
   end)
 
   T.it("knows its end from its beginning, or from now, when the client does not say it", function()
@@ -1568,11 +1737,16 @@ T.describe("The fishing row after a /reload while a line is out", function()
   end)
 
   T.it("says nothing of a channel that is not plainly Fishing", function()
-    for _, spell in ipairs({ SECRET, FISHING, 1240948, OTHER }) do
+    T.eq(says(reload({ "Fishing", 1000100, 1030100, SECRET })), "-", "which began just now, by another clock")
+    for i, spell in ipairs({ SECRET, FISHING, 1240948, OTHER }) do
       SECRETS[FISHING] = true
       local c = reload({ "Fishing", 990000, 1020000, spell })
       T.eq(c.ears.IsLineOut(), false)
+      T.eq(says(c), i <= 2 and "-" or "Cast", "a secret one may be his line")
+      T.eq(until_(c, 1005), "")
       SECRETS[FISHING] = nil
+      c.ctl.channel = nil
+      to(c, 1006)
       T.eq(says(c), "Cast")
       T.deepEq(c.ctl.errors, {})
     end
@@ -1897,21 +2071,22 @@ T.describe("The fishing row when the client keeps things secret", function()
     T.eq(until_(c, 1020), "1001 " .. WAIT)
     c.ctl.channel = nil
     c.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", SECRET, SECRET)
-    T.eq(until_(c, 1024), "1024 Cast")
+    T.eq(until_(c, 1024), "1022 Cast")
     T.deepEq(c.ctl.errors, {})
   end)
 
-  T.it("says Cast on, when it cannot read the cast", function()
+  T.it("says nothing over a channel of which it can read neither the cast nor the spell", function()
     local c = login()
     c.ns.FISHING_CASTS[7620.5] = true -- the one that is secret here
     c.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-3-1", 7620.5)
     c.fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-3-1", SECRET)
     c.ctl.channel = { "Fishing", SECRET, SECRET, SECRET }
     c.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, SECRET)
+    T.eq(says(c), "-", "for he may have a line out")
     T.eq(until_(c, 1009), "")
     stop(c)
     opens(c, BOBBER, true)
-    T.eq(until_(c, 1020), "1010 -")
+    T.eq(until_(c, 1030), "1010 Cast, 1020 -")
     T.deepEq(c.ctl.errors, {})
   end)
 
@@ -1933,7 +2108,7 @@ T.describe("The fishing row when the client keeps things secret", function()
 
   T.it("does without every function that the client may lack", function()
     local c = login({ before = function(made)
-      for _, name in ipairs({ "UnitChannelInfo", "IsFishingLoot", "GetLootSourceInfo", "IsMounted", "IsSwimming", "IsPlayerMoving",
+      for _, name in ipairs({ "UnitChannelInfo", "IsFishingLoot", "GetLootSourceInfo", "IsMounted", "IsSwimming", "IsPlayerMoving", "IsFalling", "UnitIsDeadOrGhost",
         "ERR_FISH_NOT_HOOKED", "ERR_FISH_ESCAPED", "ERR_INV_FULL" }) do made.env[name] = nil end
       made.env.C_Map = nil
     end })
@@ -1958,7 +2133,7 @@ T.describe("Adapters/Line.lua", function()
   T.it("calls nothing of the client but what only reads, and in no test above did it ask for more", function()
     local READS = {}
     for name in ([[GetInventoryItemID C_Item.GetItemInfoInstant UnitChannelInfo IsFishingLoot GetNumLootItems GetLootSourceInfo IsMounted
-      IsSwimming IsPlayerMoving C_Map.GetBestMapForUnit ERR_FISH_NOT_HOOKED ERR_FISH_ESCAPED ERR_INV_FULL C_Timer.After]]):gmatch("%S+") do
+      IsSwimming IsPlayerMoving IsFalling UnitIsDeadOrGhost C_Map.GetBestMapForUnit ERR_FISH_NOT_HOOKED ERR_FISH_ESCAPED ERR_INV_FULL C_Timer.After]]):gmatch("%S+") do
       READS[name] = true
     end
     local LUA = { setmetatable = true, ipairs = true, type = true, pcall = true, math = true, table = true, CreateFrame = true }

@@ -265,6 +265,26 @@ T.describe("The key that casts when something changes", function()
     T.eq(searches(), 4, "one for each spell")
   end)
 
+  T.it("is not named from the moment he casts something else, a lure say", function()
+    local c = login()
+    to(c, 1000.5)
+    local searches = counter(c, SEARCH)
+    c.fire("UNIT_SPELLCAST_START", "target", "", 20578)
+    to(c, 1000.51)
+    T.eq(searches(), 0, "nobody else's cast is asked about")
+    c.ctl.casting = "Shiny Bauble"
+    c.fire("UNIT_SPELLCAST_START", "player", "", 8087)
+    T.eq(says(c), "Cast", "not a frame later")
+  end)
+
+  T.it("is not named from the moment he binds keys on the bars", function()
+    local c = login()
+    c.env.CreateFrame("Frame", "QuickKeybindFrame", c.env.UIParent)
+    c.env.EventRegistry:TriggerEvent("QuickKeybindFrame.QuickKeybindModeEnabled") -- as it is shown (NOW/Blizzard_QuickKeybind/QuickKeybind.lua:150)
+    T.eq(says(c), "Cast")
+    T.deepEq(c.ctl.errors, {})
+  end)
+
   T.it("is found within a second though nobody told", function()
     local c = login()
     to(c, 1000.5)
@@ -305,7 +325,7 @@ T.describe("The key that casts when something changes", function()
     c.ctl.equip[16] = POLE
     c.fire("PLAYER_EQUIPMENT_CHANGED", 16)
     T.eq(says(c), "[3] Cast")
-    T.eq(hears(c), "ACTIONBAR_PAGE_CHANGED ACTIONBAR_SLOT_CHANGED CVAR_UPDATE PLAYER_SOFT_INTERACT_CHANGED UPDATE_BINDINGS UPDATE_BONUS_ACTIONBAR "
+    T.eq(hears(c), "ACTIONBAR_PAGE_CHANGED ACTIONBAR_SLOT_CHANGED CVAR_UPDATE PLAYER_SOFT_INTERACT_CHANGED PLAYER_TARGET_CHANGED UNIT_SPELLCAST_START UPDATE_BINDINGS UPDATE_BONUS_ACTIONBAR "
       .. "UPDATE_OVERRIDE_ACTIONBAR UPDATE_VEHICLE_ACTIONBAR")
     c.ctl.equip[16] = nil
     c.fire("PLAYER_EQUIPMENT_CHANGED", 16)
@@ -341,7 +361,7 @@ T.describe("The key that casts when something changes", function()
     T.eq(c.row.state, "reeled")
     local searches = counter(c, SEARCH)
     T.eq(hears(c), "")
-    to(c, 1008)
+    to(c, 1006.9)
     T.eq(searches(), 0)
   end)
 
@@ -402,6 +422,37 @@ T.describe("How this player reels", function()
     T.deepEq(c.ctl.errors, {})
   end)
 
+  -- The key acts on "anyinteract", which can be his target: then it speaks to that one, or attacks it. The mouse always reels.
+  T.it("is by the mouse while the key may act on somebody else, whom he has targeted", function()
+    local c = waits()
+    c.ctl.target = NPC
+    c.fire("PLAYER_TARGET_CHANGED")
+    T.eq(says(c), MOUSE, "not a frame later")
+    c.ctl.target = nil
+    c.fire("PLAYER_TARGET_CHANGED")
+    T.eq(says(c), KEY)
+    to(c, 1001.1)
+    c.fire("PLAYER_TARGET_CHANGED")
+    c.ctl.target = NPC -- should the client's own answer come behind its event
+    to(c, 1001.2)
+    T.eq(says(c), MOUSE)
+    c.ctl.target = nil
+    to(c, 1002)
+    for what, guid in pairs({ player = "Player-1-0000000A", chest = "GameObject-0-1-2-3-2843-00000B0B02", secret = SECRET }) do
+      c.ctl.target = guid
+      to(c, c.ctl.clock + 1)
+      T.eq(says(c), MOUSE, what .. ", though nobody told")
+      c.ctl.target = nil
+      to(c, c.ctl.clock + 1)
+      T.eq(says(c), KEY, what)
+    end
+    local ask = c.env.UnitGUID
+    c.ctl.api("UnitGUID", function(unit) if unit ~= "anyinteract" then return ask(unit) end end)
+    to(c, c.ctl.clock + 1)
+    T.eq(says(c), MOUSE, "a client that knows no such unit")
+    T.deepEq(c.ctl.errors, {})
+  end)
+
   T.it("finds within a second what nobody told", function()
     local c = waits()
     target(c, nil, "unit")
@@ -446,6 +497,11 @@ T.describe("How this player reels", function()
 
   T.it("knows nothing of the last line's bobber", function()
     local c = waits()
+    cast(c)
+    c.fire("PLAYER_SOFT_INTERACT_CHANGED", BOBBER, nil) -- as that one goes, in the very frame in which the next line goes out
+    to(c, 1002.1)
+    T.eq(says(c), KEY, "whose own bobber no event tells")
+    c = waits()
     target(c, nil)
     cast(c)
     to(c, 1001.5)
@@ -563,7 +619,6 @@ T.describe("Fishing that is on no bar", function()
 
   T.it("is told as such only when it is certain", function()
     local cases = {
-      ["he is dead, and the window would not open"] = function(c) c.ctl.dead = true end,
       ["he has not learned it"] = function(c) c.ctl.known = {} end,
       ["it is on a page that is not shown"] = function(c) c.ctl.slots[15] = { "spell", FISHING } end,
       ["a macro may cast it"] = function(c) c.ctl.slots[2] = { "macro", 1 } end,
@@ -571,6 +626,11 @@ T.describe("Fishing that is on no bar", function()
       ["another addon's bars stand in the place of Blizzard's"] = function(c) c.env.MainActionBar:Hide() end,
     }
     for why, more in pairs(cases) do T.eq(says(hint(more)), "Cast", why) end
+    local c = hint()
+    c.ctl.dead = true -- just now, and the window would not open
+    c.fire("UPDATE_BINDINGS")
+    to(c, 1000.1)
+    T.eq(says(c), "Cast")
   end)
 
   T.it("is no news to one who has cast it", function()
@@ -699,7 +759,7 @@ T.describe("Adapters/LineKeys.lua", function()
 
   T.it("calls nothing of the client but what only reads", function()
     local READS = words([[UnitCastingInfo UnitIsDead CanOpenPanels GetCurrentKeyBoardFocus C_ActionBar.FindSpellActionButtons C_ActionBar.IsUsableAction GetActionInfo GetBindingKey GetBindingAction GetBindingText IsBindingForGamePad
-      C_SpellBook.IsSpellKnown C_CVar.GetCVar C_AddOns.IsAddOnLoaded UnitGUID C_Timer.After]])
+      C_SpellBook.IsSpellKnown C_CVar.GetCVar C_AddOns.IsAddOnLoaded UnitGUID C_Timer.After EventRegistry.RegisterCallback]])
     local named = {}
     for how in ("Env%.call ask answer"):gmatch("%S+") do
       for before, args in code:gmatch("([^%w_.])" .. how .. "(%b())") do
@@ -709,9 +769,9 @@ T.describe("Adapters/LineKeys.lua", function()
     end
     T.deepEq(named, READS)
     for name in code:gmatch("Env%.resolve(%b())") do
-      T.truthy(words([[(path) (name) ("Enum.ActionBarSet.Mkb") ("Enum.SpellBookSpellBank.Player") ("ActionButtonUtil.ActionBarButtonNames") ("MainActionBar")]])[name], name)
+      T.truthy(words([[(path) (name) ("Enum.ActionBarSet.Mkb") ("Enum.SpellBookSpellBank.Player") ("ActionButtonUtil.ActionBarButtonNames") ("MainActionBar") ("EventRegistry")]])[name], name)
     end
-    local METHODS = words("IsVisible RegisterEvent UnregisterEvent SetScript On OnAddonLoaded")
+    local METHODS = words("IsVisible RegisterEvent RegisterUnitEvent UnregisterEvent SetScript On OnAddonLoaded")
     for name in code:gmatch(":([%a_][%w_]*)%(") do T.truthy(METHODS[name], name) end
     T.truthy(next(ASKED))
     local LUA = words("type table ipairs pairs next tonumber CreateFrame")

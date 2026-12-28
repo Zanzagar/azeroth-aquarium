@@ -103,10 +103,10 @@ T.describe("The fishing row over a cast", function()
     follow(angler({ 102, "out", 1 }, { 103, "cast", 1 }), { 103, CLICK })
   end)
 
-  T.it("keeps the words without the cap when the line is reeled in, for 4 s at most without loot", function()
+  T.it("keeps the words without the cap when the line is reeled in, for 2 s at most without loot", function()
     local line = angler({ 102, "cast", 1 }, { 102.3, "out", 1, 132.3 }, { 115, "gone", 1 })
-    follow(line, { 115, RESTING }, { 118.9, RESTING }, { 119, "[3] Cast" }, { 128.9, "[3] Cast" }, { 129, "-" })
-    follow(tell(line, { 115.5, "gone", 1 }), { 118.9, RESTING }, { 119, "[3] Cast" }) -- told twice
+    follow(line, { 115, RESTING }, { 116.9, RESTING }, { 117, "[3] Cast" }, { 126.9, "[3] Cast" }, { 127, "-" })
+    follow(tell(line, { 115.5, "gone", 1 }), { 116.9, RESTING }, { 117, "[3] Cast" }) -- told twice
   end)
 
   T.it("says how this player reels", function()
@@ -131,7 +131,7 @@ T.describe("The fishing row over a cast", function()
 
   T.it("keeps the words that stood as the line went", function()
     local function key(...) return angler({ 101, "reel", { key = "F" } }, { 102, "out", 1, 132 }, { 103, "reach", true }, ...) end
-    follow(key({ 110, "gone", 1 }, { 110, "reach", nil }, { 110.1, "reel", nil }, { 110.3, "sound", false }), { 110.3, REEL }, { 113, REEL })
+    follow(key({ 110, "gone", 1 }, { 110, "reach", nil }, { 110.1, "reel", nil }, { 110.3, "sound", false }), { 110.3, REEL }, { 111.9, REEL })
     follow(key({ 104, "reach", false }, { 110, "gone", 1 }), { 110, REEL }) -- he had turned to it after all
   end)
 
@@ -178,12 +178,12 @@ T.describe("The fishing row when the player casts again while a line is out", fu
   end)
 
   T.it("ends the new line as soon as its own end is told", function()
-    follow(again({ 110.3, "out", 2, 140.3 }, { 110.6, "gone", 1 }, { 110.8, "gone", 2 }), { 110.8, RESTING }, { 114.8, "[3] Cast" })
+    follow(again({ 110.3, "out", 2, 140.3 }, { 110.6, "gone", 1 }, { 110.8, "gone", 2 }), { 110.8, RESTING }, { 112.8, "[3] Cast" })
   end)
 
   T.it("takes a line told twice for one, with its first time", function()
     follow(angler({ 102, "out", 1, 132 }, { 102.5, "out", 1, 132.5 }), { 103, CLICK }, { 132, "[3] Cast" })
-    follow(angler({ 102, "out", 1, 132 }, { 110, "gone", 1 }, { 110.2, "out", 1, 132 }), { 110.3, RESTING }, { 114, "[3] Cast" })
+    follow(angler({ 102, "out", 1, 132 }, { 110, "gone", 1 }, { 110.2, "out", 1, 132 }), { 110.3, RESTING }, { 112, "[3] Cast" })
   end)
 end)
 
@@ -497,7 +497,7 @@ T.describe("The fishing row for a catch", function()
   T.it("has no row once a newer line is out, nor when that one ends", function()
     local line = closed({ 111, "cast", 2 }, { 111.4, "out", 2, 141.4 }, unit(111.5, 1, caught()))
     follow(line, { 111.5, "Casting" }, { 112.4, CLICK }, { 114, CLICK })
-    follow(tell(line, { 115, "gone", 2 }), { 115, RESTING }, { 119, "[3] Cast" })
+    follow(tell(line, { 115, "gone", 2 }), { 115, RESTING }, { 117, "[3] Cast" })
     follow(tell(line, { 115.2, "loot", 2 }, unit(115.3, 2, kept({ name = "Second fish" }))),
       { 115.3, "Second fish / Sound · Joined the tank" }) -- and alone: the late one is not its "1 more"
     follow(tell(line, unit(115.4, 1, kept({ q = 5 }))), { 115.4, "Second fish / Sound · Joined the tank" })
@@ -596,6 +596,22 @@ T.describe("The fishing row after what breaks a line", function()
     end
   end)
 
+  -- What breaks a line and is none of the facts above: a jump, another spell, a mob's loot (docs/research/fishing-ui-addons.md section 10).
+  T.it("does not call a line reeled in of which it is told that it broke", function()
+    local BROKE = { 110, "broke", 1 }
+    follow(angler(CAST, OUT, GONE, BROKE), { 110, "[3] Cast" }, { 119.9, "[3] Cast" }, { 120, "-" })
+    follow(angler(CAST, OUT, GONE, { 111, "broke", 1 }), { 111, "[3] Cast" }, { 121, "-" }) -- told late, and then twice
+    follow(angler(CAST, OUT, GONE, BROKE, { 111, "broke", 1 }), { 111, "[3] Cast" }, { 120, "-" })
+    follow(angler(CAST, OUT, BROKE), { 110, "[3] Cast" }, { 120, "-" }) -- nobody told that it was gone
+    follow(angler(CAST, OUT, GONE, BROKE, LOOT), { 110.1, RESTING }, { 130, RESTING }) -- its loot opens after all
+    follow(angler(CAST, OUT, GONE, LOOT, { 110.1, "broke", 1 }), { 110.1, RESTING }, { 130, RESTING })
+    follow(angler(CAST, OUT, GONE, LOOT, SHUT, unit(110.3, 1, caught()), { 110.4, "broke", 1 }), { 113.2, ROW }, { 113.3, "[3] Cast" })
+    follow(angler(CAST, OUT, GONE, BROKE, { 110.1, "miss", 1, "early" }), { 110.1, "That was early. Wait for the splash." }) -- a miss was one
+    follow(angler(CAST, OUT, GONE, { 110.5, "cast", 2 }, { 110.6, "out", 2, 140.6 }, { 110.7, "broke", 1 }), { 111.6, CLICK }) -- of the last one
+    follow(angler(CAST, OUT, GONE, { 110.6, "out", 2, 140.6 }, { 120, "gone", 2 }, { 120.1, "broke", 1 }), { 120.1, RESTING })
+    follow(angler(CAST, OUT, { 132.5, "broke", 1 }), { 142.1, "[3] Cast" }, { 142.2, "-" }) -- it had run out before
+  end)
+
   T.it("knows of no line that a cast from before it may still bring", function()
     for name in pairs(BREAKS) do
       local line = broken(name, 102.1, CAST)
@@ -662,8 +678,8 @@ T.describe("The fishing row's next change", function()
     T.eq(changes(angler(), 100), "110")
     T.eq(changes(angler({ 102, "cast", 1 }), 102), "103.5 110")
     T.eq(changes(angler(out), 102), "103 132 142")
-    T.eq(changes(angler(out, { 110, "gone", 1 }), 110), "114 124")
-    T.eq(changes(angler(out, { 110, "gone", 1 }), 112), "114 124")
+    T.eq(changes(angler(out, { 110, "gone", 1 }), 110), "112 122")
+    T.eq(changes(angler(out, { 110, "gone", 1 }), 111), "112 122")
     T.eq(changes(angler(out, { 110, "loot", 1 }), 110), "170 180")
     T.eq(changes(angler(out, { 110, "loot", 1 }, { 111, "closed", 1 }), 111), "112 122")
     T.eq(changes(angler(out, { 110, "miss", 1, "early" }), 110), "113 123")
@@ -702,7 +718,7 @@ T.describe("The page's wish", function()
     -- A stay that begins while a line is out: under the Cast after it, whatever that waits for.
     local function later(...) return angler({ 102, "out", 1, 132 }, { 105, "wish", { stay = 1, text = NEW } }, ...) end
     follow(later(), { 132, WISH })
-    follow(later({ 110, "gone", 1 }), { 114, WISH })
+    follow(later({ 110, "gone", 1 }), { 112, WISH })
     follow(later({ 110, "gone", 1 }, { 110.2, "loot", 1 }, { 110.3, "closed", 1 }, unit(110.4, 1, caught())), { 113.4, WISH })
     follow(later({ 110, "miss", 1, "early" }, { 112, "cast", 2 }, { 112.3, "out", 2, 142.3 }), { 142.3, WISH })
     follow(later({ 110, "miss", 1, "early" }, { 112.9, "cast", 2 }, { 113.2, "out", 2, 143.2 }), { 143.2, WISH }) -- Casting stood in its place
@@ -863,7 +879,7 @@ T.describe("The closing line", function()
     follow(line, { 171.1, LINE }, { 174.9, LINE }, { 175, "-" })
     -- He fishes on, and the last receipt comes behind the new line.
     line = trip({ 170, "busy", "mounted" }, { 175, "busy", nil }, { 176, "out", 4, 206 }, { 180, "gone", 4 }, unit(181, 3, kept()))
-    follow(line, { 183, RESTING }, { 184, "[3] Cast" })
+    follow(line, { 181.9, RESTING }, { 182, "[3] Cast" })
     -- Nobody told that it was out.
     line = trip({ 170, "busy", "mounted" }, { 175, "busy", nil }, { 176, "cast", 4 }, { 186, "closed", 4 }, unit(186, 4, kept()))
     follow(line, { 188.9, HOME }, { 189, "[3] Cast" })
@@ -991,14 +1007,15 @@ T.describe("The fishing row through a long day", function()
   local OFTEN, SELDOM = { "wish", "pole", "busy", "hidden" }, { "pole", "button", "reel", "sound", "wish", "hidden", "busy", "lapse" }
   -- What the client can do next with its newest line, by the last thing that it did.
   local NEXT = {
-    over = { "cast" }, cast = { "out", "out", "out", "out", "cast" }, out = { "gone", "gone", "gone", "gone", "cast" }, gone = { "loot", "loot", "miss", "cast" },
+    over = { "cast" }, cast = { "out", "out", "out", "out", "cast" }, out = { "gone", "gone", "gone", "gone", "cast" }, gone = { "loot", "loot", "miss", "cast", "broke" },
+    broke = { "loot", "cast", "cast" },
     miss = { "cast" }, loot = { "catch", "catch", "catch", "full", "closed", "closed" }, full = { "catch", "closed" },
     catch = { "closed", "closed", "closed", "catch", "cast" }, closed = { "catch", "catch", "noReceipt", "cast", "cast" }, noReceipt = { "cast" },
   }
 
   -- What the facts of one line say, each with its first time, however they were told.
   local function isOut(its, at)
-    return its.out and at < its.ends and not (its.gone or its.miss or its.opened or its.closed or its.noReceipt or its.broken)
+    return its.out and at < its.ends and not (its.gone or its.miss or its.opened or its.closed or its.noReceipt or its.broken or its.broke)
   end
   local function isOpen(its, at) return its.opened and at < its.opened + 60 and not (its.closed or its.noReceipt) end
 
@@ -1054,13 +1071,13 @@ T.describe("The fishing row through a long day", function()
             local number = values[1] or 0
             local its = told.lines[number] or {}
             told.lines[number] = its
-            if fact == "cast" or fact == "gone" then told.cast = math.max(told.cast, number) end
+            if fact == "cast" or fact == "gone" or fact == "broke" then told.cast = math.max(told.cast, number) end
             if fact == "catch" then told.units[values[3]] = { n = number, at = at } end
             if fact == "miss" then its.kind = its.kind or values[2] end
             its[fact] = its[fact] or at
             if fact == "out" then its.ends = its.ends or values[2] or at + 30 end
             if fact == "loot" or fact == "full" or fact == "catch" then its.opened = its.opened or at end
-            if fact ~= "cast" and fact ~= "gone" and fact ~= "noReceipt" and number > told.front and (fact ~= "out" or number > told.broken) then
+            if fact ~= "cast" and fact ~= "gone" and fact ~= "broke" and fact ~= "noReceipt" and number > told.front and (fact ~= "out" or number > told.broken) then
               told.front = number
               if told.stopped and number > told.stopped then told.stopped = nil end
             end
@@ -1086,7 +1103,7 @@ T.describe("The fishing row through a long day", function()
       end,
       wait = isOut,
       reeled = function(its, at)
-        return within(at, its.gone, 4) and not its.broken and not its.miss or isOpen(its, at) or within(at, its.closed, 1)
+        return within(at, its.gone, 2) and not its.broken and not its.broke and not its.miss or isOpen(its, at) or within(at, its.closed, 1)
       end,
       full = function(its, at) return its.full and isOpen(its, at) end,
       early = news("early"), escaped = news("escaped"),

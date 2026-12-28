@@ -708,7 +708,7 @@ T.describe("The row", function()
       if not WAYS[3].asked[name] and not name:find("^AzerothAquarium") then own[name] = true end -- our saved variables are there from the start in the third
     end
     T.deepEq(own, words([[C_ActionBar.FindSpellActionButtons C_ActionBar.IsUsableAction C_AddOns.IsAddOnLoaded GetBindingAction GetBindingKey GetBindingText
-      GetCurrentKeyBoardFocus IsBindingForGamePad IsMounted IsPlayerMoving UnitCastingInfo
+      GetCurrentKeyBoardFocus IsBindingForGamePad IsFalling IsMounted IsPlayerMoving UnitCastingInfo UnitIsDeadOrGhost
       PlayerCastingBarFrame CoinPickupFrame QuickKeybindFrame StackSplitFrame
       LARGE_NUMBER_SEPERATOR]])) -- the last one is the trip panel's, which his click opened
   end)

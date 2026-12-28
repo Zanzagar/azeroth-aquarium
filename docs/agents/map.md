@@ -48,7 +48,7 @@ The replay inputs are **client-verified** captures. Lint, git and deployment che
 
 | Check | Command | Green |
 |---|---|---|
-| suite | `make test` | with R1 `2683 passed, 0 failed`; with FM1 on it `3054 passed, 0 failed` (2026-12-27); `main` alone 1258 |
+| suite | `make test` | with R1 `2683 passed, 0 failed`; with FM1 on it `3068 passed, 0 failed` (2026-12-28); `main` alone 1258 |
 | lint | `make lint` (once per clone: `make setup`) | with R1 `Total: 0 warnings / 0 errors in 125 files`; with FM1 134 files; `main` alone 60 |
 | R1's pace | after a change to the engine or the constants: `~/projects/azeroth-aquarium/tools/capped.sh ~/projects/azeroth-aquarium/tools/lua51/bin/lua tools/pacing.lua --r1 --check` | `fixtures/pacing/r1.txt is up to date`, exit 0, after 5 to 10 minutes. The suite replays one seed of it |
 | replay | `make replay FILE=fixtures/captures/capture-20261207-161832-1.lua` | `343 windows: 0 MATCH, 0 MISMATCH, 343 NO-VERDICT`, exit 0 |

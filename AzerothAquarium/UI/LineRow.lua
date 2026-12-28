@@ -351,6 +351,7 @@ local fade = ns.Probe.Guard("LineRow:fade", function(_, elapsed)
 end)
 
 local function show(new)
+  local old = row
   row = new
   if not row and not frame then return end
   frame = frame or build()
@@ -358,6 +359,10 @@ local function show(new)
     if not frame:IsShown() then place() end
     draw()
     frame:Show()
+  else -- the words fade, but a key or a button that stands there works, and so does one in the words: "Press K"
+    frame.Cap:Hide()
+    frame.Mouse:Hide()
+    if old and old.state == "hint" then frame.Second:Hide() end
   end
   frame:EnableMouse(row ~= nil and (row == EXAMPLE or row.closing == true))
   -- Edit Mode has frames at MEDIUM that take the mouse (UI/Blizzard_EditMode/Shared/EditModeSystemTemplates.xml:11).
@@ -377,9 +382,16 @@ end
 
 local editor -- shown, and so at work in each frame, only while Edit Mode is open
 
+-- Blizzard puts the window of its Edit Mode away for a while, for Quick Keybind say, and tells nobody (UI/Blizzard_EditMode/Shared/
+-- EditModeSystemTemplates.lua:1204-1207). In doubt it is there.
+local function isAway()
+  local isShown = Env.call("EditModeManagerFrame.IsShown", Env.resolve("EditModeManagerFrame"))
+  return not Env.isSecret(isShown) and isShown == false
+end
+
 -- Edit Mode stays open through a fight. That ends the example all the same, and so does whatever else hides a popup, until it is over.
 local function look()
-  local is = editor:IsShown() and settings().line ~= false and not ns.Popups.Blocked()
+  local is = editor:IsShown() and not isAway() and settings().line ~= false and not ns.Popups.Blocked()
   if is == (row == EXAMPLE) then return end
   if is then
     spot = aboveCastBar() -- Edit Mode shows the bar too

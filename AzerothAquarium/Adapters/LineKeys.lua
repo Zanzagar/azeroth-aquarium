@@ -6,9 +6,10 @@
 -- that the mouse can reel. Evidence: stub-verified only (tests/test_line_keys.lua). What nobody has seen yet names its probe
 -- (fishing-moment.md section 11): P53 the interact key, P58 a gamepad, P63 other bars and macros.
 -- How much may go wrong: everything is read again at each look of Adapters/Line.lua, so an event that is missing, told twice, late or
--- secret leaves a wrong key for a second at most. The events are there to be quicker than that. And a window can take a key for itself while
--- it is open. isTaken() asks for those that are known, and nobody can list them all: beside another one the row names the key that works
--- again as that window closes.
+-- secret leaves a wrong key for a second at most, and so does what has no event at all: that he begins to swim or to type, say. The events
+-- are there to be quicker than that. The short cooldown that all spells share is not asked for: right behind another spell the key works only
+-- once that has run out. And a window can take a key for itself while it is open. isTaken() asks for those that are known, and nobody can
+-- list them all: beside another one the row names the key that works again as that window closes.
 -- In citations NOW/ is Blizzard's Forever source of build 1.60.1.71619 (docs/research/fishing-ui-addons.md, "Paths"), and FA/ is
 -- ForeverAPI d7ba56e, docs/.
 local _, ns = ...
@@ -182,12 +183,14 @@ local function isBobber(guid)
 end
 
 -- Whether the interact key reaches the bobber, or nil: unknown. The unit token is asked each time. Where the last event since the line
--- went out does not say the same, one of the two is late, wrong or secret, and nobody knows more. That the key does reach it with the
--- client's stock range and arc is P53.
+-- went out does not say the same, one of the two is late, wrong or secret, and nobody knows more. The key itself acts on another token,
+-- "anyinteract" (NOW/Blizzard_FrameXML/Bindings_Camelot.xml:1140-1142), which can be his target: unless that is the bobber too, the key is not
+-- named, and the mouse stands there. Which of the two the client takes, and that the key reaches it with the stock range and arc, is P53.
 local function readReach(outAt)
   local isKnown, guid = ask("UnitGUID", "softinteract")
   local reaches = isKnown and isBobber(guid)
-  if not isKnown or outAt and heard and heard.at >= outAt and heard.reaches ~= reaches then return nil end
+  if not isKnown or outAt and heard and heard.at > outAt and heard.reaches ~= reaches then return nil end
+  if reaches and not isBobber(answer("UnitGUID", "anyinteract")) then return nil end
   return reaches
 end
 
@@ -223,7 +226,8 @@ end
 -- The events -------------------------------------------------------------------------------------------------------------
 
 local EVENTS = { "UPDATE_BINDINGS", "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR", "UPDATE_OVERRIDE_ACTIONBAR",
-  "UPDATE_VEHICLE_ACTIONBAR", "CVAR_UPDATE", "PLAYER_SOFT_INTERACT_CHANGED" }
+  "UPDATE_VEHICLE_ACTIONBAR", "CVAR_UPDATE", "PLAYER_SOFT_INTERACT_CHANGED", "PLAYER_TARGET_CHANGED" }
+local HIS_CAST = "UNIT_SPELLCAST_START" -- a lure's, say. Fishing itself is a channel and has none
 local LISTENS = { cast = true, hint = true, casting = true, wait = true, turn = true } -- the rows that name a key, now or next
 
 local isListening = false
@@ -238,17 +242,22 @@ local function listen(row)
   for _, event in ipairs(EVENTS) do
     if should then LineKeys.frame:RegisterEvent(event) else LineKeys.frame:UnregisterEvent(event) end
   end
+  if should then LineKeys.frame:RegisterUnitEvent(HIS_CAST, "player") else LineKeys.frame:UnregisterEvent(HIS_CAST) end
 end
 
--- Asked a frame later, for Blizzard's buttons may take their new slot behind us, and once for all that comes in a frame.
+-- Asked a frame later, for Blizzard's buttons may take their new slot behind us, and once for all that comes in a frame. His cast and his target
+-- can make a key wrong that stands there, so they are asked about at once too.
 function LineKeys:OnAddonLoaded()
   local askNow = ns.Probe.Guard("LineKeys:time", ns.LineEars.Ask)
   self.frame = CreateFrame("Frame")
   self.frame:SetScript("OnEvent", function(_, event, _, new) -- PLAYER_SOFT_INTERACT_CHANGED: the old target and the new one (FA/systems/Unit.md:2768)
     if event == "PLAYER_SOFT_INTERACT_CHANGED" then heard = { at = Env.now(), reaches = isBobber(new) } end
+    if event == HIS_CAST or event == "PLAYER_TARGET_CHANGED" then askNow() end
     if changedAt == Env.now() then return end
     changedAt = Env.now()
     Env.call("C_Timer.After", 0, askNow)
   end)
+  -- As Blizzard's Quick Keybind comes up, which takes every key (NOW/Blizzard_QuickKeybind/QuickKeybind.lua:150). The others say nothing.
+  Env.call("EventRegistry.RegisterCallback", Env.resolve("EventRegistry"), "QuickKeybindFrame.QuickKeybindModeEnabled", askNow, LineKeys)
   ns.bus:On("LINE_ROW", listen)
 end
