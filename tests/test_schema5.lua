@@ -1,6 +1,8 @@
--- Account schema 5 (Core/SavedData.lua): the saved tank, and migration 4 to 5.
--- Implements docs/design/owner-forks.md#decided-tank-scope-2026-12-01. The shapes are docs/design/living-barrel.md section 1, the
--- rules its section 7, docs/design/milestone-readiness.md:25-27 and docs/design/gdd.md:773.
+-- Account schemas 5 and 6 (Core/SavedData.lua): the saved tank, and then the setting and the place of the fishing row, each with
+-- its migration. A save of schema 5 keeps its tank, and what was damaged in it is mended as before, on its way to schema 6.
+-- Implements docs/design/owner-forks.md#decided-tank-scope-2026-12-01 and #decided-line-home-2026-12-25. The shapes are
+-- docs/design/living-barrel.md section 1, the rules its section 7, docs/design/milestone-readiness.md:25-27 and
+-- docs/design/gdd.md:773.
 -- Evidence tier: stub-verified. Every save here is made up. The items are real rows of Data/Catalog.lua or 99xxxx.
 local T = ...
 local W = dofile("tests/stubs/wow_env.lua")
@@ -19,6 +21,13 @@ local function living(db)
   return out
 end
 
+-- What becomes of a sound save of schema 5: another number, and the fishing row is shown.
+local function today(save)
+  local db = copy(save)
+  db.schema, db.settings.line = 6, true
+  return db
+end
+
 -- What the deployed build (account schema 4) saves on a first login, before anything was fished.
 local function emptySave()
   return { schema = 4, settings = { afk = "pause", sound = true }, export = { seq = 0 }, capture = { enabled = true, meta = {},
@@ -30,12 +39,12 @@ T.describe("A new install and a migrated save", function()
   T.it("hold the same living tables and the same settings", function()
     local new, report = load(nil)
     T.eq(report.created, true)
-    T.eq(new.schema, 5)
+    T.eq(new.schema, 6)
     T.deepEq(living(new), Game.newState())
     T.deepEq(new.settings, { afk = "pause", sound = true, verbosity = 1, popups = true, keep = { mode = "rule" },
-      places = {} })
+      places = {}, line = true })
     local migrated, how = load(emptySave())
-    T.deepEq(how.applied, { 5 })
+    T.deepEq(how.applied, { 5, 6 })
     T.deepEq({ report.notes, how.notes }, { {}, {} }, "nothing was mended")
     new.capture.sessions = 1
     T.deepEq(migrated, new)
@@ -87,12 +96,12 @@ T.describe("A full save of schema 4", function()
   -- milestone-readiness.md:26: "Migration 5 preserves W1 settings, export sequence and capture evidence."
   T.it("keeps its capture, its export and its settings as they were", function()
     T.eq(report.from, 4)
-    T.deepEq(report.applied, { 5 })
+    T.deepEq(report.applied, { 5, 6 })
     T.eq(db, raw, "migrated where it stands")
-    T.eq(db.schema, 5)
+    T.eq(db.schema, 6)
     T.deepEq(db.capture, before.capture)
     T.deepEq(db.export, { seq = 35 })
-    T.deepEq(db.settings, { afk = "watch", sound = false, verbosity = 1, popups = true, keep = { mode = "rule" }, places = {} })
+    T.deepEq(db.settings, { afk = "watch", sound = false, verbosity = 1, popups = true, keep = { mode = "rule" }, places = {}, line = true })
   end)
 
   -- The same row: "Seed counts and firsts, then the first four eligible fish in recorded order." K70 (gdd.md:249): "history only".
@@ -123,7 +132,7 @@ T.describe("A schema 4 save whose history is damaged", function()
     save.capture = capture
     local before = copy(save)
     local db, report = load(save)
-    T.deepEq(report.applied, { 5 })
+    T.deepEq(report.applied, { 5, 6 })
     T.deepEq(living(db), Game.newState(), "an empty tank")
     T.eq(report.seed.damaged, true)
     T.deepEq(db.export, before.export)
@@ -151,8 +160,8 @@ T.describe("An old save that lost its schema number", function()
       local save = emptySave()
       save.schema, save.capture.catches = number or nil, { caught(SNAPPER, 1) }
       local db, report = load(save)
-      T.deepEq(report.applied, { 2, 3, 4, 5 }, "at schema " .. tostring(number))
-      T.eq(db.schema, 5)
+      T.deepEq(report.applied, { 2, 3, 4, 5, 6 }, "at schema " .. tostring(number))
+      T.eq(db.schema, 6)
       T.eq(swimming(db), "6289")
     end
   end)
@@ -174,7 +183,7 @@ T.describe("A migration whose seeding fails", function()
     ns.CatchRoll.roll = roll
     T.truthy(ok, db)
     T.eq(rolls, 3)
-    T.eq(db.schema, 5)
+    T.eq(db.schema, 6)
     T.deepEq(living(db), Game.newState())
     T.truthy(report.seed.failed:find("no roll", 1, true), report.seed.failed)
     T.deepEq(db.capture, before.capture)
@@ -189,21 +198,21 @@ T.describe("A migration whose seeding fails", function()
   end)
 end)
 
-T.describe("The settings of schema 5", function()
-  local GOOD = { afk = "watch", sound = false, verbosity = 0, popups = false, keep = { mode = "all" },
+T.describe("The settings of schemas 5 and 6", function()
+  local GOOD = { afk = "watch", sound = false, verbosity = 0, popups = false, line = false, keep = { mode = "all" },
     places = { AzerothAquariumCodex = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 40, y = -60 } } }
 
-  -- Both ways into schema 5: a save that is there already, and one that comes from schema 4.
+  -- The ways into schema 6: a save that is there already, and one that comes from schema 5 or 4.
   local function settingsOf(found)
     local out
-    for _, schema in ipairs({ 5, 4 }) do
+    for _, schema in ipairs({ 6, 5, 4 }) do
       local save = copy((load(nil)))
       save.schema, save.settings = schema, copy(found)
       if schema == 4 then
         for _, name in ipairs(LIVING) do save[name] = nil end
       end
       local settings = load(save).settings
-      if out then T.deepEq(settings, out, "from schema 4 as from schema 5") end
+      if out then T.deepEq(settings, out, "from schema " .. schema .. " as at schema 6") end
       out = settings
     end
     return out
@@ -222,7 +231,7 @@ T.describe("The settings of schema 5", function()
     T.deepEq(settingsOf(with("keep", { mode = "rule", later = 1 })), with("keep", { mode = "rule", later = 1 }))
   end)
 
-  -- living-barrel.md section 1: "(0: no reminder line)", and popups is a switch.
+  -- living-barrel.md section 1: "(0: no reminder line)", and popups and line are switches.
   T.it("are mended one by one, and the sound ones beside them stay", function()
     for _, bad in ipairs({ 2, -1, 0.5, "1", true, {} }) do
       T.deepEq(settingsOf(with("verbosity", bad)), with("verbosity", 1), "verbosity " .. tostring(bad))
@@ -230,13 +239,17 @@ T.describe("The settings of schema 5", function()
     for _, bad in ipairs({ 0, "yes", {} }) do
       T.deepEq(settingsOf(with("popups", bad)), with("popups", true), "popups " .. tostring(bad))
     end
+    for _, bad in ipairs({ 0, "yes", {} }) do
+      T.deepEq(settingsOf(with("line", bad)), with("line", true), "line " .. tostring(bad))
+    end
+    T.deepEq(settingsOf(with("line", nil)), with("line", true), "a save that has none yet")
     for _, bad in ipairs({ "all", 5, true, {}, { mode = 1 }, { mode = {} } }) do
       T.deepEq(settingsOf(with("keep", bad)), with("keep", { mode = "rule" }), "keep " .. tostring(bad))
     end
     T.deepEq(settingsOf(with("keep", { mode = false, later = 1 })), with("keep", { mode = "rule", later = 1 }))
     T.deepEq(settingsOf(with("afk", "loud")), with("afk", "pause"))
     T.deepEq(settingsOf(with("sound", 1)), with("sound", true))
-    T.deepEq(settingsOf("loud"), { afk = "pause", sound = true, verbosity = 1, popups = true, keep = { mode = "rule" }, places = {} })
+    T.deepEq(settingsOf("loud"), { afk = "pause", sound = true, verbosity = 1, popups = true, line = true, keep = { mode = "rule" }, places = {} })
   end)
 
   -- living-barrel.md section 8: "A saved mode it does not know reads as "rule" and is left as it is."
@@ -244,9 +257,10 @@ T.describe("The settings of schema 5", function()
     T.deepEq(settingsOf(with("keep", { mode = "ask" })), with("keep", { mode = "ask" }))
   end)
 
-  -- docs/design/ui-style.md Rule 6: "save the position on drop". One entry for each window that UI/Kit.lua makes in R1, and the
-  -- names of the client's nine anchor points.
-  local WINDOWS = { "AzerothAquariumCodex", "AzerothAquariumResidentCard", "AzerothAquariumRoster", "AzerothAquariumTripFrame" }
+  -- docs/design/ui-style.md Rule 6: "save the position on drop". One entry for each window that UI/Kit.lua makes in R1, one for the
+  -- fishing row, and the names of the client's nine anchor points.
+  local WINDOWS = { "AzerothAquariumCodex", "AzerothAquariumResidentCard", "AzerothAquariumRoster", "AzerothAquariumTripFrame",
+    "AzerothAquariumLine" }
   local ANCHORS = { "TOPLEFT", "TOP", "TOPRIGHT", "LEFT", "CENTER", "RIGHT", "BOTTOMLEFT", "BOTTOM", "BOTTOMRIGHT" }
   local function place(changed, value)
     local out = { point = "TOPLEFT", relativePoint = "BOTTOM", x = -12, y = 0 }
@@ -319,11 +333,20 @@ do
   game:Tick(1)
   game:FeedAll()
   game:Release(2, 1766600200)
-  playedSave = function() return copy(db) end
+  -- schema: whose build wrote it. Nothing but the number and the row's setting has changed since schema 5.
+  playedSave = function(schema)
+    local save = copy(db)
+    save.schema = schema
+    if schema < 6 then save.settings.line = nil end
+    return save
+  end
 end
 
-T.describe("A damaged save of schema 5", function()
-  local whole = playedSave()
+-- What a build of schema 6 makes of a save of its own is what the one of schema 5 made of it, and a save of schema 5 comes out the same.
+for _, SCHEMA in ipairs({ 5, 6 }) do
+T.describe("A damaged save of schema " .. SCHEMA, function()
+  local whole = playedSave(SCHEMA)
+  local APPLIED = SCHEMA == 5 and { 6 } or {}
 
   T.it("is one that was played", function()
     T.truthy(whole.wallet.glimmer > 0 and whole.keeper.level > 1 and whole.counts.live == 13)
@@ -331,7 +354,8 @@ T.describe("A damaged save of schema 5", function()
     T.truthy(whole.rested.centiHours < 400 and next(whole.pity) and #whole.kinship == 13 and #whole.aquarium.released == 1)
     T.truthy(#ns.Aquarium.ids(whole.aquarium, "brook") > 0 and #ns.Aquarium.ids(whole.aquarium, "reserve") > 0)
     local db, report = load(copy(whole))
-    T.deepEq(db, whole)
+    T.deepEq(report.applied, APPLIED)
+    T.deepEq(db, today(whole))
     T.deepEq(report.notes, {})
   end)
 
@@ -345,7 +369,7 @@ T.describe("A damaged save of schema 5", function()
         local raw = copy(whole)
         raw[name] = found or nil
         local db, report = load(raw)
-        T.deepEq(report.applied, {}, name)
+        T.deepEq(report.applied, APPLIED, name)
         T.truthy(#report.notes > 0, "a note about " .. name)
         for _, other in ipairs(LIVING) do
           -- Without the clock nobody knows how long ago a meal or a catch was, so those two are over.
@@ -360,7 +384,7 @@ T.describe("A damaged save of schema 5", function()
           end
         end
         T.deepEq(db[name], wanted[name] or new[name], name)
-        for _, other in ipairs({ "capture", "export", "settings" }) do T.deepEq(db[other], whole[other], other) end
+        for _, other in ipairs({ "capture", "export", "settings" }) do T.deepEq(db[other], today(whole)[other], other) end
         T.deepEq((load(copy(db))), db, "the next login finds nothing to do without " .. name)
       end
     end
@@ -378,7 +402,7 @@ T.describe("A damaged save of schema 5", function()
     T.deepEq(db.aquarium.damaged[1].r, found)
     T.eq(#report.notes, 1)
     T.truthy(report.notes[1]:find("aquarium.residents.1", 1, true), report.notes[1])
-    raw = copy(whole)
+    raw = today(whole)
     raw.aquarium.residents[1] = nil
     db.aquarium.damaged = {}
     T.deepEq(db, raw, "nothing else has changed")
@@ -392,7 +416,7 @@ T.describe("A damaged save of schema 5", function()
       raw.schema, raw.rested = number or nil, nil
       raw.capture.catches = { caught(SNAPPER, 1) }
       local db, report = load(raw)
-      T.eq(db.schema, 5)
+      T.eq(db.schema, 6)
       for _, name in ipairs(LIVING) do
         if name ~= "rested" then T.deepEq(db[name], whole[name], name .. " at schema " .. tostring(number)) end
       end
@@ -404,11 +428,11 @@ T.describe("A damaged save of schema 5", function()
 
   -- Any table of the tank proves that there was one, not only the aquarium.
   T.it("keeps the Glimmer of an account that lost all but its wallet, gives it no rested hours and starts no new tank", function()
-    for _, number in ipairs({ false, 4, 5 }) do
+    for _, number in ipairs({ false, 4, SCHEMA }) do
       local save = emptySave()
       save.schema, save.wallet, save.capture.catches = number or nil, { glimmer = 55 }, { caught(SNAPPER, 1) }
       local db, report = load(save)
-      T.deepEq(report.applied, {}, "at schema " .. tostring(number))
+      T.deepEq(report.applied, number == SCHEMA and APPLIED or { 6 }, "at schema " .. tostring(number))
       T.eq(report.seed, nil)
       T.deepEq(db.wallet, { glimmer = 55 })
       T.deepEq(db.rested, { centiHours = 0, sec = 0 })
@@ -423,13 +447,14 @@ T.describe("A damaged save of schema 5", function()
       local raw = copy(whole)
       raw.schema, raw.capture, raw.export = number or nil, "damaged", 7
       local db, report = load(raw)
-      T.eq(db.schema, 5)
+      T.eq(db.schema, 6)
       T.eq(db.capture, "damaged", "at schema " .. tostring(number))
       T.eq(db.export, 7, "at schema " .. tostring(number))
-      T.deepEq(report.applied, {})
+      T.deepEq(report.applied, { 6 })
     end
   end)
 end)
+end
 
 T.describe("The addon at login", function()
   -- What a login writes: the save as the next one finds it.
@@ -444,7 +469,7 @@ T.describe("The addon at login", function()
     local save = emptySave()
     for i, item in ipairs({ WAGONWHEEL, SNAPPER, SMALLFISH, SNAPPER, SMALLFISH, MACKEREL }) do save.capture.catches[i] = caught(item, i) end
     local first, own = login(save)
-    T.eq(first.schema, 5)
+    T.eq(first.schema, 6)
     T.eq(swimming(first), "6289 6291 6289 6291")
     T.deepEq(own.dbReport.seed, { damaged = false, rows = 6, fish = 5, residents = 4 })
     T.deepEq(first.capture.catches, save.capture.catches)
@@ -493,8 +518,8 @@ T.describe("The addon at login", function()
 
   -- Nobody can tell whether such a number was ours or a newer addon's, and a newer save may never be rewritten.
   T.it("opens a save read-only when its number is a fraction above ours", function()
-    local before = playedSave()
-    before.schema = 5.5
+    local before = playedSave(6)
+    before.schema = 6.5
     local env, ctl = W.new()
     local saved = copy(before)
     T.eq(W.boot(env, { AzerothAquariumDB = saved }).readOnly, true)
@@ -504,19 +529,21 @@ T.describe("The addon at login", function()
   end)
 
   -- asap-plan.md section 2.9: "Read-only saves write neither the DB nor the export line."
-  T.it("opens a schema 5 save read-only in a build of schema 4, and writes nothing", function()
-    local before = playedSave()
-    local env, ctl = W.new()
-    local saved = copy(before)
-    local own = W.loadAddon(env, "AzerothAquarium", { AzerothAquariumDB = saved })
-    own.SavedData.ACCOUNT_SCHEMA = 4
-    ctl.fire("ADDON_LOADED", "AzerothAquarium")
-    ctl.fire("PLAYER_LOGIN")
-    ctl.advance(5)
-    ctl.fire("PLAYER_LOGOUT")
-    T.eq(own.readOnly, true)
-    T.eq(env.AzerothAquariumDB, saved)
-    T.deepEq(saved, before)
-    T.eq(env.AzerothAquariumExport, nil)
+  T.it("opens a save read-only in the build of the schema before it, and writes nothing", function()
+    for _, schema in ipairs({ 5, 6 }) do
+      local before = playedSave(schema)
+      local env, ctl = W.new()
+      local saved = copy(before)
+      local own = W.loadAddon(env, "AzerothAquarium", { AzerothAquariumDB = saved })
+      own.SavedData.ACCOUNT_SCHEMA = schema - 1
+      ctl.fire("ADDON_LOADED", "AzerothAquarium")
+      ctl.fire("PLAYER_LOGIN")
+      ctl.advance(5)
+      ctl.fire("PLAYER_LOGOUT")
+      T.eq(own.readOnly, true)
+      T.eq(env.AzerothAquariumDB, saved)
+      T.deepEq(saved, before)
+      T.eq(env.AzerothAquariumExport, nil)
+    end
   end)
 end)

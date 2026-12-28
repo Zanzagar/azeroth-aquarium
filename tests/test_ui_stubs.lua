@@ -57,6 +57,7 @@ local TEMPLATES = {
   TalentFrameStarGridTemplate = { gives = "SetStars Layout starPool stride childXPadding",
     refuses = "OnLoad OnShow MarkDirty SetFixedWidth SetMinimumWidth GetLayoutChildren layoutFramesGoingRight" },
   AnimatedShineTemplate = { gives = "Start Stop Shine1 Shine2 Shine3 Shine4", refuses = "Update timer Shine5" },
+  KeyBindingTemplate = { gives = "KeyIcon KeyBind", refuses = "UnboundText" }, -- that one is KeybindReminder.xml's
 }
 
 T.describe("The stub client gives a part of each template and refuses the rest by name", function()
@@ -185,6 +186,54 @@ T.describe("The parts of a template", function()
       T.falsy(pcall(bar.FillArea[ask]), ask .. " of nothing")
       T.raises(function() bar.Fill[ask](bar.Fill) end, "fill has its atlas's own size")
     end
+  end)
+end)
+
+T.describe("KeyBindingTemplate", function()
+  T.it("is a key's picture with its name in the middle", function()
+    local cap = make(client(), "KeyBindingTemplate")
+    T.deepEq({ cap:GetSize() }, { 40, 35 })
+    T.deepEq(cap.KeyIcon.__points, { { "TOPLEFT" }, { "BOTTOMRIGHT" } })
+    T.deepEq(lastCall(cap.KeyIcon, "SetAtlas"), { "SetAtlas", "newplayertutorial-icon-key" })
+    T.eq(cap.KeyBind.__points[1][1], "CENTER")
+    T.eq(cap.KeyBind.__points[1][2], cap.KeyIcon)
+  end)
+end)
+
+T.describe("The width of a text", function()
+  T.it("is what the test says of the text and its font, and nothing without a test's word", function()
+    local env, ctl = client()
+    local text = env.CreateFrame("Frame"):CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    text:SetText("Cast")
+    T.eq(text:GetStringWidth(), nil)
+    ctl.stringWidth = function(said, font) return said .. " in " .. font end
+    T.eq(text:GetStringWidth(), "Cast in GameFontNormal")
+    text:SetFontObject("GameFontNormalSmall")
+    T.eq(text:GetStringWidth(), "Cast in GameFontNormalSmall")
+    T.eq(make(env, "KeyBindingTemplate").KeyBind:GetStringWidth(), " in Number16Font")
+  end)
+end)
+
+T.describe("EventRegistry", function()
+  T.it("tells every owner's last callback for an event, whatever another one does, and refuses the rest", function()
+    local env, ctl = client()
+    local registry, heard = env.EventRegistry, {}
+    local function hear(name) return function(...) heard[#heard + 1] = { name, ... } end end
+    local first, second = {}, {}
+    registry:RegisterCallback("EditMode.Enter", hear("never"), first)
+    registry:RegisterCallback("EditMode.Enter", hear("enter"), first)
+    registry:RegisterCallback("EditMode.Enter", function() error("boom", 0) end, second)
+    registry:RegisterCallback("EditMode.Exit", hear("exit"), second)
+    registry:TriggerEvent("EditMode.Enter")
+    T.deepEq(heard, { { "enter", first } })
+    T.deepEq(ctl.errors, { "boom" })
+    registry:TriggerEvent("EditMode.Exit")
+    T.deepEq(heard[2], { "exit", second })
+    registry:TriggerEvent("EditMode.Other")
+    T.eq(#heard, 2)
+    T.raises(function() registry:RegisterCallback("EditMode.Enter", nil, first) end, "a string and a function")
+    T.raises(function() registry:RegisterCallback("EditMode.Enter", print) end, "does not model a callback without an owner")
+    T.raises(function() registry:UnregisterCallback("EditMode.Enter", first) end, "does not model UnregisterCallback")
   end)
 end)
 

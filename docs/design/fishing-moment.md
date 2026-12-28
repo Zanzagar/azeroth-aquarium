@@ -1,5 +1,5 @@
 # The Line Home: the minutes at the water
-Date: 2026-12-25 · Status: **decided** on 2026-12-25: 1 B, 2 B, 3 B and 4 A of section 13 ([the owner's answers](owner-forks.md#decided-line-home-2026-12-25)). Nothing here is built, drawn or seen in the client. A critic re-read the sources the same day; the corrections are in the text.
+Date: 2026-12-25 · Status: **decided** on 2026-12-25: 1 B, 2 B, 3 B and 4 A of section 13 ([the owner's answers](owner-forks.md#decided-line-home-2026-12-25)). Step 1 is built on a branch and only stub-verified ([section 15](#15-step-1-as-built)). Nothing here has been seen in the client. A critic re-read the sources the same day; the corrections are in the text.
 
 The owner asked for "our own fishing UI during the fishing process that improves the default experience". This joins two concepts, "The Quiet Line" and "The Line Home", into one proposal. The research is in `docs/research/fishing-ui-addons.md` (short: RES).
 
@@ -59,8 +59,8 @@ You read no manual, chose no key and aimed at nothing. And every fish you caught
 
 | Piece | Size and place | Made from |
 |---|---|---|
-| **The row** | 248 x 32, centred 8 above Blizzard's cast bar (208 x 11). Its spot is read at the first cast (before that: 240 above the bottom centre, T). It can be moved. Clicks pass through, except on the closing line of a trip | our own frame on `UIParent`, strata MEDIUM; fades in 0.2 s |
-| Key cap | 32 x 28 at the left; black key name | `KeyBindingTemplate`, 40 x 35 at scale 0.8 [V `NOW/Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:2292`] |
+| **The row** | 248 x 32, centred 8 above Blizzard's cast bar (208 x 11). Its spot is read once a line has been out for a second, and counts from the next time the row fades in (before that, and without that bar: 240 above the bottom centre, T). It can be moved while Blizzard's Edit Mode is open: there it shows an example to drag, and a right-click takes it back to this spot. Clicks pass through, except on that example and on the closing line of a trip | our own frame on `UIParent`, strata MEDIUM; fades in 0.2 s |
+| Key cap | 32 x 28 at the left, wider to the left for a long name; black key name | `KeyBindingTemplate`, 40 x 35 at scale 0.8 [V `NOW/Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:2292`] |
 | Mouse picture, same place | 21 x 28 | atlas `newplayertutorial-icon-mouse-leftbutton` or `-rightbutton`, 52 x 69 [V client table] |
 | Words | 208 x 28, text 8 from its left edge. One line: `GameFontHighlightLarge`. Two lines: `GameFontNormal` over `GameFontHighlightSmall` | atlas `ui-castingbar-textbox`, the plate under Blizzard's own bar [V `CastingBarFrame.xml:198`] |
 | Fish icon | 28 x 28 with its quality border, inside the plate at its left; the words then start right of it. The cap's place stays free for the cap | `D/ui-style.md` row 32 |
@@ -68,7 +68,7 @@ You read no manual, chose no key and aimed at nothing. And every fish you caught
 | Its surface | 18 below the water's top edge | the tank's own tint, with a 1-unit light edge |
 | Its bobber | 24 x 24 | the game's model 201000; until that is seen working, atlas `Cursor_Fishing_32` at 20 x 20 [V they exist] |
 | Its line | 1.5 thick, white at half strength, from the water's top right corner to the bobber | `CreateLine` |
-| The toast | Living Barrel's own, its lower edge 12 above the row | `D/ui-style.md` row 18 |
+| The toast | Living Barrel's own, its lower edge 12 above the row, but never below its own 250. At 250 too when you have moved the row or switched it off, or when no toast fits above it | `D/ui-style.md` row 18 |
 
 If the big or pinned tank is already open, the line hangs there and no small one opens. **One rule to learn: a key cap means that key works now; a row without a cap means it is resting, or that we do not know your key.** Shape says it, not colour.
 
@@ -85,12 +85,13 @@ If the big or pinned tank is already open, the line hangs there and no small one
 | **Waiting** | **[3] Reel in at the splash**. Without our key: the cap of the game's own Interact Key if you switched that on and bound it; otherwise the mouse picture, "Right-click the bobber at the splash". Beside another fishing addon: the words alone, because we do not know its key. With the sound off: "... when the bobber dips" | the bobber drifts evenly to the right (x 24 to 281 in 30 s). **The line's length is the time left.** Your fish gather under it | the game's Interact |
 | **Waiting, but the game's target is not the bobber** (you turned away, or an NPC or enemy is targeted) | no cap. "Turn to the bobber", or the mouse picture | as above | rests: no recast, nobody spoken to, nobody attacked |
 | **Bite** | **no change: we cannot know** | **no change** | Interact |
-| **Reeled in**, until the loot closes | the words stay, no cap | the line lifts out in 0.3 s; the fish wait below | rests, so no cast lands on the loot. With no loot window open the rest ends after 4 s (T), because the closing event may go missing (`docs/client-checklist.md`, step 2) |
+| **Reeled in**, until the loot closes | the words stay, no cap. Without a loot for 2 s at most (T) | the line lifts out in 0.3 s; the fish wait below | rests, so no cast lands on the loot. With no loot window open the rest ends after 4 s (T), because the closing event may go missing (`docs/client-checklist.md`, step 2) |
 | **Ordinary catch**, about 96 of 100 | icon, name in its quality colour, "Sound · Restocked, +4 Glimmer" or "Hefty · In the tank". 3 s, or until the next line is out | the fish drops in where the bobber was. Kept: it stays. Restocked: it crosses once with its own kind behind it (about 6 s, T) and leaves at the back | casts again at once |
 | **Special catch**: new species, new star, Rare or better, Lunker | the same, with the word: "Rare · Colossal · In the tank". The toast where Living Barrel plans one | all fish turn to the newcomer and follow it across once. If the dark shape stood for it, the shape comes in (section 5) | casts again at once |
 | **Too early** | "That was early. Wait for the splash." 3 s | the fish drift apart | casts |
 | **Got away** | "It got away." The first time on a trip also: "More fishing skill helps." | the fish drift apart | casts |
 | **Ran out** | back to **[3] Cast** | the line comes up empty | casts |
+| **Broken off:** you jumped, moved, cast something else, opened a mob's or a chest's loot, or died | back to **[3] Cast**. No cap while you cast that other spell; nothing while you run, ride, swim, are in the air or dead. Never "Reel in": that bobber is gone | the line comes up empty | your own |
 | **A fight** | gone at once | the small tank fades in 0.2 s; a tank you opened stays, without the line | your own again, before the fight locks the keys |
 | **Done** | "This trip: 4 home, 14 restocked, +68 Glimmer". 4 s; a click opens the trip summary | the trip's newcomers cross the front once; it closes if it opened by itself | your own |
 
@@ -127,7 +128,7 @@ If the big or pinned tank is already open, the line hangs there and no small one
 
 - It comes after the first catch, when its line and toast have faded, through Living Barrel's polite popup queue. Never at login, never while a line is out, never over a game window. It comes **once**. Casting puts it away for good, and the closing line of that trip then says where the choices are. Nothing asks again: the owner ruled out "pop-up offers" (`D/brief.md:111-112` V).
 - A flat panel (`DefaultPanelFlatTemplate`, 300 x 190, `UICheckButtonTemplate`) above the row. It shows only the lines whose part is installed. If the game is muted, the third line becomes "Mark the bobber for me". If Fishing has no key, or a gamepad is in use, the first line is missing.
-- The same choices stand under Options > AddOns, plus: show the row; ignore a second press for 0.5 to 3.0 s; move and reset. The options page also says: "No addon can tell when a fish bites. This one does not either." One button there puts the game's settings back, for the day something went wrong (section 7, rule 3).
+- The same choices stand under Options > AddOns, plus: show the row; ignore a second press for 0.5 to 3.0 s. The row is moved, and put back, in Blizzard's Edit Mode (section 3), which the tooltip says. The options page also says: "No addon can tell when a fish bites. This one does not either." One button there puts the game's settings back, for the day something went wrong (section 7, rule 3).
 - **Mark the bobber** (off unless chosen): a still 48 x 48 fishing cursor over the real bobber. It shows where to look, not when to press.
 
 ## 7. What is borrowed, and how it goes back
@@ -307,3 +308,56 @@ It says the addon "never casts, loots, uses, moves or deletes". That was Claude'
 - **"Restocked" may confuse:** the real fish is in the bag while the tank's one swims off. The tooltip explains it once.
 - **The default place** may cover action bars or the bobber on some screens. P64 looks at it on the owner's.
 - **Not known:** whether a fishing line reads as we expect; whether the borrowed key reaches the bobber; how soon a bite can come; how model 201000 and the dark shape look at this size; what a crash leaves behind. No fishing session has been recorded yet.
+
+## 15. Step 1 as built
+
+Written December 27, 2026, with the fixes of December 28. **All of it is stub-verified, on the branch `rung/line-home`, not merged and not deployed.** Nobody has seen the row, and no fishing has been recorded. So the exit of section 10 ("20 fish, each with one true line, with and without another fishing addon") is met on the simulated client only. What the real one must show is in `docs/client-checklist.md`, "Line Home trial".
+
+| File in `AzerothAquarium/` | What it does | Tests |
+|---|---|---|
+| `Sim/Line.lua` | the states of section 4 and every word: it is told what happened, and knows what the row says at any time | `tests/test_line.lua` |
+| `Adapters/Line.lua` | hears the client's events and decides which line each belongs to; sends the row out as `LINE_ROW` | `tests/test_line_ears.lua` |
+| `Adapters/LineKeys.lua` | which key casts, how the player reels, whether the game can be heard, other fishing addons. It only reads | `tests/test_line_keys.lua` |
+| `UI/LineRow.lua` | draws the row; its place, and moving it in Edit Mode | `tests/test_linerow.lua` |
+| all of them, in the whole addon | twenty lines, and what can come between | `tests/test_line_session.lua` |
+
+Beside these: the four casts in `Data/FishingSpells.lua`, account schema 6 in `Core/SavedData.lua`, the "Fishing row" checkbox in `UI/Options.lua`, the toast's place in `UI/CatchToast.lua`, and in `UI/Popups.lua` no sound while a line is out.
+
+**The contract between the two `Line.lua`:**
+
+1. Each cast has a number, counted from 1 in a session. The adapter alone decides which line an event belongs to, and tells it with that number.
+2. The newest line that has been out counts for the row. What is told of an older one changes nothing there, but its catch counts for the trip.
+3. A line only moves forward: out, gone, missed, loot, closed. What is told of a step that it has reached or passed changes nothing.
+4. So with one event of a line missing, doubled, late or secret the row is right or says less, but for three seconds at most. With more it may be wrong, and is right again with the next line.
+
+**What differs from the text above, and why**
+
+| Above | As built | Why |
+|---|---|---|
+| "In the tank" (section 4) | "Joined the tank", "To the Reserve", "No room: restocked" | the trip panel's words. They stay true when the fish is moved later |
+| Glimmer in the row (section 4) | only for a fish that went back to the water | it is what the fish was given back for |
+| A trip ends when the pole leaves the hand, on mounting or at a loading screen (section 4) | the closing line comes then, once something was caught. The sums go on until five played minutes without a cast or a catch, or a `/reload` | so the line and the trip panel always say the same |
+| "Swimming, mounted, running: row hidden" (section 7) | a catch, a miss and the closing line finish their seconds first | they ask for no key press, and they are still true |
+| The key cap (section 3) | only for a key that casts now: a button of Blizzard's bars that he can see and use, and no window, text box or other cast in the way. On another addon's bar or in a macro: "Cast" without a cap | a wrong key is the worst that the row can say (P63) |
+| One line for each fish (section 4) | a stack, or two fish in one loot, share a row: the best one, "and 1 more" | one row for each line that was cast |
+| "The rest ends after 4 s" when no loot opens (section 4) | the words of a reeled line end after 2 s without a loot | a loot that comes later is given to no line. The 4 s are step 2's, for the key |
+| nothing | a line that broke is not called reeled in: a fall, a step, a mount, water, another spell or channel, a mob's loot and death are told with its end, or just before it. A loot of its own that comes all the same brings the words back | the words asked for a bobber that was gone |
+| no cap when an NPC or enemy is targeted (section 4) | the mouse picture, unless the game's `anyinteract`, on which the key acts, is the bobber too | P53. The mouse always works |
+| nothing | the dead see no row, nor does one whose channel the client keeps secret while we know of no line | they can cast nothing; and [3] would throw a line away that may be out (P52) |
+| nothing | a fish whose receipt comes when the next line is out already has no row, and counts in the closing line | it would stand over a line that it is not from |
+| Two places touched in Living Barrel (section 10) | four files: `Core/SavedData.lua`, `UI/Options.lua`, `UI/CatchToast.lua`, `UI/Popups.lua`. The view got no new field | the switch, the saved place and the silent toast need them. Kinship comes with step 3 |
+
+**Limits we know of.**
+
+- What ends a line and leaves no trace looks like reeling in for 2 s: Escape perhaps, a talk with an NPC, or another pole in the hand.
+- What has no event is seen at the next look, a second later at most: that you begin to swim, or to type. So long a key may stand there that does nothing.
+- If the client never tells that a loading screen is over, the row and every toast wait for the next one. The entry into the world comes before that end, and a toast would run its time behind the picture.
+
+**Numbers to tune.** Each stands with its reason in the `TUNABLE` table of its file, all provisional.
+
+| Table | Numbers (seconds, or units on the screen) |
+|---|---|
+| `Sim/Line.lua` | prompt 10, land 1.5, rest 1, channel 30, longest 31, nearEnd 0.5, reeled 2, loot 60, receipt 1, catch 3, miss 3, closing 4 |
+| `Adapters/Line.lua` | look 1, spare 1, loots 8 |
+| `UI/LineRow.lua` | bottom 240, iconLeft 4, textTop 5, keyRoom 26 |
+| `UI/CatchToast.lua` | bottom 250 |

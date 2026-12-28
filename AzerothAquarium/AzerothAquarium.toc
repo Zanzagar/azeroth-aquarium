@@ -38,6 +38,7 @@ Sim\Keeper.lua
 Sim\Game.lua
 Sim\Seed.lua
 Sim\Trip.lua
+Sim\Line.lua
 Data\ModelCandidates.lua
 Data\FishingSpells.lua
 Data\Constants.lua
@@ -54,6 +55,8 @@ Adapters\Export.lua
 Adapters\Away.lua
 Adapters\Living.lua
 Adapters\Ticker.lua
+Adapters\Line.lua
+Adapters\LineKeys.lua
 Capture\Probe.lua
 Capture\Bench.lua
 Capture\CommTest.lua
@@ -67,6 +70,7 @@ UI\Popups.lua
 UI\CatchToast.lua
 UI\LevelBanner.lua
 UI\TripSummary.lua
+UI\LineRow.lua
 UI\ResidentCard.lua
 UI\Roster.lua
 UI\CodexWindow.lua

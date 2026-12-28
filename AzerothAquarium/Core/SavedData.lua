@@ -6,7 +6,7 @@ local Util = ns.Util
 local SavedData = {}
 ns.SavedData = SavedData
 
-SavedData.ACCOUNT_SCHEMA = 5
+SavedData.ACCOUNT_SCHEMA = 6
 SavedData.CHAR_SCHEMA = 2
 
 function SavedData.AccountDefaults()
@@ -22,6 +22,7 @@ function SavedData.AccountDefaults()
       popups = true,    -- the toasts and banners
       keep = { mode = "rule" }, -- what becomes of a catch: "rule" (Sim/KeepRule.lua) or "all"
       places = {},      -- where the player left each window: IsPlace, below
+      line = true,      -- the fishing row (account schema 6)
     },
     export = { seq = 0 }, -- the AAQ 1 export line's sequence number (docs/design/asap-plan.md section 2.9)
     capture = {
@@ -94,11 +95,11 @@ local function wholeCount(v)
   return type(v) == "number" and v >= 0 and v < math.huge and v == math.floor(v)
 end
 
--- settings.places (docs/design/ui-style.md Rule 6): by the global name of a window that UI/Kit.lua makes, the anchor that its
--- last drag left it, { point, relativePoint, x, y }, to UIParent. The tank window is not here: it keeps a layout of its own for
--- each character. A new window of the kit adds its name here, or its place lasts only for the session.
+-- settings.places (docs/design/ui-style.md Rule 6): by the global name of a window that UI/Kit.lua makes, or of the fishing row
+-- (UI/LineRow.lua), the anchor that its last drag left it, { point, relativePoint, x, y }, to UIParent. The tank window is not here:
+-- it keeps a layout of its own for each character. A new window of the kit adds its name here, or its place lasts only for the session.
 local PLACED = { AzerothAquariumCodex = true, AzerothAquariumResidentCard = true, AzerothAquariumRoster = true,
-  AzerothAquariumTripFrame = true }
+  AzerothAquariumTripFrame = true, AzerothAquariumLine = true }
 local ANCHOR = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true, RIGHT = true, BOTTOMLEFT = true,
   BOTTOM = true, BOTTOMRIGHT = true }
 
@@ -121,6 +122,7 @@ local function repairSettings(db)
   if type(settings.sound) ~= "boolean" then settings.sound = true end
   if settings.verbosity ~= 0 and settings.verbosity ~= 1 then settings.verbosity = 1 end
   if type(settings.popups) ~= "boolean" then settings.popups = true end
+  if type(settings.line) ~= "boolean" then settings.line = true end
   if type(settings.keep) ~= "table" then settings.keep = {} end
   -- A word that is no mode of this build stays: Sim/KeepRule.lua reads it as "rule" (living-barrel.md section 8).
   if type(settings.keep.mode) ~= "string" then settings.keep.mode = "rule" end
@@ -156,6 +158,11 @@ SavedData.accountMigrations[5] = function(db, report)
   report.seed = info
   repairSettings(db)
 end
+
+-- Account schema 6 (the Line Home's words, docs/design/owner-forks.md#decided-line-home-2026-12-25): settings.line, whether the
+-- fishing row is shown, and one more name in settings.places, the row's. A schema-5 build now opens this data read-only.
+-- The migration shows the row and repairs a damaged value. The tank of a schema 5 save is Load's to mend, as at schema 5.
+SavedData.accountMigrations[6] = function(db) repairSettings(db) end
 
 local TANK_SCHEMA = 5 -- the first account schema with a saved tank
 
@@ -205,10 +212,10 @@ function SavedData.Load(raw, defaultsFn, currentSchema, migrations)
     end
     raw.schema = v
   end
-  -- Current accounts skip migration. Repair only the settings and the living tank here, so a damaged export
-  -- counter or capture stays intact for recovery. Repair the tank before the merge, which would hand a save
-  -- that lost `rested` its four starting hours again, and before anyone holds a table of it: repair replaces some.
-  if from == currentSchema and migrations == SavedData.accountMigrations then
+  -- An account that had a tank already is mended at every load, whichever schema wrote it. Repair only the settings and the
+  -- living tank here, so a damaged export counter or capture stays intact for recovery. Repair the tank before the merge, which
+  -- would hand a save that lost `rested` its four starting hours again, and before anyone holds a table of it: repair replaces some.
+  if from >= TANK_SCHEMA and migrations == SavedData.accountMigrations then
     repairSettings(raw)
     report.notes = ns.Game.repair(raw)
   end

@@ -18,7 +18,8 @@ end
 --   settings   the saved settings (sound and popups on when left out)
 --   lacks      names of atlases that the client says it does not have
 -- c.world is what the client answers, which a test changes as it likes: combat, inside (an instance), restricted (a type of
--- addon restriction, 0 to 5) and watching (the Watch view). c.sounds, c.presence and c.opened list the sounds played, the
+-- addon restriction, 0 to 5), watching (the Watch view), lineOut (a fishing line is out) and tops (the heights at which the
+-- fishing row's upper edge is and will be: UI/LineRow.lua). The screen is 1365 x 768. c.sounds, c.presence and c.opened list the sounds played, the
 -- presence told to ns.Away, and the windows asked for; c.looks counts how often the client was asked about combat.
 local function client(opts)
   opts = opts or {}
@@ -35,6 +36,7 @@ local function client(opts)
   ctl.api("IsInInstance", function() return c.world.inside, c.world.inside and "party" or "none" end)
   ctl.api("C_RestrictedActions.GetAddOnRestrictionState", function(kind) return kind == c.world.restricted and 2 or 0 end)
   ctl.api("C_Texture.GetAtlasInfo", function(name) if not lacks[name] then return {} end end)
+  env.UIParent:SetSize(1365, 768)
   local create = env.CreateFrame
   env.CreateFrame = function(...)
     local frame = create(...)
@@ -72,6 +74,7 @@ local function client(opts)
   local ns = { Catalog = { byID = {} },
     Away = { Presence = function(kind) c.presence[#c.presence + 1] = kind end, loading = false },
     TankWindow = { IsWatching = function() return c.world.watching end },
+    LineEars = { IsLineOut = function() return c.world.lineOut == true end }, LineRow = { Tops = function() return unpack(c.world.tops or {}) end },
     ResidentCard = { Open = function(id) c.opened[#c.opened + 1] = "card " .. id end },
     TripSummary = { Show = function() c.opened[#c.opened + 1] = "trip" end } }
   for _, chunk in ipairs(FILES) do setfenv(chunk, env)("AzerothAquarium", ns) end
@@ -395,6 +398,55 @@ T.describe("What a toast says and wears (ui-style.md row 18)", function()
     T.eq(point, "BOTTOM")
     T.eq(x, 0)
     T.truthy(y > 128 + 101, "clear of an achievement alert, 101 high, at the foot of Blizzard's stack")
+  end)
+
+  -- How far its lower edge is from the screen's.
+  local function height(c)
+    T.eq(#popup(c).__points, 1)
+    local point, x, y = unpack(popup(c).__points[1])
+    T.deepEq({ point, x }, { "BOTTOM", 0 })
+    return y
+  end
+
+  -- docs/design/fishing-moment.md section 3, "The toast": "its lower edge 12 above the row".
+  T.it("stands 12 above the fishing row when that is higher than its own place", function()
+    for _, case in ipairs({ { nil, 250 }, { 100, 250 }, { 238, 250 }, { 239, 251 }, { 272, 284 }, { 660, 672 } }) do
+      local c = client()
+      c.world.tops = { case[1] }
+      catch(c, { q = 3 })
+      pass(c, 0.3)
+      T.eq(height(c), case[2], "the row's upper edge at " .. tostring(case[1]))
+    end
+  end)
+
+  T.it("clears both places of a row that comes to another one next, but none above which no toast fits", function()
+    for _, case in ipairs({ { { 272, 300 }, 96, 312 }, { { 300, 272 }, 96, 312 }, { { 661 }, 96, 250 }, { { 676 }, 80, 688 }, { { 677 }, 80, 250 },
+      { { 700, 272 }, 80, 284 }, { { 272, 700 }, 80, 284 } }) do
+      local c = client()
+      c.world.tops = case[1]
+      catch(c, case[2] == 96 and { q = 3 } or { firsts = { species = true } })
+      pass(c, 0.3)
+      T.eq(popup(c):GetHeight(), case[2])
+      T.eq(height(c), case[3], table.concat(case[1], " "))
+    end
+  end)
+
+  T.it("stays where it is while it is on the screen, and the next one goes by where the row is then", function()
+    local c = client()
+    catch(c, { q = 3 })
+    pass(c, 0.3)
+    c.world.tops = { 300 }
+    catch(c, { q = 3, name = "Another" })
+    pass(c, 5)
+    T.deepEq({ says(c)[2], height(c) }, { "Test Snapper", 250 })
+    pass(c, 1.5)
+    T.deepEq({ says(c)[2], height(c) }, { "Another", 312 })
+    c.world.tops = nil
+    c.world.combat = true
+    pass(c, 0.1)
+    c.world.combat = false
+    pass(c, 1)
+    T.eq(height(c), 250, "one that comes back after a fight is new on the screen")
   end)
 
   T.it("falls back to the older loot toast on a client without the atlases, and leaves out what that has not", function()
@@ -1103,6 +1155,31 @@ T.describe("The player's switches (ui-style.md section 6)", function()
     T.truthy(popup(c))
   end)
 
+  -- docs/design/fishing-moment.md section 4: "None of ours from cast to loot: a splash in the tank could be taken for the bite. [...] A
+  -- toast that falls due while the next line is out appears silently."
+  T.it("a toast and a banner that come while a line is out show in silence, and stay silent; the next ones sound again", function()
+    local c = client()
+    catch(c, { q = 3 })
+    pass(c, 0.3)
+    T.deepEq(c.sounds, { 31578 }, "no line is out yet")
+    catch(c, { q = 3, name = "Another" })
+    gain(c, 2)
+    c.world.lineOut = true
+    pass(c, 6)
+    T.eq(says(c)[1], "Keeper Level 2")
+    pass(c, 6)
+    T.eq(says(c)[2], "Another")
+    c.world.lineOut = false
+    pass(c, 1)
+    T.eq(says(c)[2], "Another")
+    T.deepEq(c.sounds, { 31578 })
+    pass(c, 6)
+    catch(c, { q = 3 })
+    gain(c, 3)
+    pass(c, 7)
+    T.eq(#c.sounds, 3)
+  end)
+
   T.it("sounds off: they show in silence", function()
     local c = client({ settings = { sound = false, popups = true } })
     catch(c, { q = 3 })
@@ -1351,6 +1428,8 @@ T.describe("A login", function()
       return made[#made]
     end
     local ns = W.boot(env)
+    ns.db.settings.line = false -- the fishing row is no popup: tests/test_linerow.lua
+    ns.LineEars.Refresh()
     local before = #made
     made[before + 1] = ns.Popups.frame
     ns.bus:Emit("LIVING_CATCH", fish({ firsts = { species = true }, reason = "species" }))
@@ -1363,6 +1442,7 @@ T.describe("A login", function()
         if frame:IsVisible() and frame:GetObjectType() == "Button" and shown[#shown] ~= frame then shown[#shown + 1] = frame end
       end
     end
+    T.deepEq(ctl.errors, {})
     T.eq(#shown, 2)
     T.eq(shown[1]:GetWidth(), 276, "the toast")
     T.eq(shown[2]:GetWidth(), 418, "the banner")

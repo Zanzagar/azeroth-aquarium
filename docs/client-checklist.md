@@ -77,3 +77,35 @@ fish can go back to the water.
 | R1.10 | Log out. The main session runs `make captures`. | The pulled file holds account schema 5 with your fish. | `aquarium.residents` |
 
 Say also how it looks: the toast, the banner, the windows, the greyed fish. No test of ours can see that.
+
+## Line Home trial (not yet: only after its gates)
+
+**Do not try this with the installed build.** The fishing row, step 1 of the Line Home ([fishing-moment.md](design/fishing-moment.md) section 15), is
+stub-verified, on a branch, not merged into main and not deployed. Its gates come first: the fishing session above, which shows what the client says
+of a cast, its loot (P1), the two misses (P14) and the cast's own ID and time (P52), and then R1's trial. No step above asks for a miss, so in that session
+also click the bobber once before the splash, and fish where your skill is far too low until one fish gets away. Both messages must be in `capture.events`
+before this trial. The row's words may still change by what all this shows. Plan about an hour, a third of it with another fishing addon. Check that
+`/aquarium capture` says ON.
+
+The row only reads. It sets no key and no setting, and it cannot know a bite. If it ever changes at the splash, say so: that would be a fault.
+
+| # | Do | What it proves | Where it lands |
+|---|---|---|---|
+| FM1.1 | Before the first login with it, have the main session run `make captures`. Restart WoW completely. Put Fishing on a key of Blizzard's bars and log in at the water with a pole in your hand. | The old save became account schema 6 and lost nothing. "Cast" stands low in the middle of the screen with **your** key beside it, and goes after 10 seconds. If no key shows though yours casts, say so, and on which bar it is. | Your report; `AzerothAquariumDB.schema`, `settings.line`, `capture.errors` |
+| FM1.2 | Fish until you have taken 20 fish, ten with **auto-loot ON** and ten with **auto-loot OFF**, clicking each item. Write down each fish and what the row said of it. Cast again at once after some of them. | The exit of step 1: each fish has one true line, and no line names a fish that you did not get. A fish that reaches the bags when the next line is out already has none, and counts at the end. | Your notes, against `logs.catchLog` and `capture.windows` |
+| FM1.3 | On some of these lines, look only at the row until the splash. | From a second after the cast until you click, nothing on it changes, moves or sounds. | Your report |
+| FM1.4 | Click the bobber before the splash. Then fish where your skill is far too low, until a fish gets away twice. | P14: "That was early. Wait for the splash." and "It got away." each come for what really happened. The word on skill comes the first time alone. | Your report; `capture.events` |
+| FM1.5 | Let one line run out. Cast again while a line is out. With auto-loot off, cast while the loot window is open. | The row goes back to "Cast" by itself, and to the new line at once. What the client does with an open loot window at a cast, nobody has seen (P1): say it. | Your report; `capture.windows` |
+| FM1.6 | Let a mob attack you with a line out. Win, and cast again. Then mount, swim and run. | In a fight the row is gone at once and comes back after it. While you ride, swim or run it names no key. | Your report |
+| FM1.6a | With a line out, jump. Cast again, and take one step. Cast again, and press Escape. | Behind a jump and a step the row says "Cast" within a second, and never again how to take the bobber, for that is gone. Whether Escape ends the line, and what the row says then, nobody has seen: say it. | Your report; `capture.events` |
+| FM1.6b | With a line out, cast another spell. Cast the line again, and put a lure on the pole. Then loot a mob beside you with a line out. | The same: "Cast" at once. While the lure is being cast the row names no key. | Your report; `capture.events` |
+| FM1.6c | When you happen to die, look at the row with the pole in your hand: dead, as a ghost, and alive again. | The dead see no row. It comes back within a second of your revival. | Your report |
+| FM1.7 | Catch a fish, cast, and take the pole off. Click the line that comes. | "This trip: ..." says how many came home and went back, and the Glimmer. The trip summary opens and says the same. | Your report |
+| FM1.8 | Type `/reload` with a line out. | Whether the line outlives it. If it does, the row says within a second or two how to take the bobber, and the fish still gets its line. | Your report; `logs.catchLog` |
+| FM1.9 | Switch on the game's own Interact Key and bind it. Cast, turn away from the bobber and back, then try it with an NPC targeted. | P53: the row names that key only while it reels, and says "Turn to the bobber" while it does not reach. | Your report |
+| FM1.9a | With that key still on, face the bobber and target an NPC, then a mob, then nobody. Look at the row, and press the key once with the NPC targeted. Then switch the Interact Key off again. | P53: what the key acts on beside a target. The row may name it only if it reels. Otherwise it shows the mouse and "Right-click the bobber", which works. Say what the key did. | Your report |
+| FM1.10 | Move Fishing to a second page of the bar, then into a macro. If you use another bar addon or a gamepad, try those as well. Then take Fishing and every macro off your bars, leave Blizzard's main bar on the screen, `/reload`, and look within ten seconds, before you cast. Put them back. | P63, P58: the row never names a key that does not cast; in a macro it names none. On no bar it says "Fishing is in your Professions window" for ten seconds, and "Cast" from your first cast on. | Your report |
+| FM1.11 | The look: probe 13 of [ui-style.md](design/ui-style.md) section 9, with Edit Mode. At its end, drag the row once more to where you want it. | Its art is there, no word is cut, it covers nothing, and it stays where you put it. | Your report; `settings.places` |
+| FM1.12 | Switch "Fishing row" off in Options > AddOns > Azeroth Aquarium, fish one line, and switch it on again. | It is gone at once and comes back at once. The fish counts all the same. | Your report; `logs.catchLog` |
+| FM1.13 | Load another fishing addon that casts or reels by its own key, such as Angleur, and do FM1.2 again. | The same, but the row names no key: "Cast", "Reel in at the splash" (with the sound or the effects off: "Reel in when the bobber dips"). The other addon works as before. | Your notes, against `logs.catchLog` |
+| FM1.14 | Log out. The main session runs `make captures`. | The file holds schema 6, the row's place and all your fish, and `capture.errors` names none of the row's files. | `AzerothAquariumDB` |

@@ -23,6 +23,14 @@ only passed automated tests.
 - Fish that an earlier test build recorded move into the tank as its first residents.
 - New commands: `/aquarium feed`, `/aquarium sweep` and `/aquarium buy`.
 
+### The Line Home, step 1: the fishing row
+
+- **One small row above your cast bar** says what your next press does, then what you caught and what became of it. It shows a
+  miss, and what the trip brought when you stop.
+- **It names a key only when that key really works.** While you type, have a dialog open or use another fishing addon, it names none.
+- **It never hints at a bite.** No addon can know when a fish bites, so nothing in the row moves or sounds while you wait.
+- **It stays out of the way:** never in a fight or an instance. Drag it in Blizzard's Edit Mode, or switch it off in the options.
+
 ### The addon
 
 **New**
