@@ -24,7 +24,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
   4. **R2 Keeper's Path.** Every engine of rungs 2 to 8 is built, approved and stub-verified, on `rung/engines` (`2aeb6f3`); none is wired in. On
      `rung/r2-keepers-path` (`a329d73`, 4,313 tests) they stand with Living Barrel and the Line Home, ready for the wiring, which is planned in
      eight waves. **It waits for the owner:** [the order of December 26](docs/design/owner-forks.md#decided-build-on-2026-12-26) puts the in-game
-     second screen first.
+     second screen first. That one is planned too (December 28, private): nothing of it should be built before half an hour with the owner in the
+     client, which may show that this PC lacks the memory for it, or that an addon gets a window of its own.
   5. **Two choices wait for the owner,** measured on the real engine: how fast the first Keeper levels come, and what a full Reserve does. The
      private page "Two early-game choices" has six options for each.
   6. **After a fishing session** (`/aquarium checklist`): pull the save at once, before 400 more loot windows. It gates R1 and the Catch slice. Then
