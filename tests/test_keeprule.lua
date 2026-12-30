@@ -9,7 +9,7 @@ local KeepRule = ns.KeepRule
 
 -- A caught fish as the rule sees it: a Common repeat, unless `with` says otherwise. "species", "grade" and "sheen" are firsts.
 local function caught(with)
-  local fish = { firsts = { species = false, grade = false, sheen = false }, q = 1, lunker = false }
+  local fish = { firsts = { species = false, grade = false, sheen = false }, grade = 4, q = 1, lunker = false }
   for k, v in pairs(with or {}) do
     if fish.firsts[k] ~= nil then fish.firsts[k] = v else fish[k] = v end
   end
@@ -598,5 +598,27 @@ T.describe("Fifteen hundred releases, returns and hours in a row", function()
     table.sort(kinds)
     T.eq(table.concat(kinds, ", "), "add, expire 0, expire 1, release done, release gone, undo full, undo gone, undo late, "
       .. "undo to its place, undo to the other", "every answer came up")
+  end)
+end)
+
+T.describe("Small first grades in the default Keep rule", function()
+  T.it("keeps a place in the tank but requires another reason to take one in the Reserve", function()
+    for grade = 1, 3 do
+      local unit = caught({ grade = true })
+      unit.grade = grade
+      T.eq(decided(unit, 1, 1), "display grade")
+      T.eq(decided(unit, 0, 1), "restock repeat")
+      T.eq(decided(unit, 0, 0), "restock repeat")
+      T.eq(decided(unit, 0, 1, "all"), "reserve all")
+      unit.q = 3
+      T.eq(decided(unit, 0, 1), "reserve rare")
+      unit.firsts.sheen = true
+      T.eq(decided(unit, 0, 1), "reserve sheen")
+      unit.firsts.species = true
+      T.eq(decided(unit, 0, 1), "reserve species")
+    end
+    local hefty = caught({ grade = true })
+    hefty.grade = 4
+    T.eq(decided(hefty, 0, 1), "reserve grade")
   end)
 end)

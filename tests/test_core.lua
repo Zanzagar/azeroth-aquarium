@@ -85,12 +85,12 @@ T.describe("SavedData", function()
   -- Codex integration pass 1: the tank's render settings (ui.renderMode, ui.modelCap) are saved keys,
   -- and AGENTS.md says every schema change ships a migration and a test.
   T.it("character schema 2 holds the tank's render settings: schema-1 data migrates and keeps its layout", function()
-    T.eq(SD.CHAR_SCHEMA, 2)
+    T.eq(SD.CHAR_SCHEMA, 3)
     T.eq(type(SD.charMigrations[2]), "function", "a migration to 2")
     local layout = { w = 600, h = 400, x = 10, y = -5 }
     local db, rep = SD.Load({ schema = 1, ui = { tank = layout } }, SD.CharDefaults, SD.CHAR_SCHEMA, SD.charMigrations)
-    T.deepEq(rep.applied, { 2 })
-    T.eq(db.schema, 2)
+    T.deepEq(rep.applied, { 2, 3 })
+    T.eq(db.schema, 3)
     T.deepEq(db.ui.tank, { w = 600, h = 400, x = 10, y = -5 })
     T.eq(db.ui.renderMode, nil, "the look stays the 2d default until chosen")
     -- A schema-1 build opens schema-2 data read-only, so it never rewrites the new keys.
@@ -384,5 +384,22 @@ T.describe("SavedData account schema 4 (settings, export.seq and capture.afk)", 
     T.eq(env.AzerothAquariumDB, saved)
     T.deepEq(saved, schema7Save(), "a login records nothing into it")
     T.eq(#ctl.errors, 0)
+  end)
+end)
+
+T.describe("Character credit for Fishing", function()
+  local sd = core().SavedData
+  T.it("moves a character with an old tank layout to schema 3 with no claims", function()
+    local old = { schema = 2, ui = { modelCap = 4 } }
+    local db, report = sd.Load(old, sd.CharDefaults, sd.CHAR_SCHEMA, sd.charMigrations)
+    T.eq(db, old)
+    T.eq(db.schema, 3)
+    T.deepEq(report.applied, { 3 })
+    T.eq(db.ui.modelCap, 4)
+    T.deepEq(db.credit, { feats = {} })
+    db.credit.fishing = 7
+    T.eq(sd.Load(db, sd.CharDefaults, sd.CHAR_SCHEMA, sd.charMigrations).credit.fishing, 7)
+    db.credit = "damaged"
+    T.deepEq(sd.Load(db, sd.CharDefaults, sd.CHAR_SCHEMA, sd.charMigrations).credit, { feats = {} })
   end)
 end)

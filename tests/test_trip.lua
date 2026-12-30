@@ -302,7 +302,7 @@ T.describe("The trip summary's footer (K112)", function()
     T.eq(trip:Footer(keeper(4, 10)).line, "Keeper +318 XP, levels 2-4 · 10 / 170 to level 5")
     trip:Stop(keeper(4, 10))
     T.eq(trip:Footer(keeper(4, 10)).line, "Keeper +318 XP, levels 2-4 · next: level 5 brings"
-      .. " talents, orders and your first choice (arrives with R2)")
+      .. " more Reserve space in Residents")
   end)
 
   T.it("names the level alone at the last one, where nothing comes next", function()

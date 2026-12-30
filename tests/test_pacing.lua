@@ -691,7 +691,7 @@ T.describe("the K-row mechanics", function()
     T.eq(r.breeding.lastSpawn, 132 + 4 * 60, "the third waits for the parents' rest")
   end)
 
-  T.it("gates: Nursery and Reserve slots carry no Keeper gate (K23, K24; the section 6.4 model had 8 and 5)", function()
+  T.it("gates: Nursery has no gate, Reserve places open at Keeper 5 (first evening 2E)", function()
     local function gates(model)
       local out = {}
       for _, sink in ipairs(P.sinks(K, model)) do
@@ -699,7 +699,7 @@ T.describe("the K-row mechanics", function()
       end
       return table.concat(out, " ")
     end
-    T.eq(gates("k"), "1 1 1 1 1 1 1 1", "K23, K24")
+    T.eq(gates("k"), "1 1 1 5 5 5 5 5", "K23, K24")
     T.eq(gates("gdd"), "8 8 8 5 5 5 5 5", "the section 6.4 model")
   end)
 
@@ -802,8 +802,10 @@ T.describe("Living Barrel, played on the real sim", function()
     T.eq(species, 60, "nothing else was")
     T.truthy(last > 1, "the third species came after catch 1")
     T.eq(own.star[1], last, "the star, with the last of the three")
-    -- Three species bring many firsts to keep, until the Cask's 6 places and the Reserve's 10 (K24) are full.
-    T.eq(own.kept .. " " .. own.reserveFullCatch, "16 46", "fish kept, and the catch that filled the Reserve")
+    -- With first grades below Hefty no longer taking a place alone, the free Reserve lasts past 60.
+    T.eq(own.kept, 14)
+    T.eq(own.reserveFullCatch, nil)
+    T.eq(P.living({ C = 3600, hours = 2 / 60, page = P.THREE_SPECIES }).reserveFullCatch, 110)
     T.eq(r.reserveFullCatch, nil, "with the 26 fish of 40 minutes in Elwynn it still has room")
     local after = P.living({ C = 120, hours = 1 / 60 })
     T.deepEq(after.caught, { [6291] = { n = 2, first = 30 } }, "Elwynn is still Smallfish alone (Data/Pages)")

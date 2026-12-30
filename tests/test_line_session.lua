@@ -273,6 +273,7 @@ local function starsOf(c) return c.db.codex.pages.elwynn and c.db.codex.pages.el
 -- nothing. A unit out of a stack goes without its Glimmer, of which the save has only the sum.
 local function receives(c, item, count)
   local log, wallet, stars, known = c.db.logs.catchLog, c.db.wallet.glimmer, starsOf(c), c.db.codex.species[item]
+  local firstLive = not known or known.live == 0
   local first, isKnown, grades, sheens = #log + 1, known ~= nil, known and known.grades or 0, known and known.sheens or 0
   happens(c, "CHAT_MSG_LOOT", "You receive loot: " .. linkOf(c, item) .. (count > 1 and "x" .. count or "."), "", "", "", "", "", 0, 0, "", 0, 1,
     c.ctl.playerGUID)
@@ -282,8 +283,10 @@ local function receives(c, item, count)
     grade, q = tonumber(grade), tonumber(q)
     T.eq(tonumber(id), item, "what the save has of it")
     local isStar = stars < starsOf(c) and (stars == 0 or grade >= 4) -- the page asks for one species, and then for a Hefty one (gdd.md:191, K12)
-    -- What the Keep rule wants goes back to the water only when there is no room for it (gdd.md:222, K43).
-    local isWanted = not has(grades, 2 ^ (grade - 1)) or c.db.codex.species[item].sheens > sheens or q >= 3 or grade == 7
+    -- First evening 2E (owner-forks.md, December 29). A small grade alone no longer means "No room".
+    local isWanted = firstLive or grade >= 4 and not has(grades, 2 ^ (grade - 1))
+      or c.db.codex.species[item].sheens > sheens or q >= 3 or grade == 7
+    firstLive = false
     if not has(grades, 2 ^ (grade - 1)) then grades = grades + 2 ^ (grade - 1) end
     local special = not isKnown and "New species" or isStar and STARS[starsOf(c)] or GRADES[grade] == "Lunker" and "Lunker" or TIERS[q]
     isKnown, stars = true, isStar and starsOf(c) or stars

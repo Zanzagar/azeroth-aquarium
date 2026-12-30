@@ -580,3 +580,34 @@ or moving onto new milestoens)".
 - **The order after Living Barrel** stays as decided: [the Line Home](#decided-line-home-2026-12-25) first, its words before the rest, then
   the in-game second screen. Keeper's Path follows. Its engines need nothing from the client, so they may be built beside them.
 - **The reviews, the checks and the desktop rule stand.** A new test on the owner's PC needs a new yes.
+
+<a id="decided-reef-run-2026-12-28"></a>
+## One run of the finished reef on the owner's two screens (2026-12-28)
+
+Asked whether the finished reef may run on both screens once WoW is closed and nobody is at the PC, for about ten minutes, the owner
+answered "yes". It covers one run: the window, the reef on each screen, one tank across both in the reef and in 2D, and the start after
+the waiting time. The rules of the [earlier runs](#decided-moonbell-run-2026-12-25) hold: its own folder, only Spyglass and the screensaver
+dialog controlled, the screensaver settings put back, everything cleaned up. If it goes well, the branch is merged.
+
+<a id="decided-wire-first-2026-12-29"></a>
+## Keeper's Path before the second screen (2026-12-29)
+
+The owner approved wiring Keeper's Path on its branch before building the in-game second screen.
+This changes the [order of December 26](#decided-build-on-2026-12-26). All release and client gates
+still apply. The second screen awaits a session in the client. The [one reef run](#decided-reef-run-2026-12-28)
+stopped before any measurement. The owner will say “go” separately for another run.
+
+<a id="decided-first-evening-2026-12-29"></a>
+## The first evening in Living Barrel (2026-12-29)
+
+The owner chose both recommendations from the first evening trials.
+
+- **1D.** Each of the account's first 20 live fish earns 10 extra Keeper XP. Pay K102's 5 XP
+  per new Fishing point above the account's best from Living Barrel onward, up to skill 300.
+  Each character's first known rank sets a baseline and earns nothing. A skill gain by itself
+  never creates a catch or spends a fish bonus.
+- **2E.** Under the default Keep rule a first Runt, Slight or Sound still goes in the Codex and
+  can fill an open tank slot. The grade alone no longer earns a Reserve place. First species,
+  first sheens, Rare or better, first Hefty or larger grades and “Keep everything” still count.
+  No eviction or waiting list. From Keeper level 5 the player can buy Reserve space in groups
+  of ten at K24's prices, starting at 1,400 Glimmer.

@@ -177,6 +177,27 @@ function Aquarium.nextFrame(aq, wallet, keeperLevel)
   return { level = level, name = name, cost = cost, keeper = keeper, capacity = row.capacity[level], can = not why, why = why }
 end
 
+-- K24, first evening 2E. Only sell a whole tier from a known capacity. Leave unusual or later saves alone.
+function Aquarium.nextReserve(aq, wallet, keeperLevel)
+  local k, slots = ns.K.K24, aq.reserve.slots
+  if slots < k.free or slots + k.step > k.max then return nil end
+  local cost = k.costs[1 + (slots - k.free) / k.step]
+  if not cost then return nil end
+  local why = keeperLevel < k.keeper and "keeper" or wallet.glimmer < cost and "glimmer" or nil
+  return { slots = slots + k.step, step = k.step, cost = cost, keeper = k.keeper, can = not why, why = why }
+end
+
+-- The player may only buy the capacity shown when the offer was made.
+function Aquarium.buyReserve(aq, wallet, keeperLevel, slots)
+  local offer = Aquarium.nextReserve(aq, wallet, keeperLevel)
+  if not offer then return nil, "max" end
+  if offer.slots ~= slots then return nil, "changed" end
+  if not offer.can then return nil, offer.why end
+  wallet.glimmer = wallet.glimmer - offer.cost
+  aq.reserve.slots = slots
+  return true
+end
+
 -- Pays for the next frame. Returns true, or nil and "max", "keeper" or "glimmer".
 function Aquarium.buy(aq, wallet, keeperLevel)
   local frame = Aquarium.nextFrame(aq, wallet, keeperLevel)

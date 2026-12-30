@@ -63,7 +63,7 @@ end
 
 T.describe("The two-catch example (milestone-readiness.md:39-48)", function()
   -- These facts give a Sound and then a Hefty fish, neither of them Hardy or with a sheen.
-  T.it("pays 83 XP and 103 Glimmer for the first fish, and 84 and 88 more for the second", function()
+  T.it("pays 93 XP and 103 Glimmer for the first fish, and 94 and 88 more for the second", function()
     local game, db = newGame()
     local first = game:Catch(event())
     T.eq(#first, 1)
@@ -71,9 +71,9 @@ T.describe("The two-catch example (milestone-readiness.md:39-48)", function()
       bloated = false, unknown = false, home = true, map = ELWYNN, ts = 1766600002, grade = SOUND, w = 43, q = 1, score = 2,
       parts = { { "Sound", 2 } }, lunker = false, action = "display", reason = "species", id = 1,
       firsts = { species = true, grade = true, sheen = false }, firstLive = true, paidSpecies = true, page = { id = "elwynn", from = 0, to = 1 },
-      glimmer = 103, xp = 83,
+      glimmer = 103, xp = 93,
       levels = { { level = 2, purse = 20, reward = "naming your residents" } } })
-    T.deepEq(db.keeper, { level = 2, xp = 18, total = 83 })
+    T.deepEq(db.keeper, { level = 2, xp = 28, total = 93 })
     T.eq(db.wallet.glimmer, 103)
 
     local second = game:Catch(event({ ts = 1766600022 }))[1]
@@ -81,9 +81,9 @@ T.describe("The two-catch example (milestone-readiness.md:39-48)", function()
       bloated = false, unknown = false, home = true, map = ELWYNN, ts = 1766600022, grade = HEFTY, w = 158, q = 1, score = 3,
       parts = { { "Hefty", 3 } }, lunker = false, action = "display", reason = "grade", id = 2,
       firsts = { species = false, grade = true, sheen = false }, firstLive = false, paidSpecies = false, page = { id = "elwynn", from = 1, to = 2 },
-      glimmer = 88, xp = 84,
+      glimmer = 88, xp = 94,
       levels = { { level = 3, purse = 30, reward = "companion slot 1 and the turtle steward (arrives with R2)", rung = 2 } } })
-    T.deepEq(db.keeper, { level = 3, xp = 10, total = 167 })
+    T.deepEq(db.keeper, { level = 3, xp = 30, total = 187 })
     T.eq(db.wallet.glimmer, 191)
     T.eq(db.counts.live, 2)
   end)
@@ -99,16 +99,18 @@ T.describe("What a fish pays", function()
       local result = catch(game, nil, { map = NO_PAGE })
       T.eq(result.n, n)
       T.eq(result.action, "display")
-      T.eq(result.glimmer, glimmer, "catch " .. n)
+      local purses = 0
+      for _, level in ipairs(result.levels) do purses = purses + level.purse end
+      T.eq(result.glimmer - purses, glimmer, "catch " .. n)
     end
   end)
 
   -- K28, docs/design/gdd.md:207: 3, and 1 for each grade above Sound. K102: 100 more for a Lunker, which counts as Colossal.
-  T.it("is 3 XP, and more above Sound", function()
+  T.it("is 3 XP plus the first 20 bonus, and more above Sound", function()
     for grade, xp in ipairs({ 3, 3, 3, 4, 5, 6, 106 }) do
       local game = newGame()
       catch(game, nil, { map = NO_PAGE })
-      T.eq(catch(game, { grade = grade, lunker = grade == LUNKER }, { map = NO_PAGE }).xp, xp, "grade " .. grade)
+      T.eq(catch(game, { grade = grade, lunker = grade == LUNKER }, { map = NO_PAGE }).xp, xp + 10, "grade " .. grade)
     end
   end)
 
@@ -121,7 +123,7 @@ T.describe("What a fish pays", function()
     T.eq(result.reason, "repeat")
     T.eq(result.id, nil)
     T.eq(result.glimmer, 4)
-    T.eq(result.xp, 4)
+    T.eq(result.xp, 14)
     T.deepEq(db.aquarium, before)
   end)
 end)
@@ -240,7 +242,7 @@ T.describe("Where a fish goes", function()
     T.eq(result.sheen, "Ghost")
     T.deepEq(result.forced, { sheen = true })
     T.deepEq(result.page, { id = "durotar", from = 0, to = 2 })
-    T.eq(result.xp, 3 + 3 + 100 + 1 + 40 + 40 + 80)
+    T.eq(result.xp, 3 + 3 + 100 + 1 + 40 + 40 + 80 + 10)
     local purses = 0
     for _, level in ipairs(result.levels) do purses = purses + level.purse end
     T.eq(result.glimmer, 3 + 1 + 50 + 25 + 50 + purses)
@@ -714,7 +716,8 @@ T.describe("The view", function()
   T.it("of a new account is an empty Rain Barrel", function()
     T.deepEq(newGame():View(1766600000), {
       chamber = { id = "brook", name = "Brookwater", frame = "Rain Barrel", level = 1, capacity = 4 },
-      display = {}, reserve = { slots = 10, rows = {} }, released = {}, glimmer = 0,
+      display = {}, reserve = { slots = 10, rows = {},
+        offer = { slots = 20, step = 10, cost = 1400, keeper = 5, can = false, why = "keeper" } }, released = {}, glimmer = 0,
       floor = { glimmer = 0, landed = 0, cap = 0, full = false },
       keeper = { level = 1, xp = 0, need = 65, total = 0, capped = false, rank = "Apprentice",
         next = { level = 2, reward = "naming your residents" } },
@@ -739,7 +742,8 @@ T.describe("The view", function()
       temperament = "Flighty", carrier = false, style = "darter", lunker = false, bloated = false, seeded = false,
       unreadable = false, seasonal = false, at = "brook", origin = { map = NO_PAGE, ts = 1766600002, n = 1, who = 1004 } })
     T.near(view.display[1].perHour, 30 * ns.Resident.facts(db.aquarium.residents[1]).yield)
-    T.deepEq(view.reserve, { slots = 10, rows = { { id = 5, item = SMALLFISH, grade = LUNKER, w = 249, q = 4, score = 11,
+    T.deepEq(view.reserve, { slots = 10,
+      offer = { slots = 20, step = 10, cost = 1400, keeper = 5, can = false, why = "keeper" }, rows = { { id = 5, item = SMALLFISH, grade = LUNKER, w = 249, q = 4, score = 11,
       parts = { { "Lunker", 10 }, { "Hardy", 1 }, { "Bloated", 0 } }, perHour = 0, hardy = true, temperament = "Ornery",
       carrier = false, style = "lurker", lunker = true, bloated = true, seeded = false, unreadable = false,
       seasonal = false, at = "reserve", origin = { map = NO_PAGE, ts = 1766600002, n = 5, who = 1004, slot = 3 } } } })
@@ -951,5 +955,108 @@ T.describe("Tide's Favor", function()
     end
     T.eq(rows(SMALLFISH), "prize 4/30, sheen 10/12, lunker 9/250, legendary 10/5000")
     T.eq(rows(nil), "sheen 10/12, lunker 9/250, legendary 10/5000")
+  end)
+end)
+T.describe("The first evening (owner-forks.md, December 29)", function()
+  T.it("pays the account's first 20 live fish across stacks, species and reloads, skipping old fish and junk", function()
+    local db = ns.Seed.living({ { itemID = SMALLFISH, qty = 5 } })
+    T.eq(db.codex.species[SMALLFISH].n, 5)
+    local game = Game.new(db)
+    local junk = game:Catch(event({ itemID = 6455, kind = "junk", qty = 20 }))
+    T.eq(junk[1].xp, 3)
+    T.eq(junk[20].xp, 3)
+    -- A single known roll, no page. After the barrel fills each ordinary repeat pays 3 + 1 + the head start.
+    for _ = 1, 18 do catch(game, nil, { map = NO_PAGE }) end
+    local game2 = Game.new(copy(db))
+    T.eq(catch(game2, { item = MACKEREL }, { map = NO_PAGE, itemID = MACKEREL }).xp, 53)
+    local real = ns.CatchRoll.roll
+    ns.CatchRoll.roll = function() return rolled() end
+    local results = game2:Catch(event({ qty = 2, map = NO_PAGE }))
+    ns.CatchRoll.roll = real
+    T.eq(results[1].xp, 14, "fish 20")
+    T.eq(results[2].xp, 4, "fish 21")
+  end)
+end)
+
+T.describe("Small firsts on a full tank", function()
+  T.it("records a first Runt, restocks it and tells the truth about it in the trip", function()
+    local game, db = fullBarrel()
+    local result = catch(game, { grade = RUNT }, { map = NO_PAGE })
+    T.eq(result.firsts.grade, true)
+    T.eq(result.action, "restock")
+    T.eq(#game:View().reserve.rows, 0)
+    T.eq(db.codex.species[SMALLFISH].grades, 5) -- Sound and Runt
+    local trip = ns.Trip.new()
+    trip:Add(result)
+    T.eq(trip:Rows()[1].note, "First Runt: restocked")
+    T.eq(catch(game, { grade = RUNT }, { map = NO_PAGE }).firsts.grade, false)
+    T.eq(catch(game, { grade = HEFTY }, { map = NO_PAGE }).action, "reserve")
+  end)
+end)
+
+T.describe("Reserve places from Keeper 5 (first evening 2E)", function()
+  T.it("quotes the next ten and charges the displayed price once", function()
+    local game, db = newGame()
+    db.wallet.glimmer = 1400
+    ns.Keeper.add(db.keeper, 454)
+    T.deepEq(game:View().reserve.offer, { slots = 20, step = 10, cost = 1400, keeper = 5, can = false, why = "keeper" })
+    T.deepEq({ game:BuyReserve(20) }, { nil, "keeper" })
+    T.eq(db.wallet.glimmer, 1400)
+    ns.Keeper.add(db.keeper, 1)
+    db.wallet.glimmer = 1399
+    T.deepEq({ game:BuyReserve(20) }, { nil, "glimmer" })
+    T.eq(db.aquarium.reserve.slots, 10)
+    for i, cost in ipairs({ 1400, 4200, 11200, 22400, 42000 }) do
+      db.wallet.glimmer = cost + 50000
+      local target = (i + 1) * 10
+      T.deepEq(game:View().reserve.offer, { slots = target, step = 10, cost = cost, keeper = 5, can = true })
+      T.eq(game:BuyReserve(target), true)
+      T.eq(game:BuyReserve(target), nil, "a stale double click must not buy a second tier")
+      T.eq(db.wallet.glimmer, 50000)
+      T.eq(game:View().reserve.slots, target)
+      game = Game.new(db)
+    end
+    T.eq(game:View().reserve.offer, nil)
+    T.deepEq({ game:BuyReserve(70) }, { nil, "max" })
+    T.eq(db.wallet.glimmer, 50000)
+  end)
+end)
+
+T.describe("Keeper 5", function()
+  T.it("advertises the Reserve in Residents as soon as extra places are sold", function()
+    T.eq(ns.KeeperPath.head(5), "more Reserve space in Residents")
+    T.truthy(ns.KeeperPath.line(5):find("talents, orders and your first choice", 1, true))
+  end)
+  T.it("preserves unusual capacities without selling a partial tier", function()
+    for _, slots in ipairs({ 15, 59, 60, 70 }) do
+      local game, db = newGame()
+      db.aquarium.reserve.slots, db.keeper.level, db.wallet.glimmer = slots, 5, 50000
+      T.eq(game:View().reserve.offer, nil)
+      T.eq(game:BuyReserve(slots + 10), nil)
+      T.eq(db.aquarium.reserve.slots, slots)
+      T.eq(db.wallet.glimmer, 50000)
+    end
+  end)
+end)
+
+T.describe("Live fish on an extended save", function()
+  T.it("does not drop a fish when a later build has written a number in the species table", function()
+    local game, db = newGame()
+    db.codex.species.later = 5
+    Game.repair(db)
+    T.eq(catch(game).action, "display")
+    T.eq(db.codex.species.later, 5)
+  end)
+  T.it("preserves unknown Codex keys without letting them spoil or count toward a catch", function()
+    local db = Game.newState()
+    db.codex.species.later = 5
+    db.codex.species.extra = { live = 20 }
+    Game.repair(db)
+    local game = Game.new(db)
+    local result = catch(game, nil, { map = NO_PAGE })
+    T.eq(result.xp, 53)
+    T.eq(result.action, "display")
+    T.eq(db.codex.species.later, 5)
+    T.deepEq(db.codex.species.extra, { live = 20 })
   end)
 end)

@@ -7,7 +7,7 @@ local SavedData = {}
 ns.SavedData = SavedData
 
 SavedData.ACCOUNT_SCHEMA = 6
-SavedData.CHAR_SCHEMA = 2
+SavedData.CHAR_SCHEMA = 3
 
 function SavedData.AccountDefaults()
   local defaults = {
@@ -44,7 +44,7 @@ function SavedData.AccountDefaults()
 end
 
 function SavedData.CharDefaults()
-  return { schema = SavedData.CHAR_SCHEMA }
+  return { schema = SavedData.CHAR_SCHEMA, credit = { feats = {} } }
 end
 
 -- migrations[N](db, report) upgrades a db at version N-1 to version N, in place. report: what Load returns.
@@ -56,6 +56,9 @@ SavedData.charMigrations = {}
 -- defaults. Schema-1 data holds neither key, so there is nothing to convert; the bump makes a
 -- schema-1 build open such data read-only instead of rewriting it.
 SavedData.charMigrations[2] = function() end
+
+-- Character schema 3. A missing mark means the next real rank is a baseline, never a windfall.
+SavedData.charMigrations[3] = function(db) db.credit = { feats = {} } end
 
 -- Account schema 2 (2026-12-01): capture.windows (per-loot-window traces) and capture.errors (our own
 -- Lua errors), both added by the hardened probe. Purely additive: the defaults merge creates them; the
@@ -218,6 +221,15 @@ function SavedData.Load(raw, defaultsFn, currentSchema, migrations)
   if from >= TANK_SCHEMA and migrations == SavedData.accountMigrations then
     repairSettings(raw)
     report.notes = ns.Game.repair(raw)
+  end
+  if migrations == SavedData.charMigrations then
+    if type(raw.credit) ~= "table" then raw.credit = {} end
+    local credit = raw.credit
+    if type(credit.feats) ~= "table" then credit.feats = {} end
+    for _, field in ipairs({ "fishing", "fishingBest" }) do
+      local value = credit[field]
+      if not wholeCount(value) or value < 1 or value >= 2 ^ 53 then credit[field] = nil end
+    end
   end
   Util.mergeDefaults(raw, defaultsFn())
   raw.schema = currentSchema

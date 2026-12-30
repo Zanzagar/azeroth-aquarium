@@ -1,6 +1,6 @@
 # Living Barrel (R1): the code contract
 
-**Stub-verified, not merged into `main`, not deployed** (December 26, 2026, on `rung/r1-living-barrel`). Nothing here was seen in the
+**Stub-verified, not merged into `main`, not deployed** (December 29, 2026, on `rung/r1-living-barrel`). Nothing here was seen in the
 client. The gates are in [gdd.md](gdd.md) section 14, and the owner's trial after them is in the
 [client checklist](../client-checklist.md#r1-trial-not-yet-only-after-its-gates). Built under
 owner-forks.md#decided-overnight-build-2026-12-25.
@@ -65,6 +65,22 @@ as caught, but the species in `pedigree`.
 | `pedigree` | `item;grade;w;q;n;releasedAt` | 2,000 (K44) |
 | `clock` | `serverTime;played;Glimmer of wallet and floor;away, instance or run` | 200 (T) |
 
+### Fishing and the first evening
+
+[Decided on December 29](owner-forks.md#decided-first-evening-2026-12-29). Account schema 5 gains
+`keeper.skills.fishing` when the first rank is known. Character schema 3 adds `credit = { feats = {} }`.
+`credit.fishing` is the server day of the first real rank for that character, or 1 without a known day.
+That reading raises the account best without paying. Each higher point after that pays 5 Keeper XP
+through rank 300. If the account best is lost, establish a fresh baseline.
+The character also remembers the best it has seen in `credit.fishingBest`. This can restore a lost
+high rank as soon as that character returns, even inside an instance. Until then only the
+available records can be used. Records lost from both saves cannot be recovered. No skill change starts
+a fishing trip, adds to its catch totals or counts toward the first 20 fish.
+
+Ticker asks at login and on SKILL_LINES_CHANGED. It waits through restrictions and instances and
+checks again once a minute and at logout even after a valid answer. The probe still makes its own observations. Verify the
+event timing, the reported rank and the first reading after a reload on the client (P10).
+
 ## 2. The catch result: one per unit, from ns.Game
 
 ```
@@ -86,12 +102,15 @@ the two are the same.
 reward here is ns.KeeperPath.line(level), everything the level brings. rung is nil when the first of it comes with R1 itself.
 keeper.next.reward in the view is the short ns.KeeperPath.head(level).
 
+First evening 1D gives 10 extra Keeper XP per live fish through fish 20 on the account.
+Sum the live species counts after recording each unit. Junk and seeded history use none of the 20.
+
 ## 3. The view: ns.Game:View(serverTime), a plain copy the windows read
 
 The sim has no clock of its own: Living passes the server time, and `released` lists only fish that can still come back.
 
 ```
-{ chamber = { id = "brook", name = "Brookwater", frame, level, capacity }, display = { row, ... }, reserve = { slots =, rows = { row, ... } },
+{ chamber = { id = "brook", name = "Brookwater", frame, level, capacity }, display = { row, ... }, reserve = { slots =, rows = { row, ... }, offer },
   released = { { id, item, name, q, grade, w, left = seconds }, ... }, glimmer, floor = { glimmer, landed, cap, full },
   keeper = { level, xp, need, total, rank, capped, next = { level, reward, rung }, or nil when capped },
   rested = { centiHours, max = 800, active }, fishing, paused = nil or "away" | "instance" | "restricted", hungry = count,
@@ -100,6 +119,8 @@ row = { id, item, name, grade, w, q, score, parts, mood = "content" | "making" |
   hardy, temperament, sheen, mark, carrier, style, lunker, bloated, seeded, unreadable, seasonal, at, origin = { map, ts, n, who, slot } }
 ```
 
+`reserve.offer` is the next purchase `{ slots, step, cost, keeper, can, why }` or nil at the limit or for an
+unknown tier. The Residents panel shows the offer from Keeper 5, using the new capacity as the purchase key.
 A row of the Reserve has no mood or moodLeft, and its perHour is 0. A sulking fish has no moodLeft. An offer that can be bought has no why.
 keeper.next.rung is nil when the first thing that level brings comes with R1 itself.
 paused names the first that holds: an addon restriction, an instance, or an idle player ("away"). Idle is K301's absence, which fishing under
@@ -123,6 +144,7 @@ An action returns true, or nil and a short reason key. Two adapters go to ns.gam
 | `Click(moteID)` | the Glimmer | "gone" |
 | `Settle(isTold)`: nobody can see the water any more, so its motes land. isTold: LIVING_CHANGED is on its way already | | |
 | `Buy()` | | "max", "keeper", "glimmer" |
+| `BuyReserve(slots)` | | "max", "changed", "keeper", "glimmer" |
 | `Move(id, where)`, where "brook" or "reserve" | | "gone", "there", "full" |
 | `Swap(inID, outID)`: one of the Reserve for one of the tank | | "gone", "there" |
 | `Release(id)` | | "gone" |
@@ -228,7 +250,7 @@ The other T rules are in section 7. Both full: the fish is restocked with its ow
 | `LevelBanner.TUNABLE` | `UI/LevelBanner.lua` | margin 10, gap 3, textWidth 398 |
 | `TripSummary.TUNABLE` | `UI/TripSummary.lua` | margin 8, gap 6, textWidth 195, textTop 14, textGap 2, countInset 8, footerLines 3, footerHeight 55 |
 | `ResidentCard.TUNABLE` | `UI/ResidentCard.lua` | footer 294, nameWidth 260, icon 96, margin 18, gutter 16, rowHeight 17, sumTop 14, traitsTop 52, glimmerTop 166, originTop 192, buttonTop 258, buttonGap 6, refreshEvery 1, buttonWidth: 104, 64, 80, 64 |
-| `Roster.TUNABLE` | `UI/Roster.lua` | width 330, height 424, besideCard 200, left 10, right 20, top 26, bottom 6, headHeight 26, rowHeight 48, iconLeft 4, icon 38, textLeft 46, textWidth 160, nameTop 10, nameTopOfThree 5, besideMiddle 48, moodTop 22, backTop 20, backWidth 84, refreshEvery 1. No document draws this list at all |
+| `Roster.TUNABLE` | `UI/Roster.lua` | width 330, height 424, besideCard 200, left 10, right 20, top 26, bottom 6, headHeight 26, buyWidth 150, buyRest 1 s, rowHeight 48, iconLeft 4, icon 38, textLeft 46, textWidth 160, nameTop 10, nameTopOfThree 5, besideMiddle 48, moodTop 22, backTop 20, backWidth 84, refreshEvery 1. No document draws this list at all |
 | `CodexWindow.TUNABLE` | `UI/CodexWindow.lua` | width 920, height 606, listPad 6, listTop 30, textLeft 12, nameTop 8, starsBottom 6, gap 3, margin 16, nameTopOnCard 25, under 8, cellWidth 163, cellHeight 57, nameGap 8, nameWidth 100, pageColumns 2, allColumns 4, allTop 44, seasonsGap 22 |
 | `P.TUNABLE` | `tools/pacing.lua` | nextPageFromBaseEdge 1, livingSeeds 20, livingMaxHours 40, livingStart 1766600000, threeSpecies: 6291, 6317, 6361 |
 
@@ -306,12 +328,18 @@ no catch ever waits: with the tank and the Reserve full, a fish worth keeping is
 ([the owner](owner-forks.md#decided-small-answers-2026-12-25)). So R1 saves no list of waiting fish. ns.KeepRule.decide chooses, and
 ns.KeepRule.whenFull is the case where both are full.
 
+Under the [December 29 rule](owner-forks.md#decided-first-evening-2026-12-29) a first Runt, Slight or Sound
+still counts in the Codex and can fill a tank slot. In the Reserve it needs another reason to stay, such as
+a new species, first live catch of a seeded species, new sheen or Rare quality. A first Hefty or larger grade
+still qualifies by itself. Keep everything is unchanged. K24 sells ten places at a time from Keeper 5
+in Residents, for 1,400, 4,200, 11,200, 22,400 and 42,000 Glimmer, ending at 60.
+
 ## 9. What R1 leaves out, and what brings it
 
 | Left out | Comes with |
 |---|---|
 | The Line Home, our own fishing screen ([design](fishing-moment.md), [decided](owner-forks.md#decided-line-home-2026-12-25)) | right after R1 |
-| The Fishing skill in play (only the probe reads it): what skill 150, 225 and 300 change in K13's grades, and K102's 5 XP for a skill point above the account's best | R2 |
+| What Fishing 150, 225 and 300 change in K13's grades | R2 |
 | Decor for a page's second star (K12), which pays Glimmer and XP alone | R2 (gdd.md:640) |
 | Rested accrual (K31): the four starting hours are all there are | R2 |
 | The Codex's search and pager (ui-style.md:237), and pages beyond the seven starter ones | R2, with those pages |
@@ -326,7 +354,7 @@ gdd.md:923 has the rest of the list.
 
 ## 10. The pace, as the engine plays it today
 
-Measured by `tools/pacing.lua --r1`: 20 players a column who never stop fishing, sweep each minute, feed at once and buy as soon as they can. C is
+Measured by `tools/pacing.lua --r1`: 20 players a column who never stop fishing, sweep each minute, feed at once and buy frames as soon as they can. For this baseline they gain no Fishing points and buy no Reserve places. C is
 catches an hour, and every catch is a fish that the page asks for. The last column is a made-up page with three species, each as likely as the
 others; no starter page asks for more than one. Medians, but averages for the first Epic or better. **Bold** misses its target, with the players
 who met it. The whole table is `fixtures/pacing/r1.txt`. After a change to the engine or the constants `--r1 --check` compares it: the
@@ -334,36 +362,37 @@ who met it. The whole table is `fixtures/pacing/r1.txt`. After a change to the e
 
 | Target | C = 30 | C = 40 | C = 80 | C = 120 | C = 40, three species |
 |---|---|---|---|---|---|
-| Banded Cask within 30 min at C = 30, 25 min at C = 40 (K69) | 18.0 min | 15.0 min | 10.0 min (no target) | 7.5 min (no target) | 10.5 min |
+| Banded Cask within 30 min at C = 30, 25 min at C = 40 (K69) | 18.0 min | 14.2 min | 6.8 min (no target) | 5.0 min (no target) | 10.5 min |
 | First sheen by catch 12 (K15) | catch 12 | catch 12 | catch 12 | catch 12 | catch 12 |
 | First Epic or better within 7 h on average (K69) | 2.7 h | 3.1 h | 1.5 h | 0.8 h | 2.2 h |
 | Keeper 2 by catch 1 (K113) | catch 1 | catch 1 | catch 1 | catch 1 | **catch 2** (0 of 20) |
-| Keeper 5 within 40 min at C = 30, 30 min at C = 40 (K113) | **134.0 min** (0 of 20) | **101.2 min** (0 of 20) | 50.6 min (no target) | 33.0 min (no target) | **75.0 min** (0 of 20) |
-| Keeper 6 within 2 h (K113) | **221.0 min** (0 of 20) | **172.5 min** (1 of 20) | 87.4 min | 50.0 min | **123.0 min** (10 of 20) |
-| Keeper 10 within 6 h (K69) | **12.4 h** (0 of 20) | **9.7 h** (0 of 20) | 4.9 h | 3.3 h | **8.8 h** (0 of 20) |
+| Keeper 5 within 40 min at C = 30, 30 min at C = 40 (K113) | **45.0 min** (3 of 20) | **34.5 min** (1 of 20) | 17.2 min (no target) | 12.0 min (no target) | **24.0 min** (14 of 20) |
+| Keeper 6 within 2 h (K113) | **141.0 min** (8 of 20) | 106.5 min | 53.2 min | 35.0 min | 79.5 min |
+| Keeper 10 within 6 h (K69) | **11.5 h** (0 of 20) | **8.8 h** (0 of 20) | 4.4 h | 2.9 h | **7.8 h** (0 of 20) |
 
-- The Keeper targets come from a model that also counts later rungs' XP: further pages, orders, breeding, visitors, skill points, Feats (keepers-path.md:78).
-- At C = 40 the Reserve's ten places are full at catch 179.5 with one species and at catch 33 with three. R1 sells no more of them.
-- The owner is being asked about both, the early Keeper levels and the full Reserve. Neither is decided.
+- At 40 fish an hour, the ten free Reserve places fill at catch 203 with one species and 99 with three.
+- A separate trial of the same 20 seeds at 40 an hour in Elwynn starts at Fishing 1 and grants one point
+  every two fish. Keeper 5 arrives at a median 27 minutes (18 to 27). The client gain rate is still unknown.
+- The Keeper targets include later sources of XP such as orders, further pages and Feats (keepers-path.md:78).
 
 ## 11. The first session, minute by minute
 
-Fishing at C = 40 in Elwynn without a stop. `tests/test_living_session.lua` plays the first two columns, with a `/reload` after catch 8. The last
-two are 200 made-up characters on the same engine, who sweep once a minute and buy as soon as they can.
+One fresh install in `tests/test_living_session.lua` with 40 fish per hour in Elwynn, a constant Fishing
+rank and a reload after catch 8. Section 10 gives the spread across players. These are simulated times.
 
-| Minute | What happens | Usual (median) | Earliest to latest |
-|---|---|---|---|
-| 0 | `/aquarium` opens an empty Rain Barrel, 0/4. Buy is grey: 300 Glimmer | 0 | |
-| 1.5 | Catch 1: the "New species" toast, the page's first star, the banner for Keeper 2, 103 Glimmer. Fish can be named | 1.5 | always 1.5 |
-| 2.9 | The first mote falls. Clicked in flight it pays half as much again; what lands waits for Sweep | 2.7 | 2.2 to 2.9 |
-| 3 | The first Hefty or better fish: second star, Keeper 3 | 4.5 | 1.5 to later than 40 |
-| 6 | Catch 4: the barrel is full, 4/4 | 6 | always 6 |
-| 7.5 | The first ordinary repeat once the barrel is full goes back to the water, for 1 more Glimmer and 1 more XP | 7.5 | 7.5 to 12 |
-| 10.5 | The first fish kept in the Reserve | 9 | 7.5 to later than 40 |
-| 15.2 | 300 Glimmer: Buy lights up, one click, the Banded Cask, 4/6 | 15 | 10.5 to 27 |
-| 18 | Catch 12: the first sheen, by then at the latest. The Cask is full, 6/6 | 18 | the sheen 1.5 to 18, 6/6 at 13.5 to 30 |
-| 21.6 | Chat: "A fish is getting hungry. Feed all is free." | 21.5 | always 21.5 |
+| Minute | What happens |
+|---|---|
+| 0 | `/aquarium` opens an empty Rain Barrel, 0/4. The Banded Cask costs 300 Glimmer. |
+| 1.5 | The first Smallfish opens the page, earns 93 XP and 103 Glimmer and brings Keeper 2. Fish can be named. |
+| 2.9 | The first mote falls. A click in flight pays half as much again. Landed motes wait for Sweep. |
+| 3 | A Hefty fish earns the second star and brings Keeper 3. |
+| 6 | Catch 4 fills the barrel. |
+| 7.5 | The first ordinary repeat goes back to the water for 1 extra Glimmer and 1 extra XP. |
+| 10.5 | The first Runt enters the Codex and goes back to the water. |
+| 15 | The first Prize takes a Reserve place. Keeper 4 brings the Glass Tank into reach after the Cask. |
+| 15.2 | Buy lights up. One click buys the Banded Cask, now 4/6. |
+| 18 | Catch 12 has the first sheen. The Cask is full, 6/6. |
+| 21.6 | The chat reminds the player to feed the fish. |
 
-- One of the 200 needed 27 minutes for the Cask, over K69's 25. Keeper 4 is far off: minute 43.5.
 - On a migrated save a first live Hefty fish can go straight back to the water, because a recorded one counts as the first (K70, gdd.md:249). It
   still earns the second star. The first live fish of a species stays all the same, while there is room.
