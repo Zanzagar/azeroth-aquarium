@@ -277,7 +277,7 @@ local function reload(c, left)
   left = left or quits(c)
   local again = login({ name = c.name, saved = left.texts, from = c })
   local function sound(schema) return { created = false, from = schema, to = schema, applied = {}, future = false, notes = {} } end
-  T.deepEq({ again.ns.dbReport, again.ns.charDBReport }, { sound(6), sound(3) }, "nothing to migrate and nothing to mend")
+  T.deepEq({ again.ns.dbReport, again.ns.charDBReport }, { sound(7), sound(3) }, "nothing to migrate and nothing to mend")
   for _, name in ipairs(EVIDENCE) do
     for i, row in ipairs(left.evidence[name]) do T.deepEq(again.db.capture[name][i], row, name .. " " .. i) end
   end
@@ -1499,7 +1499,7 @@ T.describe("A first session on a save with six recorded fish", function()
       c = reload(c)
       T.deepEq(state(c), before)
       T.eq(exported(c), export)
-      T.deepEq({ c.db.schema, c.db.export.seq, #c.db.capture.catches }, { 6, 3 + time, 23 })
+      T.deepEq({ c.db.schema, c.db.export.seq, #c.db.capture.catches }, { 7, 3 + time, 23 })
     end
     noErrors(c)
   end)

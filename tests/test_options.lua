@@ -453,7 +453,7 @@ T.describe("The panel from login to login", function()
     local c = client({ account = account, char = character })
     T.deepEq(values(c), DEFAULTS)
     T.deepEq(c.env.AzerothAquariumDB.settings,
-      { afk = "pause", sound = true, verbosity = 1, popups = true, line = true, keep = { mode = "rule" }, places = {} })
+      { afk = "pause", sound = true, verbosity = 1, popups = true, line = true, feats = "all", goals = false, keep = { mode = "rule" }, places = {} })
     pick(c, "When AFK", "Keep watch")
     pick(c, "Keep rule", "Keep everything")
     pick(c, "Tank look", "3D models")

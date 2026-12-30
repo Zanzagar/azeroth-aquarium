@@ -308,7 +308,7 @@ T.describe("A read-only session", function()
   end
 
   T.it("plays on a tank of its own when the account's save is a newer addon's, and the windows read that one", function()
-    local c = play({ schema = 7, aquarium = "another shape", codex = 7 }, { schema = 2 })
+    local c = play({ schema = 8, aquarium = "another shape", codex = 7 }, { schema = 2 })
     T.eq(swimming(c), "1", "only the new fish: what the save holds cannot be read")
     local Living = c.ns.Living
     T.eq(Living.View().live, 1)

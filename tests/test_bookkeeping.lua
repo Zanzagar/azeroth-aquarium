@@ -309,6 +309,10 @@ T.describe("Repairing the logs", function()
   end)
 end)
 
+local barrel = W.loadAddon((W.new()))
+barrel.KeeperPath.shipped = 1
+local Original = barrel.Keeper
+
 -- What each level brings is keepers-path.md section 4.1, held to the document in tests/test_keeperpath.lua.
 T.describe("Keeper XP", function()
   T.it("keeps the original reward and level cap when playing Living Barrel", function()
@@ -381,16 +385,16 @@ T.describe("Keeper XP", function()
   end)
 
   T.it("still counts at R1's last level, and pays nothing there", function()
-    local k = Keeper.new()
-    Keeper.add(k, 2115)
-    local levels, glimmer = Keeper.add(k, 500)
+    local k = Original.new()
+    Original.add(k, 2115)
+    local levels, glimmer = Original.add(k, 500)
     T.deepEq(levels, {})
     T.eq(glimmer, 0)
     T.deepEq(k, { level = 10, xp = 500, total = 2615 })
-    T.deepEq({ Keeper.add(k, 5000) }, { {}, 0 }, "far past the 524 of the next level")
+    T.deepEq({ Original.add(k, 5000) }, { {}, 0 }, "far past the 524 of the next level")
     T.deepEq(k, { level = 10, xp = 5500, total = 7615 })
-    local over = Keeper.new()
-    levels, glimmer = Keeper.add(over, 2615)
+    local over = Original.new()
+    levels, glimmer = Original.add(over, 2615)
     T.eq(#levels, 9)
     T.eq(glimmer, 540)
     T.deepEq(over, { level = 10, xp = 500, total = 2615 }, "what one gain leaves over is kept as well")
@@ -411,9 +415,9 @@ T.describe("What the windows see of the Keeper", function()
   end)
 
   T.it("has no next level at R1's last one", function()
-    local k = Keeper.new()
-    Keeper.add(k, 2115 + 40)
-    T.deepEq(Keeper.view(k), { level = 10, xp = 40, need = 524, total = 2155, capped = true, rank = "Journeyman" })
+    local k = Original.new()
+    Original.add(k, 2115 + 40)
+    T.deepEq(Original.view(k), { level = 10, xp = 40, need = 524, total = 2155, capped = true, rank = "Journeyman" })
   end)
 
   -- K57 (gdd.md:236): Journeyman from level 10.
@@ -437,9 +441,9 @@ T.describe("Repairing the Keeper", function()
   -- Mends { level, xp, total }, holds it to the three numbers wanted, and says which fields the notes name.
   local function mended(level, xp, total, want, msg)
     local k = { level = level, xp = xp, total = total, later = "x" }
-    local notes = Keeper.repair(k)
+    local notes = Original.repair(k)
     T.deepEq(k, { level = want[1], xp = want[2], total = want[3], later = "x" }, msg)
-    T.deepEq(Keeper.repair(k), {}, "a second repair finds nothing more to do")
+    T.deepEq(Original.repair(k), {}, "a second repair finds nothing more to do")
     T.deepEq(k, { level = want[1], xp = want[2], total = want[3], later = "x" }, "nor does it")
     return table.concat(notes, ", "), k
   end
@@ -449,6 +453,29 @@ T.describe("Repairing the Keeper", function()
     T.eq(mended(3, 10, 167, { 3, 10, 167 }), "")
     T.eq(mended(10, 900, 3015, { 10, 900, 3015 }), "", "XP past R1's last level")
     T.eq(mended(3, 10, 200, { 3, 10, 200 }), "", "a sum that does not match: three sound numbers stay")
+  end)
+
+  -- K101 costs 2,115 to reach Keeper 10 and 105,879 to reach 50. Both levels start with 0 XP.
+  T.it("recovers XP held at the old cap before the new levels pay their purses", function()
+    local k = { level = 10, xp = 0, total = 105879 }
+    local notes = Keeper.repair(k, 10)
+    T.deepEq(k, { level = 10, xp = 103764, total = 105879 })
+    T.deepEq(notes, { "keeper.xp was damaged: now 103764" })
+    local levels, glimmer = Keeper.add(k, 0)
+    T.deepEq({ #levels, levels[1].level, levels[40].level, glimmer }, { 40, 11, 50, 12200 })
+    T.deepEq(k, { level = 50, xp = 0, total = 105879 })
+    T.deepEq(Keeper.repair(k), {})
+    T.deepEq({ Keeper.add(k, 0) }, { {}, 0 })
+  end)
+
+  T.it("keeps a lower Keeper's level and XP when only the lifetime sum suggests a surplus", function()
+    for _, case in ipairs({ { 1, 0, 0 }, { 3, 17, 174 } }) do
+      local k = { level = case[1], xp = case[2], total = 105879 + case[2] }
+      T.deepEq(Keeper.repair(k, 10), { "keeper.total was damaged: now " .. case[3] })
+      T.deepEq({ Keeper.add(k, 0) }, { {}, 0 })
+      T.deepEq(Keeper.repair(k), {})
+      T.deepEq(k, { level = case[1], xp = case[2], total = case[3] })
+    end
   end)
 
   T.it("finds a damaged level again from the lifetime XP", function()
@@ -484,7 +511,7 @@ T.describe("Repairing the Keeper", function()
   T.it("raises a readable level when the XP and the lifetime XP agree on a higher one", function()
     local notes, k = mended(9, 500, 2615, { 10, 500, 2615 })
     T.eq(notes, "keeper.level was damaged: now 10")
-    T.deepEq({ Keeper.add(k, 455) }, { {}, 0 })
+    T.deepEq({ Original.add(k, 455) }, { {}, 0 })
     T.eq(mended(2, 10, 167, { 3, 10, 167 }), "keeper.level was damaged: now 3")
     T.eq(mended(5, 10, 167, { 5, 10, 167 }), "", "but never takes one away")
   end)
@@ -493,11 +520,11 @@ T.describe("Repairing the Keeper", function()
   T.it("takes the lowest level that can hold the XP when only that is left, and pays no old purse for it", function()
     local notes, k = mended(nil, 300, nil, { 7, 300, 1243 })
     T.eq(notes, "keeper.level was damaged: now 7, keeper.total was damaged: now 1243")
-    T.deepEq({ Keeper.add(k, 27) }, { {}, 0 }, "one short of level 8")
-    T.eq(Keeper.add(k, 1)[1].level, 8)
+    T.deepEq({ Original.add(k, 27) }, { {}, 0 }, "one short of level 8")
+    T.eq(Original.add(k, 1)[1].level, 8)
     notes, k = mended(nil, 500, nil, { 10, 500, 2615 })
     T.eq(notes, "keeper.level was damaged: now 10, keeper.total was damaged: now 2615")
-    T.deepEq({ Keeper.add(k, 200) }, { {}, 0 }, "at R1's last level")
+    T.deepEq({ Original.add(k, 200) }, { {}, 0 }, "at R1's last level")
     T.eq(mended(nil, 900, nil, { 10, 900, 3015 }),
       "keeper.level was damaged: now 10, keeper.total was damaged: now 3015", "there is no level above it")
     T.eq(mended(nil, 270, nil, { 7, 270, 1213 }),
@@ -508,7 +535,7 @@ T.describe("Repairing the Keeper", function()
   T.it("does not keep XP that already covers the next level", function()
     local notes, k = mended(2, 92, 65, { 2, 0, 65 })
     T.eq(notes, "keeper.xp was damaged: now 0")
-    T.deepEq({ Keeper.add(k, 1) }, { {}, 0 })
+    T.deepEq({ Original.add(k, 1) }, { {}, 0 })
     T.eq(mended(3, 200, 167, { 3, 10, 167 }), "keeper.xp was damaged: now 10", "the lifetime XP knows better")
     T.eq(mended(3, 128, nil, { 3, 0, 157 }), "keeper.xp was damaged: now 0, keeper.total was damaged: now 157")
     T.eq(mended(2, 92, nil, { 2, 0, 65 }), "keeper.xp was damaged: now 0, keeper.total was damaged: now 65")
@@ -524,11 +551,11 @@ T.describe("Repairing the Keeper", function()
       for _, xp in ipairs(sums) do
         for _, total in ipairs(sums) do
           local k = { level = level, xp = xp, total = total }
-          Keeper.repair(k)
+          Original.repair(k)
           local again = { level = k.level, xp = k.xp, total = k.total }
-          local notes = Keeper.repair(again)
+          local notes = Original.repair(again)
           local kept = not (level and level >= 1 and level <= 10) or k.level >= level
-          if #notes > 0 or not kept or #Keeper.add(again, 0) > 0 then
+          if #notes > 0 or not kept or #Original.add(again, 0) > 0 then
             wrong[#wrong + 1] = tostring(level) .. "/" .. tostring(xp) .. "/" .. tostring(total)
           end
         end

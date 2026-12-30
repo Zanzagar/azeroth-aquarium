@@ -361,7 +361,7 @@ end)
 T.describe("Nothing is written", function()
   T.it("beside a save that this version may only read, and the tank lives on in memory", function()
     local db = copy(own.db)
-    db.schema = 7
+    db.schema = 8
     local before, c = copy(db), login({ AzerothAquariumDB = db })
     T.eq(c.ns.readOnly, true)
     c.ctl.advance(10)

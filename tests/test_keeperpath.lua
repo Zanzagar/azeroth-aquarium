@@ -125,6 +125,7 @@ T.describe("What a Keeper level brings (ns.KeeperPath)", function()
   T.it("announces available rewards now and labels only future ones in Keeper's Path", function()
     local path = ns.KeeperPath
     T.eq(path.shipped, 2)
+    T.eq(path.cap(), 50)
     for level = 2, 50 do
       local words = LINES[level] or LATER[level] or "a talent point (arrives with R2)"
       if level == 12 then
@@ -281,14 +282,16 @@ end)
 -- R1 stops at level 10 (docs/design/milestone-readiness.md:52), though the path goes on. See tests/test_bookkeeping.lua too.
 T.describe("A Keeper at R1's last level", function()
   T.it("stays at level 10, is paid for 9 levels and is promised nothing", function()
-    T.eq(ns.KeeperPath.cap(), 10)
-    local keeper = ns.Keeper.new()
-    local levels, glimmer = ns.Keeper.add(keeper, 105879) -- all the XP of level 50 (kp:314)
+    local old = W.loadAddon((W.new()))
+    old.KeeperPath.shipped = 1
+    T.eq(old.KeeperPath.cap(), 10)
+    local keeper = old.Keeper.new()
+    local levels, glimmer = old.Keeper.add(keeper, 105879) -- all the XP of level 50 (kp:314)
     T.eq(keeper.level, 10)
     T.eq(#levels, 9, "levels gained")
     T.eq(glimmer, 540, "their purses")
-    T.eq(#ns.Keeper.add(keeper, 1000), 0, "nothing more")
-    local view = ns.Keeper.view(keeper)
+    T.eq(#old.Keeper.add(keeper, 1000), 0, "nothing more")
+    local view = old.Keeper.view(keeper)
     T.eq(view.capped, true)
     T.eq(view.next, nil, "the next level")
   end)

@@ -52,8 +52,8 @@ for level = 11, 50 do
   KeeperPath.rewards[level] = KeeperPath.rewards[level] or { { text = "a talent point", rung = 2 } }
 end
 
--- Raise this only with the migration that pays the purses for XP saved at level 10.
-function KeeperPath.cap() return 10 end
+-- Schema 7 pays for the levels covered by XP held at Living Barrel's cap.
+function KeeperPath.cap() return KeeperPath.shipped == 1 and 10 or ns.KP.K101.cap end
 
 -- Keep R1's published preview even for levels past its cap.
 local original = {

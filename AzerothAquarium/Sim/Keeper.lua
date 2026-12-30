@@ -11,11 +11,11 @@ ns.Keeper = Keeper
 function Keeper.new() return { level = 1, xp = 0, total = 0 } end
 
 -- Adds XP, a whole number. Returns the levels it made, in order, and the Glimmer of their purses (K106) in all.
--- TUNABLE: at R1's last level XP still goes into xp and total, and pays nothing. R2 decides what it buys.
-function Keeper.add(k, xp)
+-- Repair also uses the old ceiling while reading an older save, before any purse has been paid.
+local function add(k, xp, cap)
   local path, levels, glimmer = ns.KeeperPath, {}, 0
   k.xp, k.total = k.xp + xp, k.total + xp
-  while k.level < path.cap() and k.xp >= ns.KP.need(k.level) do
+  while k.level < cap and k.xp >= ns.KP.need(k.level) do
     k.xp = k.xp - ns.KP.need(k.level)
     k.level = k.level + 1
     local purse = ns.KP.K106.glimmerPerLevel * k.level
@@ -26,7 +26,9 @@ function Keeper.add(k, xp)
   return levels, glimmer
 end
 
--- What the windows show. next is nil at R1's last level.
+function Keeper.add(k, xp) return add(k, xp, ns.KeeperPath.cap()) end
+
+-- What the windows show. next is nil at the last level.
 function Keeper.view(k)
   local path, after = ns.KeeperPath, k.level + 1
   local capped = k.level >= path.cap()
@@ -55,13 +57,13 @@ end
 -- In R1 total is the cost of the levels and xp together, so either half brings back the other. A level put back too low,
 -- or xp that covers the next level, would pay a purse for nothing, and no repair grants anything (living-barrel.md
 -- section 7). A later rung that raises the last level or changes the curve first settles xp in its migration.
-function Keeper.repair(k)
-  local cap, need, notes = ns.KeeperPath.cap(), ns.KP.need, {}
+function Keeper.repair(k, oldCap)
+  local cap, need, notes = oldCap or ns.KeeperPath.cap(), ns.KP.need, {}
   local level = sound(k.level) and k.level >= 1 and k.level <= cap and k.level or nil
   local xp, total = sound(k.xp) and k.xp or nil, sound(k.total) and k.total or nil
   local function covers(l) return l < cap and xp ~= nil and xp >= need(l) end
   local again = Keeper.new()
-  Keeper.add(again, total or 0)
+  add(again, total or 0, cap)
   if not level then
     level = again.level
     while not total and covers(level) do level = level + 1 end -- the lowest one that can hold this much
@@ -69,6 +71,15 @@ function Keeper.repair(k)
   -- total places the Keeper when xp is lost, does not fit the level or agrees with it, but never on a lower level.
   if (not xp or covers(level) or xp == again.xp) and again.level >= level then level, xp = again.level, again.xp end
   if not xp or covers(level) then xp = 0 end
+  -- Only at the old cap could XP have piled up for new levels. Settle it through Keeper.add before
+  -- ordinary repair can match the same leftover XP at a higher level and skip that level's purse.
+  if oldCap and again.level == oldCap and again.xp >= need(oldCap) then
+    if level == oldCap then
+      xp = math.max(xp, again.xp)
+    else
+      total = nil -- a lower level and its fitting XP contradict the lifetime sum
+    end
+  end
   if not total then
     total = xp
     for l = 1, level - 1 do total = total + need(l) end
