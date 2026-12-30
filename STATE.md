@@ -10,24 +10,25 @@ One page, current truth. Correct a line where it stands; history lives in git.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
 - **Open tasks in order** ([details](docs/handoffs/2026-12-28-keepers-path.md)). The owner will not fish yet and wants
   [building to go on](docs/design/owner-forks.md#decided-build-on-2026-12-26).
-  1. **R1 Living Barrel** is complete on `rung/r1-living-barrel`, with main merged in. Two reviews of the whole branch approved it at `86ea0c4`
+  1. **R1 Living Barrel** passed its original reviews on `rung/r1-living-barrel`. Two reviews of the whole branch approved it at `86ea0c4`
      on December 27, and their nine small points are closed (`425532d`): 2,704 addon tests, stub-verified. It is merged and deployed only after a
      real fishing session, which then follows "R1 trial" in that branch's `docs/client-checklist.md`.
   2. **DC2 Moonbell** on `side/dc2-moonbell` at `6bf74b0`, with main merged in, is complete: the reef is the standard look, stands on the other
      displays without fish, and [one tank can span both](docs/design/owner-forks.md#decided-both-monitors-2026-12-25). Two reviews of the whole
      branch approve it, the full picture check passes, 1,629 companion tests (WSL-verified). Left: a Windows build with WoW closed, one run on
-     the owner's PC, which needs a new yes, and the merge.
+     the owner's PC, which awaits a separate “go”, and the merge.
   3. **[The Line Home](docs/design/owner-forks.md#decided-line-home-2026-12-25)**, our own fishing screen: its first step, the words,
      stands on `rung/line-home`, on top of Living Barrel. Step 1 is
      finished (`410ccca`, 3,071 tests, stub-verified): every part is reviewed, and independent checks found what was still untrue, which is fixed.
      Which events a real cast sends is known only after a fishing session.
   4. **R2 Keeper's Path.** Every engine of rungs 2 to 8 is built, approved and stub-verified, on `rung/engines` (`2aeb6f3`); none is wired in. On
      `rung/r2-keepers-path` (`a329d73`, 4,313 tests) they stand with Living Barrel and the Line Home, ready for the wiring, which is planned in
-     eight waves. **It waits for the owner:** [the order of December 26](docs/design/owner-forks.md#decided-build-on-2026-12-26) puts the in-game
-     second screen first. That one is planned too (December 28, private): nothing of it should be built before half an hour with the owner in the
-     client, which may show that this PC lacks the memory for it, or that an addon gets a window of its own.
-  5. **Two choices wait for the owner,** measured on the real engine: how fast the first Keeper levels come, and what a full Reserve does. The
-     private page "Two early-game choices" has six options for each.
+     eight waves.
+     The owner [approved wiring it first](docs/design/owner-forks.md#decided-wire-first-2026-12-29).
+     The in-game second screen still needs half an hour with the owner in the client before building starts.
+  5. **[First evening](docs/design/owner-forks.md#decided-first-evening-2026-12-29)** is decided. Bring Fishing XP and the
+     first 20 fish bonus into Living Barrel, narrow the default Keep rule and sell Reserve space from Keeper 5.
+     Integrate into the Line Home and Keeper's Path before wave 2.
   6. **After a fishing session** (`/aquarium checklist`): pull the save at once, before 400 more loot windows. It gates R1 and the Catch slice. Then
      Catch fix-a, probe filing, the INCONCLUSIVE windows, P33 to P36, and the loot report on `side/w1-lantern`, whose open points are in the
      [Lantern trials](docs/handoffs/2026-12-18-spyglass.md#lantern-and-the-build-runner) and the
