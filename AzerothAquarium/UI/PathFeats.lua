@@ -1,0 +1,3 @@
+-- Keeper's Path. Reserved for feats:feats-tab (living-barrel.md section 11).
+local _, ns = ...
+ns.PathFeats = {}

@@ -1,0 +1,3 @@
+-- Keeper's Path. Reserved for sim2:stall (living-barrel.md section 11).
+local _, ns = ...
+ns.Tending = {}

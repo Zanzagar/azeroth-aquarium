@@ -118,7 +118,26 @@ local HEADS = {
 }
 
 T.describe("What a Keeper level brings (ns.KeeperPath)", function()
-  local KeeperPath = ns.KeeperPath
+  local old = W.loadAddon((W.new()))
+  local KeeperPath = old.KeeperPath
+  KeeperPath.shipped = 1
+
+  T.it("announces available rewards now and labels only future ones in Keeper's Path", function()
+    local path = ns.KeeperPath
+    T.eq(path.shipped, 2)
+    for level = 2, 50 do
+      local words = LINES[level] or LATER[level] or "a talent point (arrives with R2)"
+      if level == 12 then
+        words = "the Grand Basin on sale · companion slot 2 (arrives with R6) · a talent point"
+      elseif level == 30 then
+        words = "the rank of Artisan Keeper · its title, pantry tier 4, a choice and a talent point · "
+          .. "the Tidal Court deed, or at level 20 with its key (arrives with R6)"
+      end
+      T.eq(path.line(level), (words:gsub(" %(arrives with R2%)", "")), "level " .. level)
+    end
+    T.eq(path.head(12), "the Grand Basin on sale")
+    T.eq(path.head(8), "visitors (arrives with R6)")
+  end)
 
   T.it("names every part of each level from 2 to 10, and the rung that brings a later one", function()
     for level = 2, 10 do T.eq(KeeperPath.line(level), LINES[level], "level " .. level) end
@@ -262,7 +281,7 @@ end)
 -- R1 stops at level 10 (docs/design/milestone-readiness.md:52), though the path goes on. See tests/test_bookkeeping.lua too.
 T.describe("A Keeper at R1's last level", function()
   T.it("stays at level 10, is paid for 9 levels and is promised nothing", function()
-    T.eq(ns.KeeperPath.r1Cap, 10)
+    T.eq(ns.KeeperPath.cap(), 10)
     local keeper = ns.Keeper.new()
     local levels, glimmer = ns.Keeper.add(keeper, 105879) -- all the XP of level 50 (kp:314)
     T.eq(keeper.level, 10)

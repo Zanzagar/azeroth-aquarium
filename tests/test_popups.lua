@@ -104,7 +104,7 @@ local function catch(c, changes) c.ns.bus:Emit("LIVING_CATCH", fish(changes)) en
 local function gain(c, ...)
   local path, levels = c.ns.KeeperPath, {}
   for i, n in ipairs({ ... }) do
-    levels[i] = { level = n, purse = 10 * n, reward = path.line(n), rung = path.rewards[n][1].rung }
+    levels[i] = { level = n, purse = 10 * n, reward = path.line(n), rung = path.future(n) }
   end
   c.ns.bus:Emit("LIVING_LEVELS", levels)
   return levels
@@ -1203,11 +1203,18 @@ T.describe("The level-up banner (ui-style.md row 20; keepers-path.md section 5.2
     T.deepEq(c.opened, {})
   end)
 
-  T.it("says of a reward that comes with a later rung that it does", function()
+  T.it("does not label available rewards as future ones", function()
     local c = client()
     gain(c, 6)
     pass(c, 1)
-    T.eq(says(c)[2], "The murloc gleaner on sale (arrives with R2) · a talent point (arrives with R2) · 60 Glimmer")
+    T.eq(says(c)[2], "The murloc gleaner on sale · a talent point · 60 Glimmer")
+  end)
+
+  T.it("labels a visitor as future even beside a present talent point", function()
+    local c = client()
+    gain(c, 8)
+    pass(c, 1)
+    T.eq(says(c)[2], "Visitors (arrives with R6) · a talent point · 80 Glimmer")
   end)
 
   T.it("stands where Blizzard's does and wears its art", function()
@@ -1290,13 +1297,13 @@ T.describe("The level-up banner (ui-style.md row 20; keepers-path.md section 5.2
     gain(c, 2, 3)
     pass(c, 1)
     T.deepEq(says(c), { "Keeper Level 3",
-      "Naming your residents · companion slot 1 and the turtle steward (arrives with R2) · 50 Glimmer" })
+      "Naming your residents · companion slot 1 and the turtle steward · 50 Glimmer" })
     pass(c, 6)
     T.eq(popup(c), nil)
   end)
 
   local THREE_AND_FOUR = { "Keeper Level 4",
-    "Companion slot 1 and the turtle steward (arrives with R2) · the Glass Tank on sale · 70 Glimmer" }
+    "Companion slot 1 and the turtle steward · the Glass Tank on sale · 70 Glimmer" }
 
   T.it("a level that comes while one shows joins it, and the whole holds its 4 s", function()
     local c = client()

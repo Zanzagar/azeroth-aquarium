@@ -367,3 +367,64 @@ two are 200 made-up characters on the same engine, who sweep once a minute and b
 - One of the 200 needed 27 minutes for the Cask, over K69's 25. Keeper 4 is far off: minute 43.5.
 - On a migrated save a first live Hefty fish can go straight back to the water, because a recorded one counts as the first (K70, gdd.md:249). It
   still earns the second star. The first live fish of a species stays all the same, while there is room.
+
+## 11. Rung 2 — Keeper's Path
+
+This is the contract for the wiring on the development branch. Listing a module in the TOC reserves its name.
+The save changes and actions below arrive in later steps. Until the migration can pay every purse owed for saved
+XP, `KeeperPath.cap()` stays at 10. `KeeperPath.shipped` controls which rewards name a future rung.
+
+### Account schema 7 and character schema 3
+
+The account builds on the Line Home's schema 6. Section 1 still applies except where a field changes here.
+
+| Account table | Additions and changes |
+|---|---|
+| `clock` | `serverWeek = 0`, `lastResting = true` or absent. `Clock.week(c)` adds `floor(c.dayOffset / 7)` to the server week. |
+| `keeper` | `talents = {}`, `respecFeeAt = 0`, `offers = {}`, `bank = 0`, `bankWeek` and `once` from `Bank.newState()`. Optional title key `title`. |
+| `keeper.skills` | Account best `fishing` and `cooking` ranks. Each is absent until a first answer. |
+| `keeper.free` | `respec = 0` and `stall = {}`. Each entry in the latter is the maximum Glimmer price of one free item. |
+| `pity` | Misses in eighths. Multiply old counters by eight once. Leave the `firstSheen` mark alone. |
+| `rested` | `gain` from 0 to 287, absent until the first gain. |
+| `aquarium` | `decor = {}` and `companions = Companions.newState()`. |
+| `aquarium.chambers.brook` | `part` in twentieths of a Glimmer (0–19) replaces `half`. No `decor` until the first piece. Its `x` and `y` are thousandths of water width and height from the lower left, with `layer = 0`. |
+| `codex` | `finds`, `coins` and `trophies` from `Collections.newState()`. Add `pages[id].n` and `.opt` only when needed. |
+| `orders`, `stall`, `feats` | Each engine's `newState()`. In `feats.earned[id]`, `d` is the server day, `r = true` marks prior credit and `s = true` marks a seeded catch. Store no character name. |
+| `food` | `Pantry.newState()` plus `dishes = 0`, the lifetime count of fish dishes cooked. |
+| `settings` | `feats = "all"` (also `"milestones"` or `"off"`), `goals = false` for the pinned list. Add `AzerothAquariumPath`, `AzerothAquariumSupply` and `AzerothAquariumGoals` to `places`. |
+
+The character holds `credit = { feats = {} }`. A mark is the server day, or 1 if unknown. Absence means no answer yet.
+
+| Character marks | Only writer | When |
+|---|---|---|
+| `credit.fishing`, `credit.cooking` | `Living.Skills` | First known rank of each skill for this character. |
+| `credit.feats.fishing`, `.cooking`, `.title` | `Credit` | After judging prior Feats for that source. |
+
+### Results and views
+
+| Record | Extra fields |
+|---|---|
+| Catch | `banked` is part of `xp`. Optional `collection = { kind, first, piece, display }`, `plaque = true` for a new Lunker plaque and `mark` for a pair's mark name. |
+| Catch progress | `optional = { species, ... }`, optional species `discovered`, optional decor ID `pagePiece`, newly finished `orders = { { cadence, index, t }, ... }`, `feats` as IDs and `milestones` as point thresholds. |
+| View | `keeper.points` unspent, `keeper.waiting` levels with open offers, `keeper.bank`, `keeper.title`. |
+| View of the tank | `companions = { slots, owned, slotted }`, `food = { id, left, stock }`, `decor = { { index, id, icon, x, y }, ... }`. |
+
+### Living and the bus
+
+All windows read copies through `ns.Living`. Actions return true, or nil and a reason. As in section 4, write only
+to the game being played, including the temporary copy under a newer save.
+
+| Purpose | Calls on Living |
+|---|---|
+| Read | `Ledger()`, `Path()`, `Titles()`, `Collections()`, `StarPays(pageID)`, `Orders()`, `Talents()`, `Supply()`, `Stall()`, `Decor()`, `Feats()`, `Goals()` |
+| Progress | `ClaimOffer(level, kind)`, `Wear(key or nil)`, `ClaimOrder(cadence, index)`, `Learn(build)`, `Respec(useFree)` |
+| Tank | `Join(id)`, `Slot(id or nil)`, `Serve(foodID, useFree)`, `BuyDecor(id, useFree)`, `Place(id)`, `Take(index)` |
+| Tracking | `PinFeat(id)`, `PinGoals(on)`, `Seen(what)` |
+| Adapters | `Login(now, day, week)`, `Look(day, week)` once a minute, `NewDay(day, week)`, `Rest(seconds)`, `Skills(read)`, `Dish()`, `Looted(item)`, `GotAway(map)` |
+
+| Event | When |
+|---|---|
+| `LIVING_LEDGER()` | Once at login and again only for late credit. |
+| `LIVING_ORDERS(list)` | Orders just finished. |
+| `LIVING_FEATS({ ids, milestones, retro, login })` | Newly earned Feats. Set `login` for those met at login. |
+| `LIVING_LEVELS` | Can follow any action. |

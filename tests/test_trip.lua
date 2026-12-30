@@ -288,7 +288,7 @@ T.describe("The trip summary's footer (K112)", function()
     T.eq(footer.line, "Keeper +612 XP, levels 6-7 · next: level 8 brings visitors (arrives with R6)")
     T.eq(footer.glimmer, 8)
     -- Feed all pays XP after the trip too: then the level that comes next is another one.
-    T.eq(trip:Footer(keeper(8, 0)).line, "Keeper +612 XP, levels 6-7 · next: level 9 brings a talent point (arrives with R2)")
+    T.eq(trip:Footer(keeper(8, 0)).line, "Keeper +612 XP, levels 6-7 · next: level 9 brings a talent point")
     T.eq(trip:Footer().line, footer.line, "without a keeper: the one at the stop")
   end)
 
@@ -302,7 +302,7 @@ T.describe("The trip summary's footer (K112)", function()
     T.eq(trip:Footer(keeper(4, 10)).line, "Keeper +318 XP, levels 2-4 · 10 / 170 to level 5")
     trip:Stop(keeper(4, 10))
     T.eq(trip:Footer(keeper(4, 10)).line, "Keeper +318 XP, levels 2-4 · next: level 5 brings"
-      .. " talents, orders and your first choice (arrives with R2)")
+      .. " talents, orders and your first choice")
   end)
 
   T.it("names the level alone at the last one, where nothing comes next", function()

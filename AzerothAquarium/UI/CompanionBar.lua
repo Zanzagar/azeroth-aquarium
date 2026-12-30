@@ -1,0 +1,3 @@
+-- Keeper's Path. Reserved for supply:tank-doors (living-barrel.md section 11).
+local _, ns = ...
+ns.CompanionBar = {}

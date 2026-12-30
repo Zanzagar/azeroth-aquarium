@@ -1,18 +1,30 @@
--- The Living Barrel contract (docs/design/living-barrel.md): R1's file list, its names, and the compartment entry.
+-- The Living Barrel contract (docs/design/living-barrel.md): the first two rungs' file lists, its names, and the compartment entry.
 -- Stub-verified only. That Forever's compartment shows and calls the entry is ui-style.md section 9, probe 9.
 local T = ...
 local W = dofile("tests/stubs/wow_env.lua")
 
--- The new files, in the TOC's order. Each one's namespace table carries the file's own name.
+-- The new files, in the TOC's order. A data table sharing its name with a sim gets a suffix.
 local NEW_FILES = {
   "Core/Clock.lua", "Core/Log.lua",
   "Sim/Pity.lua", "Sim/Resident.lua", "Sim/CatchRoll.lua", "Sim/Codex.lua", "Sim/KeepRule.lua", "Sim/Aquarium.lua",
   "Sim/Care.lua", "Sim/Rested.lua", "Sim/Production.lua", "Sim/Motes.lua", "Sim/Keeper.lua", "Sim/Game.lua",
-  "Sim/Seed.lua", "Sim/Trip.lua",
+  "Sim/Seed.lua", "Sim/Trip.lua", "Sim/Line.lua",
+  "Sim/Bank.lua", "Sim/Offers.lua", "Sim/Talents.lua", "Sim/Orders.lua", "Sim/Pantry.lua", "Sim/Companions.lua",
+  "Sim/Collections.lua", "Sim/Chamber.lua", "Sim/Decor.lua", "Sim/Stall.lua", "Sim/Feats.lua", "Sim/FeatFacts.lua",
+  "Sim/Goals.lua", "Sim/Path.lua", "Sim/Tending.lua",
   "Data/Genes.lua", "Data/Species.lua", "Data/Pages.lua", "Data/KeeperPath.lua",
-  "Adapters/Living.lua", "Adapters/Ticker.lua",
-  "UI/Kit.lua", "UI/TankBar.lua", "UI/MoteView.lua", "UI/Popups.lua", "UI/CatchToast.lua", "UI/LevelBanner.lua",
-  "UI/TripSummary.lua", "UI/ResidentCard.lua", "UI/Roster.lua", "UI/CodexWindow.lua", "UI/Compartment.lua",
+  "Data/Talents.lua", "Data/Orders.lua", "Data/Foods.lua", "Data/Companions.lua", "Data/Finds.lua",
+  "Data/Chambers.lua", "Data/Decor.lua", "Data/Dishes.lua", "Data/Feats.lua",
+  "Adapters/Living.lua", "Adapters/World.lua", "Adapters/Credit.lua", "Adapters/Ticker.lua",
+  "UI/Kit.lua", "UI/KitParts.lua", "UI/TankBar.lua", "UI/MoteView.lua", "UI/Popups.lua", "UI/CatchToast.lua",
+  "UI/LevelBanner.lua", "UI/TripSummary.lua", "UI/ResidentCard.lua", "UI/Roster.lua", "UI/CodexWindow.lua",
+  "UI/FindsTab.lua", "UI/TrophyTab.lua", "UI/DecorView.lua", "UI/CompanionBar.lua", "UI/Ledger.lua",
+  "UI/FeatToast.lua", "UI/GoalTracker.lua", "UI/PathWindow.lua", "UI/PathTrack.lua", "UI/PathOrders.lua",
+  "UI/PathTalents.lua", "UI/PathFeats.lua", "UI/SupplyWindow.lua", "UI/StallTab.lua", "UI/Compartment.lua",
+}
+local DATA_NAMES = {
+  ["Data/Talents.lua"] = "TalentsData", ["Data/Orders.lua"] = "OrdersData", ["Data/Companions.lua"] = "CompanionsData",
+  ["Data/Decor.lua"] = "DecorData", ["Data/Feats.lua"] = "FeatsData",
 }
 
 -- The TOC's files as the client loads them, and each one's place in that order. loadAddon raises for a missing file.
@@ -36,12 +48,26 @@ local function inOrder(place, files)
 end
 
 T.describe("The TOC", function()
-  T.it("lists every Living Barrel file in the contract's order, and each one fills the namespace under its own name", function()
+  T.it("loads the first two rungs in order with distinct namespace tables", function()
     local ns, place = load()
     inOrder(place, NEW_FILES)
+    local seen = {}
     for _, f in ipairs(NEW_FILES) do
-      local name = f:match("([^/]+)%.lua$")
+      local name = DATA_NAMES[f] or f:match("([^/]+)%.lua$")
       T.eq(type(ns[name]), "table", "ns." .. name)
+      T.eq(seen[ns[name]], nil, f .. " has its own table")
+      seen[ns[name]] = f
+    end
+  end)
+
+  T.it("leaves the engines and data of later rungs out", function()
+    local _, place = load()
+    for _, name in ipairs({ "Breeding", "Nursery", "Reveal", "Lineage", "Habitat", "Echo", "Boards", "Derby",
+      "SocialModel", "Messages", "Look", "RenderGate", "Bodies", "Visitors", "Legends", "Events", "Quests",
+      "Encounters", "Factions" }) do
+      for _, layer in ipairs({ "Sim", "Data", "Adapters", "UI" }) do
+        T.eq(place[layer .. "/" .. name .. ".lua"], nil, name)
+      end
     end
   end)
 

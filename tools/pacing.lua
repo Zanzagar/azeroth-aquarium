@@ -945,6 +945,7 @@ function P.living(opts)
   local sweepEvery = opts.sweepEvery
   if sweepEvery == nil then sweepEvery = 60 end
   local ns, page = waters(opts.page or "elwynn")
+  ns.KeeperPath.shipped = 1 -- This private copy always plays Living Barrel.
   local game, bite = ns.Game.new(ns.Game.newState()), ns.Rolls.newStream(ns.Rolls.seedFrom("pacing", seed))
   local r = { C = C, seed = seed, species = #page.required, seconds = 0, catches = 0, residents = 0, kept = 0, restocked = 0,
     fed = 0, swept = 0, caught = {}, frame = {}, keeper = {}, keeperCatch = {}, star = {} }

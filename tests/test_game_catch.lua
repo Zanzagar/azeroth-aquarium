@@ -83,7 +83,7 @@ T.describe("The two-catch example (milestone-readiness.md:39-48)", function()
       parts = { { "Hefty", 3 } }, lunker = false, action = "display", reason = "grade", id = 2,
       firsts = { species = false, grade = true, sheen = false }, firstLive = false, paidSpecies = false, page = { id = "elwynn", from = 1, to = 2 },
       glimmer = 88, xp = 84,
-      levels = { { level = 3, purse = 30, reward = "companion slot 1 and the turtle steward (arrives with R2)", rung = 2 } } })
+      levels = { { level = 3, purse = 30, reward = "companion slot 1 and the turtle steward" } } })
     T.deepEq(db.keeper, { level = 3, xp = 10, total = 167 })
     T.eq(db.wallet.glimmer, 191)
     T.eq(db.counts.live, 2)

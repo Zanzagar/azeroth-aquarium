@@ -17,7 +17,7 @@ local function view(changes)
     reserve = { slots = 10, rows = reserve }, released = {}, glimmer = 120,
     floor = { glimmer = 87, landed = 87, cap = 480, full = false },
     keeper = { level = 2, xp = 18, need = 92, total = 83, capped = false,
-      next = { level = 3, reward = "companion slot 1 and the turtle steward (arrives with R2)", rung = 2 } },
+      next = { level = 3, reward = "companion slot 1 and the turtle steward" } },
     rested = { centiHours = 400, max = 800, active = false }, fishing = false, hungry = 0,
     nextFrame = { level = 2, name = "Banded Cask", cost = 300, keeper = 1, capacity = 6, can = false, why = "glimmer" },
     live = 12, fast = false,
@@ -199,12 +199,12 @@ T.describe("The subheader (ui-style.md section 4, item 6)", function()
     local c = shared
     shows(c)
     T.deepEq(tip(c, c.bar.keeper), { "title: Keeper 2",
-      "normal: Level 3 brings companion slot 1 and the turtle steward (arrives with R2)", "highlight: 83 XP in all" })
+      "normal: Level 3 brings companion slot 1 and the turtle steward", "highlight: 83 XP in all" })
     -- The view has the first reward alone (docs/design/living-barrel.md section 2): the tooltip lists them all.
     shows(c, { keeper = { level = 6, xp = 1, need = 270, total = 1024, capped = false,
       next = { level = 7, reward = "the Reef Tank on sale" } } })
     T.deepEq(tip(c, c.bar.keeper), { "title: Keeper 6",
-      "normal: Level 7 brings the Reef Tank on sale · a talent point (arrives with R2)", "highlight: 1,024 XP in all" })
+      "normal: Level 7 brings the Reef Tank on sale · a talent point", "highlight: 1,024 XP in all" })
     shows(c, { keeper = { level = 10, xp = 340, need = 524, total = 2915, capped = true } })
     T.deepEq(tip(c, c.bar.keeper), { "title: Keeper 10", "highlight: 2,915 XP in all" })
   end)

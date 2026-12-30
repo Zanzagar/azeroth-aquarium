@@ -1,0 +1,3 @@
+-- Keeper's Path. Reserved for sim3:feats-live (living-barrel.md section 11).
+local _, ns = ...
+ns.FeatFacts = {}

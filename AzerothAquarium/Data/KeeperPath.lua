@@ -8,7 +8,7 @@ local _, ns = ...
 -- R6 is gdd.md:959, R7 is gdd.md:966, R11 is docs/design/depths-and-shores.md:521. A level grants its parts at once all the
 -- same, so nothing is missed (keepers-path.md:160). R1 stops at level 10, so every part of a later level names its rung.
 ns.KeeperPath = {
-  r1Cap = 10, -- the last level in R1 (docs/design/milestone-readiness.md:52)
+  shipped = 2, -- last of R1..R7 in this build. Never 10 (R10 precedes R7, gdd.md section 14).
   rewards = {
     [2] = { { text = "naming your residents" } },
     [3] = { { text = "companion slot 1 and the turtle steward", rung = 2 } },
@@ -21,7 +21,7 @@ ns.KeeperPath = {
     [10] = { { text = "the rank of Journeyman Keeper" },
       { text = "its title, pantry tier 2, a choice and a talent point", rung = 2 },
       { text = "the Saltreach deed", rung = 6 } },
-    [12] = { { text = "companion slot 2", rung = 6 }, { text = "the Grand Basin on sale", rung = 2 },
+    [12] = { { text = "the Grand Basin on sale", rung = 2 }, { text = "companion slot 2", rung = 6 },
       { text = "a talent point", rung = 2 } },
     [14] = { { text = "the croaker, a free companion", rung = 6 }, { text = "a talent point", rung = 2 } },
     [15] = { { text = "Legend trails", rung = 7 }, { text = "the makrura valet on sale", rung = 6 },
@@ -35,7 +35,7 @@ ns.KeeperPath = {
       { text = "a choice and a talent point", rung = 2 } },
     [30] = { { text = "the rank of Artisan Keeper", rung = 2 },
       { text = "its title, pantry tier 4, a choice and a talent point", rung = 2 },
-      { text = "the Tidal Court deed", rung = 6 } },
+      { text = "the Tidal Court deed, or at level 20 with its key", rung = 6 } },
     [35] = { { text = "the Shore's deed", rung = 11 }, { text = "a choice and a talent point", rung = 2 } },
     [36] = { { text = "companion slot 4", rung = 6 }, { text = "the tide spirit on sale", rung = 6 },
       { text = "a talent point", rung = 2 } },
@@ -52,15 +52,37 @@ for level = 11, 50 do
   KeeperPath.rewards[level] = KeeperPath.rewards[level] or { { text = "a talent point", rung = 2 } }
 end
 
+-- Raise this only with the migration that pays the purses for XP saved at level 10.
+function KeeperPath.cap() return 10 end
+
+-- Keep R1's published preview even for levels past its cap.
+local original = {
+  [12] = { KeeperPath.rewards[12][2], KeeperPath.rewards[12][1], KeeperPath.rewards[12][3] },
+  [30] = { KeeperPath.rewards[30][1], KeeperPath.rewards[30][2], { text = "the Tidal Court deed", rung = 6 } },
+}
+local function partsAt(level)
+  return KeeperPath.shipped == 1 and original[level] or KeeperPath.rewards[level]
+end
+
+local function future(part)
+  if part.rung and part.rung > KeeperPath.shipped then return part.rung end
+end
+
+-- The promise on the first part is the one the trip summary shows.
+function KeeperPath.future(level)
+  local parts = partsAt(level)
+  return parts and future(parts[1])
+end
+
 -- A part as every window shows it: one from a later rung says so (keepers-path.md:160).
 local function shown(part)
-  if part.rung then return part.text .. " (arrives with R" .. part.rung .. ")" end
+  if future(part) then return part.text .. " (arrives with R" .. part.rung .. ")" end
   return part.text
 end
 
 -- Everything a level brings, for the banner and the Keeper bar's tooltip. nil for a level outside the list.
 function KeeperPath.line(level)
-  local rewards = KeeperPath.rewards[level]
+  local rewards = partsAt(level)
   if not rewards then return nil end
   local parts = {}
   for i, part in ipairs(rewards) do parts[i] = shown(part) end
@@ -69,7 +91,7 @@ end
 
 -- The first part alone, for the trip summary's one line. nil for a level outside the list.
 function KeeperPath.head(level)
-  local rewards = KeeperPath.rewards[level]
+  local rewards = partsAt(level)
   return rewards and shown(rewards[1])
 end
 

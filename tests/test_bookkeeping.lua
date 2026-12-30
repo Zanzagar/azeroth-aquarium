@@ -298,6 +298,20 @@ end)
 
 -- What each level brings is keepers-path.md section 4.1, held to the document in tests/test_keeperpath.lua.
 T.describe("Keeper XP", function()
+  T.it("keeps the original reward and level cap when playing Living Barrel", function()
+    local old = W.loadAddon((W.new()))
+    old.KeeperPath.shipped = 1
+    local k = old.Keeper.new()
+    old.Keeper.add(k, 65)
+    T.deepEq(old.Keeper.view(k).next, { level = 3, rung = 2, reward = "companion slot 1 and the turtle steward (arrives with R2)" })
+    local levels, glimmer = old.Keeper.add(k, 2051)
+    T.eq(levels[1].rung, 2)
+    T.eq(levels[8].level, 10)
+    T.eq(glimmer, 520)
+    T.eq(k.xp, 1)
+    T.eq(old.Keeper.view(k).capped, true)
+  end)
+
   -- docs/design/milestone-readiness.md:39-48, the two-catch example.
   T.it("goes through the worked example: 83 XP, then 84 more", function()
     local k = Keeper.new()
@@ -307,9 +321,10 @@ T.describe("Keeper XP", function()
     T.eq(glimmer, 20)
     T.deepEq(k, { level = 2, xp = 18, total = 83 })
     T.eq(Keeper.view(k).need, 92)
+    T.deepEq(Keeper.view(k).next, { level = 3, reward = "companion slot 1 and the turtle steward" })
     levels, glimmer = Keeper.add(k, 84)
-    T.deepEq(levels, { { level = 3, purse = 30, rung = 2,
-      reward = "companion slot 1 and the turtle steward (arrives with R2)" } })
+    T.deepEq(levels, { { level = 3, purse = 30,
+      reward = "companion slot 1 and the turtle steward" } })
     T.eq(glimmer, 30)
     T.deepEq(k, { level = 3, xp = 10, total = 167 })
     T.eq(Keeper.view(k).need, 128)
@@ -342,7 +357,7 @@ T.describe("Keeper XP", function()
     -- The rung of the level's first part: visitors come with R6, the Reef Tank and the rank with R1.
     T.eq(levels[6].rung, nil, "level 7")
     T.eq(levels[7].rung, 6, "level 8")
-    T.eq(levels[8].rung, 2, "level 9")
+    T.eq(levels[8].rung, nil, "level 9")
     T.eq(levels[9].rung, nil, "level 10")
 
     local short = Keeper.new()

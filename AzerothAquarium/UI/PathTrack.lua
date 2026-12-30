@@ -1,0 +1,3 @@
+-- Keeper's Path. Reserved for path:path-window (living-barrel.md section 11).
+local _, ns = ...
+ns.PathTrack = {}

@@ -215,6 +215,7 @@ T.describe("the Keeper's Path and Feats block, ns.KP", function()
     end
     local K105 = ns.KP.K105
     T.eq(tonumber((cells("First zone visit"))), K105.zone.xp, "a zone")
+    T.eq(K105.zone.perWeek, nil, "a first zone visit pays once per account, without a weekly cap")
     local xp, allowance = cells("Quests")
     T.eq(tonumber(xp), K105.quest.xp, "a quest")
     T.eq(tonumber(allowance:match("(%d+) a week")), K105.quest.perWeek, "quests a week")
@@ -249,7 +250,7 @@ T.describe("the Keeper's Path and Feats block, ns.KP", function()
     end
     T.eq(table.concat(levels, " "), "5 10 15 20 25 30 35 40 45 50")
     T.eq(total, 27500)
-    T.eq(table.concat(K107.kinds, " / "), "keepsake / purse / provision")
+    T.deepEq(K107.kinds, { "keepsake", "purse", "provision" })
     T.eq(tonumber(table.concat(lines.K1, "\n"):match("%*%*Provision:%*%*[^\n]- (%d+) chamber%-days")), K107.foodChamberDays,
       "the Provision's food")
   end)
@@ -264,6 +265,7 @@ T.describe("the Keeper's Path and Feats block, ns.KP", function()
       T.eq(deed.keeper, chamber.keeper, deed.name .. "'s level")
       T.eq(deed.orKeeper, chamber.orKeeper, deed.name .. "'s early level")
       T.eq(deed.needsKey, chamber.key and true, deed.name .. "'s key")
+      T.eq(deed.slots, 2, deed.name .. " free slots")
       T.truthy(row:find(deed.name .. " " .. deed.slots, 1, true), "the row gives " .. deed.name .. " its slots")
       T.eq(deed.rung, 6, deed.name .. " arrives with R6")
       if deed.keeper <= 30 then slots = slots + deed.slots end

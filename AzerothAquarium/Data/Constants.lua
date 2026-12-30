@@ -376,6 +376,7 @@ ns.KP = {
     xpPerPoint = 3,
     -- Every Feat of these categories pays at once, and so do the Depths' fishing Feats; Azeroth's and the Depths' kills and
     -- sightings go into the bank (K104). Credit from before install goes there in every category.
+    -- Seeded catches can earn Feats but give no XP.
     paidAtOnce = { "Angling", "Codex", "Rarities", "Bloodlines", "Aquarium", "Collections" },
     provisional = true },
   K205 = { -- docs/design/feats.md:551 Point milestones, in Feat points

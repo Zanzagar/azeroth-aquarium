@@ -1,0 +1,3 @@
+-- Keeper's Path. Reserved for kit:parts (living-barrel.md section 11).
+local _, ns = ...
+ns.KitParts = {}

@@ -680,14 +680,13 @@ T.describe("Main.lua's evidence", function()
     T.eq(swimming(c), "1 2")
   end)
 
-  local wanted, count = {}, 0
+  local wanted = {}
   local odd = login({ AzerothAquariumDB = { schema = 4, settings = { afk = "pause", sound = true }, export = { seq = 0 },
     capture = { enabled = true, catches = { { itemID = SMALLFISH, qty = 1 } } } } }, function(ns)
     ns.Seed.living = function() error("seed boom") end
-    local function each(fn) for k, v in pairs(ns) do if type(v) == "table" and k:find("^[A-Z]") then fn(k) end end end
-    each(function() count = count + 1 end)
-    for i = count + 1, 70 do ns[("Extra%02d"):format(i)] = {} end
-    each(function(name) wanted[#wanted + 1] = name end)
+    for k, v in pairs(ns) do
+      if type(v) == "table" and k:find("^[A-Z]") then wanted[#wanted + 1] = k end
+    end
     table.sort(wanted)
   end)
 
@@ -700,9 +699,8 @@ T.describe("Main.lua's evidence", function()
   end)
 
   -- Core/Capture.lua keeps 64 entries of a table, and a file that failed to load "shows by its absence" from this list.
-  T.it("lists every module that loaded, though there are 70", function()
-    T.eq(#wanted, 70)
-    T.truthy(count > 60, "ours alone: " .. count)
+  T.it("lists every loaded module even past the 64-entry limit", function()
+    T.truthy(#wanted > 64, "ours alone: " .. #wanted)
     T.deepEq(odd.db.capture.meta.modules.loaded, wanted)
     T.eq(odd.db.capture.meta.modules.boot.tank, "ok", "with the rest of the record")
   end)

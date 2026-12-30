@@ -15,13 +15,13 @@ function Keeper.new() return { level = 1, xp = 0, total = 0 } end
 function Keeper.add(k, xp)
   local path, levels, glimmer = ns.KeeperPath, {}, 0
   k.xp, k.total = k.xp + xp, k.total + xp
-  while k.level < path.r1Cap and k.xp >= ns.KP.need(k.level) do
+  while k.level < path.cap() and k.xp >= ns.KP.need(k.level) do
     k.xp = k.xp - ns.KP.need(k.level)
     k.level = k.level + 1
     local purse = ns.KP.K106.glimmerPerLevel * k.level
     glimmer = glimmer + purse
     levels[#levels + 1] = { level = k.level, purse = purse, reward = path.line(k.level),
-      rung = path.rewards[k.level][1].rung }
+      rung = path.future(k.level) }
   end
   return levels, glimmer
 end
@@ -29,10 +29,10 @@ end
 -- What the windows show. next is nil at R1's last level.
 function Keeper.view(k)
   local path, after = ns.KeeperPath, k.level + 1
-  local capped = k.level >= path.r1Cap
+  local capped = k.level >= path.cap()
   return {
     level = k.level, xp = k.xp, need = ns.KP.need(k.level), total = k.total, capped = capped, rank = path.rank(k.level),
-    next = not capped and { level = after, reward = path.head(after), rung = path.rewards[after][1].rung } or nil,
+    next = not capped and { level = after, reward = path.head(after), rung = path.future(after) } or nil,
   }
 end
 
@@ -44,7 +44,7 @@ local function sound(v) return type(v) == "number" and v >= 0 and v < 2 ^ 53 and
 -- or xp that covers the next level, would pay a purse for nothing, and no repair grants anything (living-barrel.md
 -- section 7). A later rung that raises the last level or changes the curve first settles xp in its migration.
 function Keeper.repair(k)
-  local cap, need, notes = ns.KeeperPath.r1Cap, ns.KP.need, {}
+  local cap, need, notes = ns.KeeperPath.cap(), ns.KP.need, {}
   local level = sound(k.level) and k.level >= 1 and k.level <= cap and k.level or nil
   local xp, total = sound(k.xp) and k.xp or nil, sound(k.total) and k.total or nil
   local function covers(l) return l < cap and xp ~= nil and xp >= need(l) end
