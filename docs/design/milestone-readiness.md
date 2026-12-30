@@ -39,12 +39,12 @@ are full, a new catch that qualifies for Keep is let go with a line of its own. 
 
 Use a fresh Elwynn Forest page and Raw Brilliant Smallfish (6291, GDD §6.12). Assume no skill gain,
 restock, passive collection, rested production or other activity. Each fish gets a display slot.
-The second catch is deliberately Hefty. These values are arithmetic checks for the future pacing tool.
+The second catch is deliberately Hefty. Both earn the [first evening bonus](owner-forks.md#decided-first-evening-2026-12-29).
 
 | After | XP gained | Total XP | Keeper progress | Glimmer gained | Balance |
 |---|---|---|---|---|---|
-| Sound, new species, Charted | 3 + 40 + 40 | 83 | Level 2, 18 / 92 | 8 + 50 + 25 + 20 | 103 |
-| Hefty, Surveyed | 4 + 80 | 167 | Level 3, 10 / 128 | 8 + 50 + 30 | 191 |
+| Sound, new species, Charted | 3 + 40 + 40 + 10 | 93 | Level 2, 28 / 92 | 8 + 50 + 25 + 20 | 103 |
+| Hefty, Surveyed | 4 + 80 + 10 | 187 | Level 3, 30 / 128 | 8 + 50 + 30 | 191 |
 
 The next-level cost is `floor(50 + 15 * L^1.5 + 0.5)`. Pay ten times the new level on each
 crossing. Cumulative XP and level purses are 455 and 140 at level 5, 2,115 and 540 at level 10,

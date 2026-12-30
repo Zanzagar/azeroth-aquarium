@@ -276,7 +276,7 @@ local function reload(c, left)
   left = left or quits(c)
   local again = login({ name = c.name, saved = left.texts, from = c })
   local function sound(schema) return { created = false, from = schema, to = schema, applied = {}, future = false, notes = {} } end
-  T.deepEq({ again.ns.dbReport, again.ns.charDBReport }, { sound(5), sound(2) }, "nothing to migrate and nothing to mend")
+  T.deepEq({ again.ns.dbReport, again.ns.charDBReport }, { sound(5), sound(3) }, "nothing to migrate and nothing to mend")
   for _, name in ipairs(EVIDENCE) do
     for i, row in ipairs(left.evidence[name]) do T.deepEq(again.db.capture[name][i], row, name .. " " .. i) end
   end
@@ -382,7 +382,8 @@ local function goesTo(was, fish, sheen)
   local free = { brook = 2 + 2 * aq.chambers.brook.level, reserve = aq.reserve.slots }
   for _, r in pairs(aq.residents) do free[r.at] = free[r.at] - 1 end
   local function isNew(mask, bit) return bit > 0 and math.floor(mask / bit) % 2 == 0 end
-  local stays = known.live == 0 or isNew(known.grades, 2 ^ (fish.grade - 1)) or isNew(known.sheens, sheen) or fish.q >= 3 or fish.grade == 7
+  local stays = known.live == 0 or fish.grade >= 4 and isNew(known.grades, 2 ^ (fish.grade - 1))
+    or isNew(known.sheens, sheen) or fish.q >= 3 or fish.grade == 7
   if free.brook > 0 then return "display" end
   return stays and free.reserve > 0 and "reserve" or "restock"
 end
@@ -428,13 +429,19 @@ local function brings(c, was, now, is)
     luck[prize] = fish.grade >= 5 and 0 or (luck[prize] or 0) + 1
     luck.sheen, luck.firstSheen = sheen > 0 and 0 or (luck.sheen or 0) + 1, sheen > 0 and 1 or luck.firstSheen
     luck.lunker, luck.legendary = (luck.lunker or 0) + 1, (luck.legendary or 0) + 1
-    -- gdd.md:190 (K11) and :207 (K28): what it pays when it is neither the species' first nor earns a star, and makes no level. The first two
+    -- gdd.md:190 (K11) and :207 (K28): what it pays when it is neither the species' first nor earns a star, including first evening 1D. The first two
     -- are, and the stories have their numbers.
     if n > 2 then
       local restock = isKept and 0 or 1
-      local xp = 3 + math.max(0, fish.grade - 3) + restock
+      local xp = 3 + math.max(0, fish.grade - 3) + restock + (n <= 20 and 10 or 0)
       was.wallet.glimmer = was.wallet.glimmer + 3 + (n <= 10 and 5 or 0) + restock
       was.keeper.xp, was.keeper.total = was.keeper.xp + xp, was.keeper.total + xp
+      -- The next level now comes during these trips. K101 for levels 3 and 4, K106 for the purse.
+      local need = ({ [3] = 128, [4] = 170 })[was.keeper.level]
+      if need and was.keeper.xp >= need then
+        was.keeper.level, was.keeper.xp = was.keeper.level + 1, was.keeper.xp - need
+        was.wallet.glimmer = was.wallet.glimmer + 10 * was.keeper.level
+      end
     else
       was.wallet, was.keeper = is.wallet, is.keeper
     end
@@ -986,12 +993,12 @@ T.describe("A first session on a fresh install", function()
     T.eq(c.db.clock.serverDay, math.floor((NOW + 43200) / 86400))
   end)
 
-  -- docs/design/milestone-readiness.md:47: 3 + 40 + 40 XP, and 8 + 50 + 25 + 20 Glimmer.
+  -- docs/design/milestone-readiness.md:47: 3 + 40 + 40 + 10 XP, and 8 + 50 + 25 + 20 Glimmer.
   T.it("greets the first fish with a toast, a swimmer, the page's first star, Keeper level 2 and 103 Glimmer", function()
     catch(c)
     pass(c, 1)
     T.deepEq(toast(c, "New species"), { "New species", "Raw Brilliant Smallfish", size(resident(c, 1)), "Common · Joined the tank" })
-    T.deepEq(numbers(c), { "Keeper 2 · 18 / 92", "103", "1/4" })
+    T.deepEq(numbers(c), { "Keeper 2 · 28 / 92", "103", "1/4" })
     -- 30 of its tier, times 0.9 without a gene for Bounty, 1.5 on rested time and 1.08 for one catch of its own kind: 43.74 (gdd.md:185,
     -- :187, :189 and :211).
     T.deepEq(hoverFish(c, 1), { "Raw Brilliant Smallfish", "Common", size(resident(c, 1)), "Content · 19 min left", "44 Glimmer per hour",
@@ -1005,10 +1012,10 @@ T.describe("A first session on a fresh install", function()
     T.truthy(sees(c, "Keeper Level 2") and sees(c, "Naming your residents · 20 Glimmer"), "the banner, once the toast is over")
   end)
 
-  -- milestone-readiness.md:48: 4 + 80 XP, and 8 + 50 + 30 Glimmer.
+  -- milestone-readiness.md:48: 4 + 80 + 10 XP, and 8 + 50 + 30 Glimmer.
   T.it("pays a Hefty second one with the second star, level 3 and 191 Glimmer in all", function()
     catch(c)
-    T.deepEq(numbers(c), { "Keeper 3 · 10 / 128", "191", "2/4" })
+    T.deepEq(numbers(c), { "Keeper 3 · 30 / 128", "191", "2/4" })
     T.eq(stars(c), "2 of 3 stars")
   end)
 
@@ -1017,13 +1024,13 @@ T.describe("A first session on a fresh install", function()
     toggleTank(c) -- the tank goes on with its window closed
     for _ = 3, 5 do catch(c) end
     toggleTank(c)
-    T.deepEq(numbers(c), { "Keeper 3 · 20 / 128", "216", "4/4" }) -- 10 + 3 + 3 + 4, and 191 + 8 + 8 + 9
+    T.deepEq(numbers(c), { "Keeper 3 · 70 / 128", "216", "4/4" }) -- 30 + 13 + 13 + 14, and 191 + 8 + 8 + 9
     local went = {}
     for i, row in ipairs(rows(c, "catchLog")) do went[i] = row[8] end
     T.deepEq(went, { "display", "display", "display", "display", "restock" })
     countsOnce(c, { residents = 0, captured = 0 })
     press(c, c.bar.trip)
-    T.deepEq(reads(c, c.env.AzerothAquariumTripFrame), { "Keeper +177 XP, levels 2-3 · 20 / 128 to level 4", "216",
+    T.deepEq(reads(c, c.env.AzerothAquariumTripFrame), { "Keeper +227 XP, levels 2-3 · 70 / 128 to level 4", "216",
       "Raw Brilliant Smallfish", "Restocked", "Common", "Raw Brilliant Smallfish", "x4", "New species", "Common" })
     press(c, c.bar.trip)
   end)
@@ -1086,7 +1093,7 @@ T.describe("A first session on a fresh install", function()
     T.truthy(sees(c, "Banded Cask"), "the frame's name")
     T.deepEq(swims(c), fish, "the same fish in the same order")
     local buy = hover(c, c.bar.buy)
-    T.deepEq({ buy[1], buy[#buy] }, { "Glass Tank", "Opens at Keeper 4" })
+    T.deepEq({ buy[1], buy[#buy] }, { "Glass Tank", "You need 900 Glimmer" })
     T.deepEq({ c.db.clock.fastSec, c.db.clock.dayOffset }, { 0, 0 })
   end)
 
@@ -1417,7 +1424,7 @@ T.describe("A first session on a save with six recorded fish", function()
     T.deepEq(toast(c, "First for the Living Barrel"),
       { "First for the Living Barrel", "Raw Brilliant Smallfish", size(resident(c, 5)), "Common · To the Reserve" })
     T.deepEq({ resident(c, 5).at, resident(c, 5).origin.n }, { "reserve", 1 })
-    T.deepEq(numbers(c), { "Keeper 2 · 18 / 92", "103", "4/4" })
+    T.deepEq(numbers(c), { "Keeper 2 · 28 / 92", "103", "4/4" })
   end)
 
   -- K70: old catches "fill Codex counts and firsts", so a grade that one of them had is no first any more. The star asks for a live fish.
@@ -1426,7 +1433,7 @@ T.describe("A first session on a save with six recorded fish", function()
     toggleTank(c)
     catch(c)
     toggleTank(c)
-    T.deepEq(numbers(c), { "Keeper 3 · 11 / 128", "192", "4/4" }) -- milestone-readiness.md:48, and 1 of each for the restock
+    T.deepEq(numbers(c), { "Keeper 3 · 31 / 128", "192", "4/4" }) -- milestone-readiness.md:48, and 1 of each for the restock
     T.eq(stars(c), "2 of 3 stars")
   end)
 

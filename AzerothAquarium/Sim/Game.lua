@@ -25,7 +25,7 @@
 --   game:Click(moteID)   -> Glimmer, or nil when that mote is out of the water
 --   game:Sweep()         -> Glimmer
 --   game:Settle()        nobody sees the water any more, so its motes have landed -> whether there were any
---   game:Buy(), Move(id, "brook" or "reserve"), Swap(inID, outID), Rename(id, text), Release(id, serverTime), Undo(id, serverTime),
+--   game:Buy(), BuyReserve(slots), Move(id, "brook" or "reserve"), Swap(inID, outID), Rename(id, text), Release(id, serverTime), Undo(id, serverTime),
 --   Expire(serverTime)   -> true, or nil and ns.Aquarium's reason, and then nothing has changed. serverTime: 0 when unknown.
 --       Release and Expire write logs.pedigree for the fish whose 24 hours are over. Call Expire at each login.
 --   game:SetDay(day), NextDay(), SetPaused(reason or nil)   -> true. The reason is only shown: a paused caller does not Tick.
@@ -158,6 +158,30 @@ end
 -- What a catch result takes over from ns.CatchRoll's.
 local ROLLED = { "item", "bloated", "home", "grade", "w", "q", "score", "parts", "sheen", "lunker", "forced" }
 
+-- First evening 1D. Count the fish already recorded, including this one. counts.live also includes junk.
+-- This way a migration, an alt or a reload never starts another allowance.
+local function firstFishXP(codex)
+  local K28, total = ns.K.K28, 0
+  for id, row in pairs(codex.species) do
+    if isID(id) then -- other keys are preserved for later builds, as in Codex.repair
+      total = total + row.live
+      if total > K28.firstFish then return 0 end
+    end
+  end
+  return K28.firstFishXP
+end
+
+-- Skill XP has no catch number. No roll, fishing clock, rested time or log changes with it.
+function Game:Skills(read, first)
+  local db = self.db
+  local xp = ns.Keeper.fishing(db.keeper, read.fishing, first)
+  if not xp then return nil end
+  if xp == 0 then return 0, {} end
+  local levels, purses = ns.Keeper.add(db.keeper, xp)
+  db.wallet.glimmer = db.wallet.glimmer + purses
+  return xp, levels
+end
+
 -- One fish: rolled, recorded, then kept or put back. Completes the result, and returns what it pays.
 local function catchFish(save, ev, mode, out)
   local n, aq = out.n, save.aquarium
@@ -170,7 +194,7 @@ local function catchFish(save, ev, mode, out)
   local isFirstLive = save.codex.species[roll.item].live == 1
   local species = firsts.species or isFirstLive
   local keep = ns.KeepRule.decide({ firsts = { species = species, grade = firsts.grade, sheen = firsts.sheen }, q = roll.q,
-    lunker = roll.lunker }, { display = ns.Aquarium.free(aq, "brook"), reserve = ns.Aquarium.free(aq, "reserve") }, mode)
+    grade = roll.grade, lunker = roll.lunker }, { display = ns.Aquarium.free(aq, "brook"), reserve = ns.Aquarium.free(aq, "reserve") }, mode)
   if keep.action ~= "restock" then
     local at = keep.action == "display" and "brook" or "reserve"
     local r = ns.Resident.new(roll, at, where)
@@ -186,7 +210,7 @@ local function catchFish(save, ev, mode, out)
 
   local K11, K28 = ns.K.K11, ns.K.K28
   local glimmer, xp = ns.Codex.reward(paid, page, roll.item)
-  glimmer, xp = glimmer + K11.perFish + stepBonus(n), xp + K28.catch + gradeXP(roll.grade)
+  glimmer, xp = glimmer + K11.perFish + stepBonus(n), xp + K28.catch + gradeXP(roll.grade) + firstFishXP(save.codex)
   if keep.action == "restock" then glimmer, xp = glimmer + K11.restockGlimmer, xp + K28.restock end
   return glimmer, xp
 end
@@ -357,7 +381,8 @@ function Game:View(serverTime)
   local frame, level = ns.Aquarium.frame(aq)
   return {
     chamber = { id = "brook", name = ns.K.K26.chambers[1].name, frame = frame, level = level, capacity = ns.Aquarium.capacity(aq) },
-    display = display, reserve = { slots = aq.reserve.slots, rows = kept },
+    display = display, reserve = { slots = aq.reserve.slots, rows = kept,
+      offer = ns.Aquarium.nextReserve(aq, db.wallet, db.keeper.level) },
     released = serverTime and releasedRows(self, serverTime) or {},
     glimmer = db.wallet.glimmer, keeper = ns.Keeper.view(db.keeper),
     floor = { glimmer = chamber.floor, landed = ns.Motes.landed(chamber, self.flight), cap = tank.cap, full = isFull(tank, chamber.floor) },
@@ -490,6 +515,10 @@ function Game:Undo(id, serverTime)
   if not ok then return nil, why end
   if left == "reserve" and aq.residents[id].at == "brook" then enter(self, id) end
   return true
+end
+
+function Game:BuyReserve(slots)
+  return ns.Aquarium.buyReserve(self.db.aquarium, self.db.wallet, self.db.keeper.level, slots)
 end
 
 function Game:Buy() return ns.Aquarium.buy(self.db.aquarium, self.db.wallet, self.db.keeper.level) end

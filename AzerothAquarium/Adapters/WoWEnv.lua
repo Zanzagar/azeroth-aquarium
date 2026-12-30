@@ -36,9 +36,10 @@ end
 
 function Env.isSecret(v)
   local f = issecretvalue
-  if type(f) ~= "function" then return false end
+  -- FrameScript.md:297-303. If the check itself is refused, the value is unsafe to inspect or save.
+  if type(f) ~= "function" then return true end
   local ok, res = pcall(f, v)
-  return ok and res == true
+  return not ok or res ~= false
 end
 
 function Env.now() return GetTime() end
@@ -153,4 +154,23 @@ function Env.print(msg)
   local frame = DEFAULT_CHAT_FRAME
   local line = "|cff33ccffAzeroth Aquarium|r: " .. tostring(msg)
   if frame and frame.AddMessage then frame:AddMessage(line) else print(line) end
+end
+
+local function positive(v)
+  local n = whole(v, 1)
+  if n and n == v then return n end
+  return nil
+end
+
+-- GetProfessions and GetProfessionInfo (docs/research/forever-api.md:181-189, Capture/Probe.lua:316-320).
+-- P10 remains open. Missing may mean unlearned or just not ready. Never take it as a rank or a baseline.
+local function rank(index)
+  if not positive(index) then return nil end
+  local _, _, value = Env.call("GetProfessionInfo", index)
+  return positive(value)
+end
+
+function Env.skills()
+  local _, _, _, fishing, cooking = Env.call("GetProfessions")
+  return { fishing = rank(fishing), cooking = rank(cooking) }
 end

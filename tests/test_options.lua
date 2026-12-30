@@ -212,8 +212,8 @@ T.describe("The Keep rule", function()
     for i, option in ipairs(control(c, "Keep rule").options()) do said[i] = { option.value, option.label, option.tooltip } end
     T.deepEq(said, {
       { "rule", "Keep the notable",
-        "Firsts, Rare or better, Lunkers, and any fish while the tank has room. "
-          .. "Other repeats go back to the water for 1 Glimmer and 1 XP." },
+        "Keep any fish while the tank has room. Reserve places go to the first live catch of each species, first sheens, "
+          .. "first grades from Hefty up, Rare or better fish and Lunkers. The rest go back for 1 extra Glimmer and 1 XP." },
       { "all", "Keep everything", "Every fish, while there is room." },
     })
   end)

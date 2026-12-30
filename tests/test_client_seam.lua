@@ -460,3 +460,33 @@ T.describe("The stub client: W.addTemplate", function()
     T.raises(function() add("AaqTwiceTemplate") end, "AaqTwiceTemplate is already")
   end)
 end)
+
+T.describe("When the client cannot tell us which values it hides", function()
+  T.it("does not pass the profession index along or trust a rank", function()
+    local api, ctl, env = client()
+    ctl.professions.indices[4] = 8
+    local calls = 0
+    env.GetProfessionInfo = function() calls = calls + 1 return nil, nil, 40 end
+    env.issecretvalue = boom
+    T.eq(api.isSecret(true), true)
+    T.deepEq(api.skills(), {})
+    env.issecretvalue = function() return nil end
+    T.deepEq(api.skills(), {})
+    env.issecretvalue = nil
+    T.deepEq(api.skills(), {})
+    T.eq(calls, 0)
+  end)
+end)
+
+T.describe("Logging in without an answer to the secret check", function()
+  T.it("can start the tank without indexing a hidden module report", function()
+    for _, check in ipairs({ false, boom, function() return nil end }) do
+      local env, ctl = W.new()
+      env.issecretvalue = check or nil
+      local ns = W.boot(env)
+      T.deepEq(ctl.errors, {})
+      T.truthy(ns.game)
+      T.eq(ns.charDB.credit.fishing, nil)
+    end
+  end)
+end)
