@@ -611,3 +611,13 @@ The owner chose both recommendations from the first evening trials.
   first sheens, Rare or better, first Hefty or larger grades and “Keep everything” still count.
   No eviction or waiting list. From Keeper level 5 the player can buy Reserve space in groups
   of ten at K24's prices, starting at 1,400 Glimmer.
+
+<a id="decided-reef-retry-2026-12-30"></a>
+## One more run of Moonbell on both displays (2026-12-30)
+
+The owner said “You may also proceed work on the reef”. This clears one more run under
+the [December 28 conditions](#decided-reef-run-2026-12-28). Wait for WoW to close, both
+displays to be free and the unlocked PC to be idle. Restore the screensaver settings
+and remove the test files afterwards. Check the pictures and measurements before merging.
+Any further run needs its own approval. The in-game second screen still needs a separate
+session with the owner.

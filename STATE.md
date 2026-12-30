@@ -2,14 +2,14 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
-- **Development** — Codex, December 30. Keeper's Path now has its second wiring wave on the integration branch.
+- **Development** — Codex, December 30. Keeper's Path wave 3 began with the login ledger and rested time on the integration branch.
   Codex reviews run in fresh sessions with a pinned model. Claude reviews only on request.
-  [Resume here](docs/handoffs/2026-12-30-keeper-save.md) · [Switch agents](docs/handoffs/README.md)
+  [Resume here](docs/handoffs/2026-12-30-keeper-login.md) · [Switch agents](docs/handoffs/README.md)
 - **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. Forever loaded schema 4 and
   recorded two AFK timer runs. Export 19 still has no fish. The default is **Pause the tank**.
   Keep watch is display-only. The full-screen view still needs client verification.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
-- **Open tasks in order** ([details](docs/handoffs/2026-12-30-keeper-save.md)). The owner will not fish yet and wants
+- **Open tasks in order** ([details](docs/handoffs/2026-12-30-keeper-login.md)). The owner will not fish yet and wants
   [building to go on](docs/design/owner-forks.md#decided-build-on-2026-12-26).
   1. **R1 Living Barrel** on `rung/r1-living-barrel` at `26cb886` includes the [first evening](docs/design/owner-forks.md#decided-first-evening-2026-12-29)
      changes, stub-verified with 2,728 tests. The December 27 whole-branch reviews preceded them. Repeat both reviews
@@ -17,11 +17,12 @@ One page, current truth. Correct a line where it stands; history lives in git.
   2. **DC2 Moonbell** on `side/dc2-moonbell` at `6bf74b0`, with main merged in, is complete: the reef is the standard look, stands on the other
      displays without fish, and [one tank can span both](docs/design/owner-forks.md#decided-both-monitors-2026-12-25). Two reviews of the whole
      branch approve it. The picture check and 1,629 companion tests passed in WSL. The [Windows build is ready](docs/handoffs/2026-12-28-keepers-path.md#where-things-stand).
-     One run on the owner's PC awaits a separate “go” before the merge.
+     The owner [approved one more Windows run](docs/design/owner-forks.md#decided-reef-retry-2026-12-30).
+     It awaits a quiet PC with both displays free. Verify the pictures and measurements before merging.
   3. **[The Line Home](docs/design/owner-forks.md#decided-line-home-2026-12-25)** step 1 on `rung/line-home`
      at `6bb51df` includes the first evening. 3,095 tests passed. The fishing row awaits real casts.
-  4. **R2 Keeper's Path** on `rung/r2-keepers-path` at `e544e19` has the first evening and the save migration,
-     stub-verified with 4,431 tests. Wave 3 starts with `3-day-and-catch-sim-01-day.md`. The engines
+  4. **R2 Keeper's Path** on `rung/r2-keepers-path` at `731f00a` includes the first evening, the save migration
+     and login, stub-verified with 4,460 tests. Next is `3-day-and-catch-sim-02-xp.md`. The engines
      on `rung/engines` remain at `2aeb6f3`. The owner [approved wiring before the second screen](docs/design/owner-forks.md#decided-wire-first-2026-12-29).
      The in-game second screen still needs half an hour with the owner in the client before building starts.
   5. **After a fishing session** (`/aquarium checklist`): pull the save at once, before 400 more loot windows. It gates R1 and the Catch slice. Then
@@ -34,7 +35,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
   Before a beta tag: the client smoke steps in `docs/release.md`, with one real catch. No tag without the owner's word. The screensaver needs an
   NTFS drive ([owner](docs/design/owner-forks.md#decided-spyglass-windows-run-2026-12-25)). [Windows owns the selection](docs/design/owner-forks.md#decided-spyglass-windows-selection-2026-12-18),
   and [the player deletes the file](docs/design/owner-forks.md#decided-spyglass-explorer-2026-12-18).
-- **Desktop tests** need a new yes each time. **The recorder** keeps a fish whose window opened empty (`69db4e7`). No fish was missed so far: the rise to
+- **Desktop tests** need a new yes each time. The December 30 approval for Moonbell is unused.
+  **The recorder** keeps a fish whose window opened empty (`69db4e7`). No fish was missed so far: the rise to
   Fishing 4 came from a Legacy talent.
 - **Deployed build** `69db4e7` (W1 plus the recorder repair) uses account schema 4 for AFK settings, P33–P35 evidence and
   the AAQ 1 logout export. Catch is unchanged since `7f9dbc9`. The WSL-verified installation
