@@ -569,3 +569,14 @@ T.describe("Repairing the Keeper", function()
       "keeper.level was damaged: now 1, keeper.xp was damaged: now 0, keeper.total was damaged: now 0")
   end)
 end)
+
+T.describe("The last known time before an unreadable logout", function()
+  T.it("is optional and must be a whole server time", function()
+    local c = Clock.new()
+    for _, bad in ipairs(DAMAGED) do
+      c.restThrough = bad
+      T.deepEq(Clock.repair(c), { "clock.restThrough was damaged: now never" })
+      T.eq(c.restThrough, nil)
+    end
+  end)
+end)

@@ -723,7 +723,7 @@ T.describe("The slash commands", function()
     T.eq(say("fast"), "The care clock runs at its own speed.")
     T.eq(c.ns.Living.View().fast, false)
     c.ns.Living.SetDay(20800)
-    T.eq(say("day"), "It is day 20801 in the tank.")
+    T.eq(say("day"), "It is day 20801, week 2967 in the tank.")
     T.truthy(say("help"):find("| fast | day", 1, true))
   end)
 

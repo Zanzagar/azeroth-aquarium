@@ -510,7 +510,7 @@ T.describe("The addon at login", function()
     local new = Game.newState()
     new.seed = env.AzerothAquariumDB.seed -- a first login writes this
     T.truthy(new.seed > 0)
-    new.clock.serverDay = 20775 -- and the server's day (tests/test_ticker.lua)
+    new.clock.serverDay, new.clock.serverWeek = 20775, 2967 -- both server resets (tests/test_world.lua)
     T.deepEq(living(env.AzerothAquariumDB), new)
     T.deepEq(env.AzerothAquariumDB.capture.catches, {})
     T.falsy(table.concat(ctl.printed, "\n"):find("damaged", 1, true))

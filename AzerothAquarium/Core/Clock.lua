@@ -53,6 +53,8 @@ function Clock.repair(c)
     if not sound(c[field]) then mend(field, 0) end
   end
   if c.lastResting ~= nil and c.lastResting ~= true then mend("lastResting", nil) end
+  -- Optional in schema 7. An unreadable logout preserves an online bound but starts no absence.
+  if c.restThrough ~= nil and not sound(c.restThrough) then mend("restThrough", nil) end
   if not sound(c.played) or c.played < c.fastSec then
     -- The latest second known to have been played: the last cast, or all that fast added, which was played as well. How
     -- long ago the cast was is lost, so one that would count as fishing goes.

@@ -21,6 +21,7 @@ end
 local FAST = 20 -- how many times as fast the care clock runs under /aquarium fast (living-barrel.md section 6)
 local pace -- { fast = FAST } while it does. It lasts until the interface loads again
 local who -- which kind of character plays (Env.who). Read at login, because the client may hide it later
+local arrival, ledger -- this login's inputs and the entries the windows may read
 
 -- What the tank draws of one row of the view. The picture is the species'. Its quality is the item's, not the rolled one: for
 -- a fish that the catalogue lacks, the one it was caught with (iq), since the client may not know the item yet.
@@ -86,16 +87,17 @@ end
 
 -- Lets go of every released fish whose 24 hours are over (K60), and starts those of one that was released at an unknown time
 -- (living-barrel.md section 6). They are the server's hours, so no pause stops them. Returns whether one has gone.
-local function expire()
+local function expire(now)
   local game = playing()
   local before = #game.db.aquarium.released
-  game:Expire(Env.serverTime())
+  game:Expire(now or Env.serverTime())
   return #game.db.aquarium.released < before
 end
 
 -- Main.lua calls it once at each login, before a catch can come. Returns whether the tank could be drawn. A save that a newer addon wrote has a shape nobody here knows,
 -- so beside it the tank starts empty. The account's seed is drawn once and never again (living-barrel.md section 7).
 function Living.Start()
+  arrival, ledger = {}, nil
   ns.game, who = ns.Game.new(ns.dbReport.future and ns.Game.newState() or ns.db), Env.who()
   local game = playing()
   local db = game.db
@@ -157,6 +159,13 @@ function Living.Skills(read, leaving)
   if not xp then return end
   credit.fishingBest = game.db.keeper.skills.fishing
   if not credit.fishing then credit.fishing = math.max(1, game.db.clock.serverDay) end
+  -- A rank can arrive before the first world entry. Pay immediately, but keep the banner in level order.
+  if not leaving and #levels > 0 and not arrival.announced and ns.KeeperPath.shipped > 1 then
+    arrival.skills = arrival.skills or {}
+    for _, level in ipairs(levels) do arrival.skills[#arrival.skills + 1] = level end
+    tell({})
+    return
+  end
   if xp > 0 and not leaving then tell(#levels > 0 and { { "LIVING_LEVELS", levels } } or {}) end
 end
 
@@ -191,10 +200,26 @@ function Living.Settle(isTold)
   return true
 end
 
+-- P9 distinguishes a plain answer from a fallback to the last known state.
+local function recordRest(key, now, gained, lastLogout, lastResting)
+  if ns.readOnly or not ns.capture:Enabled() then return end
+  local resting, known, updates = ns.World.Resting()
+  ns.capture:SetMeta(key, { serverTime = now, resting = resting, known = known, gained = gained,
+    updates = updates, lastLogout = lastLogout, lastResting = lastResting })
+end
+
 -- Before the client writes the save. 0 is a time that nobody knew.
-function Living.Logout()
-  playing().db.clock.lastLogout = Env.serverTime()
-  expire()
+function Living.Logout(now, latest)
+  local db = playing().db
+  now = now or Env.serverTime()
+  ns.World.Refresh()
+  local resting = ns.World.Resting()
+  -- Never let a clock correction turn seconds already credited online into an absence.
+  local left = now > 0 and math.max(now, latest or 0) or 0
+  ns.Rested.loggedOut(db.rested, db.clock, left, resting)
+  db.clock.restThrough = left == 0 and latest and latest > 0 and latest or nil
+  expire(now)
+  recordRest("p9Logout", now, 0, left, db.clock.lastResting)
 end
 
 function Living.View() return ns.game:View(Env.serverTime()) end
@@ -217,10 +242,92 @@ function Living.Buy() return act("Buy") end
 function Living.BuyReserve(slots) return act("BuyReserve", slots) end
 function Living.SetDay(day) return act("SetDay", day) end
 
+function Living.NewDay(day, week)
+  local clock = playing().db.clock
+  clock.serverDay, clock.serverWeek = day, week
+  tell({})
+end
+
+function Living.Look(day, week)
+  local clock = ns.game.db.clock
+  if day ~= clock.serverDay or week ~= clock.serverWeek then Living.NewDay(day, week) end
+end
+
+-- Keep each part of the login independent. A broken entry must not stop the seconds or the other rewards.
+local function attempt(name, fn, ...)
+  local ok, result = pcall(fn, ...)
+  if ok then return result end
+  report("living:" .. name, result)
+end
+
+local function arrive(db, now, reload)
+  if reload then
+    db.clock.lastLogout, db.clock.lastResting = 0, nil
+    return 0
+  end
+  -- Night Watch (K314) will need lastLogout before loggedIn consumes it.
+  local gained = ns.Rested.loggedIn(db.rested, db.clock, now)
+  if gained > 0 then ns.bus:Emit("LIVING_CHANGED") end
+  return gained
+end
+
+local function announce(settled)
+  if settled then ns.bus:Emit("LIVING_LEVELS", ns.Util.deepCopy(settled.levels)) end
+end
+
+local function resources(db, ctx)
+  local keeper = db.keeper
+  ctx.bank = keeper.bank
+  ctx.points = ns.Talents.points(keeper.level) - ns.Talents.spent(keeper.talents)
+  local id, left = ns.Pantry.active(db.food, "brook", db.clock.played)
+  if id then ctx.food = { id = id, left = left } end
+end
+
+-- The skill-dependent half of login. Prior credit, other Feats and earned offers precede the ledger here.
+local function finishLogin(db, ctx)
+  attempt("resources", resources, db, ctx)
+  ledger = attempt("ledger", ns.Goals.ledger, ctx) or {}
+  ns.bus:Emit("LIVING_LEDGER")
+end
+
+-- Until both resets are known only the absence and migration are safe. Neither needs another payment.
+function Living.Login(now, day, week, reload)
+  if ledger or ns.KeeperPath.shipped == 1 then return true end
+  local db = playing().db
+  if not arrival.rested then
+    local left, resting = db.clock.lastLogout, db.clock.lastResting
+    if now > 0 or reload then arrival.rested = attempt("rested", arrive, db, now, reload) or 0 end
+    attempt("P9", recordRest, "p9Login", now, arrival.rested or 0, left, resting)
+  end
+  if not arrival.announced then
+    arrival.announced, arrival.settled = true, ns.dbReport.settled
+    attempt("levels", announce, arrival.settled)
+    if arrival.skills then
+      ns.bus:Emit("LIVING_LEVELS", arrival.skills)
+      arrival.skills = nil
+    end
+  end
+  if not arrival.rested or not day or not week then return false end
+  -- Order settlement belongs here, before the parts that wait for skills.
+  finishLogin(db, arrival)
+  return true
+end
+
+function Living.Ledger() return ns.Util.deepCopy(ledger or {}) end
+
+-- Rest uses server seconds. A pause freezes the played clock, including how recent a cast looks.
+function Living.Rest(seconds)
+  if ns.KeeperPath.shipped == 1 then return end
+  local game = playing()
+  local fishing = not game.paused and ns.Clock.isFishing(game.db.clock)
+  if ns.Rested.resting(game.db.rested, seconds, fishing) > 0 then ns.bus:Emit("LIVING_CHANGED") end
+end
+
 -- /aquarium day. Returns true and the day it is now.
 function Living.NextDay()
   act("NextDay")
-  return true, ns.Clock.day(ns.game.db.clock)
+  local clock = ns.game.db.clock
+  return true, ns.Clock.day(clock), ns.Clock.week(clock)
 end
 
 -- What the windows read. The Codex is the running game's: beside a newer addon's save, ns.db holds that addon's shape.

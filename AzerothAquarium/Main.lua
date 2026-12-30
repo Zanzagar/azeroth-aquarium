@@ -348,8 +348,8 @@ end
 
 function commands.day()
   if not isDev() then return commands.help() end
-  local _, day = ns.Living.NextDay()
-  Env.print(("It is day %d in the tank."):format(day))
+  local _, day, week = ns.Living.NextDay()
+  Env.print(("It is day %d, week %d in the tank."):format(day, week))
 end
 
 function commands.help()

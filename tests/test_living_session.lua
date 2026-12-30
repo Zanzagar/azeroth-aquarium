@@ -851,7 +851,7 @@ end
 -- he is back (living-barrel.md section 6).
 local function leaves(c)
   local left = state(c)
-  left.tables.clock.lastLogout = c.env.GetServerTime()
+  left.tables.clock.lastLogout = 0 -- the next login consumes it, including a UI reload
   left.view.floor.landed = left.view.floor.glimmer
   return left
 end
