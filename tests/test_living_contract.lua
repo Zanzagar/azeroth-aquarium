@@ -65,7 +65,7 @@ T.describe("The TOC", function()
     for _, name in ipairs({ "Breeding", "Nursery", "Reveal", "Lineage", "Habitat", "Echo", "Boards", "Derby",
       "SocialModel", "Messages", "Look", "RenderGate", "Bodies", "Visitors", "Legends", "Events", "Quests",
       "Encounters", "Factions" }) do
-      for _, layer in ipairs({ "Sim", "Data", "Adapters", "UI" }) do
+      for _, layer in ipairs({ "Core", "Sim", "Data", "Adapters", "UI" }) do
         T.eq(place[layer .. "/" .. name .. ".lua"], nil, name)
       end
     end

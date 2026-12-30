@@ -346,7 +346,7 @@ who met it. The whole table is `fixtures/pacing/r1.txt`. After a change to the e
 - At C = 40 the Reserve's ten places are full at catch 179.5 with one species and at catch 33 with three. R1 sells no more of them.
 - The owner is being asked about both, the early Keeper levels and the full Reserve. Neither is decided.
 
-## 11. The first session, minute by minute
+### 10.1. The first session, minute by minute
 
 Fishing at C = 40 in Elwynn without a stop. `tests/test_living_session.lua` plays the first two columns, with a `/reload` after catch 8. The last
 two are 200 made-up characters on the same engine, who sweep once a minute and buy as soon as they can.
@@ -405,7 +405,7 @@ The character holds `credit = { feats = {} }`. A mark is the server day, or 1 if
 | Record | Extra fields |
 |---|---|
 | Catch | `banked` is part of `xp`. Optional `collection = { kind, first, piece, display }`, `plaque = true` for a new Lunker plaque and `mark` for a pair's mark name. |
-| Catch progress | `optional = { species, ... }`, optional species `discovered`, optional decor ID `pagePiece`, newly finished `orders = { { cadence, index, t }, ... }`, `feats` as IDs and `milestones` as point thresholds. |
+| Catch progress | `optional = { species, ... }`, optional species `discovered`, optional decor ID `pagePiece`, newly finished `orders = { { cadence, index, t }, ... }`, `feats` as IDs and `milestones` as one-based indices into `ns.KP.K205.points`. |
 | View | `keeper.points` unspent, `keeper.waiting` levels with open offers, `keeper.bank`, `keeper.title`. |
 | View of the tank | `companions = { slots, owned, slotted }`, `food = { id, left, stock }`, `decor = { { index, id, icon, x, y }, ... }`. |
 
@@ -426,5 +426,5 @@ to the game being played, including the temporary copy under a newer save.
 |---|---|
 | `LIVING_LEDGER()` | Once at login and again only for late credit. |
 | `LIVING_ORDERS(list)` | Orders just finished. |
-| `LIVING_FEATS({ ids, milestones, retro, login })` | Newly earned Feats. Set `login` for those met at login. |
+| `LIVING_FEATS({ ids, milestones, retro, login })` | Newly earned Feats and the same milestone indices as above. Set `login` for those met at login. |
 | `LIVING_LEVELS` | Can follow any action. |
