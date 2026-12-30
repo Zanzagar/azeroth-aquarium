@@ -1,7 +1,7 @@
 -- Production as motes, and the floor they lie on until the player takes them. Pure.
 -- Implements docs/design/brief.md#decided-brief-2026-12-01, point 2: the core loop of a virtual tank, its mechanics only. The
--- rules are docs/design/gdd.md:188 (K9), :216 (K37), :230 (K51) and :343. Shapes: docs/design/living-barrel.md sections 1 and 5.
--- chamber is the saved { level, floor, half }. A mote is on its floor from the second it is shed, so nothing that happens to
+-- rules are docs/design/gdd.md:188 (K9), :216 (K37), :230 (K51) and :343. Shapes: docs/design/living-barrel.md sections 1, 5 and 11.
+-- chamber is the saved { level, floor, part }. A mote is on its floor from the second it is shed, so nothing that happens to
 -- the window or the client can lose one. flight is only the chance to click it: a list { { id, from, value, left }, ... }
 -- that the caller keeps in memory, one for the whole session, and never saves. It begins as {}. A mote is in it only while the
 -- water that shows it is open (settle): so what the player sees lying there is what a sweep takes, in a pause too.
@@ -86,15 +86,15 @@ function Motes.settle(flight)
   return any
 end
 
--- A click on a mote. In flight it pays half as much again (K37), an odd half going to the next click. Returns the Glimmer
--- paid, or nil when the mote has settled or was clicked before.
+-- K37 pays whole Glimmer and keeps the remaining twentieths for the next click. Quick Hands changes the factor by
+-- one twentieth per rank (keepers-path.md:203). A mote that has settled or was clicked before pays nothing.
 function Motes.click(chamber, flight, id)
   for i, mote in ipairs(flight) do
     if mote.id == id then
-      local halves = mote.value * 2 * ns.K.K37.mult + chamber.half -- whole only while mult is a multiple of a half
+      local parts = mote.value * math.floor(ns.K.K37.mult * 20 + 0.5) + chamber.part
       table.remove(flight, i)
-      chamber.floor, chamber.half = chamber.floor - mote.value, halves % 2
-      return math.floor(halves / 2)
+      chamber.floor, chamber.part = chamber.floor - mote.value, parts % 20
+      return math.floor(parts / 20)
     end
   end
 end

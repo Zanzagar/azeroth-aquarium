@@ -1,7 +1,7 @@
 -- Sim/CatchRoll.lua and Sim/Pity.lua: one confirmed fish becomes one repeatable roll, with Tide's Favor.
 -- Implements docs/design/owner-forks.md#decided-ground-rules-2026-12-01 (stub-verified: pure Lua, no WoW API).
 -- Expected values are written out from docs/design/gdd.md (K13, K14, K15, K41, K49, :264, :271) and
--- docs/design/living-barrel.md (sections 6 and 7), or come from an independent Python model of the roll.
+-- docs/design/living-barrel.md (sections 6, 7 and 11), or come from an independent Python model of the roll.
 local T = ...
 local W = dofile("tests/stubs/wow_env.lua")
 local ns = W.loadAddon((W.new()))
@@ -61,12 +61,12 @@ T.describe("The golden rolls", function()
   end)
 
   T.it("give a Bloated fish its parent's roll, and what the counters forced", function()
-    local pity = { ["prize:6303"] = 29, ["prize:6291"] = 4, sheen = 7, lunker = 9, legendary = 100 }
+    local pity = { ["prize:6303"] = 29 * 8, ["prize:6291"] = 4 * 8, sheen = 7 * 8, lunker = 9 * 8, legendary = 100 * 8 }
     T.deepEq(CatchRoll.roll(facts({ item = 6644, n = 5 }), pity), { item = 6303, caught = 6644, bloated = true, unknown = false,
       home = false, grade = COLOSSAL, w = 385, traits = "Bn9GBBABAAABAAABDECCAAACBBBBO1", sheen = "Ghost", hardy = true,
       temperament = "Flighty", lunker = false, q = 5, score = 14,
       parts = { { "Colossal", 7 }, { "Hardy", 1 }, { "Ghost", 6 }, { "Bloated", 0 } }, forced = { prize = true } })
-    T.deepEq(pity, { ["prize:6303"] = 0, ["prize:6291"] = 4, sheen = 0, firstSheen = 1, lunker = 9, legendary = 0 })
+    T.deepEq(pity, { ["prize:6303"] = 0, ["prize:6291"] = 4 * 8, sheen = 0, firstSheen = 1, lunker = 9 * 8, legendary = 0 })
   end)
 end)
 
@@ -231,7 +231,7 @@ end)
 -- living-barrel.md section 7: other clients can check a roll whose `forced` is nil from its facts alone.
 T.describe("The counters", function()
   T.it("change nothing about a fish unless they are named in forced", function()
-    local pity, forced = { legendary = 4940, lunker = 200 }, {}
+    local pity, forced = { legendary = 4940 * 8, lunker = 200 * 8 }, {}
     local made
     for n = 12, 111 do
       local roll = CatchRoll.roll(facts({ n = n }), pity)
@@ -244,7 +244,7 @@ T.describe("The counters", function()
     T.deepEq(forced, { [12] = { sheen = true }, [71] = { legendary = true } })
     T.eq(made.w, 197, "the forced Legendary's weight")
     -- As the Python model leaves them. A natural Lunker, sheen or Prize on the way set its counter back.
-    T.deepEq(pity, { ["prize:6291"] = 8, sheen = 25, firstSheen = 1, lunker = 37, legendary = 40 })
+    T.deepEq(pity, { ["prize:6291"] = 8 * 8, sheen = 25 * 8, firstSheen = 1, lunker = 37 * 8, legendary = 40 * 8 })
   end)
 end)
 
@@ -268,31 +268,31 @@ end)
 
 T.describe("Prize or better", function()
   T.it("is certain on the 30th fish of a species without one, and no sooner", function()
-    local pity = { ["prize:6303"] = 12 }
+    local pity = { ["prize:6303"] = 12 * 8 }
     for catch = 1, 29 do
       local roll = rollWith({}, {}, pity)
       T.eq(roll.grade, SOUND, "catch " .. catch)
       T.eq(roll.forced, nil, "catch " .. catch)
-      T.eq(pity["prize:6291"], catch)
+      T.eq(pity["prize:6291"], catch * 8)
     end
     local roll = rollWith({ grade = { 0.99, 0.1 } }, {}, pity)
     T.eq(roll.grade, PRIZE)
     T.deepEq(roll.forced, { prize = true })
     T.eq(pity["prize:6291"], 0)
-    T.eq(pity["prize:6303"], 12, "another species counts for itself")
+    T.eq(pity["prize:6303"], 12 * 8, "another species counts for itself")
   end)
 
   T.it("is not forced when the draw alone would have hit", function()
-    local pity = { ["prize:6291"] = 29 }
+    local pity = { ["prize:6291"] = 29 * 8 }
     T.eq(rollWith({ grade = { 0.0799, 0.1 } }, {}, pity).forced, nil)
-    T.deepEq(pity, { ["prize:6291"] = 0, sheen = 1, lunker = 1, legendary = 1 })
+    T.deepEq(pity, { ["prize:6291"] = 0, sheen = 8, lunker = 8, legendary = 8 })
   end)
 
   T.it("counts a Bloated fish with its parent", function()
     local pity = {}
     rollWith({}, { item = 6644 }, pity)
     rollWith({}, { item = 6303 }, pity)
-    T.eq(pity["prize:6303"], 2)
+    T.eq(pity["prize:6303"], 2 * 8)
     T.eq(pity["prize:6644"], nil)
   end)
 end)
@@ -309,7 +309,7 @@ T.describe("A sheen", function()
     T.eq(pity.firstSheen, 1)
     T.eq(pity.sheen, 0)
     T.eq(rollWith({}, { n = 13 }, pity).sheen, nil, "catch 13")
-    T.eq(pity.sheen, 1)
+    T.eq(pity.sheen, 8)
     T.eq(rollWith({ sheen = { 0.9, 0.1 } }, { n = 45 }, {}).sheen, "Gleam", "the first fish after 44 other catches")
   end)
 
@@ -321,7 +321,7 @@ T.describe("A sheen", function()
   end)
 
   T.it("is certain on the 300th fish without one after that", function()
-    local pity = { firstSheen = 1, sheen = 298 }
+    local pity = { firstSheen = 1, sheen = 298 * 8 }
     T.eq(rollWith({}, {}, pity).sheen, nil, "the 299th")
     local roll = rollWith({ sheen = { 0.9, 0.9 } }, {}, pity)
     T.eq(roll.sheen, "Opaline", "the 300th")
@@ -330,16 +330,16 @@ T.describe("A sheen", function()
   end)
 
   T.it("can be forced on the same fish as a Prize", function()
-    local pity = { firstSheen = 1, sheen = 299, ["prize:6291"] = 29 }
+    local pity = { firstSheen = 1, sheen = 299 * 8, ["prize:6291"] = 29 * 8 }
     T.deepEq(rollWith({ grade = { 0.9, 0.1 }, sheen = { 0.9, 0.1 } }, {}, pity).forced, { prize = true, sheen = true })
   end)
 end)
 
 T.describe("A Lunker", function()
   T.it("is certain on the 250th fish without one in home water, and ends the wait for a Prize", function()
-    local pity = { lunker = 248, ["prize:6291"] = 7, ["prize:6303"] = 7 }
+    local pity = { lunker = 248 * 8, ["prize:6291"] = 7 * 8, ["prize:6303"] = 7 * 8 }
     T.eq(rollWith({}, {}, pity).lunker, false, "the 249th")
-    T.eq(pity["prize:6291"], 8)
+    T.eq(pity["prize:6291"], 8 * 8)
     local roll = rollWith({ lunker = { 0.9, 0 } }, {}, pity)
     T.eq(roll.lunker, true, "the 250th")
     T.eq(roll.grade, LUNKER)
@@ -347,22 +347,22 @@ T.describe("A Lunker", function()
     T.deepEq(roll.forced, { lunker = true })
     T.eq(pity.lunker, 0)
     T.eq(pity["prize:6291"], 0)
-    T.eq(pity["prize:6303"], 7)
+    T.eq(pity["prize:6303"], 7 * 8)
   end)
 
   -- gdd.md:605: only a fish that the counters changed is self-reported. A Lunker hides the Prize, forced or not.
   T.it("takes the place of a Prize that was forced on the same fish", function()
-    local pity = { ["prize:6291"] = 29, firstSheen = 1 }
+    local pity = { ["prize:6291"] = 29 * 8, firstSheen = 1 }
     T.deepEq(CatchRoll.roll(facts({ n = 277, slot = 1 }), pity), CatchRoll.roll(facts({ n = 277, slot = 1 })))
-    T.deepEq(pity, { ["prize:6291"] = 0, sheen = 1, firstSheen = 1, lunker = 0, legendary = 1 })
+    T.deepEq(pity, { ["prize:6291"] = 0, sheen = 8, firstSheen = 1, lunker = 0, legendary = 8 })
   end)
 
   T.it("never comes away from home, where nothing is drawn and the counter stays", function()
-    local pity = { lunker = 249 }
+    local pity = { lunker = 249 * 8 }
     local roll = rollWith({ lunker = {} }, { item = 6303 }, pity)
     T.eq(roll.home, false)
     T.eq(roll.lunker, false)
-    T.eq(pity.lunker, 249)
+    T.eq(pity.lunker, 249 * 8)
   end)
 end)
 
@@ -370,10 +370,10 @@ T.describe("Legendary", function()
   local GHOST = { "Ghost", 6 }
 
   T.it("is certain on the 5,000th fish without one: a Colossal Ghost", function()
-    local pity = { legendary = 4998, ["prize:6291"] = 3, sheen = 40, lunker = 5 }
+    local pity = { legendary = 4998 * 8, ["prize:6291"] = 3 * 8, sheen = 40 * 8, lunker = 5 * 8 }
     local roll = rollWith({}, {}, pity)
     T.eq(roll.forced, nil, "the 4,999th")
-    T.deepEq(pity, { legendary = 4999, ["prize:6291"] = 4, sheen = 41, lunker = 6 })
+    T.deepEq(pity, { legendary = 4999 * 8, ["prize:6291"] = 4 * 8, sheen = 41 * 8, lunker = 6 * 8 })
     roll = rollWith({ legendary = { 0.9, 0.25 } }, {}, pity)
     T.deepEq(roll.forced, { legendary = true }, "the 5,000th")
     T.eq(roll.grade, COLOSSAL)
@@ -383,12 +383,12 @@ T.describe("Legendary", function()
     T.deepEq(roll.parts, { { "Colossal", 7 }, { "Hardy", 1 }, GHOST })
     T.eq(roll.score, 14)
     -- It is Prize or better and shows a sheen, so those two start again. The Lunker's counter does not.
-    T.deepEq(pity, { legendary = 0, ["prize:6291"] = 0, sheen = 0, firstSheen = 1, lunker = 7 })
+    T.deepEq(pity, { legendary = 0, ["prize:6291"] = 0, sheen = 0, firstSheen = 1, lunker = 7 * 8 })
   end)
 
   -- living-barrel.md section 6: "a Colossal one, or the Lunker it already is".
   T.it("leaves a Lunker a Lunker and makes it a Ghost", function()
-    local pity = { legendary = 4999, ["prize:6291"] = 3 }
+    local pity = { legendary = 4999 * 8, ["prize:6291"] = 3 * 8 }
     local roll = rollWith({ lunker = { 0.004, 0.5 }, legendary = { 0.9 } }, {}, pity)
     T.deepEq(roll.forced, { legendary = true })
     T.eq(roll.grade, LUNKER)
@@ -399,15 +399,15 @@ T.describe("Legendary", function()
   end)
 
   T.it("starts its count again when the other rolls make a fish of 13 points or more", function()
-    local pity = { legendary = 77 }
+    local pity = { legendary = 77 * 8 }
     -- Prize 5 + Ghost 6 + Hardy 1 = 12, then Colossal 7 + Ghost 6 + Hardy 1 = 14. The Ghost pair is the second quarter.
     rollWith({ grade = { 0.01, 0.1 }, sheen = { 0.01, 0.3 } }, {}, pity)
-    T.eq(pity.legendary, 78, "Epic")
+    T.eq(pity.legendary, 78 * 8, "Epic")
     local roll = rollWith({ grade = { 0.01, 0.8 }, sheen = { 0.01, 0.3 }, legendary = {} }, {}, pity)
     T.eq(roll.q, 5)
     T.eq(roll.forced, nil)
     T.eq(pity.legendary, 0, "Legendary")
-    pity.legendary = 77
+    pity.legendary = 77 * 8
     -- The fish of catch 2 is Delicate: Colossal 7 + Ghost 6.
     roll = rollWith({ grade = { 0.01, 0.8 }, sheen = { 0.01, 0.3 }, legendary = {} }, { n = 2 }, pity)
     T.eq(roll.score, 13)
@@ -415,11 +415,11 @@ T.describe("Legendary", function()
   end)
 
   T.it("replaces a Prize and a sheen that were forced on the same fish", function()
-    local pity = { legendary = 4999, ["prize:6291"] = 29, sheen = 299, firstSheen = 1 }
+    local pity = { legendary = 4999 * 8, ["prize:6291"] = 29 * 8, sheen = 299 * 8, firstSheen = 1 }
     local roll = rollWith({ grade = { 0.9, 0.1 }, sheen = { 0.9, 0.1 } }, {}, pity)
     T.deepEq(roll.forced, { legendary = true })
     T.eq(roll.sheen, "Ghost")
-    pity = { legendary = 4999, lunker = 249 }
+    pity = { legendary = 4999 * 8, lunker = 249 * 8 }
     T.deepEq(rollWith({ lunker = { 0.9, 0.5 } }, {}, pity).forced, { lunker = true, legendary = true }, "it is still that Lunker")
   end)
 end)
@@ -456,8 +456,8 @@ end)
 
 T.describe("Pity.config and Pity.new", function()
   T.it("config holds K15's guarantees over the natural chances of K13, K41 and K49", function()
-    T.deepEq(ns.Pity.config(), { prize = { base = 0.08, cap = 30 }, sheen = { base = 0.024964, cap = 300 },
-      lunker = { base = 0.005, cap = 250 }, legendary = { base = 0, cap = 5000 } })
+    T.deepEq(ns.Pity.config(), { prize = { base = 0.08, cap = 30, units = 8 }, sheen = { base = 0.024964, cap = 300, units = 8 },
+      lunker = { base = 0.005, cap = 250, units = 8 }, legendary = { base = 0, cap = 5000, units = 8 } })
   end)
 
   T.it("new starts an account with no counters", function()
@@ -483,20 +483,32 @@ T.describe("Pity.view", function()
   end
 
   T.it("shows each counter with its guarantee, the species' own first", function()
-    local pity = { ["prize:6291"] = 29, ["prize:6303"] = 4, sheen = 17, firstSheen = 1, lunker = 249 }
+    local pity = { ["prize:6291"] = 29 * 8, ["prize:6303"] = 4 * 8, sheen = 17 * 8, firstSheen = 1, lunker = 249 * 8 }
     T.deepEq(view(pity, 6291, 400), { { "prize", 29, 30 }, { "sheen", 17, 300 }, { "lunker", 249, 250 }, { "legendary", 0, 5000 } })
     T.deepEq(view(pity, nil, 400), { { "sheen", 17, 300 }, { "lunker", 249, 250 }, { "legendary", 0, 5000 } })
   end)
 
   T.it("shows a new account its first sheen by catch 12", function()
-    T.deepEq(view({ sheen = 3 }, nil, 5)[1], { "sheen", 5, 12 })
-    T.deepEq(view({ sheen = 3 }, nil, 11)[1], { "sheen", 11, 12 })
-    T.deepEq(view({ sheen = 3 }, nil, 40)[1], { "sheen", 11, 12 }, "40 catches with few fish: the next fish is certain")
+    T.deepEq(view({ sheen = 3 * 8 }, nil, 5)[1], { "sheen", 5, 12 })
+    T.deepEq(view({ sheen = 3 * 8 }, nil, 11)[1], { "sheen", 11, 12 })
+    T.deepEq(view({ sheen = 3 * 8 }, nil, 40)[1], { "sheen", 11, 12 }, "40 catches with few fish: the next fish is certain")
     T.deepEq(view({}, nil, 0)[1], { "sheen", 0, 12 })
   end)
 
+  T.it("keeps each eighth through repair and counts only whole misses towards the next Prize", function()
+    for eighths = 1, 7 do
+      local pity = { ["prize:6291"] = 28 * 8 + eighths }
+      T.deepEq(ns.Pity.repair(pity), {})
+      T.deepEq(view(pity, 6291, 400)[1], { "prize", 28, 30 }, "two more fish")
+      T.eq(rollWith({}, {}, pity).forced, nil)
+      T.eq(pity["prize:6291"], 29 * 8 + eighths)
+      T.deepEq(view(pity, 6291, 400)[1], { "prize", 29, 30 }, "one more fish")
+      T.deepEq(rollWith({}, {}, pity).forced, { prize = true })
+    end
+  end)
+
   T.it("never shows more misses than the guarantee leaves", function()
-    T.deepEq(view({ firstSheen = 1, sheen = 900, lunker = 250 }, nil, 400), { { "sheen", 299, 300 }, { "lunker", 249, 250 },
+    T.deepEq(view({ firstSheen = 1, sheen = 900 * 8, lunker = 250 * 8 }, nil, 400), { { "sheen", 299, 300 }, { "lunker", 249, 250 },
       { "legendary", 0, 5000 } })
   end)
 
@@ -518,7 +530,7 @@ T.describe("Pity.repair", function()
       T.deepEq(ns.Pity.repair(pity), { "pity.lunker was damaged: now 0" }, b[1])
       T.deepEq(pity, { ["prize:6291"] = 4, sheen = 5, lunker = 0, legendary = 6, firstSheen = 1 }, b[1])
       CatchRoll.roll(facts(), pity)
-      T.eq(pity.lunker, 1, b[1])
+      T.eq(pity.lunker, 8, b[1])
     end
   end)
 

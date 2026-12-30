@@ -16,8 +16,10 @@ local CAUGHT = os.time({ year = 2026, month = 11, day = 14, hour = 12 }) -- noon
 local FILES = {}
 for _, path in ipairs({ "Core/Init", "Core/Util", "Core/EventBus", "Core/Clock", "Core/Log", "Sim/Genetics", "Sim/Rolls",
   "Sim/Classify", "Sim/Pity", "Sim/Resident", "Sim/CatchRoll", "Sim/Codex", "Sim/KeepRule", "Sim/Aquarium", "Sim/Care",
-  "Sim/Rested", "Sim/Production", "Sim/Motes", "Sim/Keeper", "Sim/Game", "Data/Constants", "Data/Catalog", "Data/Genes",
-  "Data/Species", "Data/Pages", "Data/KeeperPath", "Adapters/WoWEnv", "Adapters/Living", "UI/Kit", "UI/CodexWindow" }) do
+  "Sim/Rested", "Sim/Production", "Sim/Motes", "Sim/Keeper", "Sim/Game",
+  "Sim/Bank", "Sim/Offers", "Sim/Talents", "Sim/Orders", "Sim/Pantry", "Sim/Companions", "Sim/Collections", "Sim/Decor",
+  "Sim/Stall", "Sim/Feats", "Data/Constants", "Data/Catalog", "Data/Genes",
+  "Data/Species", "Data/Pages", "Data/KeeperPath", "Data/Talents", "Adapters/WoWEnv", "Adapters/Living", "UI/Kit", "UI/CodexWindow" }) do
   FILES[#FILES + 1] = assert(loadfile("AzerothAquarium/" .. path .. ".lua"))
 end
 
@@ -612,7 +614,7 @@ T.describe("A fish in the grid (ui-style.md row 10)", function()
     catch(c, SMALLFISH, { grade = HEFTY, w = 124, sheen = "Gleam", map = DUROTAR, ts = CAUGHT + 86400 })
     catch(c, SMALLFISH, { grade = SOUND, w = 90, sheen = "Opaline" })
     catch(c, MACKEREL, { grade = 1, w = 1, sheen = "Ghost" })
-    c.db.pity["prize:6291"], c.db.pity["prize:6303"] = 12, 5
+    c.db.pity["prize:6291"], c.db.pity["prize:6303"] = 12 * 8, 5 * 8
     c.codex.Show()
     T.deepEq(tip(c, cells(c)[1].cell), { "title: Raw Brilliant Smallfish", "normal: Caught so far: 3",
       "normal: Best weight: 1.24 lb (rolled)", "normal: Best grade: Hefty", "normal: Grades seen: Runt, Sound, Hefty",
@@ -627,7 +629,7 @@ T.describe("A fish in the grid (ui-style.md row 10)", function()
 
   T.it("that nobody caught yet says no more than that", function()
     local c = client({ map = ELWYNN })
-    c.db.pity["prize:6291"] = 12
+    c.db.pity["prize:6291"] = 12 * 8
     c.codex.Show()
     T.deepEq(tip(c, cells(c)[1].cell), { "title: ?", "normal: Not caught yet" })
   end)
@@ -674,7 +676,7 @@ T.describe("A fish in the grid (ui-style.md row 10)", function()
     catch(c, SMALLFISH)
     c.codex.Show()
     for misses, words in pairs({ [0] = "30 more fish", [18] = "12 more fish", [29] = "1 more fish" }) do
-      c.db.pity["prize:6291"] = misses
+      c.db.pity["prize:6291"] = misses * 8
       local lines = tip(c, cells(c)[1].cell)
       T.eq(lines[#lines - 1], "white: Prize or better within " .. words)
       T.eq(lines[#lines], ("bar: %d of 30"):format(misses))

@@ -8,7 +8,20 @@ local Clock, Log, Keeper = ns.Clock, ns.Log, ns.Keeper
 
 T.describe("The played clock", function()
   T.it("starts at nothing, in the contract's shape", function()
-    T.deepEq(Clock.new(), { played = 0, serverDay = 0, dayOffset = 0, lastLogout = 0, fastSec = 0 })
+    T.deepEq(Clock.new(), { played = 0, serverDay = 0, serverWeek = 0, dayOffset = 0, lastLogout = 0, fastSec = 0 })
+  end)
+
+  T.it("rounds a weekly reset to the nearest hour and adds only whole weeks of extra days", function()
+    local c = Clock.new()
+    for _, shift in ipairs({ -1800, -1, 0, 1, 1799 }) do
+      c.serverWeek = Clock.weekOf(1000000, 209600 + shift)
+      T.eq(c.serverWeek, 2)
+    end
+    T.eq(Clock.weekOf(1000000, 207799), 1)
+    for _, days in ipairs({ 0, 6, 7, 13, 14 }) do
+      c.dayOffset = days
+      T.eq(Clock.week(c), 2 + math.floor(days / 7))
+    end
   end)
 
   T.it("counts the seconds it is given", function()
@@ -50,7 +63,7 @@ local DAMAGED = { -1, 0.5, 0 / 0, 1 / 0, 2 ^ 53, "7", true, {} }
 
 T.describe("Repairing the played clock", function()
   local function sound()
-    return { played = 9000, serverDay = 20000, dayOffset = 2, lastLogout = 1766000000, fastSec = 4560, fishedAt = 8900 }
+    return { played = 9000, serverDay = 20000, serverWeek = 2857, dayOffset = 2, lastLogout = 1766000000, fastSec = 4560, fishedAt = 8900 }
   end
 
   T.it("leaves a sound clock as it is and has nothing to say", function()
@@ -65,7 +78,7 @@ T.describe("Repairing the played clock", function()
   end)
 
   T.it("puts 0 for a damaged or missing number, says which, and keeps the rest", function()
-    for _, field in ipairs({ "serverDay", "dayOffset", "lastLogout", "fastSec" }) do
+    for _, field in ipairs({ "serverDay", "serverWeek", "dayOffset", "lastLogout", "fastSec" }) do
       for i = 0, #DAMAGED do
         local c, want = sound(), sound()
         c[field], want[field] = DAMAGED[i], 0 -- DAMAGED[0] is nil: the field is missing

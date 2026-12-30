@@ -210,7 +210,7 @@ T.describe("The bank over a long time", function()
     local function to(n) return math.floor(rng() * n) + 1 end -- 1 to n
     local standings = { "Neutral", "Friendly", "Honored", "Revered", "Exalted" }
     local state = Bank.newState()
-    local banked, paid, caught, dry, full = 0, 0, 0, 0, 0
+    local banked, paid, dry, full = 0, 0, 0, 0
     for step = 1, 4000 do
       local week, need, before = math.floor(step / 100) + 1, ns.KP.need(to(49)), state.bank
       local kind, got = week % 4 == 0 and to(8) or 0, 0 -- one week in four has more than fishing in it
@@ -222,8 +222,8 @@ T.describe("The bank over a long time", function()
       else
         local xp = to(12)
         local share = Bank.draw(state, xp)
-        T.truthy(share >= 0 and share <= xp, "a catch of " .. xp .. " XP drew " .. share)
-        paid, caught, dry = paid + share, caught + xp, dry + (share == 0 and 1 or 0)
+        T.eq(share, math.min(before, xp), "a catch of " .. xp .. " XP drew " .. share)
+        paid, dry = paid + share, dry + (share == 0 and 1 or 0)
       end
       if kind >= 4 and kind <= 6 and before >= Bank.cap(need) then
         T.eq(got, 0, "a weekly row at the cap")
@@ -233,8 +233,80 @@ T.describe("The bank over a long time", function()
       T.truthy(state.bank >= 0, "a bank below 0")
     end
     T.eq(state.bank, banked - paid, "the bank is what went in and did not come out")
-    T.truthy(paid <= caught, "paid " .. paid .. " beside " .. caught)
     T.truthy(dry > 50 and full > 50 and paid > 0, "the mix met an empty bank and a full one: " .. dry .. ", " .. full)
+  end)
+end)
+
+T.describe("Repairing the Wayfarer bank", function()
+  local function saved()
+    return { level = 9, bank = 9000, bankWeek = { week = 7, quests = 25, kills = 1, encounters = { [990001] = true } },
+      once = { zones = { [990002] = true }, standings = { [990003] = "Revered" } } }
+  end
+
+  T.it("keeps the quests and encounter already paid when the first known week replaces a lost one", function()
+    local state = saved()
+    state.bank, state.bankWeek.week = 0, nil
+    Bank.repair(state)
+    local quest = Bank.quest(state, 7, ROOM)
+    local boss = Bank.kill(state, 7, ROOM, 990001, true)
+    T.deepEq({ quest, boss, state.bank, state.bankWeek.week }, { 0, 0, 0, 7 })
+    T.eq(Bank.quest(state, 8, ROOM), 12, "a later week renews the quest allowance")
+    T.eq(Bank.kill(state, 8, ROOM, 990001, true), 60, "the same encounter in the next week")
+  end)
+
+  T.it("counts ten paid encounters against the week even when the kill count is lost or too low", function()
+    for _, count in ipairs({ false, 9 }) do
+      local state = Bank.newState()
+      for i = 1, 10 do Bank.kill(state, 7, ROOM, 990000 + i, true) end
+      state.bankWeek.kills = count or nil
+      local notes = Bank.repair(state)
+      T.eq(Bank.kill(state, 7, ROOM, 990011, true), 0, "the eleventh encounter")
+      T.deepEq(notes, { "keeper.bankWeek.kills was damaged: now 10" })
+      T.eq(state.bank, 600)
+      T.deepEq(Bank.repair(state), {})
+    end
+  end)
+
+  T.it("resets only the damaged field, leaving XP beyond the cap and all other marks intact", function()
+    local function check(parent, field, bad, value)
+      local state, want = saved(), saved()
+      local path = "keeper." .. (parent and parent .. "." or "") .. field
+      local found, expected = state[parent] or state, want[parent] or want
+      found[field], expected[field] = bad, value
+      local notes = Bank.repair(state)
+      T.deepEq(state, want, path)
+      T.truthy(notes[1] and notes[1]:find(path .. " was damaged", 1, true), path)
+      T.deepEq(Bank.repair(state), {}, "second repair of " .. path)
+    end
+
+    local damaged = { -1, 1.5, 2 ^ 53, "1" }
+    for i = 0, #damaged do -- [0] is absent
+      check(nil, "bank", damaged[i], 0)
+      for _, field in ipairs({ "week", "quests" }) do check("bankWeek", field, damaged[i], 0) end
+      check("bankWeek", "kills", damaged[i], 1) -- one encounter is still marked
+    end
+    for i = 0, 1 do
+      local bad = i == 1 and 1 or nil
+      local new = Bank.newState()
+      check(nil, "bankWeek", bad, new.bankWeek)
+      check(nil, "once", bad, new.once)
+      check("bankWeek", "encounters", bad, {})
+      check("once", "zones", bad, {})
+      check("once", "standings", bad, {})
+    end
+  end)
+
+  T.it("keeps evidence of credit on real IDs, drops bad keys and reports fields in order", function()
+    local state, want = saved(), saved()
+    state.bankWeek.encounters[990001], state.bankWeek.encounters[-1] = 3, true
+    state.bankWeek.encounters["990002"] = true -- Encounters.key returns a numeric ID
+    state.once.zones[990002], state.once.zones[1.5] = false, true
+    state.once.standings[990003], state.once.standings.bad = "Neutral", "Exalted"
+    want.once.standings[990003] = "Friendly"
+    local notes = Bank.repair(state)
+    T.deepEq(state, want)
+    T.truthy(table.concat(notes, " "):match("keeper%.bankWeek%.encounters.*keeper%.once%.zones.*keeper%.once%.standings"))
+    T.deepEq(Bank.repair(state), {})
   end)
 end)
 

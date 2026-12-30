@@ -505,7 +505,7 @@ T.describe("Kit.FavorLines (Tide's Favor, on hover only)", function()
 
   T.it("says several as lines alone: the tooltip holds one bar", function()
     local c = client()
-    T.deepEq(says(c, c.ns.Pity.view({ firstSheen = 1, sheen = 40, lunker = 249, legendary = 12 }, nil, 60)), {
+    T.deepEq(says(c, c.ns.Pity.view({ firstSheen = 1, sheen = 40 * 8, lunker = 249 * 8, legendary = 12 * 8 }, nil, 60)), {
       "highlight: Sheen within 260 more fish",
       "highlight: Lunker in home waters within 1 more fish",
       "highlight: Legendary within 4,988 more fish",

@@ -48,10 +48,15 @@ local ADULT = 3 -- a resident's stage
 local GLIMMER = 3600000 -- units of a fish's acc in one Glimmer (living-barrel.md section 1)
 
 function Game.newState()
+  local aquarium = ns.Aquarium.new()
+  aquarium.decor, aquarium.companions = ns.Decor.newState(), ns.Companions.newState()
   return {
     seed = 0, -- until the first login writes it
-    clock = ns.Clock.new(), wallet = { glimmer = 0 }, keeper = ns.Keeper.new(), counts = { live = 0, feedHour = 0, feedXP = 0 },
-    pity = ns.Pity.new(), rested = ns.Rested.new(), kinship = {}, aquarium = ns.Aquarium.new(), codex = ns.Codex.new(),
+    clock = ns.Clock.new(), wallet = { glimmer = 0 },
+    keeper = ns.Util.mergeDefaults(ns.Keeper.new(), ns.Keeper.newPath()), counts = { live = 0, feedHour = 0, feedXP = 0 },
+    pity = ns.Pity.new(), rested = ns.Rested.new(), kinship = {}, aquarium = aquarium,
+    codex = ns.Util.mergeDefaults(ns.Codex.new(), ns.Collections.newState()),
+    orders = ns.Orders.newState(), food = ns.Pantry.newState(), stall = ns.Stall.newState(), feats = ns.Feats.newState(),
     logs = ns.Log.new(),
   }
 end
@@ -88,7 +93,8 @@ local function gradeXP(grade)
   return grade == LUNKER and xp + ns.KP.K102.lunkerXP or xp
 end
 
-local TABLES = { "clock", "wallet", "keeper", "counts", "pity", "rested", "kinship", "aquarium", "codex", "logs" }
+local TABLES = { "clock", "wallet", "keeper", "counts", "pity", "rested", "kinship", "aquarium", "codex",
+  "orders", "food", "stall", "feats", "logs" }
 
 -- It mends what is broken, where it stands, and rebuilds nothing that is gone: a missing species or page of the Codex reads as
 -- never there (living-barrel.md section 7).
@@ -113,10 +119,21 @@ function Game.repair(db)
   local rebuilt = now ~= played -- then nobody knows how long ago anything was
   add(ns.Production.repair(db.kinship, now, rebuilt))
   add(ns.Keeper.repair(db.keeper))
+  add(ns.Keeper.repairPath(db.keeper, ns.Clock.week(db.clock)))
   add((ns.Pity.repair(db.pity)))
   add(ns.Rested.repair(db.rested))
   add(ns.Aquarium.repair(db.aquarium, ns.Resident.check))
+  add(ns.Decor.repair(db.aquarium))
+  if type(db.aquarium.companions) ~= "table" then
+    mend(db.aquarium, "companions", "aquarium.companions", new.aquarium.companions)
+  end
+  add(ns.Companions.repair(db.aquarium.companions, db.keeper.level, ns.KeeperPath.shipped))
   add(ns.Codex.repair(db.codex))
+  add(ns.Collections.repair(db.codex))
+  add(ns.Orders.repair(db.orders))
+  add(ns.Pantry.repair(db.food, rebuilt))
+  add(ns.Stall.repair(db.stall))
+  add(ns.Feats.repair(db.feats))
   add(ns.Log.repair(db.logs))
 
   if not (sound(db.seed) and db.seed < 2 ^ 32) then mend(db, "seed", "seed", 0) end
@@ -133,7 +150,7 @@ function Game.repair(db)
   -- Counted from 0 again, the first ten catches would pay their bonus twice.
   if not sound(counts.live) or counts.live < last then mend(counts, "live", "counts.live", last) end
   -- No meal outlasts the clock that timed it, and none ends later than the longest one could (K1).
-  local latest = now + (ns.K.K1.mealMin + ns.K.K1.hardyDeltaMin) * 60
+  local latest = now + ns.Care.longest() * 60
   local function mendMeal(r, list, id)
     if r.at ~= "brook" or r.fedUntil == 0 or not rebuilt and r.fedUntil <= latest then return end
     mend(r, "fedUntil", ("aquarium.%s.%.0f.fedUntil"):format(list, id), 0)
@@ -261,7 +278,8 @@ local function keepMode(db)
 end
 
 -- The tables that a catch writes.
-local WRITTEN = { "clock", "wallet", "keeper", "counts", "pity", "kinship", "aquarium", "codex", "logs" }
+local WRITTEN = { "clock", "wallet", "keeper", "counts", "pity", "kinship", "aquarium", "codex",
+  "orders", "food", "feats", "logs" }
 
 -- Makes each table of the save equal to its copy. copies = { [table of the save] = its copy }, for every table there was. So
 -- whoever holds a part of the save still does. Nothing in it can fail.

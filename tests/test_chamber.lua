@@ -110,13 +110,13 @@ T.describe("A level-up's deeds", function()
 end)
 
 T.describe("Opening the chambers whose deed is here", function()
-  -- living-barrel.md:27 has the shape: the floor and the half mote are what Sim/Motes.lua sheds into.
+  -- Brookwater saves twentieths (living-barrel.md section 11). Later chambers retain their own shape.
   T.it("saves each with its two free slots, and an empty floor of its own", function()
     local aq = Aquarium.new()
     T.eq(opened(aq, ctx(9)), "")
     T.deepEq(aq, Aquarium.new())
     T.eq(opened(aq, ctx(20)), "saltreach grotto")
-    T.deepEq(aq.chambers, { brook = { level = 1, floor = 0, half = 0 }, saltreach = { level = 0, floor = 0, half = 0 },
+    T.deepEq(aq.chambers, { brook = { level = 1, floor = 0, part = 0 }, saltreach = { level = 0, floor = 0, half = 0 },
       grotto = { level = 0, floor = 0, half = 0 } })
     aq.chambers.grotto.floor = 5
     T.eq(aq.chambers.saltreach.floor, 0, "a table of its own")

@@ -9,13 +9,26 @@ local _, ns = ...
 local Care = {}
 ns.Care = Care
 
+-- Longest saved meal, in played minutes. Hearty Rations at full rank extends a Hardy fish's meal (K1) before
+-- premium food adds its time (K52). The fish keeps that meal even after a respec.
+function Care.longest()
+  local K1, share = ns.K.K1, 0
+  for _, node in ipairs(ns.TalentsData.nodes) do
+    if node.effect == "mealShare" then
+      share = node.ranks * node.perRank
+      break
+    end
+  end
+  return (K1.mealMin + K1.hardyDeltaMin) * (1 + share) + ns.K.K52.fedMin
+end
+
 -- "content", "making" (up, after a sulk), "peckish" or "sulking", and the seconds left of it. A sulk has no end but a meal.
 -- Out of a damaged save the two times can lie anywhere: the seconds are never more than the longest meal can give.
 function Care.mood(r, now)
   if now < r.fedUntil then
-    local K1, fed = ns.K.K1, r.fedUntil - now
+    local fed = r.fedUntil - now
     if now < r.makeUntil then return "making", math.min(r.makeUntil - now, fed, ns.K.K3.makingUpMin * 60) end
-    return "content", math.min(fed, (K1.mealMin + K1.hardyDeltaMin) * 60)
+    return "content", math.min(fed, Care.longest() * 60)
   end
   local sulksAt = r.fedUntil + ns.K.K2.peckishMin * 60
   if now < sulksAt then return "peckish", sulksAt - now end

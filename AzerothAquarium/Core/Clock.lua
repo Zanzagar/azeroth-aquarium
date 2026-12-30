@@ -6,7 +6,7 @@ local Clock = {}
 ns.Clock = Clock
 
 function Clock.new()
-  return { played = 0, serverDay = 0, dayOffset = 0, lastLogout = 0, fastSec = 0 }
+  return { played = 0, serverDay = 0, serverWeek = 0, dayOffset = 0, lastLogout = 0, fastSec = 0 }
 end
 
 -- sec real seconds pass, at `factor` times their length (/aquarium fast): 1 when nil, never less. Both are whole numbers.
@@ -26,15 +26,18 @@ end
 
 -- The number of the server day that ends at the next daily reset, `untilReset` seconds from now. The client's seconds
 -- can be out by one either way, so the reset is taken at its nearest full hour (UTC).
-function Clock.dayOf(serverTime, untilReset)
-  local hour = math.floor((serverTime + untilReset + 1800) / 3600)
-  return math.floor(hour / 24)
+local function resetHour(serverTime, remaining)
+  return math.floor((serverTime + remaining + 1800) / 3600)
 end
+
+function Clock.dayOf(serverTime, untilReset) return math.floor(resetHour(serverTime, untilReset) / 24) end
+function Clock.weekOf(serverTime, untilWeekly) return math.floor(resetHour(serverTime, untilWeekly) / 168) end
 
 function Clock.setDay(c, day) c.serverDay = day end
 
 -- The day the tank counts by: the server's, and the days /aquarium day added.
 function Clock.day(c) return c.serverDay + c.dayOffset end
+function Clock.week(c) return c.serverWeek + math.floor(c.dayOffset / 7) end
 
 -- A number a save may hold (living-barrel.md section 1).
 local function sound(v) return type(v) == "number" and v >= 0 and v < 2 ^ 53 and v == math.floor(v) end
@@ -46,9 +49,10 @@ function Clock.repair(c)
     c[field] = value
     notes[#notes + 1] = "clock." .. field .. " was damaged: now " .. (value and ("%.0f"):format(value) or "never")
   end
-  for _, field in ipairs({ "serverDay", "dayOffset", "lastLogout", "fastSec" }) do
+  for _, field in ipairs({ "serverDay", "serverWeek", "dayOffset", "lastLogout", "fastSec" }) do
     if not sound(c[field]) then mend(field, 0) end
   end
+  if c.lastResting ~= nil and c.lastResting ~= true then mend("lastResting", nil) end
   if not sound(c.played) or c.played < c.fastSec then
     -- The latest second known to have been played: the last cast, or all that fast added, which was played as well. How
     -- long ago the cast was is lost, so one that would count as fishing goes.

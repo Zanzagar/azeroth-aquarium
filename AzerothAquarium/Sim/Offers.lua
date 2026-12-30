@@ -2,7 +2,7 @@
 -- Implements docs/design/brief.md#decided-lean-ups-2026-12-01: "Pick-1-of-3 reward choices only at milestone levels". The
 -- rules are docs/design/keepers-path.md:218-227 (kp below), the numbers K107 in ns.KP.
 -- offers is the saved keeper.offers (kp:308): offers[level] = { k = the keepsake's id or nil, p = the purse in Glimmer,
--- v = the provision's id, taken = nil, "k", "p" or "v" }. Once stored, only `taken` changes.
+-- v = the provision's id, taken = nil, "k", "p" or "v" }. A sound choice never moves. Repair can leave a gap until open.
 -- ctx is what a new draw goes by:
 --   account  the save's `seed`. Its login has to write it before the first offer (docs/design/living-barrel.md:237-241)
 --   rung     the number of the rung that has shipped: an entry from a later one is not offered
@@ -61,6 +61,7 @@ local REFUSED = {
 -- true, or false with the reason and the id it is about: "pool" (no list of entries), "kind", "fish", "twice", or "rung" (no
 -- whole number, or a provision before the rung that ships it).
 function Offers.checkPools(pools)
+  if type(pools) ~= "table" then return false, "pool" end
   for _, kind in ipairs({ "keepsake", "provision" }) do
     if not isList(pools[kind]) then return false, "pool" end
     local seen = {}
@@ -76,13 +77,15 @@ function Offers.checkPools(pools)
   return true
 end
 
--- The keepsakes that a new offer must not show. A passed one is free again; one that is owned or taken is not (kp:226).
--- [T] Nor is one in an offer that still waits: the player could take it twice. No document says so.
+-- A passed piece is free again (kp:226). The first draw excludes owned and taken pieces too.
+-- The second draw, without an ownership list, excludes only pieces in offers still waiting.
 local function heldBack(offers, owned)
   local out = {}
-  for id in pairs(owned) do out[id] = true end
+  if owned then
+    for id in pairs(owned) do out[id] = true end
+  end
   for _, offer in pairs(offers) do
-    if offer.k and (not offer.taken or offer.taken == "k") then out[offer.k] = true end
+    if offer.k and (not offer.taken or owned and offer.taken == "k") then out[offer.k] = true end
   end
   return out
 end
@@ -97,22 +100,25 @@ local function draw(ctx, level, kind, without)
   return ns.Rolls.sample(rng, ids, 1)[1]
 end
 
--- The offer of a milestone the Keeper has reached: the stored one, whatever ctx says by now, or a new one, drawn and stored
--- (kp:225). Returns the offer and whether it is new. Refusals: "level" (no milestone), "account" (no seed yet),
--- "provision" (none has shipped) and checkPools' own; then nothing is stored, and a later call can still draw.
+-- Returns the stored offer and whether it is new (kp:225). A waiting offer can lack a choice after damage or
+-- an empty keepsake pool. Fill only those gaps, keeping the saved offer readable even if no draw is possible.
+-- A new draw can refuse with "level" (no milestone), "account" (no seed), "provision" or checkPools' reasons.
 function Offers.open(offers, level, ctx)
   if not isMilestone[level] then return nil, "level" end
-  if offers[level] then return offers[level], false end
-  if not isWhole(ctx.account) or ctx.account >= 2 ^ 32 then return nil, "account" end
+  local saved = offers[level]
+  if saved and (saved.taken or saved.k and saved.v) then return saved, false end
+  if not ctx or not isWhole(ctx.account) or ctx.account >= 2 ^ 32 then return saved, not saved and "account" end
   local ok, why = Offers.checkPools(ctx.pools)
-  if not ok then return nil, why end
-  local provision = draw(ctx, level, "provision", {})
-  if not provision then return nil, "provision" end
-  -- [T] With no keepsake left the offer has the other two only. No document says what happens then.
-  local offer = { k = draw(ctx, level, "keepsake", heldBack(offers, ctx.owned)), p = ns.KP.K107.pursePerLevel * level,
-    v = provision }
+  if not ok then return saved, not saved and why end
+  local offer = saved or { p = ns.KP.K107.pursePerLevel * level }
+  if not offer.v then offer.v = draw(ctx, level, "provision", {}) end
+  if not offer.v and not saved then return nil, "provision" end
+  -- K107 promises three choices. Once all available pieces are owned, offer a second copy.
+  if not offer.k then
+    offer.k = draw(ctx, level, "keepsake", heldBack(offers, ctx.owned)) or draw(ctx, level, "keepsake", heldBack(offers))
+  end
   offers[level] = offer
-  return offer, true
+  return offer, not saved
 end
 
 -- Opens every milestone up to the Keeper's level that has no offer yet: at each level-up, and once for the levels that
@@ -131,7 +137,7 @@ function Offers.openEarned(offers, level, ctx)
 end
 
 -- Takes one option, for good. kind is one of K107's. Returns { kind, id } or, for a purse, { kind, amount }: the caller pays
--- it out. Refusals: "none" (no offer at this level), "taken" (already claimed), "kind", "absent" (it has no keepsake).
+-- it out. Refusals: "none" (no offer at this level), "taken" (already claimed), "kind", "absent" (choice missing).
 function Offers.claim(offers, level, kind)
   local offer, field = offers[level], FIELD[kind]
   if not offer then return nil, "none" end
@@ -150,4 +156,41 @@ function Offers.waiting(offers)
     if offers[level] and not offers[level].taken then levels[#levels + 1] = level end
   end
   return levels
+end
+
+-- Never draw or pay during repair. The level proves the purse. A lost draw waits for open, and a claimed
+-- level stays closed. An unreadable claim counts as taken without reserving a piece, as a purse would.
+-- Only the current Stall.pool can supply a waiting keepsake. A taken choice is history even if the level was lost.
+function Offers.repair(offers, rung, earned, pool)
+  local notes, stray, available = {}, 0, {}
+  for _, piece in ipairs(pool) do available[piece.id] = true end
+  for level in pairs(offers) do
+    if not isMilestone[level] then offers[level], stray = nil, stray + 1 end
+  end
+  if stray > 0 then notes[1] = "keeper.offers had entries outside milestones: dropped " .. stray end
+  for _, level in ipairs(Offers.MILESTONES) do
+    local offer, path = offers[level], "keeper.offers." .. level
+    if type(offer) == "table" and (level <= earned or offer.taken ~= nil) then
+      local function drop(field)
+        offer[field] = nil
+        notes[#notes + 1] = path .. "." .. field .. " was damaged: dropped"
+      end
+      local taken = offer.taken
+      if taken ~= nil and taken ~= "k" and taken ~= "p" and taken ~= "v" then
+        offer.taken = "p"
+        notes[#notes + 1] = path .. ".taken was damaged: kept closed"
+      end
+      if offer.k ~= nil and (REFUSED.keepsake(offer.k) or not offer.taken and not available[offer.k]) then drop("k") end
+      local purse = ns.KP.K107.pursePerLevel * level
+      if offer.p ~= purse then
+        offer.p = purse
+        notes[#notes + 1] = path .. ".p was damaged: now " .. purse
+      end
+      if offer.v ~= nil and (REFUSED.provision(offer.v) or not offer.taken and SHIPS[offer.v] > rung) then drop("v") end
+    elseif offer ~= nil then
+      offers[level] = nil
+      notes[#notes + 1] = path .. " was damaged: dropped"
+    end
+  end
+  return notes
 end

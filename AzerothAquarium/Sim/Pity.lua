@@ -1,8 +1,8 @@
 -- Tide's Favor: the bad-luck counters and their guarantees (K15, docs/design/gdd.md:194).
 -- Implements docs/design/owner-forks.md#decided-ground-rules-2026-12-01: "Rare rolls get visible bad-luck protection.
 -- Glimmer never buys better odds". So nothing here takes Glimmer.
--- Pure: no WoW API, no clock. The table of counters is the save's `pity` (docs/design/living-barrel.md section 1): whole
--- misses since the last hit, and firstSheen = 1 once a live fish showed a sheen. Its caller answers for ns.readOnly.
+-- Pure: no WoW API, no clock. The save's `pity` counts misses since the last hit in eighths (living-barrel.md section 11).
+-- firstSheen = 1 once a live fish showed a sheen. Its caller answers for ns.readOnly.
 -- An id is "prize" (Prize or better, one counter a species), "sheen", "lunker" or "legendary".
 --   Pity.new()                              -> an empty table of counters
 --   Pity.config()                           -> { [id] = what ns.Rolls.pity takes }, the caller's own
@@ -10,7 +10,7 @@
 --       byPity: only the guarantee made it hit. Without a pity table: the natural chance, and byPity is false.
 --   Pity.reset(pity, id, speciesID)         the fish got it without that trial, so its counter starts again
 --   Pity.view(pity, speciesID, live)        -> { { id, label, count, within }, ... } for a tooltip, where alone it shows
---       (docs/design/brief.md#decided-lean-ups-2026-12-01). count: misses so far. Attempt number `within` is certain.
+--       (docs/design/brief.md#decided-lean-ups-2026-12-01). count: whole misses so far. Attempt number `within` is certain.
 --       Without a speciesID there is no "prize" row. live: the account's live catches so far.
 --   Pity.repair(pity)                       -> notes, pity. It mends the table where it stands; a new one if it is none.
 local _, ns = ...
@@ -24,6 +24,7 @@ local ipairs, pairs, tostring, type = ipairs, pairs, tostring, type
 local IDS = { "prize", "sheen", "lunker", "legendary" }
 local LABELS = { prize = "Prize or better", sheen = "Sheen", lunker = "Lunker in home waters", legendary = "Legendary" }
 local PRIZE, COLOSSAL = 5, 6 -- grades: their places in K13
+local UNITS = 8 -- a whole miss
 
 function Pity.new() return {} end
 
@@ -31,10 +32,10 @@ function Pity.config()
   local K13, K15, K41, K49 = ns.K.K13, ns.K.K15, ns.K.K41, ns.K.K49
   local shows = K49.gleamCopy + K49.ghostCopy -- a sheen shows when neither copy is Plain
   return {
-    prize = { base = K13.odds[PRIZE] + K13.odds[COLOSSAL], cap = K15.prizeWithin },
-    sheen = { base = shows * shows, cap = K15.sheenWithin },
-    lunker = { base = K41.chance, cap = K15.lunkerWithin },
-    legendary = { base = 0, cap = K15.legendaryWithin }, -- a guarantee only: a natural one comes from the other rolls
+    prize = { base = K13.odds[PRIZE] + K13.odds[COLOSSAL], cap = K15.prizeWithin, units = UNITS },
+    sheen = { base = shows * shows, cap = K15.sheenWithin, units = UNITS },
+    lunker = { base = K41.chance, cap = K15.lunkerWithin, units = UNITS },
+    legendary = { base = 0, cap = K15.legendaryWithin, units = UNITS }, -- natural Legendaries come from the other rolls
   }
 end
 
@@ -62,7 +63,9 @@ function Pity.view(pity, speciesID, live)
   local config, rows = Pity.config(), {}
   for _, id in ipairs(IDS) do
     if id ~= "prize" or speciesID then
-      local count, within = pity[keyOf(id, speciesID)] or 0, config[id].cap
+      -- At 28 and a half misses a Prize can still take two fish.
+      local count = floor((pity[keyOf(id, speciesID)] or 0) / config[id].units)
+      local within = config[id].cap
       -- The first sheen counts every catch, so with few fish among them its number can be long past.
       if id == "sheen" and awaitsFirstSheen(pity) then count, within = live, ns.K.K15.newAccountSheenBy end
       rows[#rows + 1] = { id = id, label = LABELS[id], count = min(count, within - 1), within = within }

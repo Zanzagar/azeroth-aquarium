@@ -10,7 +10,8 @@ local ns = W.loadAddon((W.new()))
 local SD, Game = ns.SavedData, ns.Game
 local copy = ns.Util.deepCopy
 
-local LIVING = { "seed", "clock", "wallet", "keeper", "counts", "pity", "rested", "kinship", "aquarium", "codex", "logs" }
+local LIVING = { "seed", "clock", "wallet", "keeper", "counts", "pity", "rested", "kinship", "aquarium", "codex", "logs",
+  "orders", "food", "stall", "feats" }
 
 local function load(raw) return SD.Load(raw, SD.AccountDefaults, SD.ACCOUNT_SCHEMA, SD.accountMigrations) end
 

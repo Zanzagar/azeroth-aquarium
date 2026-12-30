@@ -131,7 +131,8 @@ end
 -- What may change ------------------------------------------------------------------------------------------------------
 
 -- A copy of the tank's own tables, as the save has them now.
-local TABLES = { "seed", "clock", "wallet", "keeper", "counts", "pity", "rested", "kinship", "aquarium", "codex", "logs", "settings" }
+local TABLES = { "seed", "clock", "wallet", "keeper", "counts", "pity", "rested", "kinship", "aquarium", "codex", "logs",
+  "orders", "food", "stall", "feats", "settings" }
 local function saved(c)
   local tables = { character = c.ns.Util.deepCopy(c.env.AzerothAquariumCharDB) }
   for _, name in ipairs(TABLES) do tables[name] = c.ns.Util.deepCopy(c.db[name]) end
@@ -426,9 +427,9 @@ local function brings(c, was, now, is)
     records(was.codex, fish, sheen, ELWYNN, at)
     -- gdd.md:194 (K15): what has not come yet comes nearer. No Lunker and no Legendary fish bites in these stories.
     local luck, prize = was.pity, "prize:" .. SMALLFISH
-    luck[prize] = fish.grade >= 5 and 0 or (luck[prize] or 0) + 1
-    luck.sheen, luck.firstSheen = sheen > 0 and 0 or (luck.sheen or 0) + 1, sheen > 0 and 1 or luck.firstSheen
-    luck.lunker, luck.legendary = (luck.lunker or 0) + 1, (luck.legendary or 0) + 1
+    luck[prize] = fish.grade >= 5 and 0 or (luck[prize] or 0) + 8
+    luck.sheen, luck.firstSheen = sheen > 0 and 0 or (luck.sheen or 0) + 8, sheen > 0 and 1 or luck.firstSheen
+    luck.lunker, luck.legendary = (luck.lunker or 0) + 8, (luck.legendary or 0) + 8
     -- gdd.md:190 (K11) and :207 (K28): what it pays when it is neither the species' first nor earns a star, including first evening 1D. The first two
     -- are, and the stories have their numbers.
     if n > 2 then
@@ -1047,7 +1048,7 @@ T.describe("A first session on a fresh install", function()
       clicked = clicked + 1
       press(c, falling, function(save)
         local brook = save.aquarium.chambers.brook
-        brook.floor, brook.half = brook.floor - 1, 2 - clicked -- one and a half each, and the halves add up
+        brook.floor, brook.part = brook.floor - 1, (2 - clicked) * 10 -- one and a half each, and the halves add up
         save.wallet.glimmer = before + 2 * clicked - 1
       end, true) -- it falls on, so it counts where it is as the button goes down
     end

@@ -134,7 +134,7 @@ T.describe("A serving", function()
     Pantry.serve(state, "brook", "fed", facts({ played = 1000 }))
     for _, useFree in ipairs({ false, true }) do
       T.deepEq({ Pantry.serve(state, "brook", "kinship", facts({ played = 8199, useFree = useFree })) }, { nil, "other" })
-      T.deepEq(state, { active = { brook = { id = "fed", till = 8200 } }, stock = 1, week = 0, cooked = 0 })
+      T.deepEq(state, { active = { brook = { id = "fed", till = 8200 } }, stock = 1, week = 0, cooked = 0, dishes = 0 })
     end
     T.eq(Pantry.serve(state, "brook", "kinship", facts({ played = 8200 })), 120, "once it is over")
     T.deepEq({ Pantry.active(state, "brook", 8200) }, { "kinship", 7200 }, "with no time of the last one")
@@ -183,7 +183,7 @@ T.describe("A free serving", function()
     Pantry.grant(state, 1)
     T.deepEq({ Pantry.serve(state, "brook", "roe", facts({ useFree = true, level = 39 })) }, { nil, "keeper" })
     T.deepEq({ Pantry.serve(state, "brook", "roe", facts({ useFree = true, rung = 2 })) }, { nil, "rung" })
-    T.deepEq(state, { active = {}, stock = 1, week = 0, cooked = 0 })
+    T.deepEq(state, { active = {}, stock = 1, week = 0, cooked = 0, dishes = 0 })
   end)
 
   local function cook(state, week, times)
@@ -268,7 +268,7 @@ end)
 -- living-barrel.md section 7: a repair mends what is damaged where it stands, and grants nothing.
 T.describe("A repair of the pantry", function()
   local function saved(change)
-    local state = { active = { brook = { id = "fed", till = 8200 } }, stock = 2, week = 2900, cooked = 5 }
+    local state = { active = { brook = { id = "fed", till = 8200 } }, stock = 2, week = 2900, cooked = 5, dishes = 66 }
     for key, value in pairs(change or {}) do state[key] = value end
     return state
   end
@@ -276,7 +276,7 @@ T.describe("A repair of the pantry", function()
 
   T.it("leaves a sound one as it is, and says nothing", function()
     for _, state in ipairs({ Pantry.newState(), saved(), saved({ cooked = 21 }), saved({ stock = 5000 }) }) do
-      local before = { active = {}, stock = state.stock, week = state.week, cooked = state.cooked }
+      local before = { active = {}, stock = state.stock, week = state.week, cooked = state.cooked, dishes = state.dishes }
       for chamber, had in pairs(state.active) do before.active[chamber] = { id = had.id, till = had.till } end
       T.deepEq(Pantry.repair(state), {})
       T.deepEq(state, before)
@@ -284,7 +284,7 @@ T.describe("A repair of the pantry", function()
   end)
 
   T.it("makes a lost number the one that gives least", function()
-    for _, case in ipairs({ { "stock", 0 }, { "week", 0 }, { "cooked", 21 } }) do
+    for _, case in ipairs({ { "stock", 0 }, { "week", 0 }, { "cooked", 21 }, { "dishes", 0 } }) do
       local field, mended = case[1], case[2]
       local function check(value)
         local state, expected = saved(), saved({ [field] = mended })
@@ -333,7 +333,7 @@ T.describe("A repair of the pantry", function()
       local state = saved()
       state.active = lost or nil
       T.deepEq(Pantry.repair(state), { "food.active was damaged: now a new one" })
-      T.deepEq(state, { active = {}, stock = 2, week = 2900, cooked = 5 })
+      T.deepEq(state, { active = {}, stock = 2, week = 2900, cooked = 5, dishes = 66 })
     end
   end)
 
@@ -341,6 +341,6 @@ T.describe("A repair of the pantry", function()
   T.it("ends every food when the played clock had to be rebuilt", function()
     local state = saved()
     T.deepEq(Pantry.repair(state, true), { "food.active.brook was out of step with the clock: now gone" })
-    T.deepEq(state, { active = {}, stock = 2, week = 2900, cooked = 5 })
+    T.deepEq(state, { active = {}, stock = 2, week = 2900, cooked = 5, dishes = 66 })
   end)
 end)

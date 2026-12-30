@@ -1,5 +1,5 @@
 -- The aquarium: the residents, the Reserve and Brookwater's frames. Pure. aq is the saved table, and nothing is kept here.
--- Shape: docs/design/living-barrel.md section 1, `aquarium`. Implements docs/design/owner-forks.md#decided-tank-scope-2026-12-01
+-- Shape: docs/design/living-barrel.md sections 1 and 11, `aquarium`. Implements docs/design/owner-forks.md#decided-tank-scope-2026-12-01
 -- (one account-wide aquarium) and #decided-fish-care-2026-12-01: what the player owns leaves only by his own act. So a
 -- full place refuses a fish and never makes room for it (docs/design/gdd.md:313). The caller answers for ns.readOnly.
 -- A fish can be saved in a place Living Barrel does not have, by a later rung. That place has no room here, and the fish
@@ -13,7 +13,7 @@ ns.Aquarium = Aquarium
 local function brookwater() return ns.K.K26.chambers[1] end
 
 function Aquarium.new()
-  return { nextId = 1, chambers = { brook = { level = 1, floor = 0, half = 0 } }, residents = {},
+  return { nextId = 1, chambers = { brook = { level = 1, floor = 0, part = 0 } }, residents = {},
     reserve = { slots = ns.K.K24.free }, released = {}, damaged = {} }
 end
 
@@ -314,7 +314,7 @@ function Aquarium.repair(aq, check)
   local K24 = ns.K.K24
   mendRange(aq.chambers.brook, "level", 1, #brookwater().frames, "aquarium.chambers.brook")
   mendRange(aq.chambers.brook, "floor", 0, 2 ^ 53, "aquarium.chambers.brook")
-  mendRange(aq.chambers.brook, "half", 0, 1, "aquarium.chambers.brook")
+  mendRange(aq.chambers.brook, "part", 0, 19, "aquarium.chambers.brook")
   mendRange(aq.reserve, "slots", K24.free, K24.maxWithTalent, "aquarium.reserve")
 
   -- No id is ever given twice, so nextId goes above each one there is.

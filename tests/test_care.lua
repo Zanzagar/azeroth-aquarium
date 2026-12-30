@@ -52,6 +52,11 @@ T.describe("A new arrival", function()
 end)
 
 T.describe("A meal", function()
+  -- K1 with all three ranks of Hearty Rations, then K52's extra hour.
+  T.it("can keep a Hardy fish fed for up to 232 minutes and 30 seconds", function()
+    T.eq(Care.longest(), 232.5)
+  end)
+
   -- K1 (gdd.md:180): 120 minutes, 30 more for a Hardy fish and 30 less for a Delicate one.
   T.it("lasts a Hardy fish 150 played minutes and a Delicate one 90", function()
     local hardy, delicate = caught(), caught()
@@ -96,8 +101,7 @@ T.describe("A meal", function()
   end)
 end)
 
--- Only a save that was damaged, or that lost its played clock, holds such times. The longest meal is a Hardy fish's 150 minutes
--- (gdd.md:180), and making up takes 15 of them (gdd.md:182).
+-- Only a save that was damaged, or that lost its played clock, holds such times. Making up takes at most 15 minutes (K3).
 T.describe("A damaged pair of times", function()
   T.it("never shows more seconds than a meal can give", function()
     local function shows(fedUntil, makeUntil, want)
@@ -106,7 +110,7 @@ T.describe("A damaged pair of times", function()
       T.eq(mood(r, 1000), want, fedUntil .. " and " .. makeUntil)
     end
     shows(1200, 9999, "making 200") -- it is hungry again before it has made up
-    shows(500000, 0, "content 9000")
+    shows(500000, 0, "content 13950")
     shows(500000, 1001, "making 1")
     shows(500000, 400000, "making 900")
     shows(2 ^ 53 - 1, 2 ^ 53 - 1, "making 900")

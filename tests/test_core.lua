@@ -300,7 +300,8 @@ T.describe("SavedData account schema 4 (settings, export.seq and capture.afk)", 
     local keys = {}
     for k in pairs(db) do keys[#keys + 1] = k end
     table.sort(keys)
-    T.eq(table.concat(keys, " "), "aquarium capture clock codex counts export keeper kinship logs pity rested schema seed settings wallet",
+    T.eq(table.concat(keys, " "),
+      "aquarium capture clock codex counts export feats food keeper kinship logs orders pity rested schema seed settings stall wallet",
       "no other top-level key")
   end)
 

@@ -1,5 +1,5 @@
 -- The aquarium: who lives where, Brookwater's frames, and what a repair does to a damaged save.
--- Shapes: docs/design/living-barrel.md section 1. One account-wide tank:
+-- Shapes: docs/design/living-barrel.md sections 1 and 11. One account-wide tank:
 -- docs/design/owner-forks.md#decided-tank-scope-2026-12-01. Nothing owned is ever lost: #decided-fish-care-2026-12-01.
 -- Evidence tier: stub-verified. Pure logic held against the documents; nothing here is client-verified.
 local T = ...
@@ -26,7 +26,7 @@ local function list(aq, where) return table.concat(Aquarium.ids(aq, where), " ")
 
 T.describe("A new aquarium", function()
   T.it("is an empty Rain Barrel with ten Reserve places, in the contract's shape", function()
-    T.deepEq(Aquarium.new(), { nextId = 1, chambers = { brook = { level = 1, floor = 0, half = 0 } }, residents = {},
+    T.deepEq(Aquarium.new(), { nextId = 1, chambers = { brook = { level = 1, floor = 0, part = 0 } }, residents = {},
       reserve = { slots = 10 }, released = {}, damaged = {} })
   end)
 
@@ -297,7 +297,7 @@ T.describe("Repairing a sound aquarium", function()
     local aq = stocked(4, 3)
     local r = aq.residents[2]
     r.name, r.iq, r.origin.slot, r.flags, r.acc, r.careSec = "Bubbles", 1, 3, 7, 3599999, 86400
-    aq.chambers.brook = { level = 5, floor = 480, half = 1 }
+    aq.chambers.brook = { level = 5, floor = 480, part = 19 }
     aq.nextId = 40
     local before = ns.Util.deepCopy(aq)
     T.eq(repair(aq), "")
@@ -334,22 +334,27 @@ T.describe("Repairing a sound aquarium", function()
 end)
 
 T.describe("Repairing Brookwater and the Reserve", function()
-  local function chamber(level, floor, half)
+  local function chamber(level, floor, part)
     local aq = Aquarium.new()
-    aq.chambers.brook = { level = level, floor = floor, half = half }
+    aq.chambers.brook = { level = level, floor = floor, part = part }
     local notes = repair(aq)
     local c = aq.chambers.brook
-    return c.level .. " " .. c.floor .. " " .. c.half .. ": " .. notes
+    return c.level .. " " .. c.floor .. " " .. c.part .. ": " .. notes
   end
+
+  T.it("keeps every whole twentieth of a Glimmer and clears a missing or excessive part", function()
+    for part = 0, 19 do T.eq(chamber(3, 7, part), "3 7 " .. part .. ": ") end
+    T.eq(chamber(3, 7, nil), "3 7 0: aquarium.chambers.brook.part was damaged: now 0")
+    T.eq(chamber(3, 7, 20), "3 7 0: aquarium.chambers.brook.part was damaged: now 0")
+  end)
 
   T.it("takes the lowest legal value for a damaged one, never a larger frame or Glimmer", function()
     T.eq(chamber("3", 7, 1), "1 7 1: aquarium.chambers.brook.level was damaged: now 1")
     T.eq(chamber(3, 7.5, 1), "3 0 1: aquarium.chambers.brook.floor was damaged: now 0")
-    T.eq(chamber(3, 7, 2), "3 7 0: aquarium.chambers.brook.half was damaged: now 0")
     for _, bad in ipairs(DAMAGED) do
       T.eq(chamber(bad, 7, 1):sub(1, 6), "1 7 1:", "level " .. tostring(bad))
       T.eq(chamber(3, bad, 1):sub(1, 6), "3 0 1:", "floor " .. tostring(bad))
-      T.eq(chamber(3, 7, bad):sub(1, 6), "3 7 0:", "half " .. tostring(bad))
+      T.eq(chamber(3, 7, bad):sub(1, 6), "3 7 0:", "part " .. tostring(bad))
     end
     T.eq(chamber(0, 0, 0):sub(1, 6), "1 0 0:")
     T.eq(chamber(6, 0, 0):sub(1, 6), "1 0 0:", "there is no sixth frame")

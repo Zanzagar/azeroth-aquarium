@@ -1117,6 +1117,7 @@ T.describe("The water on the running sim", function()
       if motes(c)[1] and taken < 2 then
         taken = taken + 1
         click(motes(c)[1])
+        T.eq(c.ns.game.db.aquarium.chambers.brook.part, taken == 1 and 10 or 0, "twentieths after click " .. taken)
       end
     end
     local now = c.ns.Living.View()

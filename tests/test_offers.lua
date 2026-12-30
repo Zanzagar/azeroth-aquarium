@@ -145,7 +145,102 @@ T.describe("An offer that was drawn", function()
   end)
 end)
 
+T.describe("Repairing milestone choices", function()
+  local function repair(offers, rung)
+    return Offers.repair(offers, rung, 50, ctx().pools.keepsake)
+  end
+
+  T.it("drops non-offers and non-milestones without moving or reopening other choices", function()
+    local offers = Offers.newState()
+    Offers.openEarned(offers, 15, ctx())
+    Offers.claim(offers, 10, "provision")
+    local before = copy(offers)
+    offers[20], offers[21], offers["25"] = 7, copy(offers[5]), copy(offers[10])
+    local notes = repair(offers, 2)
+    T.deepEq(offers, before)
+    T.truthy(table.concat(notes, " "):find("keeper.offers", 1, true))
+    T.deepEq(repair(offers, 2), {})
+  end)
+
+  T.it("never makes a damaged reward claimable or forgets a choice that was taken", function()
+    local offers = {
+      [5] = { p = 500, v = "stall", k = 6291 }, -- fish, never a keepsake
+      [10] = { p = 1000, v = "reroll" },
+      [15] = { p = 1501, v = "food" },
+      [20] = { p = 2000, v = 3, taken = "v" },
+      [25] = { p = -1, v = "respec", taken = "p" },
+      [30] = { p = 3000, v = "food", k = 3.5, taken = "k" },
+      [35] = { p = 3500, v = "respec", taken = 1 },
+    }
+    local notes = repair(offers, 2)
+    T.deepEq(offers, {
+      [5] = { p = 500, v = "stall" },
+      [10] = { p = 1000 },
+      [15] = { p = 1500, v = "food" },
+      [20] = { p = 2000, taken = "v" },
+      [25] = { p = 2500, v = "respec", taken = "p" },
+      [30] = { p = 3000, v = "food", taken = "k" },
+      [35] = { p = 3500, v = "respec", taken = "p" },
+    })
+    T.truthy(table.concat(notes, " "):match("offers%.5%.k.*offers%.10%.v.*offers%.15%.p.*offers%.20%.v.*offers%.25%.p.*offers%.30%.k.*offers%.35%.taken"))
+    T.deepEq(repair(offers, 2), {})
+  end)
+
+  T.it("restores the exact purse without redrawing either of the saved choices", function()
+    local offers = { [5] = { k = 990003, v = "food" }, [10] = { k = 990002, p = 1, v = "respec" } }
+    repair(offers, 2)
+    local want = { [5] = { k = 990003, p = 500, v = "food" }, [10] = { k = 990002, p = 1000, v = "respec" } }
+    T.deepEq(offers, want)
+    Offers.openEarned(offers, 10, ctx(LATER.pool))
+    T.deepEq(offers, want)
+  end)
+
+  T.it("fills only missing choices on reopening, leaving any claimed level closed", function()
+    local offers = {
+      [5] = { p = 500, v = "stall", k = -1 },
+      [10] = { p = 1000, v = 3, k = 990001 },
+      [15] = { p = 1500, taken = "v" },
+    }
+    repair(offers, 2)
+    local c = ctx({ pools = { keepsake = { { id = 990001, rung = 2 }, { id = 990002, rung = 2 } },
+      provision = { Offers.PROVISIONS[1] } } })
+    T.deepEq(Offers.openEarned(offers, 15, c), {}, "filling a gap earns no new offer")
+    T.deepEq(offers, {
+      [5] = { p = 500, v = "stall", k = 990002 },
+      [10] = { p = 1000, v = "food", k = 990001 },
+      [15] = { p = 1500, taken = "v" },
+    })
+  end)
+
+  T.it("keeps a two-choice offer readable without pools and fills the keepsake once one is available", function()
+    local offers = Offers.newState()
+    Offers.open(offers, 5, ctx({ pools = { keepsake = {}, provision = Offers.PROVISIONS } }))
+    local before = copy(offers)
+    local c = ctx()
+    c.pools = nil
+    T.deepEq(repair(offers, 2), {})
+    T.deepEq(Offers.open(offers, 5, c), before[5])
+    T.deepEq(Offers.open(offers, 5, ctx(LATER.pool)), { k = 990009, p = 500, v = "respec" })
+  end)
+
+  T.it("removes an unshipped Study before any claim, and preserves it once shipped", function()
+    local offers = { [5] = { k = 990003, p = 500, v = "study" } }
+    T.deepEq(repair(offers, 5), {})
+    local notes = repair(offers, 2)
+    T.eq(Offers.claim(offers, 5, "provision"), nil)
+    T.truthy(table.concat(notes, " "):find("keeper.offers.5.v", 1, true))
+    T.deepEq(repair(offers, 2), {})
+    T.deepEq(Offers.open(offers, 5, ctx()), { k = 990003, p = 500, v = "respec" })
+  end)
+end)
+
 T.describe("Opening every milestone reached", function()
+  T.it("opens just level 5 when an account first looks at level 9", function()
+    local offers = Offers.newState()
+    T.deepEq(Offers.openEarned(offers, 9, ctx()), { 5 })
+    T.deepEq(offers, { [5] = { k = 990001, p = 500, v = "respec" } })
+  end)
+
   -- docs/design/milestone-readiness.md:63-65: rung 1 paid levels 5 and 10 without a choice.
   T.it("opens 5 and 10 once for an account that comes from rung 1 at level 10", function()
     local offers = Offers.newState()
@@ -189,6 +284,19 @@ T.describe("An account without a seed", function()
 end)
 
 T.describe("Claiming", function()
+  T.it("pays the chosen level's reward and preserves every field when reopened", function()
+    for kind, reward in pairs({ keepsake = { kind = "keepsake", id = 990002 },
+        purse = { kind = "purse", amount = 1000 }, provision = { kind = "provision", id = "stall" } }) do
+      local offers = Offers.newState()
+      Offers.open(offers, 10, ctx({ rung = 5 }))
+      Offers.open(offers, 5, ctx())
+      T.deepEq(Offers.claim(offers, 10, kind), reward)
+      local before = copy(offers)
+      T.deepEq(Offers.open(offers, 10, ctx(LATER.pool)), before[10])
+      T.deepEq(offers, before)
+    end
+  end)
+
   T.it("pays the one option that is taken, once", function()
     local want = { keepsake = { "k", { kind = "keepsake", id = 990001 } }, purse = { "p", { kind = "purse", amount = 500 } },
       provision = { "v", { kind = "provision", id = "respec" } } }
@@ -247,7 +355,7 @@ T.describe("A keepsake", function()
     T.eq(Offers.open(offers, 15, ctx({ pools = ONE })).k, 990001)
   end)
 
-  T.it("that was taken never does, and each of the others still can", function()
+  T.it("that was taken waits until all have been taken, then comes as a second copy", function()
     for account = 1, 40 do
       local offers, seen, c = Offers.newState(), {}, ctx({ account = account })
       for i, level in ipairs(Offers.MILESTONES) do
@@ -256,8 +364,9 @@ T.describe("A keepsake", function()
           T.truthy(offer.k and not seen[offer.k], "a taken keepsake came again")
           seen[offer.k] = true
           Offers.claim(offers, level, "keepsake")
-        else -- all four are taken: the offer shows the other two
-          T.eq(offer.k, nil)
+        else
+          T.eq(seen[offer.k], true, "another copy")
+          Offers.claim(offers, level, "keepsake")
           T.eq(offer.p, 100 * level)
           T.truthy(({ food = true, respec = true, stall = true })[offer.v], "a provision of the pool")
         end
@@ -265,10 +374,25 @@ T.describe("A keepsake", function()
     end
   end)
 
-  T.it("that the player owns already does not come", function()
+  T.it("that the player owns already waits for the last new one", function()
     for account = 1, 40 do
       local c = ctx({ account = account, owned = { [990001] = true, [990002] = true, [990004] = true } })
-      T.eq(Offers.open(Offers.newState(), 5, c).k, 990003)
+      T.eq(Offers.open(Offers.newState(), 15, c).k, 990003)
+    end
+  end)
+
+  T.it("can be a second copy when all are owned, but waiting offers still get different pieces", function()
+    local c = ctx(LATER.owned)
+    for account = 1, 40 do
+      local offers = Offers.newState()
+      c.account = account
+      for _, level in ipairs({ 15, 20 }) do
+        local offer = Offers.open(offers, level, c)
+        T.eq(c.owned[offer.k], true, "a piece from the pool")
+        T.eq(offer.p, 100 * level)
+        T.truthy(({ food = true, respec = true, stall = true })[offer.v], "a provision of the pool")
+      end
+      T.truthy(offers[15].k ~= offers[20].k, "two offers waiting with the same piece")
     end
   end)
 
@@ -294,6 +418,26 @@ T.describe("The pools", function()
   local function pools(keepsakes, provisions)
     return { keepsake = keepsakes or {}, provision = provisions or Offers.PROVISIONS }
   end
+
+  T.it("are required for a new offer", function()
+    local offers, c = Offers.newState(), ctx()
+    c.pools = nil
+    local offer, why = Offers.open(offers, 5, c)
+    T.eq(offer, nil)
+    T.eq(why, "pool")
+    T.deepEq(offers, {})
+  end)
+
+  T.it("can hold an otherwise available provision for a later rung", function()
+    local c = ctx({ pools = pools(nil, { { id = "respec", rung = 5 } }) })
+    local offers = Offers.newState()
+    local offer, why = Offers.open(offers, 5, c)
+    T.eq(offer, nil)
+    T.eq(why, "provision")
+    T.deepEq(offers, {})
+    c.rung = 5
+    T.eq(Offers.open(offers, 5, c).v, "respec")
+  end)
 
   -- kp:224 names the four; kp:221 and gdd.md section 14 say from which rung.
   T.it("hold keepsakes by number, and the four provisions from the rung that ships each", function()

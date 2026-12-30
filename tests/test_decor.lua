@@ -463,7 +463,7 @@ T.describe("Placing a piece", function()
     places(aq, "brook", at("icon:6455", 7), {}, 2)
     places(aq, "saltreach", at(BARREL), {}, 1)
     T.deepEq(aq.chambers, {
-      brook = { level = 1, floor = 0, half = 0,
+      brook = { level = 1, floor = 0, part = 0,
         decor = { { id = BARREL, x = 120, y = 40, layer = 2 }, { id = "icon:6455", x = 7, y = 0, layer = 0 } } },
       saltreach = { level = 0, floor = 0, half = 0, decor = { { id = BARREL, x = 0, y = 0, layer = 0 } } },
     })

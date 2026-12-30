@@ -55,7 +55,7 @@ function Pantry.open(foodId, ctx)
   return true
 end
 
-function Pantry.newState() return { active = {}, stock = 0, week = 0, cooked = 0 } end
+function Pantry.newState() return { active = {}, stock = 0, week = 0, cooked = 0, dishes = 0 } end
 
 -- A week before the saved one, or an unknown one, counts as the saved one. A saved week of 0 is one that nobody knew, or that was
 -- damaged: what was cooked in it counts in the first week that is known, or its 21 could be had twice.
@@ -134,6 +134,7 @@ function Pantry.repair(state, rebuilt)
   sort(gone)
   for _, note in ipairs(gone) do notes[#notes + 1] = note end
   if not sound(state.stock) then mend("stock", 0) end
+  if not sound(state.dishes) then mend("dishes", 0) end
   if not sound(state.week) then mend("week", 0) end
   local most = ns.K.K52.freeServingsPerWeek
   if not sound(state.cooked) or state.cooked > most then mend("cooked", most) end

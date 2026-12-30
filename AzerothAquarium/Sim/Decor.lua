@@ -178,7 +178,7 @@ function Decor.repair(state)
 
   for _, row in ipairs(ns.Chambers.rows) do
     local chamber = state.chambers[row.id]
-    if chamber and chamber.decor ~= nil then mendPlaced(chamber, "chambers." .. row.id .. ".decor", note) end
+    if type(chamber) == "table" and chamber.decor ~= nil then mendPlaced(chamber, "chambers." .. row.id .. ".decor", note) end
   end
 
   local stands = standing(state) -- after that: what was dropped gives no copy

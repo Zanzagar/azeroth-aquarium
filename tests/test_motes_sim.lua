@@ -1,6 +1,6 @@
 -- Motes: production falls as motes, and they lie on the floor until the player takes them.
 -- Implements docs/design/brief.md#decided-brief-2026-12-01, point 2: the core loop of a virtual tank, its mechanics only.
--- Rules: docs/design/gdd.md:188 (K9), :216 (K37), :230 (K51) and :343; shapes: docs/design/living-barrel.md sections 1, 5 and 6.
+-- Rules: docs/design/gdd.md:188 (K9), :216 (K37), :230 (K51) and :343; shapes: docs/design/living-barrel.md sections 1, 5, 6 and 11.
 -- Evidence tier: stub-verified. Pure logic held against the documents; nothing here is client-verified.
 local T = ...
 local W = dofile("tests/stubs/wow_env.lua")
@@ -41,7 +41,7 @@ local function fish(id, own, perHour, acc)
 end
 
 -- Brookwater as the save holds it, at its third frame.
-local function brook(floor, half) return { level = 3, floor = floor or 0, half = half or 0 } end
+local function brook(floor, part) return { level = 3, floor = floor or 0, part = part or 0 } end
 
 -- Sheds sec seconds in steps of `by`. Returns the motes one after another: { second, from, value }.
 local function pass(chamber, list, sec, cap, by)
@@ -190,15 +190,31 @@ T.describe("Motes in flight", function()
     local chamber, flight = brook(20), {}
     Motes.fly(flight, shed(1, 1, 5, 5, 2), 1)
     T.eq(Motes.click(chamber, flight, 1), 1)
-    T.deepEq(chamber, brook(19, 1))
+    T.deepEq(chamber, brook(19, 10))
     T.eq(Motes.click(chamber, flight, 2), 2)
     T.deepEq(chamber, brook(18))
     T.eq(Motes.click(chamber, flight, 4), 7)
-    T.deepEq(chamber, brook(13, 1))
+    T.deepEq(chamber, brook(13, 10))
     T.eq(Motes.click(chamber, flight, 5), 3)
-    T.deepEq(chamber, brook(11, 1), "nothing odd about 2: the half still waits")
+    T.deepEq(chamber, brook(11, 10), "nothing odd about 2: the half still waits")
     T.eq(Motes.click(chamber, flight, 3), 8)
     T.deepEq(chamber, brook(6))
+  end)
+
+  -- Forty motes of 3 Glimmer. At 1.55 each is worth 4 and 13/20, so every possible remainder occurs.
+  T.it("pay the exact sum across forty clicks at each factor, keeping whole twentieths between clicks", function()
+    local sim = W.loadAddon((W.new()))
+    for _, case in ipairs({ { 1.5, 90, 180 }, { 1.55, 93, 186 }, { 1.6, 96, 192 } }) do
+      local factor, perClick, total = unpack(case)
+      sim.K.K37.mult = factor
+      local chamber, flight, paid = brook(120), {}, 0
+      for i = 1, 40 do
+        sim.Motes.fly(flight, shed(3), 1)
+        paid = paid + sim.Motes.click(chamber, flight, i)
+        T.eq(paid, math.floor(i * total / 40), "Glimmer after " .. i .. " at " .. factor)
+        T.eq(chamber.part, i * perClick % 20, "twentieths after " .. i .. " at " .. factor)
+      end
+    end
   end)
 
   T.it("pay once: a second click, or one on a mote that never was, gets nothing and changes nothing", function()
@@ -207,7 +223,7 @@ T.describe("Motes in flight", function()
     T.eq(Motes.click(chamber, flight, 1), 1)
     for _, id in ipairs({ 1, 3, 0, "2" }) do
       T.eq(Motes.click(chamber, flight, id), nil)
-      T.deepEq(chamber, brook(8, 1))
+      T.deepEq(chamber, brook(8, 10))
     end
     T.eq(#flight, 1)
     T.eq(flight[1].id, 2)
@@ -222,11 +238,11 @@ T.describe("Motes in flight", function()
     Motes.fly(flight, {}, 1)
     T.eq(#flight, 0)
     T.eq(Motes.click(chamber, flight, 2), nil)
-    T.deepEq(chamber, brook(1, 1), "settled, not gone")
+    T.deepEq(chamber, brook(1, 10), "settled, not gone")
   end)
 
   T.it("land at once when nobody can see them, and no id comes back", function()
-    local chamber, flight = { level = 1, floor = 3, half = 0 }, {}
+    local chamber, flight = { level = 1, floor = 3, part = 0 }, {}
     ns.Motes.fly(flight, { { from = 1, value = 1 }, { from = 2, value = 2 } }, 1)
     T.eq(ns.Motes.landed(chamber, flight), 0)
     T.eq(ns.Motes.settle(flight), true)
@@ -262,9 +278,9 @@ end)
 T.describe("A sweep", function()
   -- gdd.md:343 and :639: it takes what lies on the floor, at its plain worth.
   T.it("pays the whole floor when nothing is in flight, and then nothing", function()
-    local chamber = brook(480, 1)
+    local chamber = brook(480, 10)
     T.eq(Motes.sweep(chamber, {}), 480)
-    T.deepEq(chamber, brook(0, 1), "the odd half still waits for a click")
+    T.deepEq(chamber, brook(0, 10), "the odd half still waits for a click")
     T.eq(Motes.sweep(chamber, {}), 0)
   end)
 
@@ -360,7 +376,7 @@ T.describe("No Glimmer is made or lost", function()
       local u = pick(100)
       if u <= 60 then step() elseif u <= 95 then click() elseif u <= 96 then sweep() elseif u <= 99 then move() else reload() end
       T.eq(paid, shed + math.floor(clicked / 2) - tank.chamber.floor, "after " .. n)
-      T.eq(tank.chamber.half, clicked % 2, "the odd half after " .. n)
+      T.eq(tank.chamber.part, clicked % 2 * 10, "the odd half after " .. n)
       local flying = 0
       for _, mote in ipairs(flight) do flying = flying + mote.value end
       T.truthy(tank.chamber.floor >= flying, "what is in flight is on the floor as well, after " .. n)

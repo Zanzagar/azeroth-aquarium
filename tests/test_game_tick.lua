@@ -70,6 +70,21 @@ T.describe("A new arrival that nobody feeds", function()
   end)
 end)
 
+T.describe("Meals after a reload", function()
+  T.it("keeps 232 minutes on the clock and clears 240 as damage", function()
+    local _, db = tank(2)
+    db.clock.played = 40000
+    db.aquarium.residents[1].fedUntil = 40000 + 232 * 60
+    db.aquarium.residents[2].fedUntil = 40000 + 240 * 60
+    local expected = copy(db)
+    expected.aquarium.residents[2].fedUntil = 0
+    T.deepEq(Game.repair(db), { "aquarium.residents.2.fedUntil was damaged: now 0" })
+    T.deepEq(Game.repair(db), {})
+    T.deepEq(db, expected)
+    T.eq(Game.new(db):View().display[1].moodLeft, 13920)
+  end)
+end)
+
 -- K9, K37 and K51. ns.Motes holds the rules: here the wallet takes what they pay.
 T.describe("Motes", function()
   -- 30 Glimmer an hour is one mote of 1 every 120 seconds.

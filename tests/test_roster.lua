@@ -168,8 +168,10 @@ W.addTemplate("MinimalScrollBar", { source = SCROLL .. "MinimalScrollBar.xml:15-
 local FILES = {}
 for _, path in ipairs({ "Core/Init", "Core/Util", "Core/EventBus", "Core/Clock", "Core/Log", "Sim/Genetics", "Sim/Rolls",
   "Sim/Classify", "Sim/Pity", "Sim/Resident", "Sim/CatchRoll", "Sim/Codex", "Sim/KeepRule", "Sim/Aquarium", "Sim/Care",
-  "Sim/Rested", "Sim/Production", "Sim/Motes", "Sim/Keeper", "Sim/Game", "Data/Constants", "Data/Catalog", "Data/Genes",
-  "Data/Species", "Data/Pages", "Data/KeeperPath", "Adapters/WoWEnv", "Adapters/Living", "UI/Kit", "UI/Roster" }) do
+  "Sim/Rested", "Sim/Production", "Sim/Motes", "Sim/Keeper", "Sim/Game",
+  "Sim/Bank", "Sim/Offers", "Sim/Talents", "Sim/Orders", "Sim/Pantry", "Sim/Companions", "Sim/Collections", "Sim/Decor",
+  "Sim/Stall", "Sim/Feats", "Data/Constants", "Data/Catalog", "Data/Genes",
+  "Data/Species", "Data/Pages", "Data/KeeperPath", "Data/Talents", "Adapters/WoWEnv", "Adapters/Living", "UI/Kit", "UI/Roster" }) do
   FILES[#FILES + 1] = assert(loadfile("AzerothAquarium/" .. path .. ".lua"))
 end
 

@@ -9,6 +9,12 @@ local ns = W.loadAddon((W.new()))
 local Game = ns.Game
 local copy = ns.Util.deepCopy
 
+local function keeper(level, xp, total)
+  return { level = level, xp = xp, total = total, talents = {}, respecFeeAt = 0, offers = {}, bank = 0,
+    bankWeek = { week = 0, quests = 0, kills = 0, encounters = {} }, once = { zones = {}, standings = {} },
+    skills = {}, free = { respec = 0, stall = {} } }
+end
+
 local RUNT, SOUND, HEFTY, PRIZE, LUNKER = 1, 3, 4, 5, 7
 -- Maps: Elwynn Forest 1429 asks for 6291 alone (Data/Pages.lua). 1427 has no page.
 local ELWYNN, NO_PAGE = 1429, 1427
@@ -74,7 +80,7 @@ T.describe("The two-catch example (milestone-readiness.md:39-48)", function()
       firsts = { species = true, grade = true, sheen = false }, firstLive = true, paidSpecies = true, page = { id = "elwynn", from = 0, to = 1 },
       glimmer = 103, xp = 93,
       levels = { { level = 2, purse = 20, reward = "naming your residents" } } })
-    T.deepEq(db.keeper, { level = 2, xp = 28, total = 93 })
+    T.deepEq(db.keeper, keeper(2, 28, 93))
     T.eq(db.wallet.glimmer, 103)
 
     local second = game:Catch(event({ ts = 1766600022 }))[1]
@@ -84,7 +90,7 @@ T.describe("The two-catch example (milestone-readiness.md:39-48)", function()
       firsts = { species = false, grade = true, sheen = false }, firstLive = false, paidSpecies = false, page = { id = "elwynn", from = 1, to = 2 },
       glimmer = 88, xp = 94,
       levels = { { level = 3, purse = 30, reward = "companion slot 1 and the turtle steward" } } })
-    T.deepEq(db.keeper, { level = 3, xp = 30, total = 187 })
+    T.deepEq(db.keeper, keeper(3, 30, 187))
     T.eq(db.wallet.glimmer, 191)
     T.eq(db.counts.live, 2)
   end)
@@ -142,9 +148,9 @@ T.describe("A catch that is no fish", function()
           firsts = { species = false, grade = false, sheen = false }, firstLive = false, paidSpecies = false,
           glimmer = 1, xp = 3, levels = {} }, kind)
         T.eq(db.wallet.glimmer, 1)
-        T.deepEq(db.keeper, { level = 1, xp = 3, total = 3 })
+        T.deepEq(db.keeper, keeper(1, 3, 3))
         T.eq(db.counts.live, 11)
-        T.deepEq(db.aquarium, ns.Aquarium.new())
+        T.deepEq(db.aquarium, Game.newState().aquarium)
         T.deepEq(db.pity, {})
         T.deepEq(db.codex.species, {})
         T.deepEq(db.codex.pages, {})
@@ -461,16 +467,20 @@ end)
 -- living-barrel.md section 1, a new account.
 local NEW = {
   seed = 0,
-  clock = { played = 0, serverDay = 0, dayOffset = 0, lastLogout = 0, fastSec = 0 },
+  clock = { played = 0, serverDay = 0, serverWeek = 0, dayOffset = 0, lastLogout = 0, fastSec = 0 },
   wallet = { glimmer = 0 },
-  keeper = { level = 1, xp = 0, total = 0 },
+  keeper = keeper(1, 0, 0),
   counts = { live = 0, feedHour = 0, feedXP = 0 },
   pity = {},
   rested = { centiHours = 400, sec = 0 },
   kinship = {},
-  aquarium = { nextId = 1, chambers = { brook = { level = 1, floor = 0, half = 0 } }, residents = {}, reserve = { slots = 10 },
-    released = {}, damaged = {} },
-  codex = { species = {}, pages = {}, counts = {}, live = {}, maps = {} },
+  aquarium = { nextId = 1, chambers = { brook = { level = 1, floor = 0, part = 0 } }, residents = {}, reserve = { slots = 10 },
+    released = {}, damaged = {}, decor = {}, companions = { owned = {}, slotted = {}, clock = { croaker = 0, seer = 0 } } },
+  codex = { species = {}, pages = {}, counts = {}, live = {}, maps = {}, finds = {}, coins = {}, trophies = {} },
+  orders = { weekly = { week = 0, list = {} }, daily = { day = 0, list = {} } },
+  food = { active = {}, stock = 0, week = 0, cooked = 0, dishes = 0 },
+  stall = { day = 0, rows = {}, bought = {} },
+  feats = { v = 1, earned = {}, crit = {}, milestones = {}, seen = { feats = {}, milestone = 0 }, track = {}, featured = {} },
   logs = { restock = {}, catchLog = {}, unknownIDs = {}, clock = {}, pedigree = {}, dropped = {} },
 }
 
@@ -680,13 +690,13 @@ T.describe("A damaged save", function()
     T.deepEq(Game.repair(db), {})
   end)
 
-  -- K1: the longest meal is a Hardy fish's, 150 minutes.
+  -- K1, K52 and talents: the longest meal lasts 232 minutes and 30 seconds.
   T.it("keeps a meal as long as the longest one, and no longer", function()
     local db = played()
     local r = db.aquarium.residents[1]
-    r.fedUntil = 40000 + 9000
+    r.fedUntil = 40000 + 13950
     T.deepEq(Game.repair(db), {})
-    r.fedUntil = 40000 + 9001
+    r.fedUntil = 40000 + 13951
     T.deepEq(Game.repair(db), { "aquarium.residents.1.fedUntil was damaged: now 0" })
     T.eq(r.fedUntil, 0)
   end)
@@ -698,7 +708,7 @@ T.describe("A damaged save", function()
       for _, id in ipairs({ "prize:6291", "sheen", "lunker", "legendary", "firstSheen" }) do db.pity[id] = bad end
       Game.repair(db)
       T.eq(game:Catch(event())[1].n, 1)
-      T.eq(db.pity.lunker, 1)
+      T.eq(db.pity.lunker, 8)
     end
   end)
 
@@ -947,7 +957,7 @@ end)
 T.describe("Tide's Favor", function()
   T.it("counts the catches of this account towards each guarantee", function()
     local game, db = newGame()
-    db.pity = { ["prize:6291"] = 4, sheen = 7, lunker = 9, legendary = 10 }
+    db.pity = { ["prize:6291"] = 4 * 8, sheen = 7 * 8, lunker = 9 * 8, legendary = 10 * 8 }
     db.counts.live = 10
     local function rows(id)
       local out = {}

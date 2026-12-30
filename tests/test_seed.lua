@@ -143,7 +143,7 @@ T.describe("The four that were rolled", function()
       return db.pity
     end
     local fresh = firstCatch(Game.newState())
-    T.eq(fresh["prize:6291"], 1)
+    T.eq(fresh["prize:6291"], 8)
     T.deepEq(firstCatch(state), fresh)
   end)
 end)

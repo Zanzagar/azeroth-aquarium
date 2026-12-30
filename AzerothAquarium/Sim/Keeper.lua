@@ -57,13 +57,6 @@ end
 -- section 7). A later rung that raises the last level or changes the curve first settles xp in its migration.
 function Keeper.repair(k)
   local cap, need, notes = ns.KeeperPath.cap(), ns.KP.need, {}
-  if k.skills ~= nil and type(k.skills) ~= "table" then
-    k.skills = nil
-    notes[#notes + 1] = "keeper.skills was damaged: waiting for a new baseline"
-  elseif k.skills and k.skills.fishing ~= nil and (not sound(k.skills.fishing) or k.skills.fishing < 1) then
-    k.skills.fishing = nil
-    notes[#notes + 1] = "keeper.skills.fishing was damaged: waiting for a new baseline"
-  end
   local level = sound(k.level) and k.level >= 1 and k.level <= cap and k.level or nil
   local xp, total = sound(k.xp) and k.xp or nil, sound(k.total) and k.total or nil
   local function covers(l) return l < cap and xp ~= nil and xp >= need(l) end
@@ -88,5 +81,54 @@ function Keeper.repair(k)
       notes[#notes + 1] = "keeper." .. name .. " was damaged: now " .. ("%.0f"):format(value)
     end
   end
+  return notes
+end
+
+-- The Path's records live alongside level and XP. A lost choice, rank or credit never pays a reward.
+function Keeper.newPath()
+  local path = ns.Bank.newState()
+  path.offers, path.skills, path.free = ns.Offers.newState(), {}, { respec = 0, stall = {} }
+  return ns.Util.mergeDefaults(path, ns.Talents.newState())
+end
+
+local function credits(list)
+  local keys, count = {}, 0
+  for i, price in pairs(list) do
+    count = count + 1
+    if sound(i) and i > 0 and sound(price) and price > 0 then keys[#keys + 1] = i end
+  end
+  table.sort(keys)
+  if #keys == count and (count == 0 or keys[count] == count) then return list end
+  local kept = {}
+  for i, key in ipairs(keys) do kept[i] = list[key] end
+  return kept
+end
+
+function Keeper.repairPath(k, week)
+  local notes = {}
+  local function mend(t, name, value, prefix)
+    t[name] = value
+    notes[#notes + 1] = "keeper." .. (prefix or "") .. name .. " was damaged: " ..
+      (value == nil and "dropped" or type(value) == "table" and "repaired" or "now 0")
+  end
+  if not ns.Talents.valid(k.talents, k.level) then mend(k, "talents", {}) end
+  if not sound(k.respecFeeAt) then mend(k, "respecFeeAt", 0) end
+  if type(k.offers) ~= "table" then mend(k, "offers", ns.Offers.newState()) end
+  if next(k.offers) ~= nil then
+    local rung = ns.KeeperPath.shipped
+    local pool = ns.Stall.pool(ns.DecorData, rung)
+    for _, line in ipairs(ns.Offers.repair(k.offers, rung, k.level, pool)) do notes[#notes + 1] = line end
+  end
+  for _, line in ipairs(ns.Bank.repair(k, week)) do notes[#notes + 1] = line end
+  if k.title ~= nil and (type(k.title) ~= "string" or k.title == "") then mend(k, "title", nil) end
+  if type(k.skills) ~= "table" then mend(k, "skills", {}) end
+  for _, skill in ipairs({ "fishing", "cooking" }) do
+    local best = k.skills[skill]
+    if best ~= nil and (not sound(best) or best < 1) then mend(k.skills, skill, nil, "skills.") end
+  end
+  if type(k.free) ~= "table" then mend(k, "free", { respec = 0, stall = {} }) end
+  if not sound(k.free.respec) then mend(k.free, "respec", 0, "free.") end
+  local kept = type(k.free.stall) == "table" and credits(k.free.stall) or {}
+  if kept ~= k.free.stall then mend(k.free, "stall", kept, "free.") end
   return notes
 end

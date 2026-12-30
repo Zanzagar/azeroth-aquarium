@@ -302,7 +302,7 @@ T.describe("The roll of a catch with a line in its water", function()
 
   T.it("is a Legendary when that is due, whatever it took", function()
     for _, n in ipairs(numbers) do
-      local pity = { legendary = 4999 } -- K15: within 5,000 catches
+      local pity = { legendary = 4999 * 8 } -- K15: within 5,000 catches
       local roll, line = rollOf(n, pity)
       T.truthy(line)
       T.eq(roll.q, 5)

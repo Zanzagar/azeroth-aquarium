@@ -1029,7 +1029,7 @@ T.describe("Tide's Favor on the trip panel", function()
 
   T.it("shows for the whole account while the mouse is on the footer, and there alone", function()
     local c = client()
-    c.pity = { sheen = 12, lunker = 249, legendary = 100, firstSheen = 1, ["prize:990001"] = 5 }
+    c.pity = { sheen = 12 * 8, lunker = 249 * 8, legendary = 100 * 8, firstSheen = 1, ["prize:990001"] = 5 * 8 }
     catch(c)
     c.Trip.Show()
     local footer = footerOf(c)
@@ -1037,7 +1037,7 @@ T.describe("Tide's Favor on the trip panel", function()
     T.eq(c.made.GameTooltipTemplate:IsShown(), true)
     T.deepEq(tip(c), { "Tide's Favor", "Sheen within 288 more fish", "Lunker in home waters within 1 more fish",
       "Legendary within 4,900 more fish" })
-    c.pity.sheen = 13
+    c.pity.sheen = 13 * 8
     lose(c, "bagsFull")
     T.eq(tip(c)[2], "Sheen within 287 more fish", "up to date with the panel")
     footer:GetScript("OnLeave")(footer)
