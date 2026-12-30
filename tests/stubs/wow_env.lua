@@ -511,6 +511,265 @@ inPart("UIPanelButtonTemplate", PANEL_BUTTON, function(frame, name, make, env)
   frame:SetScript("OnLeave", function() if env.GameTooltip then env.GameTooltip:Hide() end end)
 end, "Click", "OnMouseDown OnMouseUp OnShow OnEnable OnDisable")
 
+-- Keeper's Path. As above, model only the parts the windows use. No atlas metrics or font metrics of our own.
+-- SUPT:1008-1068, Mainline/SharedUIPanelTemplates.lua:309-434 and Camelot/SharedUIPanelTemplates.lua:12-14.
+local function sideIcon(tab, pressed)
+  tab.Icon:ClearAllPoints()
+  tab.Icon:SetPoint("CENTER", pressed and -3 or -4, pressed and -1 or 0)
+end
+local function fillIcon(tab)
+  if rawget(tab, "fillToInterior") then
+    local extent = rawget(tab, "interiorExtent") or 50
+    tab.Icon:SetTexCoord(0.03125, 0.96875, 0.03125, 0.96875)
+    tab.Icon:SetSize(extent, extent)
+  end
+end
+inPart("LargeSideTabButtonTemplate", {
+  SetCustomOnMouseUpHandler = function(self, handler) self.customMouseUpHandler = handler end,
+  SetFillToInterior = function(self, fill, extent)
+    self.fillToInterior, self.interiorExtent = fill, extent
+    fillIcon(self)
+  end,
+  SetChecked = function(self, checked)
+    local atlas = rawget(self, checked and "activeAtlas" or "inactiveAtlas")
+    if atlas then self.Icon:SetAtlas(atlas, true) end
+    self.SelectedTexture:SetShown(checked)
+    fillIcon(self)
+  end,
+}, function(tab, _, make, env)
+  for key in ("Background Icon SelectedTexture TabGlow HighlightTexture"):gmatch("%S+") do
+    tab[key] = make("Texture", nil, tab)
+  end
+  tab.Mask, tab.TabGlowAnimation = make("MaskTexture", nil, tab), tab:CreateAnimationGroup()
+  tab.TabGlow:SetAlpha(0)
+  local info = env.C_Texture and env.C_Texture.GetAtlasInfo and env.C_Texture.GetAtlasInfo("common-sidetab")
+  if info and info.width and info.height then tab:SetSize(info.width, info.height - 5) end
+  sideIcon(tab, false)
+  tab:SetScript("OnMouseDown", function(self, button)
+    if button == "LeftButton" then sideIcon(self, true) end
+  end)
+  tab:SetScript("OnMouseUp", function(self, button, inside)
+    if button == "LeftButton" then
+      sideIcon(self, false)
+      if env.PlaySound then env.PlaySound(841) end -- Mainline/SoundKitConstants.lua:38
+    end
+    local handler = rawget(self, "customMouseUpHandler")
+    if handler then handler(self, button, inside) end
+  end)
+  tab:SetScript("OnEnter", function(self)
+    if not rawget(self, "tooltipText") then return end
+    env.GameTooltip:SetOwner(self, "ANCHOR_RIGHT", -4, -4)
+    env.GameTooltip:SetText(self.tooltipText)
+    env.GameTooltip:Show()
+  end)
+  tab:SetScript("OnLeave", function() if env.GameTooltip then env.GameTooltip:Hide() end end)
+end)
+
+-- SUPT:932-1004, Mainline/SharedUIPanelTemplates.lua:251-281,437-468,542-585,611-670.
+inPart("PanelTabButtonTemplate", BUTTON, function(tab, _, make)
+  tab.__enabled, tab.__hoversDisabled, tab.__text = true, true, ""
+  tab:SetSize(10, 32)
+  tab:SetFrameLevel(tab:GetFrameLevel() + 4)
+  tab:RegisterEvent("DISPLAY_SIZE_CHANGED")
+  tab.Text = make("FontString", nil, tab)
+  tab.Text.SetText = function(_, text) tab:SetText(text) end
+  tab.Text.GetText = function() return tab:GetText() end
+  tab.TabTextures = {}
+  for key in ("LeftActive RightActive MiddleActive Left Right Middle LeftHighlight MiddleHighlight RightHighlight"):gmatch("%S+") do
+    tab[key] = make("Texture", nil, tab)
+    table.insert(tab.TabTextures, tab[key])
+  end
+  local parent = tab:GetParent()
+  parent.Tabs = rawget(parent, "Tabs") or {}
+  table.insert(parent.Tabs, tab)
+end, "Click", "OnShow OnEnter OnLeave OnEvent")
+
+local function panelTemplates(api, env)
+  local function get(frame, i)
+    return rawget(frame, "Tabs") and frame.Tabs[i] or env[frame:GetName() .. "Tab" .. i]
+  end
+  local function update(frame)
+    if not rawget(frame, "selectedTab") then return end
+    for i = 1, frame.numTabs do
+      local tab = get(frame, i)
+      local disabled = rawget(tab, "isDisabled")
+      local active = not disabled and frame.selectedTab == i
+      tab:SetEnabled(not disabled and not active)
+      for _, name in ipairs({ "Left", "Right", "Middle" }) do
+        tab[name]:SetShown(not active)
+        tab[name .. "Active"]:SetShown(active)
+      end
+      tab.Text:ClearAllPoints()
+      tab.Text:SetPoint("CENTER", tab, "CENTER", 0, active and -3 or 2)
+    end
+  end
+  api("PanelTemplates_SetNumTabs", function(frame, n)
+    frame.numTabs = n
+    for i = 2, n do get(frame, i):SetPoint("TOPLEFT", get(frame, i - 1), "TOPRIGHT", 3, 0) end
+  end)
+  api("PanelTemplates_SetTab", function(frame, i) frame.selectedTab = i update(frame) end)
+  api("PanelTemplates_DisableTab", function(frame, i) get(frame, i).isDisabled = 1 update(frame) end)
+  api("PanelTemplates_EnableTab", function(frame, i) get(frame, i).isDisabled = nil update(frame) end)
+end
+
+-- SUPT:141-147 and UI/Blizzard_ObjectiveTracker/Blizzard_ObjectiveTrackerModule.xml:4-12.
+inPart("UIPanelHideButtonNoScripts", BUTTON, function(button)
+  button.__enabled = true
+  button:SetSize(24, 24)
+  button:SetFrameLevel(510)
+end, "Click")
+inPart("ObjectiveTrackerModuleMinimizeButtonTemplate", BUTTON, function(button)
+  button.__enabled, button.smartNavigationIgnored = true, true
+  button:SetSize(16, 16)
+end, "Click")
+
+-- UI/Blizzard_ItemButton/Mainline/ItemButtonTemplate.xml:165-225. No ItemButtonMixin here.
+inPart("LargeItemButtonTemplate", BUTTON, function(button, _, make)
+  button.__enabled, button.largeItemButton = true, true
+  button:SetSize(147, 41)
+  button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  function button:Click(key, down)
+    if key ~= "RightButton" then return BUTTON.Click(self, key, down) end
+    if down then refuse("an item", "a press before release", 3) end
+    self.__calls[#self.__calls + 1] = { "Click", key, down }
+    local run = self.__enabled and self:GetScript("OnClick")
+    if run then run(self, key, false) end
+  end
+  button.Name, button.Count = make("FontString", nil, button), make("FontString", nil, button)
+  for key in ("Icon NameFrame IconBorder IconOverlay IconOverlay2"):gmatch("%S+") do
+    button[key] = make("Texture", nil, button)
+  end
+  button.IconBorder:Hide()
+  button.IconOverlay:Hide()
+  button.IconOverlay2:Hide()
+end, "Click")
+
+local function childButton(make, parent, size, name)
+  local button = make("Button", name, parent)
+  for method, how in pairs(BUTTON) do button[method] = how end
+  button.__enabled = true
+  button:SetSize(size, size)
+  return button
+end
+
+-- UI/Blizzard_PagedContent/Blizzard_PagingControls.xml:4-80, .lua:8-143. Default single-step navigation.
+inPart("PagingControlsHorizontalTemplate", {
+  GetMaxPages = function(self) return self.maxPages end,
+  GetCurrentPage = function(self) return self.currentPage end,
+  SetOverridePagedContentFrame = function(self, frame) self.overridePagedContentFrame = frame end,
+  SetMaxPages = function(self, n)
+    n = math.max(n, 1)
+    if n == self.maxPages then return end
+    self.maxPages = n
+    if n < self.currentPage then self:SetCurrentPage(n) else self:UpdateControls() end
+  end,
+  SetCurrentPage = function(self, page)
+    page = math.max(1, math.min(page, self.maxPages))
+    if page == self.currentPage then return false end
+    self.currentPage = page
+    self:UpdateControls()
+    local target = rawget(self, "overridePagedContentFrame") or self:GetParent()
+    -- A bare stub frame raises on an absent field. A mixin may supply it through __index.
+    local ok, callback = pcall(function() return target and target.OnPageChanged end)
+    if ok and callback then callback(target) end
+    return true
+  end,
+}, function(pager, _, make, env)
+  pager:SetSize(100, 32)
+  pager.PrevPageButton = childButton(make, pager, 32)
+  pager.NextPageButton = childButton(make, pager, 32)
+  pager.PageText = make("FontString", nil, pager)
+  pager.currentPage, pager.maxPages = 1, 1
+  pager.hideWhenSinglePage, pager.displayMaxPages = false, true
+  pager.currentPageOnlyText, pager.currentPageWithMaxText = env.PAGE_NUMBER, env.PAGE_NUMBER_WITH_MAX
+  function pager:UpdateControls()
+    self.PrevPageButton:SetEnabled(self.currentPage > 1)
+    self.NextPageButton:SetEnabled(self.currentPage < self.maxPages)
+    local hide = self.hideWhenSinglePage and self.maxPages <= 1
+    self:SetAlpha(hide and 0 or 1)
+    local format = rawget(self, self.displayMaxPages and "currentPageWithMaxText" or "currentPageOnlyText")
+    if not hide and format then self.PageText:SetText(format:format(self.currentPage, self.maxPages)) end
+  end
+  function pager:PreviousPage()
+    if self:SetCurrentPage(self.currentPage - 1) and rawget(self, "prevPageSound") and env.PlaySound then env.PlaySound(self.prevPageSound) end
+  end
+  function pager:NextPage()
+    if self:SetCurrentPage(self.currentPage + 1) and rawget(self, "nextPageSound") and env.PlaySound then env.PlaySound(self.nextPageSound) end
+  end
+  pager:UpdateControls()
+  pager.PrevPageButton:SetScript("OnClick", function() pager:PreviousPage() end)
+  pager.NextPageButton:SetScript("OnClick", function() pager:NextPage() end)
+  pager:SetScript("OnMouseWheel", function(self, delta)
+    if delta > 0 then self:PreviousPage() else self:NextPage() end
+  end)
+end)
+
+-- UI/Blizzard_SharedXML/Shared/InputBox/InputBoxTemplates.xml:43-70,180-257, .lua:131-132,175-235.
+-- Run OnTextChanged immediately for a programmatic change. The client can defer it to its next update.
+inPart("SearchBoxTemplate", {}, function(box, name, make, env)
+  local ctl = env.__ctl
+  box.__text, box.__auto = "", false
+  box.Instructions = make("FontString", nil, box)
+  box.Instructions:SetText(env.SEARCH)
+  for _, key in ipairs({ "Left", "Right", "Middle" }) do box[key] = make("Texture", nil, box) end
+  box.searchIcon = make("Texture", name and name .. "SearchIcon", box)
+  box.searchIcon:SetSize(10, 10)
+  local clear = childButton(make, box, 17, name and name .. "ClearButton")
+  box.clearButton = clear
+  clear.Icon = make("Texture", nil, clear)
+  clear.Icon:SetSize(10, 10)
+  clear.Icon:SetAlpha(0.5)
+  clear:SetScript("OnEnter", function(self) self.Icon:SetAlpha(1) end)
+  clear:SetScript("OnLeave", function(self) self.Icon:SetAlpha(0.5) end)
+  clear:SetScript("OnMouseDown", function(self)
+    if self:IsEnabled() then self.Icon:SetPoint("TOPLEFT", self, "TOPLEFT", 4, -4) end
+  end)
+  clear:SetScript("OnMouseUp", function(self) self.Icon:SetPoint("TOPLEFT", self, "TOPLEFT", 3, -3) end)
+  clear:SetScript("OnClick", function()
+    if env.PlaySound then env.PlaySound(856) end -- Mainline/SoundKitConstants.lua:48
+    box:SetText("")
+    box:ClearFocus()
+  end)
+  local function fire(script, ...)
+    local run = box:GetScript(script)
+    if run then run(box, ...) end
+  end
+  function box:IsAutoFocus() return self.__auto end
+  function box:SetAutoFocus(on) self.__auto = on or false end
+  function box:HasFocus() return ctl.focus == self end
+  function box:SetFocus()
+    if self:HasFocus() then return end
+    if ctl.focus then ctl.focus:ClearFocus() end
+    ctl.focus = self
+    fire("OnEditFocusGained")
+  end
+  function box:ClearFocus()
+    if not self:HasFocus() then return end
+    ctl.focus = nil
+    fire("OnEditFocusLost")
+  end
+  function box:SetText(text)
+    if self.__text == text then return end
+    self.__text = text
+    fire("OnTextChanged", false)
+  end
+  local function refresh(self)
+    local show = self:HasFocus() or self:GetText() ~= ""
+    local v = show and 1 or 0.6
+    self.searchIcon:SetVertexColor(v, v, v)
+    clear:SetShown(show)
+  end
+  box:SetScript("OnEditFocusGained", refresh)
+  box:SetScript("OnEditFocusLost", refresh)
+  box:SetScript("OnEscapePressed", box.ClearFocus)
+  box:SetScript("OnEnterPressed", box.ClearFocus)
+  box:SetScript("OnTextChanged", function(self)
+    refresh(self)
+    self.Instructions:SetShown(self:GetText() == "")
+  end)
+  refresh(box)
+end, "SetAutoFocus")
+
 -- A template that one test file alone needs: W.addTemplate(name, { methods =, children =, source = }), before the frames
 -- that use it. methods and children are as in the two tables above, and either may be left out. source says where the
 -- template is defined, as every entry above does. Each test file loads its own copy of this stub, so it stays there. A
@@ -875,6 +1134,7 @@ function M.new()
   api("GetBindingText", function(key, short) return key and (short == 1 and ctl.shortKeys[key] or key) or "" end)
   api("IsBindingForGamePad", function(key) return ("-" .. key):find("-PAD", 1, true) ~= nil end) -- NOW/Blizzard_SharedXML/Shared/GamepadConstants.lua:1-30
   env.Enum.SpellBookSpellBank = { Player = 0, Pet = 1 } -- NOW/Blizzard_APIDocumentationGenerated/SpellBookConstantsDocumentation.lua
+  panelTemplates(api, env)
   api("GetCurrentKeyBoardFocus", function() return ctl.focus end)
   -- NOW/Blizzard_UIParentPanelManager/Shared/UIParentPanelManager.lua:211-222, 1058-1076: no panel opens for the dead, nor beside a window
   -- that wants the screen for itself. ctl.dead, ctl.noPanels.
@@ -1215,9 +1475,21 @@ function M.new()
         return add("title", text)
       end,
       CreateButton = function(text, callback, data) return add("button", text, callback, data) end,
+      -- MenuUtil.lua:224-230, MenuTemplates.lua:384-395, Menu.lua:699,892, MenuVariants.lua:60-62.
+      CreateRadio = function(text, isSelected, callback, data)
+        local result = add("radio", text, callback, data)
+        entries[#entries].isSelected = isSelected
+        return result
+      end,
       CreateDivider = function() return add("divider") end,
     }), ...)
     drawn = true
+    for _, entry in ipairs(entries) do
+      if entry.kind == "radio" then
+        entry.selected = entry.isSelected(entry.data)
+        entry.isSelected = nil
+      end
+    end
     openMenu = nil -- every menu closes first (MenuManagerMixin:OpenMenuInternal, Menu.lua:2596-2607)
     if #entries == 0 then return nil end -- :2461-2467
     openMenu = { owner = owner, entries = entries }
@@ -1328,8 +1600,9 @@ function M.new()
     elseif which ~= nil then
       for _, entry in ipairs(menu.entries) do
         if entry.text == which then
-          if entry.kind == "button" then buttons = buttons + 1 end
-          if not found or entry.kind == "button" then found = entry end
+          local pressable = entry.kind == "button" or entry.kind == "radio"
+          if pressable then buttons = buttons + 1 end
+          if not found or pressable then found = entry end
         end
       end
     end
@@ -1337,7 +1610,7 @@ function M.new()
     if buttons > 1 then
       error(buttons .. " entries read " .. name .. ": say which by its place in ctl.menu().entries", 2)
     end
-    if found.kind ~= "button" then error(name .. " cannot be pressed: it is a " .. found.kind, 2) end
+    if found.kind ~= "button" and found.kind ~= "radio" then error(name .. " cannot be pressed: it is a " .. found.kind, 2) end
     playSound(856)
     if not found.callback then return end -- it closes nothing
     if found.callback(found.data, refusing("the input a menu's callback is given"), menuHandle) then

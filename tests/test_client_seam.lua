@@ -512,12 +512,18 @@ T.describe("Reading the world for Keeper's Path", function()
     ctl.professions = { indices = { nil, nil, nil, 8, 6 },
       info = { [8] = { "F", 1, 4 }, [6] = { "C", 1, 300 } } }
     T.deepEq(api.skills(), { fishing = 4, cooking = 300 })
+    local getInfo, calls = env.GetProfessionInfo, 0
+    env.GetProfessionInfo = function(i)
+      calls = calls + 1
+      return getInfo(i)
+    end
     for _, bad in ipairs({ secret, "4", -1, 0, 1.1, math.huge, 0/0 }) do
       ctl.professions.info[8][3] = bad
       T.deepEq(api.skills(), { cooking = 300 })
       ctl.professions.info[8][3] = 4
-      ctl.professions.indices[5] = bad
+      ctl.professions.indices[5], calls = bad, 0
       T.deepEq(api.skills(), { fishing = 4 })
+      T.eq(calls, 1, "ask only for Fishing")
       ctl.professions.indices[5] = 6
     end
     hide(env, 8, 300)
@@ -545,8 +551,15 @@ T.describe("The client's own messages", function()
     T.eq(api.gotAway(1, "Fort!"), false)
     T.eq(api.gotAway(1, secret), false)
     T.eq(api.gotAway(1, 1), false)
+    -- Same spelling, only the client's copy is hidden.
+    local reads = 0
+    env.issecretvalue = function()
+      reads = reads + 1
+      return reads == 2
+    end
+    T.eq(api.gotAway(1, "Fort!"), false)
     env.ERR_FISH_ESCAPED = secret
-    hide(env, "Fort!")
+    hide(env, secret)
     T.eq(api.gotAway(1, "Fort!"), false)
     T.eq(api.gotAway(1, secret), false)
     env.ERR_FISH_ESCAPED = nil
