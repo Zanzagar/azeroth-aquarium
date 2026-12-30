@@ -2,8 +2,8 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
-- **Development** — Claude Code. Reserve Codex for review.
-  [Resume here](docs/handoffs/2026-12-28-keepers-path.md) · [Switch agents](docs/handoffs/README.md)
+- **Development** — Codex, since December 29. Reviews stay pinned Codex reviews in fresh sessions; Claude reviews only on request.
+  [Resume here](docs/handoffs/2026-12-29-codex-takeover.md) · [Switch agents](docs/handoffs/README.md)
 - **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. Forever loaded schema 4 and
   recorded two AFK timer runs. Export 19 still has no fish. The default is **Pause the tank**.
   Keep watch is display-only. The full-screen view still needs client verification.
@@ -33,7 +33,7 @@ One page, current truth. Correct a line where it stands; history lives in git.
      [Lantern trials](docs/handoffs/2026-12-18-spyglass.md#lantern-and-the-build-runner) and the
      [newer ones](docs/handoffs/2026-12-18-spyglass.md#receipt-timing-and-the-runner). The owner chose to count each request once.
   7. The design rework of the audited defaults, and Comm message ids, before R3. The private U1–U12 page waits for the owner's answers.
-  - `tools/codex-slices.mjs` is needed only before a Codex-led multi-slice run.
+  - Codex builds one slice at a time. `tools/codex-slices.mjs` does not exist and is needed only for runs of several slices.
 - **DC1 Spyglass**, the Windows viewer and screensaver, was **merged on December 26** (`24e7791`). It ran on Windows in full, and GitHub built it.
   Before a beta tag: the client smoke steps in `docs/release.md`, with one real catch. No tag without the owner's word. The screensaver needs an
   NTFS drive ([owner](docs/design/owner-forks.md#decided-spyglass-windows-run-2026-12-25)). [Windows owns the selection](docs/design/owner-forks.md#decided-spyglass-windows-selection-2026-12-18),

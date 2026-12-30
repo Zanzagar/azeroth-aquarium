@@ -1,7 +1,8 @@
 # Codex on Azeroth Aquarium
 
 Measured on this box (Atman, WSL) on 2026-12-13 with Codex CLI 0.177.4 and `gpt-6.3-astra`
-(`docs/design/brief.md#decided-codex-takeover-2026-12-13`). `AGENTS.md` binds Codex as it binds every agent; this page
+(`docs/design/brief.md#decided-codex-takeover-2026-12-13`). On 2026-12-29 with 0.180.0 the guard checks passed and a session saw rules and skills;
+the traps at the end were not measured again. `AGENTS.md` binds Codex as it binds every agent; this page
 holds only what differs for Codex. After any Codex update, re-run `tools/codex-probe.sh` and
 `tools/capped.sh tools/check-codex-guards.sh`, and re-check the traps at the end: several of them are one release's behaviour.
 The research behind this page, with each claim's evidence: `~/.cache/azeroth-aquarium-scratch/session-1213/research/results.json`.
