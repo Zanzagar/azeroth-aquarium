@@ -1,4 +1,4 @@
--- The client calls R1 adds to Adapters/WoWEnv.lua (docs/design/living-barrel.md), and the parts of the stub client that
+-- The client calls R1 and R2 add to Adapters/WoWEnv.lua (docs/design/living-barrel.md), and the parts of the stub client that
 -- answer them. Stub-verified only: what the real client answers is not proved here.
 local T = ...
 local W = dofile("tests/stubs/wow_env.lua")
@@ -458,5 +458,193 @@ T.describe("The stub client: W.addTemplate", function()
     T.raises(function() add("ButtonFrameTemplate") end, "ButtonFrameTemplate is already")
     add("AaqTwiceTemplate")
     T.raises(function() add("AaqTwiceTemplate") end, "AaqTwiceTemplate is already")
+  end)
+end)
+
+-- Stub-verified only. P9, P10, P14, P15 and P29 still require the client.
+local secret = 127
+local function world()
+  local env, ctl = W.new()
+  local ns = {}
+  setfenv(assert(loadfile("AzerothAquarium/Adapters/WoWEnv.lua")), env)("AzerothAquarium", ns)
+  local api = ns.Env
+  hide(env, secret)
+  return api, env, ctl
+end
+
+T.describe("Reading the world for Keeper's Path", function()
+  T.it("distinguishes zero seconds and false from missing answers", function()
+    local api, _, ctl = world()
+    ctl.untilWeek, ctl.resting, ctl.titles[37] = 0, false, false -- Master Angler, boss-and-shore-assets.md:351
+    T.eq(api.untilWeeklyReset(), 0)
+    T.eq(api.resting(), false)
+    T.eq(api.titleKnown(37), false)
+    ctl.untilWeek, ctl.resting, ctl.titles[37] = 501.75, true, true
+    T.eq(api.untilWeeklyReset(), 501)
+    T.eq(api.resting(), true)
+    T.eq(api.titleKnown(37), true)
+    local asked = 0
+    ctl.api("IsTitleKnown", function() asked = asked + 1 return true end)
+    T.eq(api.titleKnown(secret), nil)
+    T.eq(api.titleKnown("37"), nil)
+    T.eq(api.titleKnown(37.5), nil)
+    T.eq(asked, 0)
+  end)
+
+  T.it("treats bad, secret, absent and failing readers as no answer", function()
+    local api, env = world()
+    local function check(fn)
+      env.C_DateAndTime.GetSecondsUntilWeeklyReset, env.IsResting, env.IsTitleKnown = fn, fn, fn
+      T.eq(api.untilWeeklyReset(), nil)
+      T.eq(api.resting(), nil)
+      T.eq(api.titleKnown(37), nil)
+    end
+    check(nil)
+    check(boom)
+    hide(env, true, secret)
+    check(function() return true end)
+    for _, v in ipairs({ secret, "1", -1, math.huge, 0/0 }) do check(function() return v end) end
+  end)
+
+  T.it("reads the fourth and fifth professions independently, even after an empty first answer", function()
+    local api, env, ctl = world()
+    T.deepEq(api.skills(), {})
+    ctl.professions = { indices = { nil, nil, nil, 8, 6 },
+      info = { [8] = { "F", 1, 4 }, [6] = { "C", 1, 300 } } }
+    T.deepEq(api.skills(), { fishing = 4, cooking = 300 })
+    for _, bad in ipairs({ secret, "4", -1, 0, 1.1, math.huge, 0/0 }) do
+      ctl.professions.info[8][3] = bad
+      T.deepEq(api.skills(), { cooking = 300 })
+      ctl.professions.info[8][3] = 4
+      ctl.professions.indices[5] = bad
+      T.deepEq(api.skills(), { fishing = 4 })
+      ctl.professions.indices[5] = 6
+    end
+    hide(env, 8, 300)
+    T.deepEq(api.skills(), {})
+    hide(env)
+    env.GetProfessionInfo = function(i) if i == 8 then boom() end return nil, nil, 5 end
+    T.deepEq(api.skills(), { cooking = 5 })
+    env.GetProfessionInfo = nil
+    T.deepEq(api.skills(), {})
+    env.GetProfessions = boom
+    T.deepEq(api.skills(), {})
+    env.GetProfessions = nil
+    T.deepEq(api.skills(), {})
+  end)
+end)
+
+local link = "|cnIQ1:|Hitem:990001:::::::::|h[Item]|h|r"
+T.describe("The client's own messages", function()
+  T.it("recognizes the localized escape text only", function()
+    local api, env = world()
+    env.ERR_FISH_ESCAPED = "Fort!"
+    T.eq(api.gotAway(secret, "Fort!"), true)
+    T.eq(api.gotAway(1, "Fort"), false)
+    hide(env, "Fort!")
+    T.eq(api.gotAway(1, "Fort!"), false)
+    T.eq(api.gotAway(1, secret), false)
+    T.eq(api.gotAway(1, 1), false)
+    env.ERR_FISH_ESCAPED = secret
+    hide(env, "Fort!")
+    T.eq(api.gotAway(1, "Fort!"), false)
+    T.eq(api.gotAway(1, secret), false)
+    env.ERR_FISH_ESCAPED = nil
+    T.eq(api.gotAway(1, nil), false)
+  end)
+
+  T.it("recognizes one item or a stack made by the player with literal punctuation and reordered fields", function()
+    local api, env = world()
+    env.LOOT_ITEM_CREATED_SELF = "Créé (+) %s."
+    env.LOOT_ITEM_CREATED_SELF_MULTIPLE = "Créé (%2$d×) %1$s."
+    T.eq(api.createdItem("Créé (+) " .. link .. "."), 990001)
+    T.eq(api.createdItem("Créé (12×) " .. link .. "."), 990001)
+    T.eq(api.createdItem("Créé (12×) " .. link .. "!"), nil)
+    T.eq(api.createdItem("Other: Créé (+) " .. link .. "."), nil)
+    T.eq(api.createdItem("Créé (+) item:990001."), nil)
+    env.LOOT_ITEM_CREATED_SELF_MULTIPLE = "You create: %sx%d."
+    T.eq(api.createdItem("You create: " .. link .. "x12."), 990001)
+    T.eq(api.createdItem("You create: " .. link .. "x12. Extra"), nil)
+    hide(env, "You create: " .. link .. "x12.")
+    T.eq(api.createdItem("You create: " .. link .. "x12."), nil)
+    T.eq(api.createdItem(secret), nil)
+    T.eq(api.createdItem(1), nil)
+    env.LOOT_ITEM_CREATED_SELF = "%f %s"
+    T.eq(api.createdItem("test"), nil, "a bad format is no answer")
+    env.LOOT_ITEM_CREATED_SELF = nil
+    hide(env, env.LOOT_ITEM_CREATED_SELF_MULTIPLE)
+    T.eq(api.createdItem("You create: " .. link .. "x12."), nil)
+  end)
+
+  T.it("requires a matching plain player GUID and a real link on loot", function()
+    local api, env, ctl = world()
+    local line, own = "Loot " .. link .. ".", ctl.playerGUID
+    T.eq(api.lootedItem(line, own), 990001)
+    T.eq(api.lootedItem(line, "Other"), nil)
+    T.eq(api.lootedItem("item:990001", own), nil)
+    T.eq(api.lootedItem(secret, own), nil)
+    T.eq(api.lootedItem(3, own), nil)
+    hide(env, own)
+    T.eq(api.lootedItem(line, own), nil)
+    T.eq(api.lootedItem(line, secret), nil)
+    hide(env, secret)
+    ctl.playerGUID = secret
+    T.eq(api.lootedItem(line, own), nil)
+    env.UnitGUID = boom
+    T.eq(api.lootedItem(line, own), nil)
+    env.UnitGUID = nil
+    T.eq(api.lootedItem(line, nil), nil)
+  end)
+
+  T.it("requests a reload only on a known clear combat check", function()
+    local api, env, ctl = world()
+    for _, bad in ipairs({ true, secret, "false" }) do
+      env.InCombatLockdown = function() return bad end
+      T.eq(api.reload(), false)
+    end
+    env.InCombatLockdown = function() return false end
+    hide(env, false)
+    T.eq(api.reload(), false)
+    hide(env)
+    env.InCombatLockdown = nil
+    T.eq(api.reload(), false)
+    env.InCombatLockdown = boom
+    T.eq(api.reload(), false)
+    T.eq(ctl.reloadCalls, 0)
+    env.InCombatLockdown = function() return false end
+    T.eq(api.reload(), true)
+    T.eq(ctl.reloadCalls, 1)
+    env.ReloadUI = boom
+    T.eq(api.reload(), false)
+    env.ReloadUI = nil
+    T.eq(api.reload(), false)
+  end)
+end)
+
+T.describe("Keeper's Path client contracts", function()
+  T.it("provides the three non-nil answers of a fresh client", function()
+    local api = world()
+    T.eq(type(api.untilWeeklyReset()), "number")
+    T.eq(api.resting(), false)
+    T.eq(api.titleKnown(37), false)
+  end)
+  T.it("rejects junk after an item ID", function()
+    local api, env, ctl = world()
+    env.LOOT_ITEM_CREATED_SELF = "Made %s"
+    local bad = "|Hitem:990001junk|h[Item]|h"
+    T.eq(api.lootedItem(bad, ctl.playerGUID), nil)
+    T.eq(api.createdItem("Made " .. bad), nil)
+    T.eq(api.createdItem("Made |Hitem:990001|h[Item]|h"), 990001)
+  end)
+  T.it("requires a positive stack size", function()
+    local api, env = world()
+    env.LOOT_ITEM_CREATED_SELF_MULTIPLE = "Made %sx%d."
+    T.eq(api.createdItem("Made " .. link .. "x0."), nil)
+  end)
+  T.it("recognizes widget methods in the generated signatures", function()
+    local sig = dofile("tests/stubs/signatures.lua")
+    for _, name in ipairs({ "EditModeManagerFrame.IsShown", "PlayerCastingBarFrame.IsVisible", "UIParent.GetEffectiveScale" }) do
+      T.eq(sig[name].status, "IN-DUMP-UNDOCUMENTED", name)
+    end
   end)
 end)

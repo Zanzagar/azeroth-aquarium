@@ -574,6 +574,8 @@ function M.new()
   local ctl = {
     clock = 1000.0, timers = {}, tickers = {}, eventFrames = {}, printed = {}, errors = {},
     loot = nil, items = {}, spells = {}, displayToFile = {},
+    untilWeek = 0, resting = false,
+    titles = setmetatable({}, { __index = function() return false end }),
     professions = { indices = {} , info = {} },
     zone = { real = "Elwynn Forest", sub = "", map = nil },
     gameTime = { 12, 0 }, equip = {}, lure = { false }, playerGUID = "Player-1-0000000A",
@@ -912,6 +914,11 @@ function M.new()
   -- ForeverAPI d7ba56e docs/systems/DateAndTime.md:71-73. Twelve hours is only a number to start from; like ctl.serverTime
   -- it stands still until a test sets it.
   ctl.untilReset = 43200
+  -- ForeverAPI d7ba56e, docs/systems/DateAndTime.md:80, PlayerScript.md:1519 and Title.md:39.
+  -- PLAYER_UPDATE_RESTING and SKILL_LINES_CHANGED are in events.lua and fire through ctl.fire.
+  api("C_DateAndTime.GetSecondsUntilWeeklyReset", function() return ctl.untilWeek end)
+  api("IsResting", function() return ctl.resting end)
+  api("IsTitleKnown", function(maskID) return ctl.titles[maskID] end)
   api("C_DateAndTime.GetSecondsUntilDailyReset", function() return ctl.untilReset end)
   api("C_SkillInfo.GetSkillLineInfoByID", function(id) return ctl.skillLines and ctl.skillLines[id] end)
   api("C_Timer.After", function(sec, fn) ctl.timers[#ctl.timers + 1] = { due = ctl.clock + sec, fn = fn } end)

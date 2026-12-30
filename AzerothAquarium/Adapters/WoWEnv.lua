@@ -154,3 +154,103 @@ function Env.print(msg)
   local line = "|cff33ccffAzeroth Aquarium|r: " .. tostring(msg)
   if frame and frame.AddMessage then frame:AddMessage(line) else print(line) end
 end
+
+-- Keeper's Path. Stub-verified against ForeverAPI d7ba56e, docs/systems/. The client probes remain open.
+-- DateAndTime.md:80. The reset may be due now.
+function Env.untilWeeklyReset()
+  return whole(Env.call("C_DateAndTime.GetSecondsUntilWeeklyReset"), 0)
+end
+
+local function boolean(v)
+  if not Env.isSecret(v) and type(v) == "boolean" then return v end
+  return nil
+end
+
+-- PlayerScript.md:1519. P9 must still check the last answer at logout.
+function Env.resting() return boolean(Env.call("IsResting")) end
+
+local function positive(v)
+  local n = whole(v, 1)
+  if n and n == v then return n end
+  return nil
+end
+
+-- GetProfessions and GetProfessionInfo (docs/research/forever-api.md:181-189, Capture/Probe.lua:316-320).
+-- P10 remains open. Missing may mean unlearned or just not ready. Never take it as a rank or a baseline.
+local function rank(index)
+  if not positive(index) then return nil end
+  local _, _, value = Env.call("GetProfessionInfo", index)
+  return positive(value)
+end
+
+function Env.skills()
+  local _, _, _, fishing, cooking = Env.call("GetProfessions")
+  return { fishing = rank(fishing), cooking = rank(cooking) }
+end
+
+-- Title.md:39. P29 must still check Master Angler (mask 37, docs/research/boss-and-shore-assets.md:351).
+function Env.titleKnown(maskID)
+  if not positive(maskID) then return nil end
+  return boolean(Env.call("IsTitleKnown", maskID))
+end
+
+-- UI_ERROR_MESSAGE, as heard by Adapters/Line.lua. P14 still needs a real escape.
+function Env.gotAway(_, message)
+  return text(message) ~= nil and message == text(Env.resolve("ERR_FISH_ESCAPED"))
+end
+
+-- CHAT_MSG_LOOT, P10. Match the whole localized format, quoting literal punctuation. The item field may
+-- carry the client's colour prefix and reset. Support reordered %1$s and %2$d as well as %s and %d.
+local function linkID(line)
+  local payload = line:match("|Hitem:([^|]+)|h[^|]*|h")
+  local digits = payload and (payload:match("^(%d+):") or payload:match("^(%d+)$"))
+  return digits and positive(tonumber(digits))
+end
+
+local function creation(line, format)
+  if not text(format) then return nil end
+  local pattern, field, count = {}, false, false
+  local fmt = format:gsub("%%1%$s", "%%s"):gsub("%%2%$d", "%%d")
+  local i = 1
+  while i <= #fmt do
+    local c = fmt:sub(i, i)
+    if c == "%" then
+      i = i + 1
+      local code = fmt:sub(i, i)
+      if code == "s" and not field then field, c = true, "(.+)"
+      elseif code == "d" and not count then count, c = true, "[1-9]%d*"
+      elseif code == "%" then c = "%%"
+      else return nil end
+    elseif c:find("[%(%)%.%+%-%*%?%[%]%^%$]") then
+      c = "%" .. c
+    end
+    pattern[#pattern + 1] = c
+    i = i + 1
+  end
+  if not field then return nil end
+  local link = line:match("^" .. table.concat(pattern) .. "$")
+  if not link then return nil end
+  link = link:gsub("^|cn[%w_]+:", ""):gsub("^|c%x%x%x%x%x%x%x%x", ""):gsub("|r$", "")
+  if link:match("^|Hitem:%d+[^|]*|h[^|]*|h$") then return linkID(link) end
+end
+
+function Env.createdItem(line)
+  if not text(line) then return nil end
+  return creation(line, Env.resolve("LOOT_ITEM_CREATED_SELF"))
+    or creation(line, Env.resolve("LOOT_ITEM_CREATED_SELF_MULTIPLE"))
+end
+
+-- The 12th payload value identifies the player (Adapters/Catch.lua:391). Loot alone is no catch.
+function Env.lootedItem(line, guid)
+  if not text(line) or not text(guid) or guid ~= text(Env.call("UnitGUID", "player")) then return nil end
+  return linkID(line)
+end
+
+-- Called only by a click. P15 checks whether the client's reload really follows the request.
+function Env.reload()
+  if boolean(Env.call("InCombatLockdown")) ~= false then return false end
+  local reload = Env.resolve("ReloadUI")
+  if type(reload) ~= "function" then return false end
+  local ok = pcall(reload)
+  return ok
+end

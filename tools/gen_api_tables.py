@@ -76,6 +76,9 @@ def main():
         src += p.read_text(encoding="utf-8") + "\n"
     called = set(re.findall(r"\b(C_[A-Za-z0-9_]+\.[A-Za-z0-9_]+)\s*\(", src))
     called |= set(re.findall(r'Env\.call\(\s*"([A-Za-z0-9_.]+)"', src))
+    # LineKeys wraps Env.call in ask and answer. Restrict the short names to that adapter.
+    keys = (ROOT / "AzerothAquarium" / "Adapters" / "LineKeys.lua").read_text(encoding="utf-8")
+    called |= set(re.findall(r'\b(?:ask|answer)\(\s*"([A-Za-z0-9_.]+)"', keys))
     for m in re.findall(r"(?<![.:\w])([A-Z][A-Za-z0-9_]*)\s*\(", src):
         if m in funcs and "." not in m:
             called.add(m)
@@ -85,8 +88,12 @@ def main():
     for name in sorted(called):
         f = funcs.get(name)
         if not f:
-            in_dump = g.get(name) is not None or (
-                "." in name and name.split(".")[1] in tables.get(name.split(".")[0], {}))
+            top, _, member = name.partition(".")
+            kind = g.get(top)
+            in_dump = g.get(name) is not None or member in tables.get(top, {})
+            if isinstance(kind, str) and kind.startswith("o:"):
+                methods = api["widgets"].get(kind[2:], {}).get("methods") or {}
+                in_dump = in_dump or member in methods
             out.append(f"  [{lua_str(name)}] = {{ status = {lua_str('IN-DUMP-UNDOCUMENTED' if in_dump else 'ABSENT')} }},")
             continue
         status = f.get("status", "?")
