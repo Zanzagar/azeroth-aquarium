@@ -2,14 +2,14 @@
 
 One page, current truth. Correct a line where it stands; history lives in git.
 
-- **Development** — Codex, December 30. Keeper's Path wave 3 began with the login ledger and rested time on the integration branch.
+- **Development** — Codex, December 30. Keeper's Path now pays XP, draws from the Wayfarer bank and offers milestone choices on the integration branch.
   Codex reviews run in fresh sessions with a pinned model. Claude reviews only on request.
-  [Resume here](docs/handoffs/2026-12-30-keeper-login.md) · [Switch agents](docs/handoffs/README.md)
+  [Resume here](docs/handoffs/2026-12-30-keeper-xp.md) · [Switch agents](docs/handoffs/README.md)
 - **W1 Keep watch** deployed from main at `eb6cc57` on 2026-12-16. Forever loaded schema 4 and
   recorded two AFK timer runs. Export 19 still has no fish. The default is **Pause the tank**.
   Keep watch is display-only. The full-screen view still needs client verification.
   See `docs/handoffs/2026-12-14-w1-keep-watch.md`.
-- **Open tasks in order** ([details](docs/handoffs/2026-12-30-keeper-login.md)). The owner will not fish yet and wants
+- **Open tasks in order** ([details](docs/handoffs/2026-12-30-keeper-xp.md)). The owner will not fish yet and wants
   [building to go on](docs/design/owner-forks.md#decided-build-on-2026-12-26).
   1. **R1 Living Barrel** on `rung/r1-living-barrel` at `26cb886` includes the [first evening](docs/design/owner-forks.md#decided-first-evening-2026-12-29)
      changes, stub-verified with 2,728 tests. The December 27 whole-branch reviews preceded them. Repeat both reviews
@@ -21,8 +21,8 @@ One page, current truth. Correct a line where it stands; history lives in git.
      It awaits a quiet PC with both displays free. Verify the pictures and measurements before merging.
   3. **[The Line Home](docs/design/owner-forks.md#decided-line-home-2026-12-25)** step 1 on `rung/line-home`
      at `6bb51df` includes the first evening. 3,095 tests passed. The fishing row awaits real casts.
-  4. **R2 Keeper's Path** on `rung/r2-keepers-path` at `731f00a` includes the first evening, the save migration
-     and login, stub-verified with 4,460 tests. Next is `3-day-and-catch-sim-02-xp.md`. The engines
+  4. **R2 Keeper's Path** on `rung/r2-keepers-path` at `f88028a` includes the first evening, save migration,
+     login and level rewards, stub-verified with 4,483 tests. Next is `3-day-and-catch-sim-03-skills.md`. The engines
      on `rung/engines` remain at `2aeb6f3`. The owner [approved wiring before the second screen](docs/design/owner-forks.md#decided-wire-first-2026-12-29).
      The in-game second screen still needs half an hour with the owner in the client before building starts.
   5. **After a fishing session** (`/aquarium checklist`): pull the save at once, before 400 more loot windows. It gates R1 and the Catch slice. Then
