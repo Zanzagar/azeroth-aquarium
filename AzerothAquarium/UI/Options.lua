@@ -36,8 +36,8 @@ end
 -- docs/design/owner-forks.md#decided-small-answers-2026-12-25.
 local KEEP_CHOICES = {
   { value = "rule", label = "Keep the notable",
-    tooltip = "Firsts, Rare or better, Lunkers, and any fish while the tank has room. "
-      .. "Other repeats go back to the water for 1 Glimmer and 1 XP." }, -- room: a free place on display (K43)
+    tooltip = "Keep any fish while the tank has room. Reserve places go to the first live catch of each species, first sheens, "
+      .. "first grades from Hefty up, Rare or better fish and Lunkers. The rest go back for 1 extra Glimmer and 1 XP." }, -- room: a free place on display (K43)
   { value = "all", label = "Keep everything", tooltip = "Every fish, while there is room." },
 }
 

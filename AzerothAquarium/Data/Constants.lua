@@ -119,7 +119,7 @@ ns.K = {
     -- No Keeper gate is stated for the extra slots; the section 6.4 tables' model sold them from Keeper 8.
     withBandedCask = 1, costs = { 2100, 8400, 25200 }, provisional = true },
   K24 = { -- docs/design/gdd.md:203 Reserve slots (dormant storage)
-    -- No Keeper gate is stated; the section 6.4 tables' model sold them from Keeper 5.
+    keeper = 5, -- first evening 2E, docs/design/owner-forks.md#decided-first-evening-2026-12-29
     free = 10, step = 10, costs = { 1400, 4200, 11200, 22400, 42000 }, max = 60,
     maxWithTalent = 70, -- the Reserve Keeper talent (keepers-path.md section 4.2)
     provisional = true },
@@ -148,6 +148,7 @@ ns.K = {
   K27 = { -- docs/design/gdd.md:206 Keeper XP to the next level: superseded by K101 (keepers-path.md:314)
     supersededBy = { "K101" }, provisional = true },
   K28 = { -- docs/design/gdd.md:207 Keeper XP sources (plus Codex, K12, orders, K29, and Lunkers and skill-ups, K102)
+    firstFish = 20, firstFishXP = 10, -- first evening 1D, docs/design/owner-forks.md#decided-first-evening-2026-12-29
     catch = 3, perGradeAboveSound = 1, restock = 1, feeding = 1, feedingPerHourMax = 10,
     spawn = 20, hatch = 15, fryGrowsUp = 50,
     -- A visitor's first visit pays 25: a finite pot, 25 x the visitors met (K30), not a rate. These rows pay none;

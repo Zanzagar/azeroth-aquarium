@@ -209,7 +209,7 @@ T.describe("A stack of three", function()
     saved[result.n], drawn[result.n] = c.db.counts.live, #c.ns.tank.swimmers
   end)
 
-  -- docs/design/milestone-readiness.md:42-51: the first Smallfish of an account pays 83 XP, which is level 2.
+  -- docs/design/milestone-readiness.md:42-51: the first Smallfish of an account pays 93 XP, which is level 2.
   T.it("is told unit by unit, the levels of each behind it, and once at the end that the view has changed", function()
     fish(c, { { id = SMALLFISH, qty = 3 } })
     local wanted, n, plain = {}, 0, 0
@@ -324,7 +324,7 @@ T.describe("A read-only session", function()
   T.it("plays on a copy of the tank when only the character's save is a newer addon's, and draws no seed", function()
     local account = copy(PLAYED)
     account.seed = 0
-    local c = play(account, { schema = 3 })
+    local c = play(account, { schema = 4 })
     T.eq(swimming(c), "1 2 3")
     T.eq(c.ns.Living.View().live, 4, "three fish and a skull")
     T.eq(c.ns.game.db.seed, 0)
@@ -759,5 +759,126 @@ T.describe("The slash commands", function()
     for _ = 1, 3 do say("buy") end
     T.eq(say("buy"), "Brookwater has its last frame.")
     T.deepEq(c.ctl.errors, {})
+  end)
+end)
+
+-- First evening 1D. Read through the same client events as the player, keeping the two saves separate.
+T.describe("Fishing skill and the Keeper", function()
+  local function rank(ctl, n)
+    ctl.professions = { indices = { [4] = 7 }, info = { [7] = { "Fishing", 1, n } } }
+  end
+  local function gain(c, n)
+    rank(c.ctl, n)
+    c.ctl.fire("SKILL_LINES_CHANGED")
+  end
+  local function resume(c, n, alt)
+    return login({ AzerothAquariumDB = copy(c.db), AzerothAquariumCharDB = not alt and copy(c.ns.charDB) or nil },
+      function(_, ctl) rank(ctl, n) end)
+  end
+
+  T.it("sets a delayed baseline, pays once across logins and never claims a catch", function()
+    local c = login()
+    T.eq(c.ns.charDB.credit.fishing, nil)
+    c.ns.Living.Skills({ fishing = 0 })
+    T.eq(c.ns.charDB.credit.fishing, nil)
+    gain(c, 4)
+    T.eq(c.db.keeper.total, 0)
+    T.truthy(c.ns.charDB.credit.fishing)
+    gain(c, 17)
+    T.eq(c.db.keeper.total, 65)
+    T.eq(c.db.keeper.level, 2)
+    T.eq(c.db.wallet.glimmer, 20)
+    T.eq(c.heard[1][1], "LIVING_LEVELS")
+    T.eq(c.heard[2][1], "LIVING_CHANGED")
+    gain(c, 17)
+    gain(c, 16)
+    T.eq(c.db.keeper.total, 65)
+    T.eq(c.db.counts.live, 0)
+    T.eq(c.db.clock.fishedAt, nil)
+    T.deepEq(c.db.logs.catchLog, {})
+    local again = resume(c, 18)
+    T.eq(again.db.keeper.total, 70)
+    T.eq(again.db.keeper.skills.fishing, 18)
+    T.deepEq(again.ctl.errors, {})
+  end)
+
+  T.it("does not pay an alt's old ranks or any rank over 300", function()
+    local c = login()
+    gain(c, 150)
+    local alt = resume(c, 1, true)
+    gain(alt, 150)
+    T.eq(alt.db.keeper.total, 0)
+    local master = resume(alt, 299, true)
+    T.eq(master.db.keeper.total, 0)
+    gain(master, 301)
+    gain(master, 302)
+    T.eq(master.db.keeper.total, 5)
+    T.eq(master.db.keeper.skills.fishing, 302)
+  end)
+
+  T.it("leaves both original saves alone when the character belongs to a newer build", function()
+    local c = login()
+    gain(c, 4)
+    local db, char = copy(c.db), { schema = 99, credit = { fishing = 1 } }
+    local before = copy(db)
+    local future = login({ AzerothAquariumDB = db, AzerothAquariumCharDB = char })
+    gain(future, 250)
+    future.ns.Living.Skills({ fishing = 250 })
+    T.eq(future.ns.game.db.keeper.total, 0)
+    T.deepEq(db, before)
+    T.deepEq(char, { schema = 99, credit = { fishing = 1 } })
+    T.deepEq(future.ctl.errors, {})
+  end)
+end)
+
+T.describe("An unreadable previous Fishing record", function()
+  T.it("rebuilds a broken account high without granting old points", function()
+    local c = login()
+    c.db.keeper.skills = { fishing = "bad" }
+    c.ns.charDB.credit = { fishing = 1 }
+    local again = login({ AzerothAquariumDB = copy(c.db), AzerothAquariumCharDB = copy(c.ns.charDB) }, function(_, ctl)
+      ctl.professions = { indices = { [4] = 7 }, info = { [7] = { "Fishing", 1, 80 } } }
+    end)
+    T.eq(again.db.keeper.total, 0)
+    T.eq(again.db.keeper.skills.fishing, 80)
+    T.deepEq(again.ctl.errors, {})
+  end)
+end)
+
+T.describe("The account best after damage", function()
+  local function character(account, char, n)
+    return login({ AzerothAquariumDB = copy(account), AzerothAquariumCharDB = copy(char) }, function(_, ctl)
+      ctl.professions = { indices = { [4] = 7 }, info = { [7] = { "Fishing", 1, n } } }
+    end)
+  end
+  T.it("does not pay a returning character's own ranks again after an alt rebuilds the best", function()
+    local a = character(nil, nil, 1)
+    local b = character(a.db, nil, 5)
+    a = character(b.db, a.ns.charDB, 100)
+    T.eq(a.db.keeper.total, 475)
+    a.db.keeper.skills = false
+    b = character(a.db, b.ns.charDB, 5)
+    T.eq(b.db.keeper.total, 475)
+    a = character(b.db, a.ns.charDB, 100)
+    T.eq(a.db.keeper.total, 475)
+    T.eq(a.db.keeper.skills.fishing, 100)
+    a = character(a.db, a.ns.charDB, 101)
+    T.eq(a.db.keeper.total, 480)
+  end)
+end)
+
+T.describe("Recovering a remembered rank before the client answers", function()
+  T.it("restores the account best even on a brief visit inside an instance", function()
+    local c = login(nil, function(_, ctl)
+      ctl.professions = { indices = { [4] = 7 }, info = { [7] = { "Fishing", 1, 100 } } }
+    end)
+    c.db.keeper.skills.fishing = 5 -- another character already rebuilt a lost record
+    local visit = login({ AzerothAquariumDB = copy(c.db), AzerothAquariumCharDB = copy(c.ns.charDB) }, function(_, ctl)
+      ctl.api("IsInInstance", function() return true, "party" end)
+    end)
+    visit.ctl.fire("PLAYER_LOGOUT")
+    T.eq(visit.db.keeper.skills.fishing, 100)
+    T.eq(visit.db.keeper.total, 0)
+    T.deepEq(visit.ctl.errors, {})
   end)
 end)

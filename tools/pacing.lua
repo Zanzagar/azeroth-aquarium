@@ -23,7 +23,7 @@ P.TERMS = { "catches", "care", "feedXP", "kinship", "rested", "motes", "codex", 
 -- the slice report). Only "gdd" terms use them, so that model = "gdd" reproduces the published tables.
 local GDD = {
   nurseryKeeper = 8, -- K23 states no Keeper gate for the extra Nursery slots
-  reserveKeeper = 5, -- K24 states no Keeper gate for the Reserve slots
+  reserveKeeper = 5, -- also the first evening decision of December 29
   feedXPPerHour = 10, feedXPPerHourWithSteward = 5, -- K28: 1 XP a feeding, at most 10 a played h
   breedXPPerSlotHour = 12, breedFromHour = 1, -- K28's spawn 20, hatch 15 and grow-up 50, flattened per slot
   twoStarTick = 8, twoStarMinC = 30, -- page ** (the first Hefty or better) at minute 8
@@ -182,7 +182,7 @@ function P.sinks(K, gates)
   end
   for i, cost in ipairs(K.K24.costs) do
     add({ key = "Reserve " .. i, label = "Reserve to " .. (K.K24.free + i * K.K24.step), cost = cost,
-      keeper = gates == "gdd" and GDD.reserveKeeper or 1, requires = i > 1 and ("Reserve " .. (i - 1)) or nil,
+      keeper = gates == "gdd" and GDD.reserveKeeper or K.K24.keeper, requires = i > 1 and ("Reserve " .. (i - 1)) or nil,
       reserve = 1 })
   end
   for _, c in ipairs(K.K59.companions) do
@@ -1086,6 +1086,7 @@ function P.livingReport(K, columns, sample)
   line("Living Barrel (R1) pacing: tools/pacing.lua --r1 plays AzerothAquarium/Sim/Game.lua itself, second by second.")
   line("The player never stops fishing, and every catch is a fish. He sweeps the floor every minute, feeds a fish in the")
   line("second it turns hungry and buys each frame as soon as he can. He clicks no mote in flight, and moves and releases no fish.")
+  line("Baseline with no Fishing skill gains or Reserve purchases. The first 20 live fish each earn 10 extra XP.")
   line("Each figure is the median of %d seeds, or a dash where half of them or more never got there.", #columns[1].runs)
   line("C is catches per fishing hour. Times are played time.")
   line("")
@@ -1096,8 +1097,8 @@ function P.livingReport(K, columns, sample)
   end
   line("")
   line("Targets. HIT: every seed meets it, or their average where the target says so. The Keeper targets were set on a model")
-  line("that also counts further pages, orders, breeding, visitors, skill points and Feats (keepers-path.md:78). Living Barrel")
-  line("pays none of these yet.")
+  line("that also counts further pages, orders, breeding, visitors, skill points and Feats (keepers-path.md:78). This baseline")
+  line("includes none of these.")
   local columnsOfTarget = "%-43s %-5s %-9s %-12s %-12s %-12s %-17s %s"
   line(columnsOfTarget, "Target", "C", "species", "median", "average", "slowest", "in time", "verdict")
   for _, target in ipairs(livingTargets(K)) do

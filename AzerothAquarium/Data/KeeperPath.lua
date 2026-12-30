@@ -13,7 +13,7 @@ ns.KeeperPath = {
     [2] = { { text = "naming your residents" } },
     [3] = { { text = "companion slot 1 and the turtle steward", rung = 2 } },
     [4] = { { text = "the Glass Tank on sale" } },
-    [5] = { { text = "talents, orders and your first choice", rung = 2 } },
+    [5] = { { text = "more Reserve space in Residents" }, { text = "talents, orders and your first choice", rung = 2 } },
     [6] = { { text = "the murloc gleaner on sale", rung = 2 }, { text = "a talent point", rung = 2 } },
     [7] = { { text = "the Reef Tank on sale" }, { text = "a talent point", rung = 2 } },
     [8] = { { text = "visitors", rung = 6 }, { text = "a talent point", rung = 2 } },

@@ -1157,3 +1157,48 @@ T.describe("A login", function()
     T.deepEq(ctl.errors, {})
   end)
 end)
+
+T.describe("Buying ten Reserve places in Residents", function()
+  local function buyButton(c)
+    for _, button in ipairs(c.frames) do
+      local text = rawget(button, "__text")
+      if button:IsVisible() and text and text:find("^Buy 10") then return button end
+    end
+  end
+  -- A bare fallback button only records its SetEnabled calls in the stub.
+  local function enabled(button)
+    for i = #button.__calls, 1, -1 do
+      local call = button.__calls[i]
+      if call[1] == "SetEnabled" then return call[2] end
+    end
+  end
+  for _, opts in ipairs({ {}, { lacks = { "WowScrollBoxList", "UIPanelButtonTemplate" } } }) do
+    T.it("shows the price at Keeper 5, waits for funds, and keeps a second press from buying the next ten", function()
+      local c = client({}, opts)
+      c.roster.Show()
+      T.eq(buyButton(c), nil)
+      c.db.keeper.level = 5
+      pass(c, 1)
+      local button = buyButton(c)
+      T.truthy(button)
+      T.truthy(button:GetText():find("1,400", 1, true))
+      T.eq(enabled(button), false)
+      c.db.wallet.glimmer = 5600
+      pass(c, 1)
+      T.eq(enabled(button), true)
+      local queued = button:GetScript("OnClick")
+      click(c, button)
+      queued(button, "LeftButton", false) -- another press delivered before the player sees the new price
+      T.eq(c.db.aquarium.reserve.slots, 20)
+      T.eq(c.db.wallet.glimmer, 4200)
+      T.truthy(button:GetText():find("4,200", 1, true))
+      T.eq(enabled(button), false)
+      c.ctl.advance(1)
+      pass(c, 1)
+      T.eq(enabled(button), true)
+      click(c, button)
+      T.eq(c.db.aquarium.reserve.slots, 30)
+      T.eq(c.db.wallet.glimmer, 0)
+    end)
+  end
+end)

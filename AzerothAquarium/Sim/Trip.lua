@@ -52,6 +52,7 @@ local function newsOf(result)
   local firsts = result.firsts
   if firsts.species then return 1, "New species" end
   if result.firstLive then return 1, "First for the Living Barrel" end -- one of its kind was recorded before (gdd.md:249)
+  if firsts.grade and result.action == "restock" then return 2, "First " .. ns.Resident.GRADES[result.grade] .. ": restocked" end
   if firsts.grade then return 2, "Kept: first " .. ns.Resident.GRADES[result.grade] end
   if firsts.sheen then return 3, "Kept: first " .. result.sheen end
   if result.lunker then return 4, "Lunker" end

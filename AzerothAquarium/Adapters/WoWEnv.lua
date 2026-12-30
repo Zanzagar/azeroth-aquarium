@@ -36,9 +36,10 @@ end
 
 function Env.isSecret(v)
   local f = issecretvalue
-  if type(f) ~= "function" then return false end
+  -- FrameScript.md:297-303. If the check itself is refused, the value is unsafe to inspect or save.
+  if type(f) ~= "function" then return true end
   local ok, res = pcall(f, v)
-  return ok and res == true
+  return not ok or res ~= false
 end
 
 function Env.now() return GetTime() end

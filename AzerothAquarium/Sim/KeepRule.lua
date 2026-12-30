@@ -7,12 +7,14 @@ local _, ns = ...
 local KeepRule = {}
 ns.KeepRule = KeepRule
 
+local HEFTY = 4 -- K13. First evening 2E, owner-forks.md (December 29).
 local RARE = 3 -- its place in K14's tiers
 
 -- Why a fish is worth a place, or nil. The first that holds, in K43's order.
 local function reasonFor(fish, free)
   local firsts = fish.firsts
-  return firsts.species and "species" or firsts.grade and "grade" or firsts.sheen and "sheen"
+  local grade = firsts.grade and (free.display > 0 or fish.grade >= HEFTY)
+  return firsts.species and "species" or grade and "grade" or firsts.sheen and "sheen"
     or fish.q >= RARE and "rare" or fish.lunker and "lunker" or fish.rumour and "rumour"
     or free.display > 0 and "slot" or nil
 end
@@ -24,7 +26,7 @@ function KeepRule.whenFull(_, reason)
   return { action = "restock", reason = "full", wanted = reason }
 end
 
--- fish = { firsts = { species, grade, sheen }, q, lunker, rumour }, free = { display, reserve }: open places. rumour: what
+-- fish = { firsts = { species, grade, sheen }, grade, q, lunker, rumour }, free = { display, reserve }: open places. rumour: what
 -- ns.Legends.wants says, or nil for no. mode: "all" keeps every fish, and any other word is the rule. Returns { action = "display",
 -- "reserve" or "restock", reason, wanted }.
 function KeepRule.decide(fish, free, mode)

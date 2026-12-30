@@ -21,6 +21,9 @@ ns.RegisterModule("Roster", Roster)
 local L = {
   TITLE = "Residents",
   TANK = "In the tank", RESERVE = "Reserve", RELEASED = "Released",
+  BUY = "Buy %d · %s |T%d:14:14|t",
+  PLACES = "Add %d Reserve places for %s Glimmer.",
+  NEED = "Not enough Glimmer", WAIT = "Just bought: one moment",
   OF = "%d/%d", COUNT = "%d",
   DOT = "%s · %s",
   LEFT = "Released: %s left", BRING_BACK = "Bring back",
@@ -39,7 +42,8 @@ local TUNABLE = {
   width = 330, height = 424, -- as wide as the trip summary (ui-style.md section 3), as high as Blizzard's own panels come
   besideCard = 200, -- left of the middle of the screen: half of the card's 384, and the gap
   left = 10, right = 20, top = 26, bottom = 6, -- the list's distance from the panel's edges: the title above, the bar beside
-  headHeight = 26,
+  headHeight = 26, buyWidth = 150, buyRest = 1, -- seconds between purchases, as for frames
+
   rowHeight = 48, -- the art's 46 and a gap
   iconLeft = 4, icon = 38, -- as large as in Blizzard's own lists, and on the art, to leave room beside it
   textLeft = 46, textWidth = 160, -- the rest of the art's 209. A longer name ends in dots
@@ -56,6 +60,20 @@ local draw
 
 -- What a line can be ---------------------------------------------------------------------------------------------------
 
+local COINS = 120 -- SOUNDKIT.LOOT_WINDOW_COIN_SOUND, UI/Blizzard_SharedXML/Mainline/SoundKitConstants.lua:3
+local GLIMMER = 132877 -- docs/design/owner-forks.md#decided-glimmer-icon-2026-12-07
+local bought
+
+-- A visible price buys one tier in one click. A redrawn line may already have another price on it.
+local function buyPlaces(button)
+  if not button.offer or bought and Env.now() - bought < TUNABLE.buyRest then return end
+  if ns.Living.BuyReserve(button.offer.slots) then
+    bought = Env.now()
+    Kit.Sound(COINS)
+  end
+  draw()
+end
+
 local function buildHead(line)
   local head = CreateFrame("Frame", nil, line)
   head:SetAllPoints(line)
@@ -63,12 +81,28 @@ local function buildHead(line)
   head.Label:SetPoint("LEFT", 4, 0)
   head.Count = head:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
   head.Count:SetPoint("LEFT", head.Label, "RIGHT", 4, 0)
+  head.Buy = Kit.Button(head, "", buyPlaces)
+  head.Buy:SetPoint("RIGHT", -4, 0)
+  head.Buy:SetWidth(TUNABLE.buyWidth)
+  Kit.Tooltip(head.Buy, function(tooltip)
+    local offer = head.Buy.offer
+    if offer then Env.call("GameTooltip_SetTitle", tooltip, L.PLACES:format(offer.step, Kit.Number(offer.cost))) end
+  end)
   return head
 end
 
 local function drawHead(head, shows)
   head.Label:SetText(shows.head)
   head.Count:SetText(shows.count)
+  local offer = shows.offer
+  local shown = offer and offer.why ~= "keeper"
+  head.Buy.offer = shown and offer or false
+  head.Buy:SetShown(shown)
+  if shown then
+    head.Buy:SetText(L.BUY:format(offer.step, Kit.Number(offer.cost), GLIMMER))
+    local wait = bought and Env.now() - bought < TUNABLE.buyRest
+    head.Buy:SetReason(not offer.can and L.NEED or wait and L.WAIT or nil)
+  end
   Kit.Tooltip(head, shows.tip and function(tooltip)
     Env.call("GameTooltip_SetTitle", tooltip, shows.head)
     Env.call("GameTooltip_AddNormalLine", tooltip, shows.tip)
@@ -179,15 +213,15 @@ local function elementsOf(view)
   local elements = {}
   local noReserve = #view.reserve.rows >= view.reserve.slots
   local isFull = noReserve and #view.display >= view.chamber.capacity
-  local function group(head, count, rows, tip)
-    elements[#elements + 1] = { group = head, shows = { head = head, count = count, tip = tip } }
+  local function group(head, count, rows, tip, offer)
+    elements[#elements + 1] = { group = head, shows = { head = head, count = count, tip = tip, offer = offer } }
     for _, fish in ipairs(rows) do
       elements[#elements + 1] = { group = head, id = fish.id, shows = { fish = fish, isFull = isFull } }
     end
   end
   group(L.TANK, L.OF:format(#view.display, view.chamber.capacity), view.display)
   group(L.RESERVE, L.OF:format(#view.reserve.rows, view.reserve.slots), view.reserve.rows,
-    noReserve and (isFull and L.FULL or L.FULL_MOVE) or L.RESTING:format(view.reserve.slots))
+    noReserve and (isFull and L.FULL or L.FULL_MOVE) or L.RESTING:format(view.reserve.slots), view.reserve.offer)
   if #view.released > 0 then group(L.RELEASED, L.COUNT:format(#view.released), view.released) end
   return elements
 end

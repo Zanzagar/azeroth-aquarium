@@ -97,7 +97,12 @@ end
 -- so beside it the tank starts empty. The account's seed is drawn once and never again (living-barrel.md section 7).
 function Living.Start()
   ns.game, who = ns.Game.new(ns.dbReport.future and ns.Game.newState() or ns.db), Env.who()
-  local db = playing().db
+  local game = playing()
+  local db = game.db
+  -- A visit inside an instance may have no live skill read. Restore what this character can prove now.
+  -- Only records still present on the account or a returning character can be recovered.
+  local credit = not ns.readOnly and ns.charDB and ns.charDB.credit
+  if credit and credit.fishingBest then game:Skills({ fishing = credit.fishingBest }, true) end
   if db.seed == 0 and not ns.readOnly then
     db.seed = math.max(1, ns.Rolls.seedFrom("account", Env.serverTime(), math.floor(Env.now() * 1000)))
   end
@@ -142,6 +147,17 @@ function Living.Cast()
   playing():Cast()
   tell({})
   return true
+end
+
+-- A missing profession can simply be loading. Mark this character only on the first real answer.
+function Living.Skills(read, leaving)
+  if ns.readOnly or not read.fishing then return end
+  local game, credit = playing(), ns.charDB.credit
+  local xp, levels = game:Skills(read, not credit.fishing)
+  if not xp then return end
+  credit.fishingBest = game.db.keeper.skills.fishing
+  if not credit.fishing then credit.fishing = math.max(1, game.db.clock.serverDay) end
+  if xp > 0 and not leaving then tell(#levels > 0 and { { "LIVING_LEVELS", levels } } or {}) end
 end
 
 -- Every hungry fish eats. Returns true and how many did.
@@ -198,6 +214,7 @@ function Living.Release(id) return act("Release", id, Env.serverTime()) end
 function Living.Undo(id) return act("Undo", id, Env.serverTime()) end
 function Living.Rename(id, text) return act("Rename", id, text) end
 function Living.Buy() return act("Buy") end
+function Living.BuyReserve(slots) return act("BuyReserve", slots) end
 function Living.SetDay(day) return act("SetDay", day) end
 
 -- /aquarium day. Returns true and the day it is now.

@@ -1,6 +1,6 @@
 -- One step of the sim a second, whether the tank's window is open or not, and every reason not to (docs/design/gdd.md:173, :323).
 -- Implements docs/design/owner-forks.md#decided-round3-defaults-2026-12-07: K301's presence rule, which ns.Away keeps. Fishing under
--- /afk is presence, so the tank runs. Nothing here catches up on time that was not paid, and no Fishing rank is ever read.
+-- /afk is presence, so the tank runs. Nothing here catches up on time that was not paid, and a Fishing rank never counts as a catch.
 -- What holds is asked once a second, at the step. What begins and ends between two steps, a short fight say, is not seen.
 -- It also tells ns.Living of a Fishing cast (K46), of the server's day and of the logout.
 --   ns.Ticker.Reason()   why the tank stood still at the last step: "restricted", "instance" or "away", or nil when it ran
@@ -57,11 +57,25 @@ local function followDay(now)
   if day ~= ns.game.db.clock.serverDay then ns.Living.SetDay(day) end
 end
 
+-- SKILL_LINES_CHANGED (ForeverAPI events) can arrive in a fight, before the rank, or not at all on login.
+-- A readable rank can still be the old one. Check once a minute and once more before leaving.
+local skillsDue = 0
+local function skills(now, leaving)
+  if ns.readOnly or not leaving and now < skillsDue then return end
+  if ns.Comm:IsPaused() or Env.inInstance() then return end
+  local combat = Env.call("InCombatLockdown") -- ForeverAPI docs/globals-undocumented.md:962
+  if Env.isSecret(combat) or combat then return end
+  local read = Env.skills()
+  skillsDue = now + Ticker.TUNABLE.dayEvery
+  ns.Living.Skills(read, leaving)
+end
+
 local function step()
   local now = Env.now()
   local passed = math.min(now - last, longest)
   last = now
   followDay(now)
+  skills(now)
   local other = place()
   reason = ns.Comm:IsPaused() and "restricted" or other
   longest = reason and 1 or Ticker.TUNABLE.longestStep
@@ -103,7 +117,15 @@ function handlers.UNIT_SPELLCAST_SENT(unit, _, _, spellID)
   if ns.FISHING_SPELLS[spellID] then ns.Living.Cast() end
 end
 
-function handlers.PLAYER_LOGOUT() ns.Living.Logout() end
+function handlers.SKILL_LINES_CHANGED()
+  skillsDue = 0
+  skills(Env.now())
+end
+
+function handlers.PLAYER_LOGOUT()
+  ns.Living.Logout()
+  skills(Env.now(), true)
+end
 
 -- Main.lua has started the tank by now. Without one this raises before anything here runs.
 function Ticker:OnLogin()
@@ -115,6 +137,8 @@ function Ticker:OnLogin()
   self.frame = frame
   frame:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
   frame:RegisterEvent("PLAYER_LOGOUT")
+  frame:RegisterEvent("SKILL_LINES_CHANGED")
   frame:SetScript("OnEvent", function(_, event, ...) handlers[event](...) end)
+  handlers.SKILL_LINES_CHANGED()
   if not Env.call("C_Timer.NewTicker", 1, tick) then chain() end -- K47: 1 Hz
 end

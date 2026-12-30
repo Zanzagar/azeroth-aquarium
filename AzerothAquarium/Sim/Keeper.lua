@@ -39,12 +39,31 @@ end
 -- A number a save may hold (living-barrel.md section 1).
 local function sound(v) return type(v) == "number" and v >= 0 and v < 2 ^ 53 and v == math.floor(v) end
 
+-- First evening 1D. Keep the actual high-water mark even above K102's last paying point.
+-- A character's first reading raises the account best without paying for any of those points.
+function Keeper.fishing(k, rank, first)
+  if not sound(rank) or rank < 1 then return nil end
+  k.skills = k.skills or {}
+  local best = k.skills.fishing
+  if best and rank <= best then return 0 end
+  k.skills.fishing = rank
+  if first or not best then return 0 end
+  return (math.min(rank, 300) - math.min(best, 300)) * ns.KP.K102.skillPointXP
+end
+
 -- Mends a Keeper out of a save where it stands. Returns a list of notes, empty when nothing was wrong.
 -- In R1 total is the cost of the levels and xp together, so either half brings back the other. A level put back too low,
 -- or xp that covers the next level, would pay a purse for nothing, and no repair grants anything (living-barrel.md
 -- section 7). A later rung that raises the last level or changes the curve first settles xp in its migration.
 function Keeper.repair(k)
   local cap, need, notes = ns.KeeperPath.cap(), ns.KP.need, {}
+  if k.skills ~= nil and type(k.skills) ~= "table" then
+    k.skills = nil
+    notes[#notes + 1] = "keeper.skills was damaged: waiting for a new baseline"
+  elseif k.skills and k.skills.fishing ~= nil and (not sound(k.skills.fishing) or k.skills.fishing < 1) then
+    k.skills.fishing = nil
+    notes[#notes + 1] = "keeper.skills.fishing was damaged: waiting for a new baseline"
+  end
   local level = sound(k.level) and k.level >= 1 and k.level <= cap and k.level or nil
   local xp, total = sound(k.xp) and k.xp or nil, sound(k.total) and k.total or nil
   local function covers(l) return l < cap and xp ~= nil and xp >= need(l) end

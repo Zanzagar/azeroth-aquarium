@@ -105,7 +105,8 @@ local function saveStatus()
   ns.capture:SetMeta("modules", status)
   -- The sanitizer keeps 64 entries of a table (Core/Capture.lua), and we have more files. These are our own names, so the
   -- whole list goes in as it is.
-  ns.capture.store.meta.modules.loaded = loaded
+  local modules = ns.capture.store.meta.modules
+  if type(modules) == "table" then modules.loaded = loaded end
 end
 
 local function step(name, fn)

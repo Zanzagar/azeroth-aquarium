@@ -578,3 +578,100 @@ T.describe("Without a tank", function()
     T.eq(#ctl.errors, faults)
   end)
 end)
+
+T.describe("A safe time to ask for Fishing", function()
+  T.it("retries a missing rank, defers in an instance and catches up exactly once", function()
+    local c = login()
+    c.ctl.professions = { indices = { [4] = 7 }, info = { [7] = { "Fishing", 1, 40 } } }
+    c.st.secret = 40
+    c.ctl.fire("SKILL_LINES_CHANGED")
+    T.eq(c.ns.charDB.credit.fishing, nil)
+    c.st.secret = nil
+    c.ctl.advance(60)
+    T.eq(c.db.keeper.skills.fishing, 40)
+    T.eq(c.db.keeper.total, 0)
+    c.st.inside = true
+    c.ctl.professions.info[7][3] = 43
+    c.ctl.fire("SKILL_LINES_CHANGED")
+    c.ctl.advance(2)
+    T.eq(c.db.keeper.total, 0)
+    c.st.inside = false
+    c.ctl.advance(1)
+    T.eq(c.db.keeper.total, 15)
+    c.ctl.advance(60)
+    T.eq(c.db.keeper.total, 15)
+    T.deepEq(c.ctl.errors, {})
+  end)
+end)
+
+T.describe("Fishing during a restriction", function()
+  T.it("waits for combat to end before asking about the skill line", function()
+    local c = login()
+    local locked, reads = true, 0
+    c.ctl.api("InCombatLockdown", function() return locked end)
+    c.ctl.api("GetProfessions", function()
+      reads = reads + 1
+      return nil, nil, nil, 7
+    end)
+    c.ctl.professions.info[7] = { "Fishing", 1, 6 }
+    -- The independent capture probe makes its own observation of this event. Test just the gameplay listener.
+    local frame = c.ns.Ticker.frame
+    frame:GetScript("OnEvent")(frame, "SKILL_LINES_CHANGED")
+    c.ctl.advance(2)
+    T.eq(reads, 0)
+    locked = false
+    c.ctl.advance(1)
+    T.eq(reads, 1)
+    T.eq(c.db.keeper.skills.fishing, 6)
+    T.eq(c.db.keeper.total, 0)
+  end)
+end)
+
+T.describe("A skill event ahead of its rank", function()
+  local function trained()
+    return login(nil, function(_, _, ctl)
+      ctl.professions = { indices = { [4] = 7 }, info = { [7] = { "Fishing", 1, 40 } } }
+    end)
+  end
+  T.it("finds a new point even if the event still showed the old rank", function()
+    local c = trained()
+    c.ctl.fire("SKILL_LINES_CHANGED")
+    c.ctl.professions.info[7][3] = 41
+    c.ctl.advance(120)
+    T.eq(c.db.keeper.total, 5)
+    T.eq(c.db.keeper.skills.fishing, 41)
+    T.eq(c.db.counts.live, 0)
+  end)
+  T.it("checks once more before an alt can raise the account best", function()
+    local c = trained()
+    c.ctl.professions.info[7][3] = nil
+    c.ctl.fire("SKILL_LINES_CHANGED")
+    c.ctl.professions.info[7][3] = 41
+    c.ctl.fire("PLAYER_LOGOUT")
+    T.eq(c.db.keeper.total, 5)
+    local alt = login({ AzerothAquariumDB = copy(c.db) }, function(_, _, ctl)
+      ctl.professions = { indices = { [4] = 7 }, info = { [7] = { "Fishing", 1, 50 } } }
+    end)
+    T.eq(alt.db.keeper.total, 5)
+    T.eq(alt.db.keeper.skills.fishing, 50)
+    T.deepEq(alt.ctl.errors, {})
+  end)
+end)
+
+T.describe("A level at logout", function()
+  T.it("saves the XP and purse silently", function()
+    local c = login(nil, function(_, _, ctl)
+      ctl.professions = { indices = { [4] = 7 }, info = { [7] = { "Fishing", 1, 10 } } }
+    end)
+    local heard = 0
+    for _, name in ipairs({ "LIVING_LEVELS", "LIVING_CHANGED" }) do
+      c.ns.bus:On(name, function() heard = heard + 1 end)
+    end
+    c.ctl.professions.info[7][3] = 23
+    c.ctl.fire("PLAYER_LOGOUT")
+    T.eq(heard, 0)
+    T.eq(c.db.keeper.total, 65)
+    T.eq(c.db.keeper.level, 2)
+    T.eq(c.db.wallet.glimmer, 20)
+  end)
+end)
