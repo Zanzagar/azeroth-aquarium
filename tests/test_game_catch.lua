@@ -68,6 +68,20 @@ local function fullBarrel(n)
   return game, db
 end
 
+T.describe("The Wayfarer bank (K104)", function()
+  T.it("matches only catch, grade and restock on a first Lunker with two stars", function()
+    for bank, draw in pairs({ [0] = 0, [2] = 2, [500] = 7 }) do
+      local game, db = fullBarrel(20)
+      db.aquarium.reserve.slots, db.keeper.bank = 0, bank
+      local before = db.keeper.total
+      local out = catch(game, { item = MACKEREL, grade = LUNKER, lunker = true }, { map = 1411 })
+      -- 7 eligible, plus 100 for a Lunker, 40 for a new species, 120 for stars and 10 for the first evening.
+      T.deepEq({ out.banked, out.xp, db.keeper.total - before, game:View().keeper.bank },
+        { draw, 277 + draw, 277 + draw, bank - draw })
+    end
+  end)
+end)
+
 T.describe("The two-catch example (milestone-readiness.md:39-48)", function()
   -- These facts give a Sound and then a Hefty fish, neither of them Hardy or with a sheen.
   T.it("pays 93 XP and 103 Glimmer for the first fish, and 94 and 88 more for the second", function()
@@ -78,7 +92,7 @@ T.describe("The two-catch example (milestone-readiness.md:39-48)", function()
       bloated = false, unknown = false, home = true, map = ELWYNN, ts = 1766600002, grade = SOUND, w = 43, q = 1, score = 2,
       parts = { { "Sound", 2 } }, lunker = false, action = "display", reason = "species", id = 1,
       firsts = { species = true, grade = true, sheen = false }, firstLive = true, paidSpecies = true, page = { id = "elwynn", from = 0, to = 1 },
-      glimmer = 103, xp = 93,
+      glimmer = 103, xp = 93, banked = 0,
       levels = { { level = 2, purse = 20, reward = "naming your residents" } } })
     T.deepEq(db.keeper, keeper(2, 28, 93))
     T.eq(db.wallet.glimmer, 103)
@@ -88,7 +102,7 @@ T.describe("The two-catch example (milestone-readiness.md:39-48)", function()
       bloated = false, unknown = false, home = true, map = ELWYNN, ts = 1766600022, grade = HEFTY, w = 158, q = 1, score = 3,
       parts = { { "Hefty", 3 } }, lunker = false, action = "display", reason = "grade", id = 2,
       firsts = { species = false, grade = true, sheen = false }, firstLive = false, paidSpecies = false, page = { id = "elwynn", from = 1, to = 2 },
-      glimmer = 88, xp = 94,
+      glimmer = 88, xp = 94, banked = 0,
       levels = { { level = 3, purse = 30, reward = "companion slot 1 and the turtle steward" } } })
     T.deepEq(db.keeper, keeper(3, 30, 187))
     T.eq(db.wallet.glimmer, 191)
@@ -146,7 +160,7 @@ T.describe("A catch that is no fish", function()
         T.deepEq(result, { kind = kind, n = 11, item = 990001, caught = 990001, name = "A thing", bloated = false,
           unknown = true, home = false, map = ELWYNN, ts = 1766600002, lunker = false, action = "log",
           firsts = { species = false, grade = false, sheen = false }, firstLive = false, paidSpecies = false,
-          glimmer = 1, xp = 3, levels = {} }, kind)
+          glimmer = 1, xp = 3, banked = 0, levels = {} }, kind)
         T.eq(db.wallet.glimmer, 1)
         T.deepEq(db.keeper, keeper(1, 3, 3))
         T.eq(db.counts.live, 11)
@@ -731,6 +745,7 @@ T.describe("The view", function()
         offer = { slots = 20, step = 10, cost = 1400, keeper = 5, can = false, why = "keeper" } }, released = {}, glimmer = 0,
       floor = { glimmer = 0, landed = 0, cap = 0, full = false },
       keeper = { level = 1, xp = 0, need = 65, total = 0, capped = false, rank = "Apprentice",
+        bank = 0, points = 0, waiting = {},
         next = { level = 2, reward = "naming your residents" } },
       rested = { centiHours = 400, max = 800, active = false }, fishing = false, hungry = 0,
       nextFrame = { level = 2, name = "Banded Cask", cost = 300, keeper = 1, capacity = 6, can = false, why = "glimmer" },

@@ -100,6 +100,7 @@ function Living.Start()
   arrival, ledger = {}, nil
   ns.game, who = ns.Game.new(ns.dbReport.future and ns.Game.newState() or ns.db), Env.who()
   local game = playing()
+  game.offerMode = "waiting" -- a rank can arrive before login has the inputs for permanent choices
   local db = game.db
   -- A visit inside an instance may have no live skill read. Restore what this character can prove now.
   -- Only records still present on the account or a returning character can be recovered.
@@ -224,12 +225,12 @@ end
 
 function Living.View() return ns.game:View(Env.serverTime()) end
 
--- An action that ns.Game answers with true, or with nil and why not. A refused one has changed nothing.
+-- A successful action returns true and optionally the levels it paid. A refusal returns nil and a reason.
 local function act(name, ...)
   local game = playing()
-  local ok, why = game[name](game, ...)
-  if not ok then return nil, why end
-  tell({})
+  local ok, result = game[name](game, ...)
+  if not ok then return nil, result end
+  tell(result and #result > 0 and { { "LIVING_LEVELS", result } } or {})
   return true
 end
 
@@ -240,6 +241,8 @@ function Living.Undo(id) return act("Undo", id, Env.serverTime()) end
 function Living.Rename(id, text) return act("Rename", id, text) end
 function Living.Buy() return act("Buy") end
 function Living.BuyReserve(slots) return act("BuyReserve", slots) end
+function Living.ClaimOffer(level, kind) return act("ClaimOffer", level, kind) end
+function Living.Wear(key) return act("Wear", key) end
 function Living.SetDay(day) return act("SetDay", day) end
 
 function Living.NewDay(day, week)
@@ -285,9 +288,13 @@ end
 
 -- The skill-dependent half of login. Prior credit, other Feats and earned offers precede the ledger here.
 local function finishLogin(db, ctx)
+  ns.game.offerMode = ns.readOnly and "temporary" or nil
+  ctx.offers = attempt("offers", ns.Path.openEarned, db, ns.game.offerMode)
   attempt("resources", resources, db, ctx)
   ledger = attempt("ledger", ns.Goals.ledger, ctx) or {}
   ns.bus:Emit("LIVING_LEDGER")
+  -- A waiting offer may have regained a missing choice without becoming a new ledger entry.
+  if #ns.Offers.waiting(db.keeper.offers) > 0 then ns.bus:Emit("LIVING_CHANGED") end
 end
 
 -- Until both resets are known only the absence and migration are safe. Neither needs another payment.
@@ -335,3 +342,5 @@ function Living.Favor(speciesID) return ns.game:Favor(speciesID) end
 function Living.CodexPage(pageID) return ns.Codex.pageView(ns.game.db.codex, pageID) end
 function Living.CodexSpecies() return ns.Codex.speciesView(ns.game.db.codex) end
 function Living.CodexSummary() return ns.Codex.summary(ns.game.db.codex) end
+function Living.Titles() return ns.Path.titles(ns.game.db.keeper) end
+function Living.Path() return ns.Path.cards(ns.game.db.keeper) end

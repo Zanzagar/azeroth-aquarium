@@ -87,10 +87,9 @@ local function lastLogged(logs)
   return last
 end
 
--- A Lunker counts as Colossal here, and has XP of its own (K28, K102).
+-- K104 matches only the grade through Colossal. A Lunker's own award is separate.
 local function gradeXP(grade)
-  local xp = max(0, min(grade, COLOSSAL) - SOUND) * ns.K.K28.perGradeAboveSound
-  return grade == LUNKER and xp + ns.KP.K102.lunkerXP or xp
+  return max(0, min(grade, COLOSSAL) - SOUND) * ns.K.K28.perGradeAboveSound
 end
 
 local TABLES = { "clock", "wallet", "keeper", "counts", "pity", "rested", "kinship", "aquarium", "codex",
@@ -194,9 +193,8 @@ function Game:Skills(read, first)
   local xp = ns.Keeper.fishing(db.keeper, read.fishing, first)
   if not xp then return nil end
   if xp == 0 then return 0, {} end
-  local levels, purses = ns.Keeper.add(db.keeper, xp)
-  db.wallet.glimmer = db.wallet.glimmer + purses
-  return xp, levels
+  local levels, _, paid = ns.Path.gain(db, xp, self.offerMode)
+  return paid, levels
 end
 
 -- One fish: rolled, recorded, then kept or put back. Completes the result, and returns what it pays.
@@ -227,31 +225,32 @@ local function catchFish(save, ev, mode, out)
 
   local K11, K28 = ns.K.K11, ns.K.K28
   local glimmer, xp = ns.Codex.reward(paid, page, roll.item)
-  glimmer, xp = glimmer + K11.perFish + stepBonus(n), xp + K28.catch + gradeXP(roll.grade) + firstFishXP(save.codex)
-  if keep.action == "restock" then glimmer, xp = glimmer + K11.restockGlimmer, xp + K28.restock end
-  return glimmer, xp
+  local eligible = K28.catch + gradeXP(roll.grade)
+  if keep.action == "restock" then glimmer, eligible = glimmer + K11.restockGlimmer, eligible + K28.restock end
+  if roll.grade == LUNKER then xp = xp + ns.KP.K102.lunkerXP end
+  return glimmer + K11.perFish + stepBonus(n), xp + firstFishXP(save.codex), eligible
 end
 
 -- One unit of anything else: counted and logged until R2 gives it a home (docs/design/gdd.md:926).
--- TUNABLE, no document says it: it earns the 3 XP of a catch (living-barrel.md section 6).
+-- Provisional until the owner decides: its ordinary 3 catch XP also draws from the bank.
 local function catchOther(save, ev)
   ns.Codex.count(save.codex, ev.item, ev, true)
-  return ns.K.K11.perNonFish, ns.K.K28.catch
+  return ns.K.K11.perNonFish, 0, ns.K.K28.catch
 end
 
 -- One unit, from its number to its rows in the logs.
-local function catchUnit(save, ev, mode)
+local function catchUnit(save, ev, mode, offerMode)
   local n = save.counts.live + 1
   local out = { kind = ev.kind, n = n, item = ev.item, caught = ev.item, name = ev.name, map = ev.map, ts = ev.ts,
     bloated = false, home = false, unknown = ev.item ~= nil and not ns.Catalog.byID[ev.item], lunker = false, action = "log",
     firsts = { species = false, grade = false, sheen = false }, firstLive = false, paidSpecies = false }
   local isFish = ev.kind == "fish"
-  local glimmer, xp
-  if isFish then glimmer, xp = catchFish(save, ev, mode, out) else glimmer, xp = catchOther(save, ev) end
-
-  local levels, purses = ns.Keeper.add(save.keeper, xp)
-  out.glimmer, out.xp, out.levels = glimmer + firstBonus(n) + purses, xp, levels
-  save.wallet.glimmer = save.wallet.glimmer + out.glimmer
+  local reward = isFish and catchFish or catchOther
+  local glimmer, extra, eligible = reward(save, ev, mode, out)
+  local purses
+  out.levels, purses, out.xp, out.banked = ns.Path.gain(save, eligible + extra, offerMode, eligible)
+  glimmer = ns.Path.credit(save, glimmer + firstBonus(n))
+  out.glimmer = glimmer + purses
   ns.Production.note(save.kinship, isFish and out.item or 0, save.clock.played)
   ns.Clock.fished(save.clock)
   save.counts.live = n
@@ -295,12 +294,12 @@ local function settle(copies)
 end
 
 function Game:Catch(ev)
-  local db, draft, copies, results = self.db, {}, {}, {}
+  local db, draft, copies, results = self.db, { seed = self.db.seed }, {}, {}
   -- Every module works on this draft. The save changes only when the whole stack is done.
   for _, name in ipairs(WRITTEN) do draft[name] = ns.Util.deepCopy(db[name], copies) end
   local caught, mode = read(ev), keepMode(db)
   local units = sound(ev.qty) and ev.qty >= 1 and ev.qty <= Game.TUNABLE.stackMax and ev.qty or 1
-  for i = 1, units do results[i] = catchUnit(draft, caught, mode) end
+  for i = 1, units do results[i] = catchUnit(draft, caught, mode, self.offerMode) end
   settle(copies)
   return results
 end
@@ -402,7 +401,7 @@ function Game:View(serverTime)
     display = display, reserve = { slots = aq.reserve.slots, rows = kept,
       offer = ns.Aquarium.nextReserve(aq, db.wallet, db.keeper.level) },
     released = serverTime and releasedRows(self, serverTime) or {},
-    glimmer = db.wallet.glimmer, keeper = ns.Keeper.view(db.keeper),
+    glimmer = db.wallet.glimmer, keeper = ns.Path.view(db.keeper),
     floor = { glimmer = chamber.floor, landed = ns.Motes.landed(chamber, self.flight), cap = tank.cap, full = isFull(tank, chamber.floor) },
     rested = { centiHours = rested.centiHours, max = ns.K.K31.cap * 100, active = active }, fishing = fishing,
     paused = self.paused, hungry = tank.hungry, nextFrame = ns.Aquarium.nextFrame(aq, db.wallet, db.keeper.level),
@@ -459,11 +458,6 @@ end
 
 function Game:Cast() ns.Clock.fished(self.db.clock) end
 
-local function earn(game, glimmer)
-  game.db.wallet.glimmer = game.db.wallet.glimmer + glimmer
-  return glimmer
-end
-
 function Game:FeedAll()
   local db, list = self.db, {}
   for i, id in ipairs(ns.Aquarium.ids(db.aquarium, "brook")) do
@@ -474,19 +468,29 @@ function Game:FeedAll()
   -- The played hour of K28 comes round 20 times as fast under /aquarium fast, so a meal then earns nothing. It still counts in
   -- its hour.
   if self.fast then meal.xp = 0 end
-  local levels, purses = ns.Keeper.add(db.keeper, meal.xp)
-  earn(self, purses)
-  return meal.fed, meal.xp, levels
+  local levels, _, paid = ns.Path.gain(db, meal.xp, self.offerMode)
+  return meal.fed, paid, levels
+end
+
+-- Any whole Glimmer that could not be collected stays on the floor, including the click bonus.
+local function collect(db, chamber, amount)
+  if not amount then return nil end
+  local paid = ns.Path.credit(db, amount)
+  chamber.floor = min(2 ^ 53 - 1, chamber.floor + (amount - paid))
+  return paid
 end
 
 function Game:Click(moteID)
-  local paid = ns.Motes.click(self.db.aquarium.chambers.brook, self.flight, moteID)
-  return paid and earn(self, paid) or nil
+  local chamber = self.db.aquarium.chambers.brook
+  return collect(self.db, chamber, ns.Motes.click(chamber, self.flight, moteID))
 end
 
 function Game:Settle() return ns.Motes.settle(self.flight) end
 
-function Game:Sweep() return earn(self, ns.Motes.sweep(self.db.aquarium.chambers.brook, self.flight)) end
+function Game:Sweep()
+  local chamber = self.db.aquarium.chambers.brook
+  return collect(self.db, chamber, ns.Motes.sweep(chamber, self.flight))
+end
 
 -- A fish that comes into the tank from the Reserve is a new arrival (living-barrel.md section 6). What it had made before
 -- stays with it, in the Reserve as well.

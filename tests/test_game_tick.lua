@@ -316,13 +316,14 @@ T.describe("A second at 20 times", function()
   -- Glimmer, as the purse of a level.
   T.it("feeds for nothing, and a meal pays again once a second has passed at real speed", function()
     local game, db = tank(1)
-    db.keeper = { level = 1, xp = 64, total = 64 } -- a point short of level 2
+    db.keeper.level, db.keeper.xp, db.keeper.total = 1, 64, 64 -- a point short of level 2
+    local keeper = copy(db.keeper)
     local purse = db.wallet.glimmer
     game:Tick(60, FAST)
     local fed, xp, levels = game:FeedAll()
     T.eq(fed .. " " .. xp .. " " .. #levels, "1 0 0")
     T.eq(mood(game), "content")
-    T.deepEq(db.keeper, { level = 1, xp = 64, total = 64 })
+    T.deepEq(db.keeper, keeper)
     T.eq(db.wallet.glimmer, purse)
     game:Tick(270, FAST) -- the 90 minutes of a Delicate meal
     game:Tick(1)
@@ -614,5 +615,18 @@ T.describe("An action", function()
     aq.reserve.slots = 1
     T.eq(game:Undo(2, 1000), true)
     T.eq(second.at .. " " .. second.fedUntil, "reserve 1900")
+  end)
+end)
+
+T.describe("Clicking into a nearly full wallet", function()
+  T.it("leaves the unpaid part of a click on the floor for a later sweep", function()
+    local game, db = tank(2)
+    game:Tick(120)
+    db.wallet.glimmer = 2 ^ 53 - 3
+    T.eq(game:Click(1), 1)
+    T.eq(game:Click(2), 1)
+    T.eq(game:View().floor.landed, 1)
+    T.truthy(ns.Path.pay(db, 1))
+    T.eq(game:Sweep(), 1)
   end)
 end)

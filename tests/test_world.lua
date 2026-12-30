@@ -129,7 +129,8 @@ T.describe("The login ledger", function()
     local entries = c.ns.Living.Ledger()
     T.deepEq(entries[1], { kind = "rested", args = { centiHours = 100 } })
     T.deepEq(entries[2], { kind = "levels", args = { count = 6, level = 16, glimmer = 810 } })
-    T.deepEq(entries[3], { kind = "points", args = { count = 12 } })
+    T.deepEq(entries[3], { kind = "offers", args = { levels = { 5, 10, 15 } } })
+    T.deepEq(entries[4], { kind = "points", args = { count = 12 } })
     entries[2].args.count = 0
     T.eq(c.ns.Living.Ledger()[2].args.count, 6)
     c.ctl.fire("PLAYER_LOGOUT")
@@ -387,7 +388,8 @@ T.describe("Levels earned at login", function()
 
   T.it("includes the initial rank award in the ledger even without a prior logout", function()
     local c = rankAtLogin(0)
-    T.deepEq(c.ns.Living.Ledger()[2], { kind = "points", args = { count = 13 } })
+    T.deepEq(c.ns.Living.Ledger()[2], { kind = "offers", args = { levels = { 5, 10, 15 } } })
+    T.deepEq(c.ns.Living.Ledger()[3], { kind = "points", args = { count = 13 } })
   end)
 end)
 
@@ -402,5 +404,40 @@ T.describe("The first trustworthy reading", function()
     again.ctl.serverTime = NOW + 1 + 14400 + 144
     again.ctl.advance(1)
     T.eq(again.db.rested.centiHours, 401)
+  end)
+end)
+
+T.describe("The waiting choices after login", function()
+  T.it("refreshes observers after the ledger, then offers the next choice inside its catch", function()
+    local db = login().db
+    db.clock.lastLogout = NOW
+    local env, ctl = W.new()
+    ctl.serverTime, ctl.untilReset, ctl.untilWeek = NOW, 3200, 3200
+    local ns = W.boot(env, { AzerothAquariumDB = db })
+    ns.Keeper.add(ns.game.db.keeper, 2114) -- one short of Keeper 10
+    local seen = {}
+    ns.bus:On("LIVING_LEDGER", function() seen[#seen + 1] = "ledger" end)
+    ns.bus:On("LIVING_CHANGED", function() seen[#seen + 1] = ns.Living.View().keeper.waiting end)
+    ctl.fire("PLAYER_ENTERING_WORLD", true, false)
+    T.deepEq(seen, { "ledger", { 5 } })
+    ns.bus:Emit("CATCH_CONFIRMED", { itemID = 6455, qty = 1 })
+    T.deepEq(seen[3], { 5, 10 })
+  end)
+end)
+
+T.describe("A waiting choice at login", function()
+  T.it("refreshes a repaired choice without listing it as a new one", function()
+    local db = login().db
+    db.clock.lastLogout = NOW
+    db.keeper.level, db.keeper.total = 5, 455
+    db.keeper.offers[5] = { p = 500, v = "stall" }
+    local env, ctl = W.new()
+    ctl.serverTime, ctl.untilReset, ctl.untilWeek = NOW, 3200, 3200
+    local ns = W.boot(env, { AzerothAquariumDB = db })
+    local seen
+    ns.bus:On("LIVING_CHANGED", function() seen = ns.Living.Path()[4].offer.k end)
+    ctl.fire("PLAYER_ENTERING_WORLD", true, false)
+    T.truthy(seen)
+    T.deepEq(ns.Living.Ledger(), { { kind = "points", args = { count = 1 } } })
   end)
 end)

@@ -18,8 +18,8 @@ for _, path in ipairs({ "Core/Init", "Core/Util", "Core/EventBus", "Core/Clock",
   "Sim/Classify", "Sim/Pity", "Sim/Resident", "Sim/CatchRoll", "Sim/Codex", "Sim/KeepRule", "Sim/Aquarium", "Sim/Care",
   "Sim/Rested", "Sim/Production", "Sim/Motes", "Sim/Keeper", "Sim/Game",
   "Sim/Bank", "Sim/Offers", "Sim/Talents", "Sim/Orders", "Sim/Pantry", "Sim/Companions", "Sim/Collections", "Sim/Decor",
-  "Sim/Stall", "Sim/Feats", "Data/Constants", "Data/Catalog", "Data/Genes",
-  "Data/Species", "Data/Pages", "Data/KeeperPath", "Data/Talents", "Adapters/WoWEnv", "Adapters/Living", "UI/Kit", "UI/ResidentCard" }) do
+  "Sim/Stall", "Sim/Feats", "Sim/Path", "Data/Constants", "Data/Catalog", "Data/Genes",
+  "Data/Species", "Data/Pages", "Data/KeeperPath", "Data/Talents", "Data/Decor", "Adapters/WoWEnv", "Adapters/Living", "UI/Kit", "UI/ResidentCard" }) do
   FILES[#FILES + 1] = assert(loadfile("AzerothAquarium/" .. path .. ".lua"))
 end
 
