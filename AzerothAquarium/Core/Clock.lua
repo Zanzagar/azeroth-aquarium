@@ -33,6 +33,13 @@ end
 function Clock.dayOf(serverTime, untilReset) return math.floor(resetHour(serverTime, untilReset) / 24) end
 function Clock.weekOf(serverTime, untilWeekly) return math.floor(resetHour(serverTime, untilWeekly) / 168) end
 
+-- A cached calendar expires at the earlier of the reported reset and the hour used to number it.
+-- Even a zero countdown is valid for the reading itself.
+function Clock.resetDeadline(serverTime, remaining)
+  local hour = resetHour(serverTime, remaining) * 3600
+  return math.max(serverTime + 1, math.min(serverTime + remaining, hour))
+end
+
 function Clock.setDay(c, day) c.serverDay = day end
 
 -- The day the tank counts by: the server's, and the days /aquarium day added.

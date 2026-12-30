@@ -28,17 +28,65 @@ local function login(saved, prepare, reload, entering)
 end
 
 T.describe("The server calendar", function()
-  T.it("waits for a fresh pair if a reset falls between login and entering the world", function()
+  local function crossing(remaining, entryTime, sawReset)
     local db = login().db
     db.clock.lastLogout = NOW
     local c = login({ AzerothAquariumDB = db }, function(ctl)
-      ctl.serverTime, ctl.untilReset, ctl.untilWeek = NOW + 3199, 1, 1
+      ctl.serverTime, ctl.untilReset, ctl.untilWeek = NOW + 3199, remaining, remaining
     end, false, function(ctl)
-      ctl.serverTime, ctl.untilReset, ctl.untilWeek = NOW + 3201, 86399, 604799
+      if sawReset then
+        ctl.serverTime = NOW + 3201
+        ctl.fire("PLAYER_UPDATE_RESTING")
+      end
+      ctl.serverTime = entryTime
     end)
     T.deepEq(c.heard, {})
+    c.ctl.serverTime, c.ctl.untilReset, c.ctl.untilWeek = NOW + 3202, 86398, 604798
     c.ctl.advance(60)
     T.deepEq(c.heard, { { "ledger", 20776, 2968 } })
+  end
+
+  T.it("waits for a fresh pair if a reset falls between login and entering the world", function()
+    crossing(1, NOW + 3201)
+  end)
+
+  T.it("uses the same reset hour for a countdown one second high and for the ledger", function()
+    crossing(2, NOW + 3200)
+  end)
+
+  T.it("uses a zero countdown immediately when world entry is in the same second", function()
+    local db = login().db
+    db.clock.lastLogout = NOW
+    local c = login({ AzerothAquariumDB = db }, function(ctl)
+      ctl.serverTime, ctl.untilReset, ctl.untilWeek = NOW + 3200, 0, 0
+    end)
+    T.deepEq(c.heard, { { "ledger", 20775, 2967 } })
+  end)
+
+  T.it("never extends a zero countdown when the nearest hour is still ahead", function()
+    local db = login().db
+    db.clock.lastLogout = NOW
+    local c = login({ AzerothAquariumDB = db }, function(ctl)
+      ctl.serverTime, ctl.untilReset, ctl.untilWeek = NOW + 2300, 0, 900
+    end, false, function(ctl)
+      ctl.serverTime = NOW + 2301
+    end)
+    T.deepEq(c.heard, {})
+    c.ctl.serverTime, c.ctl.untilReset, c.ctl.untilWeek = NOW + 2361, 86339, 839
+    c.ctl.advance(60)
+    T.deepEq(c.heard, { { "ledger", 20776, 2967 } })
+  end)
+
+  T.it("waits when the time goes missing on world entry after a reset", function()
+    crossing(1, 0, true)
+  end)
+
+  T.it("waits when world entry cannot confirm which side of the reset it is on", function()
+    crossing(1, 0)
+  end)
+
+  T.it("remembers a reset already seen before the clock went back on world entry", function()
+    crossing(1, NOW + 3199, true)
   end)
 
   T.it("never pairs a new day with a stale week, even in an instance", function()

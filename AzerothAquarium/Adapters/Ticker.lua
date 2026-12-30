@@ -83,8 +83,7 @@ local function followDay(now, time, first)
   end
   if login then
     login.day, login.week = day, week
-    -- Zero seconds left is valid for this reading, never for a later second.
-    login.reset = day and time + math.max(1, math.min(daily, weekly))
+    login.reset = day and ns.Clock.resetDeadline(time, math.min(daily, weekly))
     begin()
   end
 end
@@ -169,7 +168,10 @@ function handlers.PLAYER_ENTERING_WORLD(_, reload)
   login.waiting = false
   login.reload = not Env.isSecret(reload) and reload == true
   -- If a reset passed during loading, settle rest now but wait for the next paired reading for the ledger.
-  if login.reset and Env.serverTime() >= login.reset then login.day, login.week = nil, nil end
+  if login.reset then
+    local time = Env.serverTime()
+    if time == 0 or math.max(latest, time) >= login.reset then login.day, login.week = nil, nil end
+  end
   begin()
 end
 
